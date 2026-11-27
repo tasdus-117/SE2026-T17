@@ -25,6 +25,7 @@ namespace SmallArena.Client.Presentation
         private Transform actor;
         private NetworkHealth health;
         private NetworkCombat combat;
+        private CharacterController observedController;
         private IDamageSource offlineDamage;
         private IHealthSource offlineHealth;
         private Vector3 previous, velocity;
@@ -64,7 +65,8 @@ namespace SmallArena.Client.Presentation
                 if (eye != null) eyePoses[i] = new RestPose(eye);
             }
             var socket = transform.Find("WeaponSocket"); if (socket != null) socketPose = new RestPose(socket);
-            if (actor.TryGetComponent<CharacterController>(out var controller)) capsuleBottom = controller.center.y - controller.height * .5f;
+            observedController = actor.GetComponent<CharacterController>();
+            if (observedController != null) capsuleBottom = observedController.center.y - observedController.height * .5f;
             else if (actor.TryGetComponent<CapsuleCollider>(out var capsule)) capsuleBottom = capsule.center.y - capsule.height * .5f;
             if (health == null && offlineHealth != null)
                 foreach (var root in actor.gameObject.scene.GetRootGameObjects())
@@ -97,7 +99,8 @@ namespace SmallArena.Client.Presentation
             velocity = Vector3.Lerp(velocity, Vector3.ClampMagnitude(delta / dt, 12), 1 - Mathf.Exp(-dt * 12));
             // Replica controllers are disabled. Probe only the replicated Environment geometry.
             // shortcut: moving platforms/short unannounced teleports need an authoritative pose flag if introduced.
-            var supported = delta.y / dt < .6f && Physics.SphereCast(actor.TransformPoint(new Vector3(0, capsuleBottom + .23f, 0)),
+            var supported = observedController != null && observedController.enabled && observedController.isGrounded
+                || delta.y / dt < .6f && Physics.SphereCast(actor.TransformPoint(new Vector3(0, capsuleBottom + .23f, 0)),
                 .12f, Vector3.down, out _, .19f, supportLayers, QueryTriggerInteraction.Ignore);
             if (!motionReady) { grounded = supported; motionReady = true; }
             else if (!supported)

@@ -11,6 +11,30 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class BeanVisualTests
     {
+        [UnityTest] public IEnumerator ActiveControllerLandingOnActorLayer_LeavesAirPose()
+        {
+            var support = GameObject.CreatePrimitive(PrimitiveType.Cube); support.layer = 6;
+            support.transform.position = new Vector3(1000, -.5f, 1000); support.transform.localScale = new Vector3(20, 1, 20);
+            var actor = new GameObject("Active character"); var controller = actor.AddComponent<CharacterController>();
+            controller.height = 2; controller.radius = .5f; actor.transform.position = new Vector3(1000, 1.02f, 1000);
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var savedDelta = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms();
+                for(var i=0;i<8;i++){controller.Move(Vector3.down * .04f);yield return null;}
+                Assert.That(controller.isGrounded, Is.True);
+                // Start on Environment, then land on Bot support as in the observed game trace.
+                support.layer = 8; Physics.SyncTransforms();
+                for(var i=0;i<18;i++){controller.Move(Vector3.up * .06f);yield return null;}
+                for(var i=0;i<32;i++){controller.Move(Vector3.down * .06f);yield return null;}
+                Assert.That(controller.isGrounded, Is.True);
+                for(var i=0;i<40;i++){controller.Move(Vector3.down * .04f);yield return null;}
+                Assert.That(model.transform.Find("Foot0").localPosition.y, Is.EqualTo(-.87f).Within(.01f), "A real grounded controller must not retain tucked air legs on Bot/player support.");
+            }
+            finally {Time.captureDeltaTime=savedDelta;Object.Destroy(actor);Object.Destroy(support);}
+        }
+
         [Test] public void AuthoredMotionParameters_AreInitializedOnTheSpawnedVisualAsset()
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");

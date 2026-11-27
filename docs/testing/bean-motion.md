@@ -19,8 +19,9 @@ Jump/fall blend into stretched/tucked poses; landing squashes briefly and recove
 Only the decorative root/limbs/eyes/socket are written, always from cached rest poses.
 Camera, overhead health and authoritative ShotMuzzle remain outside this hierarchy.
 
-Ground support uses one local sphere cast against the existing Environment layer,
-plus 45ms loss hysteresis. Replica CharacterControllers need not be enabled.
+Ground support reuses isGrounded only for an active CharacterController, otherwise
+one local sphere cast against the existing Environment layer, plus45ms loss hysteresis.
+Replica CharacterControllers need not be enabled.
 An apex/packet plateau without floor support stays airborne. Death, terminal result,
 disable, new session/life, frame gaps over250ms and pose jumps over2.5m reset history.
 Initial spawn/teleport is not armed as a landing. No event subscriptions or per-frame
@@ -30,6 +31,8 @@ Limitation: no authoritative grounded/teleport bit is replicated. Moving platfor
 unannounced short teleports, or gaps beyond250ms would need additional integration;
 they do not justify per-frame messages for this baseline. Hit/attack reactions are
 omitted; animation does not claim a request hit or was accepted.
+Remote standing on another avatar whose replica collider is disabled also lacks a
+reliable support signal; TV1 would need to expose grounding to certify that case.
 
 ## Tuning
 
@@ -63,3 +66,9 @@ exposed cached prefab parameters; binding diagnostic failed at actual0. After
 explicit prefab configuration, binding/visual/arena/remote42/42 passed, exit0.
 Layout/strict C#9 compile and static scaffold gate passed (1553 metadata pairs).
 These checks do not certify visual appeal. Build/runtime survey still pending.
+
+Real game survey on5f8f14a reproduced tucked air legs while standing on Bot support.
+The first test did not reproduce the transition; the corrected Environment→jump→Bot
+trace failed with footY=-.71 instead of-.87. The minimal fix reuses the enabled
+controller's actual grounded value; disabled remote controllers retain the probe.
+All original capture/failure artifacts are retained rather than relabeled as passing.
