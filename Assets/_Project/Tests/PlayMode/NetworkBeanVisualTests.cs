@@ -15,6 +15,26 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class NetworkBeanVisualTests : NetworkGameplayFixture
     {
+        [UnityTest] public IEnumerator SeparateNativeClient_AnimatesRemoteReplicatedPoseWithoutLocalInput()
+        {
+            yield return StartWorld();
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(50, 1, 50);
+            var visual = other.GetComponentInChildren<BeanVisual>();
+            Assert.That(other.GetComponent<CharacterController>().enabled, Is.False);
+            var rest = visual.transform.localRotation;
+            for (var i = 0; i < 30; i++) yield return null;
+            var start = otherServer.transform.position; var maximumAngle = 0f;
+            for (var i = 0; i < 100; i++)
+            {
+                otherServer.transform.position = start + Vector3.right * (i * .04f); Physics.SyncTransforms(); yield return null;
+                maximumAngle = Mathf.Max(maximumAngle, Quaternion.Angle(rest, visual.transform.localRotation));
+            }
+            Assert.That(Vector3.Distance(other.transform.position, start), Is.GreaterThan(2));
+            Assert.That(maximumAngle, Is.GreaterThan(4), "A non-owner replica must animate received pose.");
+            Assert.That(other.transform.localScale, Is.EqualTo(Vector3.one));
+        }
+
         [UnityTest] public IEnumerator SyncedSlotsAndBuffSurviveDisableAndRespawn_WithoutSharedMaterialMutation()
         {
             yield return StartWorld();
@@ -47,12 +67,17 @@ namespace SmallArena.Tests.PlayMode
             yield return null; yield return null;
             Assert.That(owner.transform.position, Is.EqualTo(official)); Assert.That(owner.transform.rotation, Is.EqualTo(heading)); Assert.That(owner.transform.localScale, Is.EqualTo(scale));
             mine.enabled = false; yield return null; Assert.That(mine.WeaponVisible, Is.False);
+            Assert.That(mine.transform.localScale, Is.EqualTo(Vector3.one));
+            Assert.That(Quaternion.Angle(mine.transform.localRotation, Quaternion.Euler(0, 180, 0)), Is.LessThan(.01f));
             mine.enabled = true; yield return Until(() => mine.WeaponVisible && mine.DisplayedSlot == 2);
             var life = owner.LifeId;
             Assert.That(ownerServer.GetComponent<NetworkHealth>().TakeDamage(10), Is.True);
             yield return Until(() => !mine.WeaponVisible && owner.IsDead);
+            yield return null;
+            Assert.That(mine.transform.localScale, Is.EqualTo(Vector3.one), "Death clears squash/history.");
             yield return Until(() => owner.LifeId > life && owner.CanAct);
             Assert.That(mine.DisplayedSlot, Is.EqualTo(2)); Assert.That(mine.WeaponVisible, Is.False);
+            Assert.That(mine.transform.localScale.y, Is.GreaterThan(.97f), "Respawn must not create a landing impact.");
             Assert.That(cream.GetColor("_BaseColor"), Is.EqualTo(original));
             Assert.That(theirs.DisplayedSlot, Is.EqualTo(3));
         }

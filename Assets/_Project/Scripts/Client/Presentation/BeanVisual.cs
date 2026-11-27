@@ -13,15 +13,39 @@ namespace SmallArena.Client.Presentation
         [SerializeField] private Transform[] limbs = null;
         [SerializeField] private GameObject stick = null;
         [SerializeField, Range(0, 3)] private int offlineSlot = 0;
+        [SerializeField] private float idleSway = 2.5f;
+        [SerializeField, Min(1)] private float idleSeconds = 2.6f;
+        [SerializeField, Range(0, .03f)] private float idleBreath = .015f;
+        [SerializeField] private float strideLength = 1.5f;
+        [SerializeField] private float walkSway = 7f;
+        [SerializeField, Range(0, .1f)] private float walkBounce = .06f;
+        [SerializeField, Range(.08f, .12f)] private float landingSquash = .1f;
+        [SerializeField, Range(.15f, .25f)] private float landingSeconds = .22f;
+        [SerializeField] private LayerMask supportLayers = 1 << 6;
         private Transform actor;
         private NetworkHealth health;
         private NetworkCombat combat;
         private IDamageSource offlineDamage;
         private IHealthSource offlineHealth;
-        private Vector3 rest, previous;
-        private Quaternion[] limbRest;
+        private Vector3 previous, velocity;
+        private RestPose rootPose, socketPose;
+        private RestPose[] limbPoses, eyePoses;
+        private IMatchStateSource offlineMatch;
         private int appliedSlot = -1;
-        private float stride;
+        private float stride, idlePhase, walkWeight, airWeight;
+        private float capsuleBottom = -1, airTime, landingTime;
+        private bool motionReady, grounded, landingArmed;
+        private long observedLife;
+        private string observedSession;
+        private readonly struct RestPose
+        {
+            public readonly Transform Target;
+            public readonly Vector3 Position, Scale;
+            public readonly Quaternion Rotation;
+            public RestPose(Transform target)
+            { Target = target; Position = target.localPosition; Rotation = target.localRotation; Scale = target.localScale; }
+            public void Restore() { if (Target == null) return; Target.localPosition = Position; Target.localRotation = Rotation; Target.localScale = Scale; }
+        }
         public int DisplayedSlot => appliedSlot;
         public bool WeaponVisible => stick != null && stick.activeSelf;
 
@@ -30,12 +54,25 @@ namespace SmallArena.Client.Presentation
             actor = transform.parent != null ? transform.parent : transform;
             health = actor.GetComponent<NetworkHealth>(); combat = actor.GetComponent<NetworkCombat>();
             offlineDamage = actor.GetComponent<IDamageSource>(); offlineHealth = actor.GetComponent<IHealthSource>();
-            rest = transform.localPosition;
-            limbRest = new Quaternion[limbs.Length];
-            for (var i = 0; i < limbs.Length; i++) limbRest[i] = limbs[i].localRotation;
+            rootPose = new RestPose(transform);
+            limbPoses = new RestPose[limbs.Length];
+            for (var i = 0; i < limbs.Length; i++) limbPoses[i] = new RestPose(limbs[i]);
+            eyePoses = new RestPose[4];
+            for (var i = 0; i < 4; i++)
+            {
+                var eye = transform.Find("Face/" + (i < 2 ? "Eye" : "Pupil") + i % 2);
+                if (eye != null) eyePoses[i] = new RestPose(eye);
+            }
+            var socket = transform.Find("WeaponSocket"); if (socket != null) socketPose = new RestPose(socket);
+            if (actor.TryGetComponent<CharacterController>(out var controller)) capsuleBottom = controller.center.y - controller.height * .5f;
+            else if (actor.TryGetComponent<CapsuleCollider>(out var capsule)) capsuleBottom = capsule.center.y - capsule.height * .5f;
+            if (health == null && offlineHealth != null)
+                foreach (var root in actor.gameObject.scene.GetRootGameObjects())
+                    foreach (var component in root.GetComponents<MonoBehaviour>())
+                        if (component is IMatchStateSource source) offlineMatch = source;
             if (actor != transform && actor.TryGetComponent<Renderer>(out var legacy)) legacy.forceRenderingOff = true;
         }
-        private void OnEnable() { appliedSlot = -1; previous = transform.parent != null ? transform.parent.position : transform.position; }
+        private void OnEnable() { appliedSlot = -1; ResetMotion(); }
         private void LateUpdate()
         {
             var networked = health != null && health.IsLifecycleBound;
@@ -50,20 +87,91 @@ namespace SmallArena.Client.Presentation
             var damage = health != null ? combat != null ? combat.CurrentDamage : 1 : offlineDamage?.CurrentDamage ?? 1;
             var buffed = alive && damage > (networked ? health.BaseDamage : 1);
             if (stick != null && stick.activeSelf != buffed) stick.SetActive(buffed);
-            var delta = actor.position - previous; previous = actor.position;
-            var speed = Time.deltaTime > 0 ? new Vector2(delta.x, delta.z).magnitude / Time.deltaTime : 0;
-            // Teleports and new lives are not locomotion or an attack cue.
-            if (delta.sqrMagnitude > 1) { stride = 0; speed = 0; }
-            var walking = alive && speed > .12f;
-            stride += Time.deltaTime * (walking ? 10 : 2);
-            var airborne = Mathf.Abs(delta.y) > .008f;
-            transform.localPosition = rest + Vector3.up * (alive && !airborne ? Mathf.Sin(stride) * (walking ? .025f : .012f) : 0);
-            for (var i = 0; i < limbs.Length; i++)
-                limbs[i].localRotation = limbRest[i] * Quaternion.Euler(alive ? airborne ? -12 : walking ? Mathf.Sin(stride + i % 2 * Mathf.PI) * 18 : 0 : 0, 0, 0);
+            var delta = actor == transform ? Vector3.zero : actor.position - previous; previous = actor.position;
+            var dt = Time.deltaTime;
+            var terminal = health != null ? health.Result != PlayerMatchResult.Playing || networked && health.MatchPhase == MatchLifecyclePhase.Ended
+                : offlineMatch != null && offlineMatch.CurrentState != MatchState.Playing;
+            var newLife = health != null && (observedLife != health.LifeId || observedSession != health.SessionId);
+            if (!alive || terminal || newLife || dt <= 0 || dt > .25f || delta.sqrMagnitude > 6.25f)
+            { ResetMotion(); return; }
+            velocity = Vector3.Lerp(velocity, Vector3.ClampMagnitude(delta / dt, 12), 1 - Mathf.Exp(-dt * 12));
+            // Replica controllers are disabled. Probe only the replicated Environment geometry.
+            // shortcut: moving platforms/short unannounced teleports need an authoritative pose flag if introduced.
+            var supported = delta.y / dt < .6f && Physics.SphereCast(actor.TransformPoint(new Vector3(0, capsuleBottom + .23f, 0)),
+                .12f, Vector3.down, out _, .19f, supportLayers, QueryTriggerInteraction.Ignore);
+            if (!motionReady) { grounded = supported; motionReady = true; }
+            else if (!supported)
+            {
+                airTime += dt;
+                if (grounded && airTime > .045f) { grounded = false; landingArmed = true; }
+            }
+            else
+            {
+                if (!grounded && landingArmed) landingTime = landingSeconds;
+                grounded = true; airTime = 0; landingArmed = false;
+            }
+            var airborne = !grounded && landingArmed;
+            airWeight = Mathf.Lerp(airWeight, airborne ? 1 : 0, 1 - Mathf.Exp(-dt * 18));
+            landingTime = Mathf.Max(0, landingTime - dt);
+            var squash = landingTime > 0 ? Mathf.Sin(Mathf.PI * (1 - landingTime / landingSeconds)) * landingSquash : 0;
+            var speed = new Vector2(velocity.x, velocity.z).magnitude;
+            walkWeight = Mathf.Lerp(walkWeight, grounded ? Mathf.Clamp01((speed - .12f) / 3f) : 0, 1 - Mathf.Exp(-dt * 12));
+            var idlePeriod = Mathf.Max(1, idleSeconds);
+            idlePhase = Mathf.Repeat(idlePhase + dt * Mathf.PI * 2 / idlePeriod, Mathf.PI * 2);
+            // A sparse pose packet may advance the phase, but never replay a burst of missed steps.
+            if (grounded) stride = Mathf.Repeat(stride + Mathf.Min(dt * 24,
+                new Vector2(delta.x, delta.z).magnitude * Mathf.PI * 2 / Mathf.Max(.5f, strideLength)), Mathf.PI * 2);
+            var cycle = Mathf.Sin(stride);
+            var breathing = Mathf.Sin(idlePhase);
+            var scaleY = Mathf.Lerp(grounded ? 1 + breathing * idleBreath * (1 - walkWeight) - squash : 1,
+                Mathf.Lerp(1.02f, 1.07f, Mathf.Clamp01(velocity.y / 6)), airWeight);
+            transform.localScale = Vector3.Scale(rootPose.Scale, new Vector3(1 / Mathf.Sqrt(scaleY), scaleY, 1 / Mathf.Sqrt(scaleY)));
+            transform.localRotation = rootPose.Rotation * Quaternion.Slerp(Quaternion.Euler(-velocity.z * .6f,
+                0, Mathf.Lerp(breathing * idleSway, cycle * walkSway, walkWeight) + velocity.x * .5f),
+                Quaternion.Euler(velocity.y > 0 ? -4 : 8, 0, 2), airWeight);
+            for (var i = 0; i < limbPoses.Length; i++)
+            {
+                var pose = limbPoses[i]; var step = cycle * (i % 2 == 0 ? 1 : -1);
+                var weight = walkWeight * (i == 0 && buffed ? .3f : 1);
+                pose.Target.localPosition = pose.Position + new Vector3(0, Mathf.Max(0, i < 2 ? -step : step) * (i < 2 ? .035f : .12f), i < 2 ? 0 : step * .08f) * weight;
+                pose.Target.localRotation = pose.Rotation * Quaternion.Euler(step * (i < 2 ? -28 : 22) * weight, 0, 0);
+                pose.Target.localPosition = Vector3.Lerp(pose.Target.localPosition, pose.Position + Vector3.up * (i < 2 ? .06f : .16f), airWeight);
+                pose.Target.localRotation = Quaternion.Slerp(pose.Target.localRotation,
+                    pose.Rotation * Quaternion.Euler(i < 2 ? -22 : -30, 0, i < 2 ? (i == 0 ? -18 : 18) : 0), airWeight);
+            }
+            if (socketPose.Target != null && limbPoses.Length > 0)
+            {
+                socketPose.Target.localPosition = socketPose.Position + limbPoses[0].Target.localPosition - limbPoses[0].Position;
+                socketPose.Target.localRotation = socketPose.Rotation * (Quaternion.Inverse(limbPoses[0].Rotation) * limbPoses[0].Target.localRotation);
+            }
+            // Anchor the lowest ellipsoid foot to its authored floor; never move the actor/collider.
+            var lowest = float.PositiveInfinity; var floor = float.PositiveInfinity;
+            for (var i = 2; i < limbPoses.Length; i++)
+            {
+                var foot = limbPoses[i]; var t = foot.Target;
+                var matrix = Matrix4x4.TRS(Vector3.zero, transform.localRotation, transform.localScale)
+                    * Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale);
+                lowest = Mathf.Min(lowest, matrix.m13 - .5f * Mathf.Sqrt(matrix.m10 * matrix.m10 + matrix.m11 * matrix.m11 + matrix.m12 * matrix.m12));
+                floor = Mathf.Min(floor, (foot.Position.y - foot.Scale.y * .5f) * rootPose.Scale.y);
+            }
+            transform.localPosition = rootPose.Position + Vector3.up * (grounded ? floor - lowest + Mathf.Abs(cycle) * walkBounce * walkWeight : 0);
+            var blinkTime = idlePhase / (Mathf.PI * 2) * idlePeriod;
+            var openness = blinkTime > idlePeriod - .22f ? Mathf.Lerp(1, .08f, Mathf.Sin((blinkTime - idlePeriod + .22f) / .22f * Mathf.PI)) : 1;
+            foreach (var eye in eyePoses)
+                if (eye.Target != null) eye.Target.localScale = Vector3.Scale(eye.Scale, new Vector3(1, openness, 1));
+        }
+        private void ResetMotion()
+        {
+            if (actor == null) return;
+            previous = actor.position; velocity = Vector3.zero; stride = idlePhase = walkWeight = airWeight = 0;
+            motionReady = grounded = landingArmed = false; airTime = landingTime = 0;
+            if (health != null) { observedLife = health.LifeId; observedSession = health.SessionId; }
+            rootPose.Restore(); foreach (var pose in limbPoses) pose.Restore();
+            foreach (var eye in eyePoses) eye.Restore(); socketPose.Restore();
         }
         private void OnDisable()
         {
-            transform.localPosition = rest;
+            ResetMotion();
             if (stick != null) stick.SetActive(false);
         }
     }

@@ -163,6 +163,17 @@ MonoBehaviour:
   - {fileID: 1649100083581699006}
   stick: {fileID: 3322445401571094092}
   offlineSlot: 0
+  idleSway: 2.5
+  idleSeconds: 2.6
+  idleBreath: 0.015
+  strideLength: 1.5
+  walkSway: 7
+  walkBounce: 0.06
+  landingSquash: 0.1
+  landingSeconds: 0.22
+  supportLayers:
+    serializedVersion: 2
+    m_Bits: 64
 --- !u!1 &512113671279936105
 GameObject:
   m_ObjectHideFlags: 0
