@@ -49,6 +49,24 @@ namespace SmallArena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator OfflineVisualsUseFixedColors_AndOnlyAcceptedPickupShowsStick()
+        {
+            var player = Entity("Player"); var bot = Entity("Bot");
+            var visual = player.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            var botVisual = bot.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            yield return null;
+            Assert.That(visual.DisplayedSlot, Is.EqualTo(0)); Assert.That(botVisual.DisplayedSlot, Is.EqualTo(1));
+            Assert.That(visual.WeaponVisible, Is.False);
+            var pickup = Entity("WeaponPickup").GetComponent<SmallArena.Pickups.WeaponPickup>();
+            var combat = player.GetComponent<SmallArena.Player.CombatController>();
+            player.transform.position = pickup.transform.position; Physics.SyncTransforms();
+            Assert.That(pickup.TryCollect(combat, player.transform.position), Is.True);
+            yield return null;
+            Assert.That(visual.WeaponVisible, Is.True);
+            Assert.That(botVisual.WeaponVisible, Is.False);
+        }
+
         [Test]
         public void SceneCoordinator_IsWired_AndStartsReadyOfflineMatch()
         {
@@ -263,6 +281,7 @@ namespace SmallArena.Tests.PlayMode
             var allowed = new[] { typeof(Transform), typeof(MeshFilter), typeof(MeshRenderer), typeof(CharacterController), typeof(CapsuleCollider), typeof(BoxCollider), typeof(Rigidbody) }.ToList();
             if (name == "Player" || name == "Bot")
             {
+                allowed.Add(typeof(SmallArena.Client.Presentation.BeanVisual));
                 allowed.Add(typeof(SmallArena.Server.Combat.Health));
                 allowed.Add(typeof(SmallArena.Server.Simulation.FallDamage));
             }
