@@ -31,7 +31,6 @@
 
 # Local agent context and machine-specific configuration
 /AGENT.md
-/AGENTS.md
 /PROJECT_CONTEXT.md
 /.agents/
 /.codex/
