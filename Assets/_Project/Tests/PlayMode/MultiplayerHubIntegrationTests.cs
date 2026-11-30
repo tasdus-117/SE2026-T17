@@ -1,0 +1,134 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using Mirror;
+using NUnit.Framework;
+using SmallArena.Client.UI;
+using SmallArena.Domain;
+using SmallArena.Networking;
+using TMPro;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace SmallArena.Tests.PlayMode
+{
+    public sealed class MultiplayerHubIntegrationTests : LobbyTestFixture
+    {
+        private sealed class Browser : IRoomBrowserPort
+        {
+            public string CurrentRoomCode => "ABC234";
+            public bool IsRoomPublic => true;
+            public event Action RoomsDiscovered;
+            public readonly List<RoomListingInfo> Rooms = new List<RoomListingInfo>();
+            public int Refreshes;
+            public bool Browsing;
+            public void SetBrowsing(bool active) => Browsing=active;
+            public void StartHostedRoom(string roomName=null,bool isPublic=true) { }
+            public bool TryJoinRoomByCode(string code,out RoomJoinFailureReason failure) { failure=RoomJoinFailureReason.RoomNotFound; return false; }
+            public void JoinRoomByCode(string code,Action<RoomJoinFailureReason> completed) => completed(RoomJoinFailureReason.RoomNotFound);
+            public void CancelRoomCodeJoin() { }
+            public IReadOnlyList<RoomListingInfo> GetDiscoveredPublicRooms() => Rooms;
+            public void RefreshDiscoveredRooms() { Refreshes++; RoomsDiscovered?.Invoke(); }
+        }
+        private sealed class Observer : NetworkConnectionToClient
+        {
+            public Observer(int id) : base(id) { isAuthenticated=true; }
+            protected override void SendToTransport(ArraySegment<byte> data,int channelId=Channels.Reliable) { }
+            public override void Disconnect() { }
+        }
+        private static ushort FreePort()
+        {
+            using(var socket=new UdpClient(new IPEndPoint(IPAddress.Loopback,0)))
+                return (ushort)((IPEndPoint)socket.Client.LocalEndPoint).Port;
+        }
+        [UnityTest] public IEnumerator MultiplayerOpensHubWithoutHosting_AndBackStopsPolling()
+        {
+            var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
+            var screen=hub.GetComponent<MultiplayerHubView>(); var browser=new Browser(); hub.Bind(browser);
+            OpenPanel();
+            Assert.That(screen.Visible && view.ConnectionVisible,Is.True);
+            Assert.That(NetworkServer.active || NetworkClient.active,Is.False);
+            Assert.That(screen.CharacterPreviewSlot.name,Is.EqualTo("CharacterPreviewSlot"));
+            Assert.That(screen.RoomCodeInput.characterLimit,Is.EqualTo(6));
+            Assert.That(view.Address.gameObject.activeInHierarchy,Is.False,"Raw IP entry must be hidden from players.");
+            var refreshes=browser.Refreshes;
+            screen.RefreshButton.onClick.Invoke(); Assert.That(browser.Refreshes,Is.GreaterThan(refreshes));
+            view.BackButton.onClick.Invoke(); refreshes=browser.Refreshes;
+            yield return new WaitForSecondsRealtime(2.1f);
+            Assert.That(screen.Visible || browser.Browsing,Is.False); Assert.That(browser.Refreshes,Is.EqualTo(refreshes));
+        }
+        [UnityTest] public IEnumerator PublicRowsShowCodeCapacityPhase_AndDisableFullOrInGameJoin()
+        {
+            var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); var screen=hub.GetComponent<MultiplayerHubView>();
+            var browser=new Browser();
+            browser.Rooms.Add(new RoomListingInfo("ABC234","Open Room","Host A",1));
+            browser.Rooms.Add(new RoomListingInfo("DEF567","Full Room","Host B",4));
+            browser.Rooms.Add(new RoomListingInfo("GHJ789","Playing Room","Host C",2,RoomDirectoryPhase.InMatch));
+            hub.Bind(browser); OpenPanel(); yield return null;
+            Assert.That(screen.RowCount,Is.EqualTo(3));
+            foreach(var code in new[]{"ABC234","DEF567","GHJ789"})
+            {
+                var row=screen.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="Room_"+code);
+                var text=row.Find("Details").GetComponent<TextMeshProUGUI>().text;
+                Assert.That(text,Does.Contain(code));
+                Assert.That(row.GetComponentInChildren<Button>().interactable,Is.EqualTo(code=="ABC234"));
+                Assert.That(text,Does.Contain(code=="DEF567"?"4/4":code=="GHJ789"?"2/4":"1/4"));
+                Assert.That(text,Does.Contain(code=="GHJ789"?"In-Game":"Waiting"));
+            }
+            screen.RoomCodeInput.text="abc234";
+            Assert.That(screen.RoomCodeInput.text,Is.EqualTo("ABC234"));
+            screen.JoinCodeButton.onClick.Invoke(); Assert.That(screen.StatusText,Does.Contain("Room not found"));
+            screen.RoomCodeInput.text="OBC234"; screen.JoinCodeButton.onClick.Invoke();
+            Assert.That(screen.StatusText,Does.Contain("valid 6-character"));
+        }
+        [UnityTest] public IEnumerator HostRoomShowsAuthoritativeCodeAndCopyConfirmation()
+        {
+            yield return Host();
+            var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubView>();
+            Assert.That(hub.Visible,Is.False); Assert.That(view.RoomVisible,Is.True);
+            Assert.That(RoomCodeGenerator.IsValid(view.DisplayedRoomCode),Is.True);
+            Assert.That(view.DisplayedRoomCode,Is.EqualTo(manager.CurrentRoom.RoomCode));
+            var before=GUIUtility.systemCopyBuffer;
+            try
+            {
+                view.CopyCodeButton.onClick.Invoke();
+                Assert.That(GUIUtility.systemCopyBuffer,Is.EqualTo(view.DisplayedRoomCode));
+                Assert.That(view.CopyCodeButton.GetComponentInChildren<TextMeshProUGUI>().text,Is.EqualTo("Copied!"));
+                yield return new WaitForSecondsRealtime(2.1f);
+                Assert.That(view.CopyCodeButton.GetComponentInChildren<TextMeshProUGUI>().text,Is.EqualTo("Copy Code"));
+            }
+            finally { GUIUtility.systemCopyBuffer=before; }
+        }
+        [UnityTest] public IEnumerator NativeClientJoinsFromHubCodeOnlyAndDisplaysSameRoomCode()
+        {
+            // One static Mirror client: an admitted server observer represents the other room member.
+            transport.enabled=false;
+            manager.transport=manager.GetComponents<Transport>().Single(t=>t!=transport);
+            manager.transport.enabled=true; Transport.active=manager.transport;
+            manager.DiscoveryPort=FreePort(); ((PortTransport)manager.transport).Port=FreePort();
+            manager.StartServer();
+            var peer=new Observer(999999); NetworkServer.connections.Add(peer.connectionId,peer); manager.OnServerConnect(peer);
+            RoomAdmissionTestMessages.Send(manager.transport,peer.connectionId);
+            yield return Until(()=>server.Room.Count==1);
+            var code=manager.CurrentRoomCode;
+            using(var browser=new LanRoomDirectoryService(manager.DiscoveryPort))
+            {
+                browser.Refresh(); yield return Until(()=>browser.ResolveRoomCode(code).Success);
+                OpenPanel(); var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubView>();
+                yield return Until(()=>hub.RowCount==1);
+                manager.networkAddress="invalid.example";
+                hub.RoomCodeInput.text=code.ToLowerInvariant(); hub.JoinCodeButton.onClick.Invoke();
+                yield return Until(()=>manager.CurrentRoom.Members?.Length==2 && view.RoomVisible);
+                Assert.That(NetworkClient.isConnected,Is.True); Assert.That(server.Room.Count,Is.EqualTo(2));
+                Assert.That(view.DisplayedRoomCode,Is.EqualTo(code)); Assert.That(hub.Visible,Is.False);
+                Assert.That(manager.networkAddress,Is.Not.EqualTo("invalid.example"));
+            }
+        }
+    }
+}
+#endif

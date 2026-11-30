@@ -15,7 +15,7 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tools
 {
-    /// <summary>Run in an isolated copy, then copy back MainMenu and the generated network prefab with metadata.</summary>
+    /// <summary>Copy with Build-MultiplayerHubUI.cs; regenerate the lobby and apply the current Hub upgrade.</summary>
     public static class LobbySceneBuilder
     {
         public static void Build()
@@ -25,13 +25,15 @@ namespace SmallArena.Tools
             var canvas = menu.gameObject;
             canvas.SetActive(false);
             foreach (var root in scene.GetRootGameObjects().Where(root => root.GetComponent<ServerLobbyController>() != null)) Object.DestroyImmediate(root);
-            foreach (var name in new[] { "ConnectionPanel", "RoomPanel" })
+            foreach (var name in new[] { "ConnectionPanel", "LegacyDirectConnectionPanel", "MultiplayerHub", "RoomPanel" })
             {
                 var old = canvas.transform.Find(name);
                 if (old != null) Object.DestroyImmediate(old.gameObject);
             }
             foreach (var old in canvas.GetComponents<LobbyRoomController>()) Object.DestroyImmediate(old);
             foreach (var old in canvas.GetComponents<LobbyRoomView>()) Object.DestroyImmediate(old);
+            foreach (var old in canvas.GetComponents<MultiplayerHubController>()) Object.DestroyImmediate(old);
+            foreach (var old in canvas.GetComponents<MultiplayerHubView>()) Object.DestroyImmediate(old);
             var bootstrap = EditorSceneManager.OpenScene("Assets/_Project/Scenes/Bootstrap.unity", OpenSceneMode.Additive);
             var template = bootstrap.GetRootGameObjects().Single(root => root.GetComponent<ArenaNetworkManager>() != null);
             UnityEngine.SceneManagement.SceneManager.SetActiveScene(scene);
@@ -105,6 +107,7 @@ namespace SmallArena.Tools
             canvas.SetActive(true);
             if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Cannot save MainMenu lobby wiring.");
             AssetDatabase.SaveAssets();
+            MultiplayerHubSceneBuilder.Build();
             LobbyGovernanceSceneBuilder.Build();
             Debug.Log("M2 lobby UI and ArenaNetworkRoot prefab saved; Bootstrap/Arena/build order preserved.");
         }

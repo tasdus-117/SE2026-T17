@@ -14,6 +14,7 @@ namespace SmallArena.Domain
         string CurrentRoomCode { get; }
         bool IsRoomPublic { get; }
         event Action RoomsDiscovered;
+        void SetBrowsing(bool active);
         void StartHostedRoom(string roomName = null, bool isPublic = true);
         bool TryJoinRoomByCode(string roomCode, out RoomJoinFailureReason failureReason);
         void JoinRoomByCode(string roomCode, Action<RoomJoinFailureReason> completed);

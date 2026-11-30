@@ -10,6 +10,9 @@
 /[Aa]rtifacts/
 /[Rr]eports/
 /[Aa]ssets/AssetStoreTools*
+# Transient Unity scene recovery backups and their folder metadata.
+/Assets/_Recovery/
+/Assets/_Recovery.meta
 
 # IDE and local files
 .vs/
