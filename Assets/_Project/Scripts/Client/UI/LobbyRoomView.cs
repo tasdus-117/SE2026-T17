@@ -27,6 +27,26 @@ namespace SmallArena.Client.UI
         [SerializeField] private GameObject errorPanel = null;
         [SerializeField] private TextMeshProUGUI errorText = null;
         [SerializeField] private Button dismissErrorButton = null;
+        [SerializeField] private TextMeshProUGUI roomCodeText = null, copyCodeLabel = null;
+        [SerializeField] private Button copyCodeButton = null;
+        private string roomCode = "";
+        private float copiedUntil;
+        public string DisplayedRoomCode => roomCode;
+        public Button CopyCodeButton => copyCodeButton;
+        private void OnEnable() { if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode); }
+        private void OnDisable() { if (copyCodeButton != null) copyCodeButton.onClick.RemoveListener(CopyCode); }
+        private void Update()
+        {
+            if (copiedUntil > 0 && Time.unscaledTime >= copiedUntil)
+            { copiedUntil = 0; if (copyCodeLabel != null) copyCodeLabel.text = "Copy Code"; }
+        }
+        private void CopyCode()
+        {
+            if (!SmallArena.Domain.RoomCodeGenerator.IsValid(roomCode)) return;
+            GUIUtility.systemCopyBuffer = roomCode;
+            if (copyCodeLabel != null) copyCodeLabel.text = "Copied!";
+            copiedUntil = Time.unscaledTime + 2;
+        }
         public Button DismissErrorButton => dismissErrorButton;
         public bool ErrorVisible => errorPanel != null && errorPanel.activeSelf;
         public string ErrorMessage => errorText != null ? errorText.text : "";
@@ -50,7 +70,7 @@ namespace SmallArena.Client.UI
         public Button ReadyButton => readyButton;
         public Button StartButton => startButton;
         public Button LeaveButton => leaveButton;
-        public bool ConnectionVisible => connectionPanel.activeSelf;
+        public bool ConnectionVisible => connectionPanel.activeSelf || (GetComponent<MultiplayerHubView>()?.Visible ?? false);
         public bool RoomVisible => roomPanel.activeSelf;
 
         public void ShowMenu()
@@ -59,18 +79,28 @@ namespace SmallArena.Client.UI
             menuCard.SetActive(true);
             connectionPanel.SetActive(false);
             roomPanel.SetActive(false);
+            GetComponent<MultiplayerHubController>()?.Hide();
         }
         public void Render(LobbySnapshot snapshot, bool connecting, string status)
         {
             var inRoom = snapshot.Phase != LobbyPhase.Offline;
             menuCard.SetActive(false);
-            connectionPanel.SetActive(!inRoom);
+            connectionPanel.SetActive(!inRoom && GetComponent<MultiplayerHubView>() == null);
             roomPanel.SetActive(inRoom);
             hostButton.interactable = joinButton.interactable = !connecting;
             address.interactable = !connecting;
             statusText.text = status;
             var members = snapshot.Members ?? new LobbyMember[0];
             membersText.text = $"ROOM  {members.Length} / 4";
+            var newCode = inRoom ? snapshot.RoomCode ?? "" : "";
+            if (newCode != roomCode)
+            {
+                copiedUntil = 0;
+                if (copyCodeLabel != null) copyCodeLabel.text = "Copy Code";
+            }
+            roomCode = newCode;
+            if (roomCodeText != null) roomCodeText.text = inRoom ? "ROOM CODE: " + roomCode : "";
+            if (copyCodeButton != null) copyCodeButton.interactable = SmallArena.Domain.RoomCodeGenerator.IsValid(roomCode);
             for (var index = 0; index < LobbyLimits.Capacity; index++)
             {
                 var occupied = members.Any(member => member.SlotIndex == index);

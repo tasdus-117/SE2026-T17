@@ -11,16 +11,19 @@ namespace SmallArena.Client.UI
     {
         [SerializeField] private ArenaNetworkManager manager = null;
         private LobbyRoomView view;
+        private MultiplayerHubController hub;
         private bool visible;
         private bool wasConnecting;
 
         private void OnEnable()
         {
             view = GetComponent<LobbyRoomView>();
+            hub = GetComponent<MultiplayerHubController>();
             if (NetworkManager.singleton is ArenaNetworkManager existing && existing != null
                 && (existing.gameObject.scene.name == "DontDestroyOnLoad" || existing.gameObject.scene == gameObject.scene)) manager = existing;
             ReleaseIdleManager();
-            view.HostButton.onClick.AddListener(Host);
+            if (hub != null && manager != null) hub.Bind(manager);
+            else view.HostButton.onClick.AddListener(Host);
             view.JoinButton.onClick.AddListener(Join);
             view.BackButton.onClick.AddListener(Back);
             view.ReadyButton.onClick.AddListener(Ready);
@@ -36,6 +39,7 @@ namespace SmallArena.Client.UI
         private void OnDisable()
         {
             view.HostButton.onClick.RemoveListener(Host);
+            if (hub != null) hub.Hide();
             view.JoinButton.onClick.RemoveListener(Join);
             view.BackButton.onClick.RemoveListener(Back);
             view.ReadyButton.onClick.RemoveListener(Ready);
@@ -94,6 +98,11 @@ namespace SmallArena.Client.UI
             SceneNavigation.ShowMenuCursor();
             wasConnecting = NetworkClient.active && manager.CurrentRoom.Phase == LobbyPhase.Offline;
             view.Render(manager.CurrentRoom, wasConnecting, manager.ConnectionStatus);
+            if (hub != null)
+            {
+                if (manager.CurrentRoom.Phase != LobbyPhase.Offline) hub.Hide();
+                else { hub.Show(); hub.ReportConnectionState(wasConnecting, manager.ConnectionStatus); }
+            }
         }
     }
 }

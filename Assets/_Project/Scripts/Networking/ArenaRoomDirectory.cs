@@ -23,6 +23,13 @@ namespace SmallArena.Networking
         private string browserFingerprint = "";
         private double nextBrowserPoll;
         private int joinAttempt;
+        private bool browsing;
+
+        public void SetBrowsing(bool active)
+        {
+            browsing = active;
+            if (!active) CancelRoomCodeJoin();
+        }
 
         // The manager owns/disposes an injected adapter just as it owns the default LAN adapter.
         public void SetRoomDirectoryService(IRoomDirectoryService service)
@@ -170,7 +177,7 @@ namespace SmallArena.Networking
                 // Lobby snapshots must carry the new code even if roster/readiness did not change.
                 RoomDirectoryIdentityChanged?.Invoke();
             }
-            if (Time.realtimeSinceStartupAsDouble >= nextBrowserPoll)
+            if (browsing && Time.realtimeSinceStartupAsDouble >= nextBrowserPoll)
             { nextBrowserPoll = Time.realtimeSinceStartupAsDouble + 5; roomDirectory.Refresh(); }
             var rooms = roomDirectory.GetPublicRooms();
             var fingerprint = string.Join("|", rooms.Select(r => r.RoomCode + ":" + r.CurrentPlayers + ":" + r.Phase + ":" + r.RoomName + ":" + r.HostDisplayName));

@@ -57,6 +57,7 @@ namespace SmallArena.Tools
             error.gameObject.SetActive(false);
             if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Unable to save lobby governance UI.");
             AssetDatabase.SaveAssets();
+            MultiplayerHubSceneBuilder.Build();
             Debug.Log("Lobby governance UI saved: four stable slots and dismissible rejection modal.");
         }
         private static TextMeshProUGUI Text(string name, Transform parent, TMP_FontAsset font, string value, Vector2 position, Vector2 size, float fontSize)
