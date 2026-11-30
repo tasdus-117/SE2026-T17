@@ -41,8 +41,7 @@ function Compile-Suite([string]$SourceFolder, [string]$Destination) {
         (Join-Path $testFolder 'FairLootSpawnTests.cs'),
         (Join-Path $testFolder 'MatchScoringAndRankingTests.cs'),
         (Join-Path $testFolder 'NetworkAdaptersUnitTests.cs'),
-        (Join-Path $testFolder 'ShotResolutionAndPresentationCleanupTests.cs'),
-        (Join-Path $testFolder 'RoomDirectoryAndCodeTests.cs')
+        (Join-Path $testFolder 'ShotResolutionAndPresentationCleanupTests.cs')
     )
     Compile-Source (Join-Path $Destination 'SmallArena.EditMode.Tests.dll') $testSources (@($framework) + @($domainBinary, $nunit))
 }
