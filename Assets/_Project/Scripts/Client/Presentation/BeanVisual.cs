@@ -111,10 +111,11 @@ namespace SmallArena.Client.Presentation
             facing = Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
             var localVelocity = Quaternion.Inverse(facing) * velocity;
             // Replica controllers are disabled. Probe only the replicated Environment geometry.
+            // A 1cm contact margin covers the exact 8cm controller skin/float boundary on replicas.
             // shortcut: moving platforms/short unannounced teleports need an authoritative pose flag if introduced.
             var supported = observedController != null && observedController.enabled && observedController.isGrounded
                 || delta.y / dt < .6f && Physics.SphereCast(actor.TransformPoint(new Vector3(0, capsuleBottom + .23f, 0)),
-                .12f, Vector3.down, out _, .19f, supportLayers, QueryTriggerInteraction.Ignore);
+                .12f, Vector3.down, out _, .20f, supportLayers, QueryTriggerInteraction.Ignore);
             if (!motionReady) { grounded = supported; motionReady = true; }
             else if (!supported)
             {

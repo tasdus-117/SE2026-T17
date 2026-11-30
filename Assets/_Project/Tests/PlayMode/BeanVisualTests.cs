@@ -11,6 +11,30 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class BeanVisualTests
     {
+        [UnityTest] public IEnumerator ReplicaAtControllerSkinHeight_DoesNotKeepAirLegsOnTheFloor()
+        {
+            var floor=GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer=6;
+            floor.transform.position=new Vector3(0,-.5f,0);floor.transform.localScale=new Vector3(16,1,16);
+            // The player trace measures the old probe just beyond 0.19m at an 8cm skin gap.
+            var actor=new GameObject("Replica at real server skin height");actor.transform.position=new Vector3(-3.3f,1,-3.2f);
+            var controller=actor.AddComponent<CharacterController>();controller.height=2;controller.radius=.5f;controller.enabled=false;
+            var model=Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"),actor.transform);
+            var savedDelta=Time.captureDeltaTime;Time.captureDeltaTime=1f/60;
+            try
+            {
+                Physics.SyncTransforms();for(var i=0;i<12;i++)yield return null;
+                actor.transform.position+=Vector3.up*.5f;Physics.SyncTransforms();
+                for(var i=0;i<12;i++)yield return null;
+                actor.transform.position=new Vector3(-3.3f,1.0801f,-3.2f);Physics.SyncTransforms();
+                var hit=Physics.SphereCast(actor.transform.position+Vector3.down*.77f,.12f,Vector3.down,out var support,1,1<<6,QueryTriggerInteraction.Ignore);
+                Debug.Log($"REPLICA probe={hit} distance={support.distance:R} rootY={actor.transform.position.y:R} skin={controller.skinWidth:R}");
+                for(var i=0;i<60;i++)yield return null;
+                Assert.That(model.transform.Find("Foot0").localPosition.y,Is.EqualTo(-.87f).Within(.01f),"The replicated 8cm controller skin gap must not retain air legs.");
+                Assert.That(controller.enabled,Is.False);
+            }
+            finally{Time.captureDeltaTime=savedDelta;Object.Destroy(actor);Object.Destroy(floor);}
+        }
+
         [UnityTest] public IEnumerator EightHeadings_FollowObservedMotion_KeepOfficialPoseAndStopHeading()
         {
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
