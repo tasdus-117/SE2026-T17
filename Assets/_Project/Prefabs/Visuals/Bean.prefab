@@ -167,6 +167,9 @@ MonoBehaviour:
   idleSeconds: 2.6
   idleBreath: 0.015
   strideLength: 1.5
+  turnResponse: 28
+  footLift: 0.16
+  armSwing: 48
   walkSway: 7
   walkBounce: 0.06
   landingSquash: 0.1

@@ -10,11 +10,47 @@ using SmallArena.Server.Sessions;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace SmallArena.Tests.PlayMode
 {
     public sealed class NetworkBeanVisualTests : NetworkGameplayFixture
     {
+        [UnityTest] public IEnumerator EightKeyboardDirections_ReachServerAndOwnerWithoutRootOrMuzzleRotation()
+        {
+            yield return StartWorld();
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(100, 1, 100);
+            otherServer.transform.position = new Vector3(1030, 1, 1030);
+            var motor = ownerServer.GetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>(); motor.enabled = true;
+            owner.GetComponent<SmallArena.Client.PlayerController>().enabled = true;
+            var keys = new[] { new[] { Key.W }, new[] { Key.S }, new[] { Key.A }, new[] { Key.D },
+                new[] { Key.W, Key.A }, new[] { Key.S, Key.D }, new[] { Key.W, Key.D }, new[] { Key.S, Key.A } };
+            var expected = new[] { Vector2.up, Vector2.down, Vector2.left, Vector2.right,
+                new Vector2(-1,1).normalized, new Vector2(1,-1).normalized,
+                new Vector2(1,1).normalized, new Vector2(-1,-1).normalized };
+            var muzzle = owner.transform.Find("ShotMuzzle"); var visual = owner.GetComponentInChildren<BeanVisual>();
+            for (var direction = 0; direction < keys.Length; direction++)
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys[direction])); InputSystem.Update();
+                yield return Until(() => Vector2.Distance(motor.AcceptedMove, expected[direction]) < .001f);
+                var serverStart = ownerServer.transform.position; var clientStart = owner.transform.position;
+                for (var i = 0; i < 60; i++) yield return null;
+                var heading = new Vector3(expected[direction].x, 0, expected[direction].y);
+                var serverDelta = ownerServer.transform.position - serverStart; var clientDelta = owner.transform.position - clientStart;
+                Debug.Log($"BEAN keyboard={string.Join("+", keys[direction])} accepted={motor.AcceptedMove} serverDelta={serverDelta} clientDelta={clientDelta} actorForward={owner.transform.forward} visualForward={visual.transform.forward}");
+                Assert.That(Vector3.Dot(serverDelta, heading), Is.GreaterThan(3));
+                Assert.That(Vector3.Dot(clientDelta, heading), Is.GreaterThan(3));
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), heading), Is.LessThan(10));
+                Assert.That(owner.GetComponent<CharacterController>().enabled, Is.False);
+                Assert.That(owner.transform.rotation, Is.EqualTo(Quaternion.identity));
+                Assert.That(muzzle.localPosition, Is.EqualTo(new Vector3(0, .25f, 0)));
+                Assert.That(muzzle.rotation, Is.EqualTo(Quaternion.identity));
+            }
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
+        }
+
         [UnityTest] public IEnumerator SeparateNativeClient_AnimatesRemoteReplicatedPoseWithoutLocalInput()
         {
             yield return StartWorld();
@@ -32,6 +68,7 @@ namespace SmallArena.Tests.PlayMode
             }
             Assert.That(Vector3.Distance(other.transform.position, start), Is.GreaterThan(2));
             Assert.That(maximumAngle, Is.GreaterThan(4), "A non-owner replica must animate received pose.");
+            Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), Vector3.right), Is.LessThan(10));
             Assert.That(other.transform.localScale, Is.EqualTo(Vector3.one));
         }
 
@@ -66,9 +103,11 @@ namespace SmallArena.Tests.PlayMode
             var official = owner.transform.position; var heading = owner.transform.rotation; var scale = owner.transform.localScale;
             yield return null; yield return null;
             Assert.That(owner.transform.position, Is.EqualTo(official)); Assert.That(owner.transform.rotation, Is.EqualTo(heading)); Assert.That(owner.transform.localScale, Is.EqualTo(scale));
+            var stableHeading = Vector3.ProjectOnPlane(mine.transform.forward, Vector3.up);
             mine.enabled = false; yield return null; Assert.That(mine.WeaponVisible, Is.False);
             Assert.That(mine.transform.localScale, Is.EqualTo(Vector3.one));
-            Assert.That(Quaternion.Angle(mine.transform.localRotation, Quaternion.Euler(0, 180, 0)), Is.LessThan(.01f));
+            Assert.That(Vector3.Angle(mine.transform.forward, stableHeading), Is.LessThan(.01f));
+            Assert.That(Vector3.Angle(mine.transform.up, Vector3.up), Is.LessThan(.01f));
             mine.enabled = true; yield return Until(() => mine.WeaponVisible && mine.DisplayedSlot == 2);
             var life = owner.LifeId;
             Assert.That(ownerServer.GetComponent<NetworkHealth>().TakeDamage(10), Is.True);

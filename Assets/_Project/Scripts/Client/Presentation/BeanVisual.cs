@@ -17,6 +17,9 @@ namespace SmallArena.Client.Presentation
         [SerializeField, Min(1)] private float idleSeconds = 2.6f;
         [SerializeField, Range(0, .03f)] private float idleBreath = .015f;
         [SerializeField] private float strideLength = 1.5f;
+        [SerializeField, Min(1)] private float turnResponse = 28f;
+        [SerializeField, Range(0, .25f)] private float footLift = .16f;
+        [SerializeField, Range(0, 70)] private float armSwing = 48f;
         [SerializeField] private float walkSway = 7f;
         [SerializeField, Range(0, .1f)] private float walkBounce = .06f;
         [SerializeField, Range(.08f, .12f)] private float landingSquash = .1f;
@@ -29,6 +32,10 @@ namespace SmallArena.Client.Presentation
         private IDamageSource offlineDamage;
         private IHealthSource offlineHealth;
         private Vector3 previous, velocity;
+        private Quaternion facing, desiredFacing;
+        private bool moving;
+        // Builder binds Arm0/Arm1/Foot0/Foot1 to left/right in this order.
+        private const int LeftArm = 0, RightArm = 1, LeftFoot = 2, RightFoot = 3;
         private RestPose rootPose, socketPose;
         private RestPose[] limbPoses, eyePoses;
         private IMatchStateSource offlineMatch;
@@ -56,6 +63,7 @@ namespace SmallArena.Client.Presentation
             health = actor.GetComponent<NetworkHealth>(); combat = actor.GetComponent<NetworkCombat>();
             offlineDamage = actor.GetComponent<IDamageSource>(); offlineHealth = actor.GetComponent<IHealthSource>();
             rootPose = new RestPose(transform);
+            facing = desiredFacing = actor == transform ? transform.rotation : Quaternion.LookRotation(actor.forward);
             limbPoses = new RestPose[limbs.Length];
             for (var i = 0; i < limbs.Length; i++) limbPoses[i] = new RestPose(limbs[i]);
             eyePoses = new RestPose[4];
@@ -97,6 +105,11 @@ namespace SmallArena.Client.Presentation
             if (!alive || terminal || newLife || dt <= 0 || dt > .25f || delta.sqrMagnitude > 6.25f)
             { ResetMotion(); return; }
             velocity = Vector3.Lerp(velocity, Vector3.ClampMagnitude(delta / dt, 12), 1 - Mathf.Exp(-dt * 12));
+            var observedMove = new Vector3(delta.x, 0, delta.z) / dt;
+            moving = observedMove.sqrMagnitude > (moving ? .08f * .08f : .18f * .18f);
+            if (moving) desiredFacing = Quaternion.LookRotation(observedMove);
+            facing = Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
+            var localVelocity = Quaternion.Inverse(facing) * velocity;
             // Replica controllers are disabled. Probe only the replicated Environment geometry.
             // shortcut: moving platforms/short unannounced teleports need an authoritative pose flag if introduced.
             var supported = observedController != null && observedController.enabled && observedController.isGrounded
@@ -129,27 +142,45 @@ namespace SmallArena.Client.Presentation
             var scaleY = Mathf.Lerp(grounded ? 1 + breathing * idleBreath * (1 - walkWeight) - squash : 1,
                 Mathf.Lerp(1.02f, 1.07f, Mathf.Clamp01(velocity.y / 6)), airWeight);
             transform.localScale = Vector3.Scale(rootPose.Scale, new Vector3(1 / Mathf.Sqrt(scaleY), scaleY, 1 / Mathf.Sqrt(scaleY)));
-            transform.localRotation = rootPose.Rotation * Quaternion.Slerp(Quaternion.Euler(-velocity.z * .6f,
-                0, Mathf.Lerp(breathing * idleSway, cycle * walkSway, walkWeight) + velocity.x * .5f),
+            var heading = actor == transform ? rootPose.Rotation : Quaternion.Inverse(actor.rotation) * facing;
+            transform.localRotation = heading * Quaternion.Slerp(Quaternion.Euler(-localVelocity.z * .6f,
+                0, Mathf.Lerp(breathing * idleSway, cycle * walkSway, walkWeight) + localVelocity.x * .5f),
                 Quaternion.Euler(velocity.y > 0 ? -4 : 8, 0, 2), airWeight);
             for (var i = 0; i < limbPoses.Length; i++)
             {
-                var pose = limbPoses[i]; var step = cycle * (i % 2 == 0 ? 1 : -1);
-                var weight = walkWeight * (i == 0 && buffed ? .3f : 1);
-                pose.Target.localPosition = pose.Position + new Vector3(0, Mathf.Max(0, i < 2 ? -step : step) * (i < 2 ? .035f : .12f), i < 2 ? 0 : step * .08f) * weight;
-                pose.Target.localRotation = pose.Rotation * Quaternion.Euler(step * (i < 2 ? -28 : 22) * weight, 0, 0);
+                var pose = limbPoses[i]; var arm = i == LeftArm || i == RightArm;
+                var left = i == LeftArm || i == LeftFoot;
+                var phase = Mathf.Repeat(stride + (left ? 0 : Mathf.PI), Mathf.PI * 2);
+                var swing = phase < Mathf.PI;
+                var progress = swing ? phase / Mathf.PI : (phase - Mathf.PI) / Mathf.PI;
+                var reach = swing ? Mathf.Lerp(-1, 1, Mathf.SmoothStep(0, 1, progress)) : Mathf.Lerp(1, -1, progress);
+                var weight = walkWeight * (i == LeftArm && buffed ? .3f : 1);
+                var rotation = Quaternion.Euler(arm ? reach * armSwing * weight : -Mathf.Sin(phase) * 16 * weight, 0, 0);
+                // Virtual joints preserve the existing mesh hierarchy, file IDs and bindings.
+                var joint = pose.Position + (arm ? pose.Rotation * Vector3.up * pose.Scale.y * .5f : Vector3.up * .2f);
+                pose.Target.localRotation = rotation * pose.Rotation;
+                pose.Target.localPosition = joint + rotation * (pose.Position - joint);
+                if (!arm)
+                {
+                    var travel = new Vector3(localVelocity.x, 0, localVelocity.z).normalized;
+                    pose.Target.localPosition += (travel * (reach * strideLength * .25f)
+                        + Vector3.up * (swing ? Mathf.Sin(progress * Mathf.PI) * footLift : 0)) * weight;
+                }
                 pose.Target.localPosition = Vector3.Lerp(pose.Target.localPosition, pose.Position + Vector3.up * (i < 2 ? .06f : .16f), airWeight);
                 pose.Target.localRotation = Quaternion.Slerp(pose.Target.localRotation,
                     pose.Rotation * Quaternion.Euler(i < 2 ? -22 : -30, 0, i < 2 ? (i == 0 ? -18 : 18) : 0), airWeight);
             }
             if (socketPose.Target != null && limbPoses.Length > 0)
             {
-                socketPose.Target.localPosition = socketPose.Position + limbPoses[0].Target.localPosition - limbPoses[0].Position;
-                socketPose.Target.localRotation = socketPose.Rotation * (Quaternion.Inverse(limbPoses[0].Rotation) * limbPoses[0].Target.localRotation);
+                var arm = limbPoses[LeftArm]; var hand = Vector3.down * arm.Scale.y * .5f;
+                socketPose.Target.localPosition = socketPose.Position + arm.Target.localPosition + arm.Target.localRotation * hand
+                    - arm.Position - arm.Rotation * hand;
+                // The existing stick uses world +Z melee, independent of locomotion yaw/sway.
+                socketPose.Target.rotation = Quaternion.LookRotation(actor.forward) * socketPose.Rotation;
             }
             // Anchor the lowest ellipsoid foot to its authored floor; never move the actor/collider.
             var lowest = float.PositiveInfinity; var floor = float.PositiveInfinity;
-            for (var i = 2; i < limbPoses.Length; i++)
+            for (var i = LeftFoot; i <= RightFoot && i < limbPoses.Length; i++)
             {
                 var foot = limbPoses[i]; var t = foot.Target;
                 var matrix = Matrix4x4.TRS(Vector3.zero, transform.localRotation, transform.localScale)
@@ -167,10 +198,14 @@ namespace SmallArena.Client.Presentation
         {
             if (actor == null) return;
             previous = actor.position; velocity = Vector3.zero; stride = idlePhase = walkWeight = airWeight = 0;
+            desiredFacing = facing;
+            moving = false;
             motionReady = grounded = landingArmed = false; airTime = landingTime = 0;
             if (health != null) { observedLife = health.LifeId; observedSession = health.SessionId; }
             rootPose.Restore(); foreach (var pose in limbPoses) pose.Restore();
+            if (actor != transform) transform.localRotation = Quaternion.Inverse(actor.rotation) * facing;
             foreach (var eye in eyePoses) eye.Restore(); socketPose.Restore();
+            if (socketPose.Target != null) socketPose.Target.rotation = Quaternion.LookRotation(actor.forward) * socketPose.Rotation;
         }
         private void OnDisable()
         {

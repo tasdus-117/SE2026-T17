@@ -11,6 +11,173 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class BeanVisualTests
     {
+        [UnityTest] public IEnumerator EightHeadings_FollowObservedMotion_KeepOfficialPoseAndStopHeading()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(100, 1, 100);
+            var actor = GameObject.CreatePrimitive(PrimitiveType.Capsule); actor.transform.position = new Vector3(1000, 1, 1000);
+            actor.SetActive(false);
+            actor.GetComponent<Collider>().enabled = false;
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            // Match the actual Player/Bot override, not the standalone preview orientation.
+            model.transform.localRotation = Quaternion.Euler(0, 180, 0);
+            actor.SetActive(true);
+            var savedDelta = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60;
+            var directions = new[] { Vector3.forward, Vector3.back, Vector3.left, Vector3.right,
+                new Vector3(1,0,1).normalized, new Vector3(-1,0,-1).normalized,
+                new Vector3(-1,0,1).normalized, new Vector3(1,0,-1).normalized };
+            try
+            {
+                Physics.SyncTransforms(); yield return null;
+                foreach (var direction in directions)
+                {
+                    var start = actor.transform.position;
+                    for (var i = 0; i < 30; i++)
+                    {
+                        actor.transform.position += direction * (5f / 60); Physics.SyncTransforms(); yield return null;
+                        if (i >= 11)
+                            Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up), direction),
+                                Is.LessThan(15), "Visual must turn promptly without rotating the official actor.");
+                    }
+                    Debug.Log($"BEAN direction={direction} displacement={actor.transform.position-start} actorForward={actor.transform.forward} visualForward={model.transform.forward}");
+                    Assert.That(Vector3.Dot(actor.transform.position - start, direction), Is.GreaterThan(2.4f));
+                    Assert.That(actor.transform.rotation, Is.EqualTo(Quaternion.identity));
+                    for (var i = 0; i < 60; i++) yield return null;
+                    Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up), direction), Is.LessThan(5));
+                    Assert.That(actor.GetComponent<Collider>().enabled, Is.False);
+                }
+            }
+            finally { Time.captureDeltaTime = savedDelta; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
+        [UnityTest] public IEnumerator SlowMovement_StopJitterAndTeleport_KeepValidFacingAndRestHistory()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(50, 1, 50);
+            var actor = new GameObject("Slow observed actor"); actor.transform.position = new Vector3(1000, 1, 1000);
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var savedDelta = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms(); yield return null;
+                for (var i = 0; i < 60; i++)
+                { actor.transform.position += Vector3.left * (.3f / 60); Physics.SyncTransforms(); yield return null; }
+                Assert.That(Vector3.Angle(model.transform.forward, Vector3.left), Is.LessThan(5));
+                for (var i = 0; i < 90; i++)
+                {
+                    actor.transform.position += Vector3.right * (i % 2 == 0 ? .0003f : -.0003f);
+                    Physics.SyncTransforms(); yield return null;
+                    Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up), Vector3.left), Is.LessThan(5));
+                }
+                actor.transform.position += Vector3.right * 5; Physics.SyncTransforms(); yield return null;
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up), Vector3.left), Is.LessThan(5), "Teleport must preserve the last observed heading without a rest-yaw flash.");
+                Assert.That(model.transform.Find("Foot0").localPosition, Is.EqualTo(new Vector3(-.22f, -.87f, .06f)), "Teleport cannot advance a step.");
+                Assert.That(model.transform.localScale, Is.EqualTo(Vector3.one));
+                yield return null;
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up), Vector3.left), Is.LessThan(5), "The frame following teleport cannot invent a turn either.");
+                var visual = model.GetComponent<BeanVisual>(); visual.enabled = false; visual.enabled = true;
+                yield return null; visual.enabled = false;
+                Assert.That(model.transform.Find("Arm0").localPosition, Is.EqualTo(new Vector3(-.52f, -.16f, 0)));
+                Assert.That(Vector3.Angle(model.transform.forward, Vector3.left), Is.LessThan(5));
+                Assert.That(Vector3.Angle(model.transform.up, Vector3.up), Is.LessThan(.01f));
+            }
+            finally { Time.captureDeltaTime = savedDelta; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
+        [UnityTest] public IEnumerator BuffStick_FollowsGripButKeepsOfficialMeleeHeadingDuringFreeMovement()
+        {
+            var actor = new GameObject("Buffed offline actor"); actor.transform.position = new Vector3(1000, 1, 1000);
+            actor.AddComponent<SmallArena.Player.CombatController>().SetDamage(2);
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(50, 1, 50);
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var muzzle = new GameObject("ShotMuzzle").transform; muzzle.SetParent(actor.transform, false); muzzle.localPosition = new Vector3(0, .25f, 0);
+            var socket = model.transform.Find("WeaponSocket"); var arm = model.transform.Find("Arm0");
+            var restGrip = socket.localPosition - (arm.localPosition - arm.localRotation * Vector3.up * arm.localScale.y * .5f);
+            var savedDelta = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms(); yield return null;
+                for (var i = 0; i < 90; i++)
+                {
+                    actor.transform.position += Vector3.left * (5f / 60); Physics.SyncTransforms(); yield return null;
+                    Assert.That(model.GetComponent<BeanVisual>().WeaponVisible, Is.True);
+                    Assert.That(Vector3.Angle(socket.forward, Vector3.forward), Is.LessThan(.1f));
+                    var grip = socket.localPosition - (arm.localPosition - arm.localRotation * Vector3.up * arm.localScale.y * .5f);
+                    Assert.That(Vector3.Distance(grip, restGrip), Is.LessThan(.001f));
+                    Assert.That(muzzle.localPosition, Is.EqualTo(new Vector3(0, .25f, 0)));
+                    Assert.That(muzzle.rotation, Is.EqualTo(Quaternion.identity));
+                    Assert.That(actor.transform.rotation, Is.EqualTo(Quaternion.identity));
+                }
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up), Vector3.left), Is.LessThan(5));
+                actor.transform.position += Vector3.right * 5; Physics.SyncTransforms(); yield return null;
+                Assert.That(Vector3.Angle(socket.forward, Vector3.forward), Is.LessThan(.1f), "A buffed teleport cannot flash the decorative weapon sideways.");
+                yield return null;
+                Assert.That(Vector3.Angle(socket.forward, Vector3.forward), Is.LessThan(.1f));
+            }
+            finally { Time.captureDeltaTime = savedDelta; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
+        [UnityTest] public IEnumerator WalkingArms_RotateAtShoulders_AndOpposeSameSideFoot()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(50, 1, 50);
+            var actor = new GameObject("Observed gait"); actor.transform.position = new Vector3(1000, 1, 1000);
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var arm = model.transform.Find("Arm0"); var foot = model.transform.Find("Foot0");
+            var upper = Vector3.up * arm.localScale.y * .5f;
+            var shoulder = arm.localPosition + arm.localRotation * upper;
+            var restHandZ = (arm.localPosition - arm.localRotation * upper).z;
+            var savedDelta = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms(); yield return null;
+                var oppositeSamples = 0;
+                for (var i = 0; i < 90; i++)
+                {
+                    actor.transform.position += Vector3.forward * (5f / 60); Physics.SyncTransforms(); yield return null;
+                    if (i < 20) continue;
+                    var attached = arm.localPosition + arm.localRotation * upper;
+                    Assert.That(Vector3.Distance(attached, shoulder), Is.LessThan(.02f), "Arm must swing around its shoulder, not ellipsoid center.");
+                    var handZ = (arm.localPosition - arm.localRotation * upper).z - restHandZ;
+                    var footZ = foot.localPosition.z - .06f;
+                    if (Mathf.Abs(footZ) > .03f) { Assert.That(handZ * footZ, Is.LessThan(0), "Same-side hand and foot must travel in opposite directions."); oppositeSamples++; }
+                }
+                Assert.That(oppositeSamples, Is.GreaterThan(20));
+            }
+            finally { Time.captureDeltaTime = savedDelta; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
+        [UnityTest] public IEnumerator Feet_AlternateSwingAndKeepStanceFootNearItsWorldPlant()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(50, 1, 50);
+            var actor = new GameObject("Planted stride"); actor.transform.position = new Vector3(1000, 1, 1000);
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var left = model.transform.Find("Foot0"); var right = model.transform.Find("Foot1");
+            var savedDelta = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms(); yield return null;
+                var leftRaised = false; var rightRaised = false; var plant = Vector3.zero;
+                for (var i = 0; i < 90; i++)
+                {
+                    actor.transform.position += Vector3.forward * (.05f); Physics.SyncTransforms(); yield return null;
+                    if (i > 20)
+                    {
+                        leftRaised |= left.localPosition.y > -.8f && right.localPosition.y < -.85f;
+                        rightRaised |= right.localPosition.y > -.8f && left.localPosition.y < -.85f;
+                    }
+                    // Warmed up, left foot is in the middle of stance at 2.45–2.65m.
+                    if (i == 48) plant = left.position;
+                    if (i == 52)
+                        Assert.That(new Vector2(left.position.x-plant.x,left.position.z-plant.z).magnitude, Is.LessThan(.07f), "Stance must cancel most of 20cm of root travel.");
+                }
+                Assert.That(leftRaised && rightRaised, Is.True, "Both feet must take turns lifting while their partner stays down.");
+            }
+            finally { Time.captureDeltaTime = savedDelta; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
         [UnityTest] public IEnumerator ActiveControllerLandingOnActorLayer_LeavesAirPose()
         {
             var support = GameObject.CreatePrimitive(PrimitiveType.Cube); support.layer = 6;
@@ -128,11 +295,14 @@ namespace SmallArena.Tests.PlayMode
                 var foot = visual.transform.Find("Foot0"); var footRest = new Vector3(-.22f, -.87f, .06f);
                 for (var i = 0; i < 75; i++) yield return null;
                 Assert.That(Vector3.Distance(foot.localPosition, footRest), Is.LessThan(.01f), "Stopped feet must blend out their step.");
+                var stoppedHeading = Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up);
                 visual.enabled = false;
-                Assert.That(visual.transform.localRotation, Is.EqualTo(rest)); Assert.That(visual.transform.localScale, Is.EqualTo(Vector3.one));
+                Assert.That(Vector3.Angle(visual.transform.forward, stoppedHeading), Is.LessThan(.01f));
+                Assert.That(visual.transform.localScale, Is.EqualTo(Vector3.one));
                 Assert.That(foot.localPosition, Is.EqualTo(footRest));
                 visual.enabled = true; yield return null; visual.enabled = false;
-                Assert.That(visual.transform.localRotation, Is.EqualTo(rest), "Re-enable must not recapture an animated rest pose.");
+                Assert.That(Vector3.Angle(visual.transform.forward, stoppedHeading), Is.LessThan(.01f), "Re-enable must retain heading without recapturing an animated rest pose.");
+                Assert.That(Vector3.Angle(visual.transform.up, Vector3.up), Is.LessThan(.01f));
                 Assert.That(actor.transform.rotation, Is.EqualTo(Quaternion.identity));
                 Assert.That(actor.GetComponent<CapsuleCollider>().height, Is.EqualTo(2));
             }
