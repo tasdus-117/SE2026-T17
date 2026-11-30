@@ -25,7 +25,7 @@ internal static class ArenaLayoutVerifier
         public Dictionary<long, Record> Records;
         public IEnumerable<Record> OfType(string type) => Records.Values.Where(item => item.Type == type);
         public Record Only(string type) => OfType(type).Single();
-        public Record RootTransform => OfType("Transform").Single(item => Id(Field(item.Data, "m_Father")) == 0);
+        public Record RootTransform => OfType("Transform").Single(item => !item.Stripped && Id(Field(item.Data, "m_Father")) == 0);
         public Record Named(string name) => OfType("GameObject").Where(item => !item.Stripped).Single(item => Text(item.Data, "m_Name") == name);
         public Record Component(Record owner, string type) => Sequence(Field(owner.Data, "m_Component"))
             .Select(node => Records[Id(Field(Map(node), "component"))]).Single(item => item.Type == type);
@@ -104,25 +104,41 @@ internal static class ArenaLayoutVerifier
         var layerBytes = Convert.FromHexString(Text(Map(Field(physics.Data, "m_LayerCollisionMatrix")), "_data"));
         Check((BitConverter.ToUInt32(layerBytes, 7 * 4) & (1u << 7)) != 0, "Player must collide with Player.");
 
-        var allowedTypes = new HashSet<string> { "GameObject", "Transform", "MeshFilter", "MeshRenderer", "CharacterController", "CapsuleCollider", "BoxCollider", "Rigidbody", "MonoBehaviour" };
+        var allowedTypes = new HashSet<string> { "GameObject", "Transform", "MeshFilter", "MeshRenderer", "CharacterController", "CapsuleCollider", "BoxCollider", "Rigidbody", "MonoBehaviour", "PrefabInstance" };
+        foreach (var visualName in new[] { "Bean", "GoofyStick", "FishWaterToy" })
+        {
+            var decoration = Read(System.IO.Path.Combine(prefix, "Prefabs/Visuals/" + visualName + ".prefab"));
+            Check(decoration.Records.Values.All(item => new[] { "GameObject", "Transform", "MeshFilter", "MeshRenderer", "MonoBehaviour", "PrefabInstance" }.Contains(item.Type)),
+                "Visual prefab must have no collider, body, camera or other gameplay component.");
+            var scripts = decoration.OfType("MonoBehaviour").ToArray();
+            Check(scripts.Length == (visualName == "Bean" ? 1 : 0), "Unexpected visual script.");
+            foreach (var script in scripts)
+                Check(Text(Map(Field(script.Data, "m_Script")), "guid") == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/Presentation/BeanVisual.cs.meta")), "Only BeanVisual may animate character decoration.");
+            ValidateReferences(decoration, assetsByGuid, packageReferences);
+        }
         foreach (var name in names)
         {
             var prefab = prefabs[name];
             var objectCount = name == "Player" ? 2 : 1;
-            Check(prefab.OfType("GameObject").Count() == objectCount && prefab.OfType("Transform").Count() == objectCount,
-                "Expected primitive root and only the Player's explicit muzzle anchor.");
+            Check(prefab.OfType("GameObject").Count() == objectCount && prefab.OfType("Transform").Count(item => !item.Stripped) == objectCount,
+                "Gameplay objects must stay the root and the Player's explicit muzzle anchor.");
             Check(prefab.Records.Values.All(item => allowedTypes.Contains(item.Type)), "Non-structural component in " + name);
             var expectedTypes = new HashSet<string> { "GameObject", "Transform", "MeshFilter", "MeshRenderer" };
             expectedTypes.Add(name == "Player" ? "CharacterController" : name == "Bot" ? "CapsuleCollider" : "BoxCollider");
             if (name == "WeaponPickup") expectedTypes.Add("Rigidbody");
             expectedTypes.Add("MonoBehaviour");
-            var expectedCount = expectedTypes.Count + (name == "Player" ? 19 : name == "Bot" ? 2 : 1);
+            var expectedCount = expectedTypes.Count + (name == "Player" ? 19 : name == "Bot" ? 2 : 1) + 2;
+            expectedTypes.Add("PrefabInstance");
             Check(prefab.Records.Count == expectedCount && expectedTypes.SetEquals(prefab.Records.Values.Select(item => item.Type)), "Unexpected/duplicate prefab component.");
             var owner = prefab.Named(name);
             var layerName = name == "WeaponPickup" ? "Pickup" : name;
             Check(Number(owner.Data, "m_Layer") == expectedLayers[layerName], "Wrong entity layer: " + name);
             Check(Number(owner.Data, "m_IsActive") == 1, "Inactive prefab: " + name);
             var transform = prefab.Component(owner, "Transform");
+            var visualInstance = prefab.OfType("PrefabInstance").Single();
+            Check(Id(Field(Map(Field(visualInstance.Data, "m_Modification")), "m_TransformParent")) == transform.Id, "VisualRoot must be attached to gameplay root.");
+            Check(Text(Map(Field(visualInstance.Data, "m_SourcePrefab")), "guid") == ReadGuid(System.IO.Path.Combine(prefix,
+                "Prefabs/Visuals/" + (name == "WeaponPickup" ? "GoofyStick" : "Bean") + ".prefab.meta")), "Unexpected decorative prefab.");
             var muzzle = name == "Player" ? prefab.Named("ShotMuzzle") : null;
             var muzzleTransform = muzzle != null ? prefab.Component(muzzle, "Transform") : null;
             if (muzzle != null)
@@ -134,7 +150,7 @@ internal static class ArenaLayoutVerifier
                 var position = Map(Field(muzzleTransform.Data, "m_LocalPosition"));
                 Near(Number(position, "x"), 0); Near(Number(position, "y"), .25); Near(Number(position, "z"), 0);
             }
-            foreach (var component in prefab.Records.Values.Where(item => item.Type != "GameObject"))
+            foreach (var component in prefab.Records.Values.Where(item => item.Type != "GameObject" && item.Type != "PrefabInstance" && !item.Stripped))
                 Check(Id(Field(component.Data, "m_GameObject")) == (component == muzzleTransform ? muzzle.Id : owner.Id), "Component ownership mismatch.");
             Check(Id(Field(transform.Data, "m_Father")) == 0, "Prefab root must have no parent.");
             IdentityRotation(transform);

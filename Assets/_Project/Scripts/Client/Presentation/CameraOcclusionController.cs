@@ -14,6 +14,9 @@ namespace SmallArena.Client.Presentation
         [SerializeField] private LayerMask occlusionLayers = 0;
 
         private ThirdPersonCameraController follow;
+        private Transform boundsTarget;
+        private Renderer[] visualRenderers;
+        private static readonly float[] EdgeFractions = { .9f, .95f };
         private readonly Dictionary<Renderer, ShadowCastingMode> hidden = new Dictionary<Renderer, ShadowCastingMode>();
         private readonly HashSet<Renderer> obstructing = new HashSet<Renderer>();
         private readonly List<Renderer> restored = new List<Renderer>();
@@ -28,19 +31,20 @@ namespace SmallArena.Client.Presentation
             {
                 var collider = target.GetComponent<Collider>();
                 // Network replicas disable CharacterController; disabled collider bounds are empty at the origin.
-                var renderer = target.GetComponentInChildren<Renderer>();
-                var bounds = collider != null && collider.enabled ? collider.bounds
-                    : renderer != null ? renderer.bounds : new Bounds(target.position, Vector3.zero);
-                CheckLine(bounds.center);
-                CheckLine(bounds.center + Vector3.up * bounds.extents.y * 0.9f);
-                CheckLine(bounds.center - Vector3.up * bounds.extents.y * 0.9f);
-                CheckLine(bounds.center + Vector3.right * bounds.extents.x * 0.9f);
-                CheckLine(bounds.center - Vector3.right * bounds.extents.x * 0.9f);
-                // Retain the original samples and cover thin obstacles at the capsule edge.
-                CheckLine(bounds.center + Vector3.up * bounds.extents.y * 0.95f);
-                CheckLine(bounds.center - Vector3.up * bounds.extents.y * 0.95f);
-                CheckLine(bounds.center + Vector3.right * bounds.extents.x * 0.95f);
-                CheckLine(bounds.center - Vector3.right * bounds.extents.x * 0.95f);
+                if (boundsTarget != target)
+                {
+                    boundsTarget = target;
+                    visualRenderers = target.GetComponentsInChildren<Renderer>(true);
+                }
+                var legacy = target.GetComponent<Renderer>();
+                var original = collider != null && collider.enabled ? collider.bounds
+                    : legacy != null ? legacy.bounds : new Bounds(target.position, Vector3.zero);
+                CheckBounds(original);
+                var bounds = original;
+                foreach (var renderer in visualRenderers)
+                    if (renderer != null && renderer.gameObject.activeInHierarchy && renderer is MeshRenderer)
+                        bounds.Encapsulate(renderer.bounds);
+                if (bounds != original) CheckBounds(bounds);
             }
 
             restored.Clear();
@@ -53,6 +57,17 @@ namespace SmallArena.Client.Presentation
             foreach (var renderer in restored) hidden.Remove(renderer);
         }
 
+        private void CheckBounds(Bounds bounds)
+        {
+            CheckLine(bounds.center);
+            foreach (var fraction in EdgeFractions)
+            {
+                CheckLine(bounds.center + Vector3.up * bounds.extents.y * fraction);
+                CheckLine(bounds.center - Vector3.up * bounds.extents.y * fraction);
+                CheckLine(bounds.center + Vector3.right * bounds.extents.x * fraction);
+                CheckLine(bounds.center - Vector3.right * bounds.extents.x * fraction);
+            }
+        }
         private void CheckLine(Vector3 point)
         {
             var direction = transform.position - point;
