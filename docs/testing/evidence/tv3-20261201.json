@@ -1,0 +1,451 @@
+{
+  "Source": "92f0e4a2e223c918bacc0fc9a1f433beea5680dd",
+  "Date": "2026-12-01",
+  "Scope": "agent-assisted TV3 partial acceptance; no human approval",
+  "Native": {
+    "editmode": {
+      "total": "329",
+      "passed": "329",
+      "failed": "0",
+      "skipped": "0",
+      "inconclusive": "0",
+      "duration": "0.1473137",
+      "start-time": "2026-12-01 02:36:54Z",
+      "end-time": "2026-12-01 02:36:54Z",
+      "XMLSHA256": "aced8242432917b23ba17299b5da6108228692ae10512d7bbdce93c450089d10",
+      "UnityExit": 0,
+      "RelevantSuites": [],
+      "Skips": []
+    },
+    "playmode": {
+      "total": "468",
+      "passed": "466",
+      "failed": "0",
+      "skipped": "2",
+      "inconclusive": "0",
+      "duration": "269.4817024",
+      "start-time": "2026-12-01 02:37:03Z",
+      "end-time": "2026-12-01 02:41:32Z",
+      "XMLSHA256": "4d463c377ff21abb78f0b3ce3bea5985ae39e5269422205202de7ac9be8b7c59",
+      "UnityExit": 0,
+      "RelevantSuites": [
+        {
+          "fullname": "SmallArena.Tests.PlayMode.MultiplayerHubIntegrationTests",
+          "result": "Passed",
+          "testcasecount": "4",
+          "passed": "4",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests",
+          "result": "Passed",
+          "testcasecount": "17",
+          "passed": "17",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.NetworkMovementTests",
+          "result": "Passed",
+          "testcasecount": "38",
+          "passed": "38",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.NetworkRaycastOcclusionAndHudTests",
+          "result": "Passed",
+          "testcasecount": "5",
+          "passed": "5",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.NetworkScoreboardAndRematchTests",
+          "result": "Passed",
+          "testcasecount": "5",
+          "passed": "5",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.NetworkShotAndPresentationIntegrationTests",
+          "result": "Passed",
+          "testcasecount": "12",
+          "passed": "12",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.PlayerInputHandlerTests",
+          "result": "Passed",
+          "testcasecount": "39",
+          "passed": "39",
+          "failed": "0",
+          "skipped": "0"
+        },
+        {
+          "fullname": "SmallArena.Tests.PlayMode.Tv3PresentationTests",
+          "result": "Passed",
+          "testcasecount": "4",
+          "passed": "4",
+          "failed": "0",
+          "skipped": "0"
+        }
+      ],
+      "Skips": [
+        {
+          "Name": "IntegrationTests.WindowsInput_MouseMovements_AreDetected",
+          "Reason": "Unstable due to 1252825"
+        },
+        {
+          "Name": "IntegrationTests.WindowsInput_RemoteDesktopMouseMovements_AreDetected",
+          "Reason": "Unstable due to 1252825"
+        }
+      ]
+    }
+  },
+  "Builds": {
+    "harness": {
+      "Report": {
+        "UnityVersion": "6000.6.8f1",
+        "Target": "StandaloneWindows64",
+        "Result": "Succeeded",
+        "Backend": "Mono2x",
+        "Errors": 0,
+        "Warnings": 15,
+        "Bytes": 114034334,
+        "Scenes": [
+          "Assets/_Project/Scenes/MainMenu.unity",
+          "Assets/_Project/Scenes/Bootstrap.unity",
+          "Assets/_Project/Scenes/Arena_MVP.unity"
+        ]
+      },
+      "Files": 204,
+      "AllFilesSHA256": "7537d2c5ea26bee12bf8c7721c65678fdd0b7db6e7736540dc17fad2ffa2d9e5",
+      "ManifestSHA256": "20551ed147d5ffd4d38609c4fdbcd8ad64c8ca5b5143940cf4722ffefb74cf6b",
+      "HarnessIdentity": {
+        "Instrumented": true,
+        "ToolingSHA256": "e6d27245b8483c6d23202b83315011202d2656c0eb5fd55e62582d682f45e9fe",
+        "ToolingFiles": [
+          {
+            "SHA256": "132b381588730810c1bd1c39faf6d4f9ef8ddbb5eff887411ea2cf09959189eb",
+            "File": "tools/Build-FourPlayerHarness.ps1"
+          },
+          {
+            "SHA256": "d8e6a7d290e8f39868e21add059158f43eafcd2ae0c780aad090591f4a9d40fe",
+            "File": "tools/FourPlayerAutomation.cs"
+          },
+          {
+            "SHA256": "d8033de53d98f4142dc5d431e55144a726691cb9db96c818e18378229f17f152",
+            "File": "tools/FourPlayerBuild.cs"
+          },
+          {
+            "SHA256": "c494d92228d55a2c345b1dbe79d4356a13a4e4611cec3f32a795b36ff7fcd47a",
+            "File": "tools/FourPlayerHarnessBridge.cs"
+          }
+        ],
+        "Commit": "92f0e4a2e223c918bacc0fc9a1f433beea5680dd",
+        "ContentSHA256": "7c2b9232eb74b88dc92eb138a7b4cf1fe70b18b871fe3d77587918a5da44d459",
+        "Oracle": "PENDING_TV2_ORACLE (#24)",
+        "BinarySHA256": "8060790b33cf3ca520e289bf961094e2ed5473c7fad5d6148d8489e96055d27b"
+      }
+    },
+    "production": {
+      "Report": {
+        "UnityVersion": "6000.6.8f1",
+        "Target": "StandaloneWindows64",
+        "Result": "Succeeded",
+        "Backend": "Mono2x",
+        "Errors": 0,
+        "Warnings": 15,
+        "Bytes": 114019269,
+        "Scenes": [
+          "Assets/_Project/Scenes/MainMenu.unity",
+          "Assets/_Project/Scenes/Bootstrap.unity",
+          "Assets/_Project/Scenes/Arena_MVP.unity"
+        ]
+      },
+      "Files": 203,
+      "AllFilesSHA256": "a1cc61b9aa00d585f52db15a8abc2b41cc3e5f4ac524f76280fc76a428b3489b",
+      "ManifestSHA256": "6525432dcd007f1f5e7c030fb703307ee084d1bf32808eb76963172a09bed7f9",
+      "ContentSHA256": "386d5f9c031aa90ba71c86ef58a8b4e21da4bb868bf613cf842e7897f42bba73"
+    }
+  },
+  "Harness": {
+    "Run": "51f0c3c314bb4957abbdde6aee011091",
+    "Commit": "92f0e4a2e223c918bacc0fc9a1f433beea5680dd",
+    "ContentSHA256": "7c2b9232eb74b88dc92eb138a7b4cf1fe70b18b871fe3d77587918a5da44d459",
+    "BuildToolingSHA256": "e6d27245b8483c6d23202b83315011202d2656c0eb5fd55e62582d682f45e9fe",
+    "Oracle": "PENDING_TV2_ORACLE (#24)",
+    "Topology": "1 host + 3 independent clients; localhost KCP",
+    "Port": 54060,
+    "RoundsRequested": 3,
+    "RoundsCompleted": 3,
+    "Result": "Passed",
+    "Cleanup": true,
+    "DurationSeconds": 367.77747469999997,
+    "MaxObservedClockSpread": 0.20004190051021453,
+    "TerminalObservers": 12,
+    "FinalRounds": [
+      {
+        "Session": "0e5e2f66b8dc476b995ec4398c1d7802",
+        "Observers": 4,
+        "Scores": [
+          {
+            "Slot": 0,
+            "Rank": 1,
+            "Kills": 5,
+            "Deaths": 0,
+            "Damage": 50
+          },
+          {
+            "Slot": 2,
+            "Rank": 2,
+            "Kills": 0,
+            "Deaths": 0,
+            "Damage": 0
+          },
+          {
+            "Slot": 3,
+            "Rank": 3,
+            "Kills": 0,
+            "Deaths": 0,
+            "Damage": 0
+          },
+          {
+            "Slot": 1,
+            "Rank": 4,
+            "Kills": 0,
+            "Deaths": 5,
+            "Damage": 0
+          }
+        ]
+      },
+      {
+        "Session": "4728043fafef41179be3501a9979a1cc",
+        "Observers": 4,
+        "Scores": [
+          {
+            "Slot": 0,
+            "Rank": 1,
+            "Kills": 5,
+            "Deaths": 0,
+            "Damage": 50
+          },
+          {
+            "Slot": 2,
+            "Rank": 2,
+            "Kills": 0,
+            "Deaths": 0,
+            "Damage": 0
+          },
+          {
+            "Slot": 3,
+            "Rank": 3,
+            "Kills": 0,
+            "Deaths": 0,
+            "Damage": 0
+          },
+          {
+            "Slot": 1,
+            "Rank": 4,
+            "Kills": 0,
+            "Deaths": 5,
+            "Damage": 0
+          }
+        ]
+      },
+      {
+        "Session": "60b86a348fef422b894b2a63d596dccc",
+        "Observers": 4,
+        "Scores": [
+          {
+            "Slot": 0,
+            "Rank": 1,
+            "Kills": 5,
+            "Deaths": 0,
+            "Damage": 50
+          },
+          {
+            "Slot": 2,
+            "Rank": 2,
+            "Kills": 0,
+            "Deaths": 0,
+            "Damage": 0
+          },
+          {
+            "Slot": 3,
+            "Rank": 3,
+            "Kills": 0,
+            "Deaths": 0,
+            "Damage": 0
+          },
+          {
+            "Slot": 1,
+            "Rank": 4,
+            "Kills": 0,
+            "Deaths": 5,
+            "Damage": 0
+          }
+        ]
+      }
+    ],
+    "Workers": [
+      {
+        "Role": 0,
+        "PID": 30588,
+        "Exit": 0
+      },
+      {
+        "Role": 1,
+        "PID": 28060,
+        "Exit": 0
+      },
+      {
+        "Role": 2,
+        "PID": 26868,
+        "Exit": 0
+      },
+      {
+        "Role": 3,
+        "PID": 11344,
+        "Exit": 0
+      }
+    ],
+    "Sampling": [
+      {
+        "Worker": 0,
+        "Samples": 1753,
+        "MaxGapSeconds": 0.2890184027777778
+      },
+      {
+        "Worker": 1,
+        "Samples": 1753,
+        "MaxGapSeconds": 2.1290681647056218
+      },
+      {
+        "Worker": 2,
+        "Samples": 1753,
+        "MaxGapSeconds": 2.1486271662557
+      },
+      {
+        "Worker": 3,
+        "Samples": 1753,
+        "MaxGapSeconds": 2.1295246617787953
+      }
+    ],
+    "TimingLabel": "NOT VERIFIED"
+  },
+  "Artifacts": {
+    "TestResults/TV3-20261201/1080-hub.png": "2cab021d466c445f8380e8d0b58b7f2bbd7164fd19a0433729d9e61b153ed56e",
+    "TestResults/TV3-20261201/1080-lobby-ready.png": "a2e43fecd8a011cb5460ad8f7fda1c014f0e83547e2b374cea70a989ce9594cf",
+    "TestResults/TV3-20261201/1080-mainmenu.png": "638b78a17ca93e6f4847569b9d1b001e3d87bb6dcb3cf423d4c3c2834228867d",
+    "TestResults/TV3-20261201/1080-match.png": "292d1cbbd69e92c1b961369a3efdcc1bf401c0b60583f490c03a143ba8f56fe1",
+    "TestResults/TV3-20261201/1080-peer-hp9.png": "65b3258c82603c898380734b1979a8426625d31fe9ede8cb757822deb5ff4f81",
+    "TestResults/TV3-20261201/720-copy-code.png": "41e570e11f73359f159e2e9e105979cc57713e05a09d736a92d922faf33f03ce",
+    "TestResults/TV3-20261201/720-hub-after-leave.png": "c92b8f9c6ff3d5149da8032ad0d729b79bd393a3e711afcb0e76b400fd7aa825",
+    "TestResults/TV3-20261201/720-loading.png": "a7c548d8f7360d78f99f5357e5f10266007633423d46ec6e33f9a9bd4ebda115",
+    "TestResults/TV3-20261201/720-lobby-initial.png": "1d284995b5bf968ebfcfa7c070829f6a0b750b9f23b48d7d1989ff9976a8bc6f",
+    "TestResults/TV3-20261201/720-lobby-ready.png": "ec4f40f483e7df9b681da0e64d6bdbbd1493af98f32148582bde92ac5fce71fc",
+    "TestResults/TV3-20261201/720-mainmenu.png": "e1f966bf73b8563193e9bdc9c2ca83910aff59d56480d4e4978a260e230d2148",
+    "TestResults/TV3-20261201/720-match-hp9.png": "dd96a9ae200c20881d1ac761fa3450916056902e114435570a6e4c68af40b2fd",
+    "TestResults/TV3-20261201/Build-Harness.ps1": "cbd3ea88db65ae97fb0c73c2d9e9ab2c6fd28e03d7699a9710ac0acc50ec118f",
+    "TestResults/TV3-20261201/build-validator.log": "6fa32dbf59099ae844765ddceb97768b0d296845bee3421e2c61d229738337e0",
+    "TestResults/TV3-20261201/Check-Config-Hashes.py": "2abd8a4a3f3e81d66a8ebcb917efc476bda68af340a02fe72f4102f322b9babd",
+    "TestResults/TV3-20261201/client-area.json": "e99f3ee20745503e748f780670ab41b0b690e0a91742891a777928774d25d143",
+    "TestResults/TV3-20261201/compile.log": "eef8b10a3eabe9ca44009ac4d8272fa91358722a1be2ba7db9c8c6eec215519d",
+    "TestResults/TV3-20261201/configuration.log": "40f06440d4d19c02f3ae4f06171721be5a4b298d63a5cc53ce165cd8a70f56c6",
+    "TestResults/TV3-20261201/domain.log": "983140352e0871bd2f6f128c7ca40e96be990a167cee0a4b110182fed7468022",
+    "TestResults/TV3-20261201/editmode-args.json": "f6be768091d2e6d0292814f413ccc1c4cbbce29973a28f1f54c08a503c457a53",
+    "TestResults/TV3-20261201/editmode-unity.log": "95cd44174263a7452d9d45d2821bed712afcae020f8ed9680a1e91e3f4a4718a",
+    "TestResults/TV3-20261201/editmode-xml-gate.log": "2d5627de7ac1369250df1e42379dc7cbbba467069e126eed7c38c6f801d36eb6",
+    "TestResults/TV3-20261201/editmode.exit": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "TestResults/TV3-20261201/editmode.pid": "1ca080bf5cb21ca66af82f3f85f39a36c67031937c7b9e84ab9782c6bc416038",
+    "TestResults/TV3-20261201/editmode.xml": "aced8242432917b23ba17299b5da6108228692ae10512d7bbdce93c450089d10",
+    "TestResults/TV3-20261201/four-player-run.exit": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "TestResults/TV3-20261201/four-player-run.log": "df9a58f1af6164b455b9651ff55cef88f59d47ab663c03fb5a7d1a0b6d9cc345",
+    "TestResults/TV3-20261201/harness-all-files.json": "20551ed147d5ffd4d38609c4fdbcd8ad64c8ca5b5143940cf4722ffefb74cf6b",
+    "TestResults/TV3-20261201/harness-build-attempt1.exit": "f1b2f662800122bed0ff255693df89c4487fbdcf453d3524a42d4ec20c3d9c04",
+    "TestResults/TV3-20261201/harness-build-attempt1.log": "6f4ac46829e4db7428f61fa81c8d194af625fd168ec75a8d497882acc2528d1a",
+    "TestResults/TV3-20261201/harness-build-short-path.exit": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "TestResults/TV3-20261201/harness-build-short-path.log": "f59f58cf57bb73c87a9dc3c8949fdd90ba70e1fec1f22bb10ae5e91fd7a097fe",
+    "TestResults/TV3-20261201/harness-build-tar.exit": "f1b2f662800122bed0ff255693df89c4487fbdcf453d3524a42d4ec20c3d9c04",
+    "TestResults/TV3-20261201/harness-build-tar.log": "a4c1de691c83ab8471c9fc05fa380a6d3361829203270a74cce29651ecc45299",
+    "TestResults/TV3-20261201/harness-export-pre-build.json": "987bb649ba3e11ece4012d33c33d58d56104fcf10578bbc95a96acd5e4672976",
+    "TestResults/TV3-20261201/harness-regression-unsandboxed.exit": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "TestResults/TV3-20261201/harness-regression-unsandboxed.log": "027926021bee82fb0eded0ca580161fe358c284f98266b951ed759d838a7ceb1",
+    "TestResults/TV3-20261201/harness-regression.log": "4215f2b7f26f4df17b2b20a67d9413d29794d9dc1d9b225ba1222defdb761d91",
+    "TestResults/TV3-20261201/import-generated.diff": "989b41d7cffb25f1948022b80297f45d1e046411c732d78cda43615f0bf2bdb5",
+    "TestResults/TV3-20261201/input-pre-import-failed.log": "dc34ece615951ee3dc836395c558e10237f1a9e655afa060c651259f8c4f2014",
+    "TestResults/TV3-20261201/input.log": "6040f0ad42471008d0449ac5404c4b8c6423d826856aae878319a4d809144419",
+    "TestResults/TV3-20261201/layout.log": "acca620b36da9599cf12e0d380cf6cddf26840a848f10ab195e611f8c729bbeb",
+    "TestResults/TV3-20261201/Measure-Client.ps1": "09a6d1193d8100770e7a13001b80fa2c81c651e8f6845b8a22bf2083dc6e7fae",
+    "TestResults/TV3-20261201/playmode-args.json": "8d8535ba5e2ea67f6e19ec03231b89384b9600f8e750f6c851f9dce0a6750bda",
+    "TestResults/TV3-20261201/playmode-unity.log": "a470a4dcb1a6038566369aefd247c70906b2c6e9207b62171e3f29aaf66fbe3c",
+    "TestResults/TV3-20261201/playmode-xml-gate.log": "dee62925514e0d17e80653f179d2789df477b6c6531d18effacd3943b85ac958",
+    "TestResults/TV3-20261201/playmode.exit": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354",
+    "TestResults/TV3-20261201/playmode.pid": "c8f0b7a2cca1ab275d15d6479bd82b6aa6db01ed76edf14f7c259f460313c2b6",
+    "TestResults/TV3-20261201/playmode.xml": "4d463c377ff21abb78f0b3ce3bea5985ae39e5269422205202de7ac9be8b7c59",
+    "TestResults/TV3-20261201/production-all-files.json": "6525432dcd007f1f5e7c030fb703307ee084d1bf32808eb76963172a09bed7f9",
+    "TestResults/TV3-20261201/production-build.log": "dba3a29e7fa2881b6c14a9b754e22b990013f5bfb1fb9d1b2b4125999a2c954f",
+    "TestResults/TV3-20261201/production-player-manifest.json": "3b79013b88376e26e8dca94d7ca6b1b6b4c7d32c28c1d2d5e3f63a647b50270c",
+    "TestResults/TV3-20261201/receipts.jsonl": "6777ff7d452b60968c07b645009714371a7ca5ec0fb9075b5d19438aa24f7663",
+    "TestResults/TV3-20261201/Run-Checks.ps1": "59f7d402d85f3bab7364d2536428072efe369446d87f3565fc6281172e201762",
+    "TestResults/TV3-20261201/scaffold.log": "1baa355086e958b0f9cab93c6483e3e4b0d5297082b3de1f3eaf6a8ea9827e7f",
+    "TestResults/TV3-20261201/source-after-native.json": "0fdff63c7df2e96c30d784a9a3754cc8ebd24c719bb91d2fb58878b4cc85fd56",
+    "TestResults/TV3-20261201/source-before.json": "ae40eee10fed7b71ea478e933a8f955525a22002f70157780dfe452bf19159d9",
+    "TestResults/TV3-20261201/source-parity.json": "aa9eb6382eeefc11e98ee1382a5ba1bc2ea453b1f6deb57acf83511a31a75e71",
+    "TestResults/TV3-20261201/source-post-build.json": "c90c7d3166f40717bbf31c157b9a98f3c450653aa039331df2d3a2e02100eb29",
+    "TestResults/TV3-20261201/source-pre-build.json": "042b347bf26fbe36937556d31d86646d10d148821e13bf2779e40766978a2e70",
+    "TestResults/TV3-20261201/visual1080-process.json": "7a9520a24b32921e870f4acf55c05e8d5598c9944c2bf9c8e2e1fcf9824eed55",
+    "TestResults/TV3-20261201/visual720-process.json": "a8d4f12b69b6b9fbdaf33574b681a5ae4eb18e4b0cb78380779aa02f169ab7f9",
+    "TestResults/TV3-20261201/xml-validator.log": "f1049d631108f914d64ba579bc97906b39c6318180a8aed7bee6870107b4bf21",
+    "TestResults/FourPlayerHarness/Runs/51f0c3c314bb4957abbdde6aee011091/summary.json": "908b182a0450d91fba26572cb224c8a112a98298c6a0792ea2415670ce6379c6"
+  },
+  "MeasuredClientAreas": [
+    {
+      "PID": 28664,
+      "HWND": 1050106,
+      "Time": "2026-12-01T02:52:25.4005202Z",
+      "Width": 1280,
+      "Method": "read-only GetClientRect/GetDpiForWindow",
+      "Height": 720,
+      "DPI": 96
+    },
+    {
+      "PID": 2796,
+      "HWND": 787978,
+      "Time": "2026-12-01T02:52:25.4239073Z",
+      "Width": 1920,
+      "Method": "read-only GetClientRect/GetDpiForWindow",
+      "Height": 1080,
+      "DPI": 96
+    }
+  ],
+  "SourceParity": {
+    "Source": "92f0e4a2e223c918bacc0fc9a1f433beea5680dd",
+    "Worktree": {
+      "Checked": 2934,
+      "Differences": []
+    },
+    "Harness": {
+      "Checked": 2886,
+      "Differences": []
+    }
+  },
+  "Config": {
+    "Profile": "M3 H10/D1/C1/R1.8, buff D2; 4 capacity, >=2 all ready; countdown3, match180, respawn3/protection1, loot30, postmatch10",
+    "HarnessCLI": "--four-player-harness sets background=true/30fps/vsync0, injects moves/legacy melee and placement fixtures",
+    "VisualCLI": "same instrumented directory without --four-player-harness; -popupwindow -screen-fullscreen 0; no scripted actor fixture",
+    "NativeImportDelta": "URP Global Settings m_RuntimeSettings list cleared by import, still present in pre-build manifest; other native setting deltas are CRLF/LF only. Build regenerated URP list; all six post-build setting/asset hashes equal Git LF bytes. Normalized product/source parity audited before restoring generated worktree settings. Native run is not unchanged-serialized-config certification."
+  },
+  "LiveArtifacts": {
+    "Paths": [
+      "TestResults/TV3-20261201/visual720.log",
+      "TestResults/TV3-20261201/visual1080.log"
+    ],
+    "Status": "unsealed: visual processes left available for user device checks; no final log hash claimed"
+  }
+}

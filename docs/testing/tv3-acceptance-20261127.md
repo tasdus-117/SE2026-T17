@@ -1,5 +1,9 @@
 # TV3 acceptance handoff — 27-Nov-2026
 
+See the [01-Dec technical follow-up](#technical-follow-up--01-dec-2026) for the
+fresh main candidate, local gates, same-player window measurements and three-round run.
+The original dated evidence below remains historical.
+
 **Partial/provisional; #26/#27/#28 remain open.** Agent-assisted work for
 TV3 @tasdus-117. No human approval, merged candidate cooldown or gameplay rollout.
 Baseline after fetch: main/origin main and existing acceptance branch all
@@ -120,3 +124,155 @@ own #29 rollout. See [source review](tv3-source-review-20261127.md).
 Prepared sheet is ready; no observations, fabricated participants or unsupported
 copy changes. Schedule P1/P2/P3 only after basic survey, record actual assistance
 and outcomes, propose at most two small evidence-backed copy/display fixes.
+
+## Technical follow-up — 01-Dec-2026
+
+**PARTIAL / Draft handoff.** Candidate main after fetch:
+`92f0e4a2e223c918bacc0fc9a1f433beea5680dd`, Unity6000.6.8f1, Windows x64 Mono,
+Mirror/KCP, current M3 defaults. User requested this candidate for independent
+technical work; **owner confirmation remains pending**, superseding an earlier
+chat indication that a confirmation reference would follow. No human approval,
+novice results, rollout decision or issue closure is supplied.
+
+Worktree `.worktrees/tv3-acceptance-20261201`, branch
+`codex/tv3-acceptance-20261201`. Original checkout stayed on main with its two
+uncommitted ProjectSettings files. This follow-up changes documentation/evidence
+only: no reproducible new TV3 runtime defect justified a production patch.
+
+### Scope and reused deliveries
+
+| Tracker / owner | Existing delivery checked | New evidence / remaining work |
+|---|---|---|
+| #26 / TV3 | #52 character presentation; #53 Hub/lobby and existing input/HUD | Measured both client areas and partial live view survey below; complete hardware/visual matrix still pending |
+| #27 / TV1, TV3 visual support | #38 harness/XML gates and #45 test repairs | Fresh native suites, two builds and localhost3rounds; final owner acceptance/LAN/impairment pending |
+| #20/#24 / TV2, TV3 view review | #30 `d34ecfa`, current contracts/oracle | [Source follow-up](tv3-source-review-20261127.md#source-follow-up--01-dec-2026); TV2 sampling rationale and required reviews pending |
+| #40 / TV2, TV3 input review | #13 `1bc4e4a`; TV1 receipt-time clarification | Existing native movement/lifecycle tests pass; physical transition matrix pending, no protocol change |
+| #41 / TV2, TV3 presentation review | Final #39 `2243451`, merge `b26326f` | Runtime parity with prior-reviewed cooldown source checked; current native shot/HUD/replica cases pass; held-fire device cases pending |
+| #28 / TV3 | [Existing novice sheet](tv3-novice-playtest.md) | User will arrange participants; no observations received, pending basic #26 completion and three actual novices |
+
+GitHub inventory contained no newer issue than #54. #18/#19/#25/#42/#43 are
+closed. #13/#30/#38/#39/#44/#45/#48/#49/#52/#53 are merged. PR#50 rolled product
+back; #51 reverted that rollback: `git diff --quiet b26326f 628fc07` exits0.
+No duplicate implementation of room directory/code, Hub or character presentation.
+
+### Fresh local verification and identity
+
+Counts belong only to the candidate above; they do not combine historical runs.
+Machine-readable [evidence receipt](evidence/tv3-20261201.json) includes native
+XML hashes, relevant suites, skip reasons, builds, sampling and artifact hashes.
+Raw logs/XML/full manifests are **local ignored artifacts**, not available in a
+fresh clone; the receipt records their exact relative paths and SHA256 values.
+Base for those paths is the worktree above.
+
+| Check actually run | Result |
+|---|---|
+| Scaffold / Input / strict C#9 compilation | exit0;40input assertions;7project assemblies, project warnings as errors |
+| Domain / native EditMode |329/329 each, no fail/skip/inconclusive; not summed as distinct coverage |
+| Native PlayMode / unchanged XML gate |468discovered,466passed (464project+2vendor),2allowed vendor skips,0fail/inconclusive; Unity/gate exit0 |
+| Configuration / layout |5321 /5932 assertions; exit0 |
+| XML / Windows build validators |55/55 and30/30; exit0 |
+| Harness regression |56/56 outside sandbox; exit0 |
+| Production Windows build |exit0;0errors/15vendor warnings;114019269bytes |
+| Instrumented Windows build |exit0;0errors/15vendor warnings;114034334bytes |
+
+Commands: existing `Verify-Scaffold.ps1`, `Verify-Input.ps1`,
+`Compile-UnityAssemblies.ps1`, `Run-DomainTests.ps1`, configuration/layout and
+validator scripts; native `-batchmode -nographics -runTests -testPlatform
+EditMode/PlayMode` with distinct XML/log/args/PID/exit receipts under
+`TestResults/TV3-20261201/`. XML floors remain261project EditMode and
+408total/406project PlayMode; no assertions/tolerances/skips were weakened.
+
+Before import, `source-before.json` saved tracked source/config/tool hashes.
+Harness exported the committed Assets/Packages/ProjectSettings archive; archive
+hash, source manifest and tooling hashes were saved before its build.
+`source-pre-build.json`/`source-post-build.json` record the production build.
+Native import cleared URP Global Settings' runtime-settings list; the exact
+import delta and after-native manifest are retained. Post-build comparison of
+2934worktree files and2886exported product files matches committed source after
+CRLF/LF normalization, audited before restoring generated worktree settings.
+All six changed post-build setting/asset hashes equal the committed LF bytes;
+the build regenerated the URP list. Native/pre-build URP still had the recorded
+list-clear delta, so this is not unchanged-serialized-config certification of
+the native run. Four generated instrumentation sources/metadata are
+additional to the exported product tree and are not production changes.
+
+| Player | Whole player identity |
+|---|---|
+| Instrumented, used for **both** this #26 survey and #27 run | `TestResults/H1/Builds/WindowsStandalone/SmallArena.exe`;204files including identity sidecar; all-files SHA256 `7537d2c5ea26bee12bf8c7721c65678fdd0b7db6e7736540dc17fad2ffa2d9e5` |
+| Production, build validation only | `Builds/WindowsStandalone/SmallArena.exe`;203files; all-files SHA256 `a1cc61b9aa00d585f52db15a8abc2b41cc3e5f4ac524f76280fc76a428b3489b` |
+
+All-files hash uses compact JSON, sorted keys, path-sorted Path/Bytes/SHA256
+rows; full per-file manifests are retained. Existing harness content hash
+`7c2b9232eb74b88dc92eb138a7b4cf1fe70b18b871fe3d77587918a5da44d459`
+excludes only `four-player-build.json` by the existing helper's documented rule.
+Production content hash by that helper:
+`386d5f9c031aa90ba71c86ef58a8b4e21da4bb868bf613cf842e7897f42bba73`.
+
+Initial failures remain separate: input/compile before Mirror import; sandbox
+watchdog child exit1 instead of124; PowerShell Expand-Archive/long-path failures
+while preparing the harness. After native import, compile passed; unchanged
+watchdog regression passed outside sandbox. Invoking-shell tar extraction and
+short validation path recovered preparation without repository-tool edits.
+A sandbox-denied attempt to restore generated import settings changed no files;
+the build manifests record actual settings. No Unity test failure/retry was hidden.
+
+### #27 localhost run, same instrumented directory
+
+```powershell
+# Build wrapper only substitutes tar for failing Windows Expand-Archive;
+# committed builder/tooling and their hashes remain unchanged.
+./tools/Build-FourPlayerHarness.ps1 -Commit 92f0e4a2e223c918bacc0fc9a1f433beea5680dd -ValidationProject TestResults/H1
+./tools/Invoke-FourPlayerHarness.ps1 -Player TestResults/H1/Builds/WindowsStandalone/SmallArena.exe -ExpectedCommit 92f0e4a2e223c918bacc0fc9a1f433beea5680dd -Rounds 3
+```
+
+Run `51f0c3c314bb4957abbdde6aee011091`:3/3rounds,367.7775s,12terminal-observer
+literal accounting/rank checks; Ready/Start, damage/death/respawn/buff loss/loot,
+result/lobby/new-session resets and client/host leave passed existing assertions.
+Four independent processes, KCP localhost UDP54060; all exit0, cleanup true,
+zero owned survivors, UDP reusable. Per-process logs/commands/streams and summary
+are under `TestResults/FourPlayerHarness/Runs/<run>/`.
+
+Max observed clock spread0.2000419s <=.75s. Nominal sampling is0.2s/5Hz, not
+the oracle's still-stale0.1s claim. Measured max snapshot gaps per worker:
+0.2890/2.1291/2.1486/2.1295s. Per [TV1 policy](https://github.com/tasdus-117/SE2026-T17/issues/24#issuecomment-7238963125),
+**timing NOT VERIFIED** because gaps exceed.5s; convergence results remain
+scoped to their assertions. Early cooldown/protection/deadline boundaries rely
+on native tests, not these sampled frames. No new tolerance or retry was added.
+The runner still labels oracle review `PENDING_TV2_ORACLE (#24)`.
+
+Harness CLI sets background=true,30fps/vsync0 and injects movement/legacy melee
+Commands plus placement fixtures. The visual processes below use the **same
+player directory** without `--four-player-harness`: no fixture, movement override
+or background/framerate override from that instrumentation. Neither route is
+LAN across machines, impairment testing or complete physical-input acceptance.
+
+### #26 live windows: expected / actual / artifact
+
+Both visual processes use `-popupwindow -screen-fullscreen 0 -screen-width W
+-screen-height H -logFile ...`. Read-only GetClientRect/GetDpiForWindow measured
+PID28664/HWND1050106 at1280x720 and PID2796/HWND787978 at1920x1080, DPI96 each
+(`client-area.json`). Thus1080client-area evidence supersedes the old requested-size
+limitation for **this** player only. Borderless is the tested window configuration.
+
+Artifacts below are relative to `TestResults/TV3-20261201/`; their hashes are in
+the receipt. Observed screens are not a complete certification of every path.
+
+| Expected | Actual | Artifact |
+|---|---|---|
+| MainMenu/Hub labels and room list readable at both sizes | Observed, no clipping/overlap of main information on these screens;4/4 In-Game row shown disabled | `720-mainmenu.png`, `720-hub-after-leave.png`, `1080-mainmenu.png`, `1080-hub.png` |
+| Leave returns to Hub; Back returns MainMenu | Observed at720; polling-stop behavior additionally covered by native Hub test, not measured from UI alone | `720-hub-after-leave.png`, `720-mainmenu.png` |
+| Same room code,2ready members; Copy confirms | Room5D5ZPL andReady observed on both; Copy showsCopied! at720 | `720-lobby-ready.png`, `1080-lobby-ready.png`, `720-copy-code.png` |
+| Start displays loading, then HP/Damage/clock | Start/loading observed720; live HUD readable both; hostHP9/10 also observed in client peer bar, clientHP10/10, Damage1 | `720-loading.png`, `720-match-hp9.png`, `1080-match.png`, `1080-peer-hp9.png` |
+| Complete Host/Join-code/Join-list/Ready input trace, errors and Copy clipboard contents | Setup input before some captures was not reliably attributable; only observed state above is claimed. Join errors/clipboard content not independently verified in live windows | Native Hub/code tests pass; real-window replay pending |
+| Countdown, Tab hold, full feed/buff/death/respawn/result/rematch matrix at both sizes | NOT VERIFIED by this survey | Native suites/harness do not replace these captures |
+| Held WASD/Space/LMB through focus/pause/death/disable/rematch; UI-click isolation; cursor/Tab | NOT VERIFIED with physical devices; user offered to test, no results received at handoff | Pending operator record |
+
+Computer Use initially reported repeated user-input guards and occasionally
+returned an occluding VSCode image. Those images were not saved as game evidence.
+A fresh accessibility read plus foreground key action recovered some UI captures;
+Escape injection did not establish pause. No game bug or input pass is inferred
+from dropped/guarded automation. No arbitrary aim replication/novice/LAN claim.
+
+Final acceptance remains pending #26's missing cases, TV1/TV2 baseline/oracle
+confirmations and #28's three real participants. User explicitly requested a
+Draft PR after technical checks pass, without waiting for those dependencies.

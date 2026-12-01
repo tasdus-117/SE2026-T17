@@ -60,3 +60,25 @@ TV2 xác nhận; không dựng tutorial scene hoặc hệ thống tracking. Ki�
 nhiệm vụ với người mới hoặc ghi rõ người cũ đã được học. Giữ #28 mở đến đủ ba
 người và review bắt buộc. Bước cần người dùng: bố trí ba người chưa đọc docs và
 buổi thử sau khi #26 hoàn thành khảo sát cơ bản; agent không thể tự cung cấp người thật.
+
+## Cập nhật chuẩn bị — 01-12-2026
+
+**PENDING; chưa có kết quả P1/P2/P3.** Người dùng sẽ bố trí ba người mới nhưng
+chưa cung cấp quan sát/thời gian/mức trợ giúp. Lời xác nhận sẽ bố trí người không
+phải kết quả playtest. Giữ nguyên phiếu trên, không điền dữ liệu giả hoặc đề xuất
+sửa copy từ suy đoán. Khảo sát cơ bản #26 còn thiếu ca thiết bị/hình ảnh.
+
+Ứng viên kỹ thuật:
+`92f0e4a2e223c918bacc0fc9a1f433beea5680dd`, configM3 hiện hành,
+Unity6000.6.8f1/Windows x64Mono; chưa được các owner xác nhận baseline chung.
+Cùng player instrumented đã dùng cho khảo sát #26 và run3rounds#27:
+`TestResults/H1/Builds/WindowsStandalone/SmallArena.exe` trong worktree
+`.worktrees/tv3-acceptance-20261201`. Toàn bộ204file, kể cả sidecar identity:
+SHA256 `7537d2c5ea26bee12bf8c7721c65678fdd0b7db6e7736540dc17fad2ffa2d9e5`.
+Không bật `--four-player-harness` khi người thật thử; không dùng vị trí/input
+fixture để chấm người mới. [Manifest, config, cửa sổ đã đo và giới hạn](tv3-acceptance-20261127.md#technical-follow-up--01-dec-2026).
+
+Trước buổi thử cần hoàn tất các ca #26 còn thiếu, ghi lại build/topology thực
+và xác nhận người thử chưa đọc docs. Sau đó ghi từng quan sát vào phiếu hiện có,
+tách tự hoàn thành/có trợ giúp/chưa xong. TV2 kiểm diễn giải luật; chọn tối đa
+hai sửa nhỏ chỉ khi có evidence. Chưa có đề xuất mới và không đóng#28.
