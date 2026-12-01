@@ -2,6 +2,7 @@ using Mirror;
 using SmallArena.Input;
 using SmallArena.Networking;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace SmallArena.Client
 {
@@ -26,6 +27,7 @@ namespace SmallArena.Client
         private void Update()
         {
             if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) return;
+            if (input.CanCollectGameplayInput && health != null && health.CanAct && Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame) player.RequestWeaponSwitch();
             // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
             if (input.ConsumeInteractPressed() && health != null && health.CanAct) RequestNearbyLoot();
             // Consume early clicks without queuing them. This is traffic control, never hit authority.

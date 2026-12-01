@@ -5,6 +5,7 @@ using Mirror;
 using SmallArena.Domain;
 using SmallArena.Networking;
 using SmallArena.Server.Simulation;
+using SmallArena.Server.Combat;
 using UnityEngine;
 
 namespace SmallArena.Server.Sessions
@@ -13,6 +14,7 @@ namespace SmallArena.Server.Sessions
     [RequireComponent(typeof(ArenaNetworkManager)), DisallowMultipleComponent]
     public sealed class ServerMatchLifecycleController : MonoBehaviour
     {
+        [SerializeField] private bool enableRangedWeapons = false;
         [SerializeField] private GameObject matchStatePrefab = null;
         [SerializeField, Min(1)] private float matchDurationSeconds = 180;
         [SerializeField, Min(0)] private float countdownSeconds = 3;
@@ -63,7 +65,7 @@ namespace SmallArena.Server.Sessions
             var config = configuration ?? new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
                 shotRangeMetres: 1.8, matchDurationSeconds: matchDurationSeconds, respawnDelaySeconds: respawnSeconds,
                 minimumSafeSpawnDistanceMetres: 1.5, countdownDurationSeconds: countdownSeconds, maximumLives: maximumLives,
-                targetKills: targetKills, postMatchDurationSeconds: postMatchSeconds, spawnGraceSeconds: spawnGraceSeconds);
+                targetKills: targetKills, postMatchDurationSeconds: postMatchSeconds, spawnGraceSeconds: spawnGraceSeconds, enableRangedWeapons: enableRangedWeapons || manager.EnableRangedCombat);
             Session = new MatchSessionRuntime(id, config);
             Session.Eliminated += Eliminated;
             foreach (var member in members)
@@ -103,6 +105,10 @@ namespace SmallArena.Server.Sessions
             actors.Add(conn.connectionId, health);
             health.BindRuntime(() => Session != null && Session.CanAct(p, ServerNow),
                 (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p));
+            health.BindCombat(kind => { var ok = Session != null && Session.TryCombatPickup(p.ParticipantId, kind, ServerNow); if (ok) Publish(); return ok; },
+                () => { var ok = Session != null && Session.ToggleWeapon(p.ParticipantId, ServerNow); if (ok) Publish(); return ok; },
+                () => { var ok = Session != null && Session.RemoveCombatBuff(p.ParticipantId); if (ok) Publish(); return ok; });
+            player.GetComponent<NetworkCombat>().ServerTrace = (origin, direction, range) => ServerBallisticsResolver.Trace(health, origin, direction, range);
             health.BindDamageEligibility(() => Session != null && Session.CanReceiveDamage(p, ServerNow));
             EnsureState(); Publish();
         }

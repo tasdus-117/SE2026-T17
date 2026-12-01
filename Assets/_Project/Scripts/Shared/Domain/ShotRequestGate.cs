@@ -2,7 +2,7 @@ using System;
 
 namespace SmallArena.Domain
 {
-    public enum ShotRejection : byte { None, WrongOwner, WrongLife, NotPlaying, StaleSequence, InvalidTime, Expired, Cooldown, InvalidAim, WrongBinding }
+    public enum ShotRejection : byte { None, WrongOwner, WrongLife, NotPlaying, StaleSequence, InvalidTime, Expired, Cooldown, InvalidAim, WrongBinding, NoAmmo }
 
     /// <summary>Per-life replay/age gate. Ownership, phase, aim and effects remain server responsibilities.</summary>
     public sealed class ShotRequestGate

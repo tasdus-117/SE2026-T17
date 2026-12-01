@@ -15,6 +15,7 @@ namespace SmallArena.Networking
         public ushort Port { get; private set; }
         public ushort DiscoveryPort { get; private set; } = LanRoomDirectoryService.DefaultDiscoveryPort;
         public string RoomCode { get; private set; }
+        public bool RangedCombat { get; private set; }
 
         public static ArenaLaunchOptions Read(string[] arguments)
         {
@@ -30,6 +31,7 @@ namespace SmallArena.Networking
                     if (result.Role != ArenaNetworkRole.None) throw new ArgumentException("Choose only one --arena-server, --arena-client or --arena-host role.");
                     result.Role = role;
                 }
+                else if (argument == "--arena-ranged-combat") result.RangedCombat = true;
                 else if (argument == "--arena-address")
                 {
                     if (++index >= arguments.Length || string.IsNullOrWhiteSpace(arguments[index])) throw new ArgumentException("--arena-address requires a host address.");

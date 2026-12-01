@@ -1,0 +1,24 @@
+using SmallArena.Domain;
+
+namespace SmallArena.Protocol
+{
+    public struct AttackExecutedEvent
+    {
+        public string SessionId;
+        public uint ShooterNetId, BindingGeneration, TargetNetId;
+        public long LifeId, TargetLifeId;
+        public ulong Sequence;
+        public WeaponMode Weapon;
+        public HitOutcome Outcome;
+        public int Damage;
+        public float OriginX, OriginY, OriginZ, ImpactX, ImpactY, ImpactZ;
+    }
+    public struct HitConfirmedMessage { public AttackExecutedEvent Attack; }
+    public struct BallisticTraceResult
+    {
+        public uint TargetNetId;
+        public long TargetLifeId;
+        public bool Blocked;
+        public float X, Y, Z;
+    }
+}

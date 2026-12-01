@@ -22,7 +22,7 @@ namespace SmallArena.Domain
             double minimumSafeSpawnDistanceMetres = 5, double spawnRetryIntervalSeconds = 0.5,
             double spawnProtectionSeconds = 1, double reconnectGraceSeconds = 15,
             double countdownDurationSeconds = 3, int maximumLives = 0, double spawnGraceSeconds = 10,
-            double weaponRespawnDelaySeconds = 30, int targetKills = 0, double postMatchDurationSeconds = 10)
+            double weaponRespawnDelaySeconds = 30, int targetKills = 0, double postMatchDurationSeconds = 10, bool enableRangedWeapons = false)
         {
             if (!string.Equals(revision, SupportedRevision, StringComparison.Ordinal))
                 throw new ArgumentException("Unsupported gameplay revision.", nameof(revision));
@@ -61,9 +61,10 @@ namespace SmallArena.Domain
             MaximumLives = maximumLives;
             SpawnGraceSeconds = spawnGraceSeconds;
             WeaponRespawnDelaySeconds = weaponRespawnDelaySeconds;
-            TargetKills = targetKills; PostMatchDurationSeconds = postMatchDurationSeconds;
+            TargetKills = targetKills; PostMatchDurationSeconds = postMatchDurationSeconds; EnableRangedWeapons = enableRangedWeapons;
         }
 
+        public bool EnableRangedWeapons { get; }
         public string Revision { get; }
         public int MaxHealth { get; }
         public int ShotDamage { get; }

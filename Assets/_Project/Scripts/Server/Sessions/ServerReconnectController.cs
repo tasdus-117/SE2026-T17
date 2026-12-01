@@ -176,6 +176,7 @@ namespace SmallArena.Server.Sessions
                 return new BaselineParticipant { PlayerSessionId = p.PlayerSessionId, ParticipantId = p.ParticipantId, DisplayName = "Player " + (p.SlotIndex + 1),
                     Slot = p.SlotIndex, ConnectionId = p.ConnectionId, NetId = actor != null ? actor.netId : 0, X = pose.x, Y = pose.y, Z = pose.z,
                     RotationY = actor != null ? actor.transform.eulerAngles.y : 0, CurrentHp = p.Character.Health, MaxHp = session.Configuration.MaxHealth,
+                    Weapon = p.Character.Loadout.Mode, Ammunition = p.Character.Loadout.Ammo, OwnsRangedWeapon = p.Character.Loadout.OwnsRanged, DamageBonus = p.Character.Loadout.DamageBonus,
                     LifeId = p.LifeId, Kills = p.Kills, Deaths = p.Deaths, DamageDealt = p.DamageDealt, Rank = p.Rank, RemainingLives = p.RemainingLives,
                     Damage = actor != null ? actor.GetComponent<NetworkCombat>().CurrentDamage : 1, NextShotAt = p.Character.NextShotAtSeconds,
                     ProtectionUntil = p.Character.ProtectionUntilSeconds, RespawnAt = p.Character.RespawnAtSeconds ?? 0,
@@ -192,7 +193,7 @@ namespace SmallArena.Server.Sessions
                 ObstaclesNetId = arena != null ? arena.netId : 0, HasObstacleSeed = arena != null && arena.HasObstacleSeed, ObstacleSeed = arena != null ? arena.ObstacleSeed : 0,
                 Obstacles = arena != null ? ReconnectSnapshotWorld.Capture(arena.Layout) : Array.Empty<BaselineObstacle>(), ObstacleHash = arena != null ? ReconnectSnapshotWorld.Hash(arena.Layout) : "",
                 Participants = participants, LootState = (int)(loot?.State ?? LootLifecycleState.Cancelled), LootCarrierId = loot?.CarrierId ?? "", LootRemaining = loot?.RemainingSeconds ?? 0,
-                Loot = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null).Select(i => new BaselineLoot { NetId = i.netId, X = i.transform.position.x, Y = i.transform.position.y, Z = i.transform.position.z, IsCollected = i.IsCollected }).ToArray(),
+                Loot = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null).Select(i => new BaselineLoot { NetId = i.netId, X = i.transform.position.x, Y = i.transform.position.y, Z = i.transform.position.z, IsCollected = i.IsCollected, Kind = i.Kind }).ToArray(),
                 Room = lobby.Room.Members.Select(m => new BaselineRoomMember { PlayerSessionId = m.PlayerSessionId, ConnectionId = m.ConnectionId,
                     Slot = m.SlotIndex, IsHost = m.IsHost, IsReady = m.IsReady, IsDisconnectedGrace = m.IsDisconnectedGrace }).ToArray() };
         }

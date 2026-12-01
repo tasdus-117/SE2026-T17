@@ -26,6 +26,7 @@ namespace SmallArena.Client.UI
         private void Awake()
         {
             if (matchMenu == null) matchMenu = FindAnyObjectByType<InGameMenuController>();
+            if (GetComponent<CombatFeedbackPresenter>() == null) gameObject.AddComponent<CombatFeedbackPresenter>();
         }
         private void OnEnable()
         {

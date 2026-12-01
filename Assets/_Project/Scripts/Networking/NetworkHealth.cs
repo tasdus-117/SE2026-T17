@@ -25,6 +25,23 @@ namespace SmallArena.Networking
         [SyncVar] private int baseDamage = 1;
         [SyncVar] private double attackCooldown = 1;
         [SyncVar] private double shotRange = 1.8;
+        [SyncVar] private WeaponMode weaponMode;
+        [SyncVar] private int ammunition;
+        [SyncVar] private bool ownsRanged;
+        [SyncVar] private int damageBonus;
+        public WeaponMode WeaponMode => weaponMode;
+        public int Ammunition => ammunition;
+        public bool OwnsRangedWeapon => ownsRanged;
+        public bool RangedWeaponsEnabled => runtimeConfiguration != null && runtimeConfiguration.EnableRangedWeapons;
+        private NetworkCombat runtimeCombat;
+        public int DamageBonus => damageBonus;
+        private Func<CombatPickupKind, bool> pickup;
+        private Func<bool> switchWeapon, removeBuff;
+        [Server] public void BindCombat(Func<CombatPickupKind, bool> collect, Func<bool> toggle, Func<bool> clearBuff)
+        { pickup = collect; switchWeapon = toggle; removeBuff = clearBuff; }
+        [Server] public bool ApplyCombatPickup(CombatPickupKind kind) => isServer && pickup != null && pickup(kind);
+        [Server] public bool ToggleCombatWeapon() => isServer && CanAct && switchWeapon != null && switchWeapon();
+        [Server] public void RemoveCombatBuff() { if (isServer) removeBuff?.Invoke(); }
         private Func<bool> runtimeCanAct;
         private Func<bool> runtimeCanReceiveDamage;
         [SyncVar(hook = nameof(BindingChanged))] private uint bindingGeneration;
@@ -131,9 +148,14 @@ namespace SmallArena.Networking
             sessionId = participant.SessionId; participantId = participant.ParticipantId; lifeId = participant.LifeId;
             slotIndex = participant.SlotIndex; remainingLives = participant.RemainingLives;
             maxHealth = configuration.MaxHealth; currentHealth = participant.Character.Health;
-            baseDamage = configuration.ShotDamage; attackCooldown = configuration.ShotCooldownSeconds;
-            shotRange = configuration.ShotRangeMetres;
-            GetComponent<NetworkCombat>()?.PublishRuntimeDeadline(participant.Character.NextShotAtSeconds);
+            weaponMode = participant.Character.Loadout.Mode; ammunition = participant.Character.Loadout.Ammo;
+            ownsRanged = participant.Character.Loadout.OwnsRanged; damageBonus = participant.Character.Loadout.DamageBonus;
+            baseDamage = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Damage : configuration.ShotDamage;
+            attackCooldown = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Cooldown : configuration.ShotCooldownSeconds;
+            shotRange = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Range : configuration.ShotRangeMetres;
+            if (runtimeCombat == null) runtimeCombat = GetComponent<NetworkCombat>();
+            runtimeCombat?.PublishDamage(baseDamage + damageBonus);
+            runtimeCombat?.PublishRuntimeDeadline(participant.Character.NextShotAtSeconds);
             respawnAt = participant.Character.RespawnAtSeconds ?? 0;
             lifeState = participant.LifeState; matchPhase = phase; result = outcome;
             if (died) OnDeath?.Invoke();

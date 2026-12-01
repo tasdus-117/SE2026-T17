@@ -188,6 +188,25 @@ namespace SmallArena.Domain
             if (!CanAct(p, now) || !p.Character.TryBeginAttack(lifeId, now, out var next)) return false;
             p.Character = next; return true;
         }
+        public bool TryCombatPickup(string id, CombatPickupKind kind, double now)
+        {
+            Observe(now); var p = ByParticipant(id); if (!CanAct(p, now)) return false;
+            var next = p.Character.Loadout.Pickup(kind, Configuration.EnableRangedWeapons);
+            if (ReferenceEquals(next, p.Character.Loadout)) return false;
+            p.Character = p.Character.WithLoadout(next); return true;
+        }
+        public bool ToggleWeapon(string id, double now)
+        {
+            Observe(now); var p = ByParticipant(id); if (!CanAct(p, now)) return false;
+            var next = p.Character.Loadout.Toggle(); if (ReferenceEquals(next, p.Character.Loadout)) return false;
+            p.Character = p.Character.WithLoadout(next); return true;
+        }
+        public bool RemoveCombatBuff(string id)
+        {
+            var p = ByParticipant(id); if (p == null) return false;
+            var next = p.Character.Loadout.WithoutBuff(); if (ReferenceEquals(next, p.Character.Loadout)) return false;
+            p.Character = p.Character.WithLoadout(next); return true;
+        }
         public bool TryDamage(string id, long lifeId, int amount, double now, string attackerId = null, long attackerLifeId = 0)
         {
             Observe(now); var p = ByParticipant(id);
