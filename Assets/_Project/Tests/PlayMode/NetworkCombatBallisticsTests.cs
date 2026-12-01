@@ -3,10 +3,12 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Mirror;
 using Mirror.RemoteCalls;
 using NUnit.Framework;
 using SmallArena.Client.UI;
+using SmallArena.Client;
 using SmallArena.Client.Presentation;
 using SmallArena.Domain;
 using SmallArena.Networking;
@@ -15,6 +17,7 @@ using SmallArena.Server.Combat;
 using SmallArena.Server.Sessions;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
@@ -67,6 +70,66 @@ namespace SmallArena.Tests.PlayMode
         }
         private void Arrange()
         { Place(shooter, new Vector3(0, 1.05f, -3)); Place(target, new Vector3(0, 1.05f, 3)); }
+        [UnityTest] public IEnumerator UnchangedMouseAimReturnsAfterLegacyMeleeAndDrivesNextThrow()
+        {
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.DamageBuff); Arrange();
+            var mouse = InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
+            var camera = new GameObject("Stationary aim camera").AddComponent<Camera>();
+            camera.transform.SetParent(shooter.transform, false); camera.transform.localPosition = Vector3.up * 10;
+            camera.transform.rotation = Quaternion.Euler(90, 0, 0); camera.orthographic = true; camera.orthographicSize = 8;
+            camera.pixelRect = new Rect(0, 0, Screen.width, Screen.height);
+            var input = shooter.GetComponent<NetworkCombatInput>();
+            typeof(NetworkCombatInput).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(input, camera);
+            var cursor = (Vector2)camera.WorldToScreenPoint(shooter.transform.position + NetworkCombat.ShotMuzzleOffset + Vector3.left * 4);
+            Set(mouse.position, cursor); InputSystem.Update();
+            var combat = shooter.GetComponent<NetworkCombat>();
+            yield return Until(() => combat.FacingDirection.x < -.99f);
+            Press(keyboard.jKey); InputSystem.Update(); yield return null; Release(keyboard.jKey); InputSystem.Update();
+            yield return Until(() => combat.LastExecution.Sequence > 0);
+            Assert.That(combat.LastExecution.IsThrow, Is.False);
+            yield return new WaitForSeconds(1.05f);
+            Assert.That(mouse.position.ReadValue(), Is.EqualTo(cursor), "The cursor must remain stationary throughout melee recovery.");
+            Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f), "Authoritative +Z melee facing must reconcile with unchanged mouse aim.");
+            Press(keyboard.gKey); InputSystem.Update(); yield return null; Release(keyboard.gKey); InputSystem.Update();
+            yield return Until(() => Dropped() != null);
+            Assert.That(Dropped().FlightVelocity.x, Is.LessThan(-9));
+            Assert.That(shooter.DamageBonus, Is.Zero);
+        }
+        private IEnumerator LegacyMeleeFeedback(bool buffed, bool elimination)
+        {
+            yield return Live();
+            if (buffed) yield return Equip(shooter, CombatPickupKind.DamageBuff);
+            Arrange(); Place(target, shooter.transform.position + Vector3.forward);
+            target.gameObject.AddComponent<BoxCollider>(); Physics.SyncTransforms();
+            if (elimination) Assert.That(target.TakeDamage(9), Is.True);
+            var targetLife = target.LifeId;
+            var expectedDamage = buffed && !elimination ? 2 : 1;
+            var expectedOutcome = elimination ? HitOutcome.Elimination : buffed ? HitOutcome.Buffed : HitOutcome.Normal;
+            var observed = new List<AttackExecutedEvent>();
+            Action<AttackExecutedEvent> observer = hit => { if (hit.ShooterNetId == shooter.netId) observed.Add(hit); };
+            NetworkCombat.AttackObserved += observer;
+            try
+            {
+                shooter.GetComponent<NetworkPlayer>().RequestAttack(Vector3.forward);
+                yield return Until(() => confirmed.HasValue && observed.Count > 0);
+                Assert.That(confirmed.Value.Outcome, Is.EqualTo(expectedOutcome));
+                Assert.That(confirmed.Value.Damage, Is.EqualTo(expectedDamage));
+                Assert.That(confirmed.Value.TargetNetId, Is.EqualTo(target.netId));
+                Assert.That(confirmed.Value.TargetLifeId, Is.EqualTo(targetLife));
+                Assert.That(target.CurrentHealth, Is.EqualTo(elimination ? 0 : 10 - expectedDamage));
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.EqualTo(expectedDamage));
+                var feedback = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
+                yield return Until(() => feedback.LastHit == expectedOutcome && feedback.MarkerVisible);
+                Assert.That(observed.Count, Is.EqualTo(1), "Host must publish only one action despite multiple target colliders.");
+                Assert.That(observed[0].TargetNetId, Is.EqualTo(target.netId));
+                Assert.That(observed[0].Damage, Is.EqualTo(expectedDamage));
+                Assert.That(observed[0].Outcome, Is.EqualTo(expectedOutcome));
+            }
+            finally { NetworkCombat.AttackObserved -= observer; }
+        }
+        [UnityTest] public IEnumerator LegacyMeleeHitPublishesTargetDamageAndHostMarker() => LegacyMeleeFeedback(false, false);
+        [UnityTest] public IEnumerator LegacyBuffedMeleePublishesActualDamageOncePerTarget() => LegacyMeleeFeedback(true, false);
+        [UnityTest] public IEnumerator LegacyMeleeEliminationPublishesClampedDamageAndKillMarker() => LegacyMeleeFeedback(true, true);
         [UnityTearDown] public IEnumerator Detach()
         {
             if (transport != null) transport.MessageToVirtual -= Observe;

@@ -208,6 +208,20 @@ namespace SmallArena.Tests.PlayMode
             Release(mouse.leftButton); InputSystem.Update(); yield return null; yield return null; var hp = other.CurrentHealth;
             yield return new WaitForSeconds(.2f); Assert.That(other.CurrentHealth, Is.EqualTo(hp));
         }
+        [UnityTest] public IEnumerator LegacyMeleeHitConfirmationCrossesTransportToNativeOwner()
+        {
+            yield return Begin();
+            otherServer.GetComponent<NetworkTransformReliable>().ServerTeleport(ownerServer.transform.position + Vector3.forward, Quaternion.identity);
+            otherServer.gameObject.AddComponent<BoxCollider>(); Physics.SyncTransforms();
+            var feedback = Track(new GameObject("Native melee feedback")).AddComponent<CombatFeedbackPresenter>();
+            AttackOwner(Vector3.forward);
+            yield return Until(() => other.CurrentHealth == 9 && feedback.LastHit.HasValue);
+            Assert.That(feedback.LastHit, Is.EqualTo(HitOutcome.Normal));
+            yield return Until(() => feedback.MarkerVisible);
+            Assert.That(source.Current.DamageDealt, Is.EqualTo(1));
+            Assert.That(ownerServer.GetComponent<NetworkCombat>().LastExecution.TargetNetId, Is.EqualTo(otherServer.netId));
+            Assert.That(ownerServer.GetComponent<NetworkCombat>().LastExecution.TargetLifeId, Is.EqualTo(other.LifeId));
+        }
         [UnityTest] public IEnumerator NearestWallAndRangeBlockShots_WithServerDerivedOrigin()
         {
             yield return Begin();

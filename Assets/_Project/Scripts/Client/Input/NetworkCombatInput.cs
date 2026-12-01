@@ -52,7 +52,9 @@ namespace SmallArena.Client
             if (aimCamera == null || Mouse.current == null || !MouseAim.TryDirection(aimCamera.ScreenPointToRay(Mouse.current.position.ReadValue()),
                 transform.position + NetworkCombat.ShotMuzzleOffset, out var direction)) return;
             nextFacing = Time.unscaledTimeAsDouble + 1d / 30;
-            if (Vector3.Angle(previousFacing, direction) < .5f && previousFacing != Vector3.zero) return;
+            // Legacy melee temporarily faces +Z; reconcile even when the cursor has not moved.
+            if (previousFacing != Vector3.zero && Vector3.Angle(previousFacing, direction) < .5f
+                && Vector3.Angle(combat.FacingDirection, direction) < .5f) return;
             previousFacing = direction; combat.RequestFacing(direction);
         }
         private void RequestNearbyLoot()

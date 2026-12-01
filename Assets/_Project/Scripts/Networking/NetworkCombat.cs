@@ -109,7 +109,8 @@ namespace SmallArena.Networking
                 var target = hit.GetComponentInParent<NetworkHealth>();
                 if (target == null || target == health || !target.isServer || !target.CanBeDamaged || !damaged.Add(target)) continue;
                 if (Physics.Linecast(center - Vector3.forward * Offset.z, hit.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
-                target.TakeDamageFrom(health, attackDamage);
+                var execution = ResolveExecution(transform.position + ShotMuzzleOffset, hit.bounds.center, target, ShotOutcome.Hit, attackDamage);
+                if (execution.Damage > 0) LastExecution = execution;
             }
             facingDirection = Vector3.forward;
             PublishExecution(connectionToClient, 0, health.BindingGeneration);
