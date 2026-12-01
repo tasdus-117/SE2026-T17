@@ -187,6 +187,38 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator HostAtHighRenderRate_KeepsFullWalkingStride()
+        {
+            yield return StartHost(true);
+            Time.captureDeltaTime = 1f / 480;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W)); InputSystem.Update();
+            yield return Until(() => simulation.AcceptedMove == Vector2.up);
+            var foot = player.GetComponentInChildren<BeanVisual>().transform.Find("Foot0");
+            var minimum = float.PositiveInfinity; var maximum = float.NegativeInfinity;
+            var previousFootZ = foot.localPosition.z; var forwardCrossings = 0;
+            var start = player.transform.position;
+            for (var frame = 0; frame < 1440; frame++)
+            {
+                yield return null;
+                if (frame >= 480)
+                {
+                    minimum = Mathf.Min(minimum, foot.localPosition.z);
+                    maximum = Mathf.Max(maximum, foot.localPosition.z);
+                    if (previousFootZ <= .06f && foot.localPosition.z > .06f) forwardCrossings++;
+                }
+                previousFootZ = foot.localPosition.z;
+            }
+            Assert.That(player.GetComponent<CharacterController>().enabled, Is.True);
+            Assert.That(player.transform.position.z - start.z, Is.GreaterThan(14), "The real host motor must be walking at 5 m/s.");
+            Assert.That(maximum - minimum, Is.GreaterThan(.6f), "Rendering between physics ticks must not shrink the host's walking stride into a slide.");
+            // At 5m/s, a 1.5m stride completes about 6.67 cycles during the measured two seconds.
+            Assert.That(forwardCrossings, Is.GreaterThanOrEqualTo(5), "A full-size but slow-motion stride still looks like sliding.");
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
+            for (var frame = 0; frame < 480; frame++) yield return null;
+            Assert.That(foot.localPosition.z, Is.EqualTo(.06f).Within(.01f), "The retained physics sample must clear when the host stops moving.");
+        }
+
+        [UnityTest]
         public IEnumerator LocalWasd_CommandPipeline_MovesOnlyByServerFixedSteps()
         {
             yield return StartHost(true);

@@ -32,6 +32,8 @@ namespace SmallArena.Client.Presentation
         private IDamageSource offlineDamage;
         private IHealthSource offlineHealth;
         private Vector3 previous, velocity;
+        private Vector3 fixedPosition, fixedVelocity;
+        private double observedFixedTime;
         private Quaternion facing, desiredFacing;
         private bool moving;
         // Builder binds Arm0/Arm1/Foot0/Foot1 to left/right in this order.
@@ -104,8 +106,20 @@ namespace SmallArena.Client.Presentation
             var newLife = health != null && (observedLife != health.LifeId || observedSession != health.SessionId);
             if (!alive || terminal || newLife || dt <= 0 || dt > .25f || delta.sqrMagnitude > 6.25f)
             { ResetMotion(); return; }
-            velocity = Vector3.Lerp(velocity, Vector3.ClampMagnitude(delta / dt, 12), 1 - Mathf.Exp(-dt * 12));
-            var observedMove = new Vector3(delta.x, 0, delta.z) / dt;
+            var observedVelocity = delta / dt;
+            if (health != null && health.isServer && observedController != null && observedController.enabled)
+            {
+                // Host poses advance on physics ticks; retain that sample between render frames.
+                var fixedTime = Time.fixedTimeAsDouble;
+                if (fixedTime > observedFixedTime)
+                {
+                    fixedVelocity = (actor.position - fixedPosition) / (float)(fixedTime - observedFixedTime);
+                    fixedPosition = actor.position; observedFixedTime = fixedTime;
+                }
+                observedVelocity = fixedVelocity;
+            }
+            velocity = Vector3.Lerp(velocity, Vector3.ClampMagnitude(observedVelocity, 12), 1 - Mathf.Exp(-dt * 12));
+            var observedMove = new Vector3(observedVelocity.x, 0, observedVelocity.z);
             moving = observedMove.sqrMagnitude > (moving ? .08f * .08f : .18f * .18f);
             if (moving) desiredFacing = Quaternion.LookRotation(observedMove);
             facing = Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
@@ -114,7 +128,7 @@ namespace SmallArena.Client.Presentation
             // A 1cm contact margin covers the exact 8cm controller skin/float boundary on replicas.
             // shortcut: moving platforms/short unannounced teleports need an authoritative pose flag if introduced.
             var supported = observedController != null && observedController.enabled && observedController.isGrounded
-                || delta.y / dt < .6f && Physics.SphereCast(actor.TransformPoint(new Vector3(0, capsuleBottom + .23f, 0)),
+                || observedVelocity.y < .6f && Physics.SphereCast(actor.TransformPoint(new Vector3(0, capsuleBottom + .23f, 0)),
                 .12f, Vector3.down, out _, .20f, supportLayers, QueryTriggerInteraction.Ignore);
             if (!motionReady) { grounded = supported; motionReady = true; }
             else if (!supported)
@@ -137,7 +151,7 @@ namespace SmallArena.Client.Presentation
             idlePhase = Mathf.Repeat(idlePhase + dt * Mathf.PI * 2 / idlePeriod, Mathf.PI * 2);
             // A sparse pose packet may advance the phase, but never replay a burst of missed steps.
             if (grounded) stride = Mathf.Repeat(stride + Mathf.Min(dt * 24,
-                new Vector2(delta.x, delta.z).magnitude * Mathf.PI * 2 / Mathf.Max(.5f, strideLength)), Mathf.PI * 2);
+                observedMove.magnitude * dt * Mathf.PI * 2 / Mathf.Max(.5f, strideLength)), Mathf.PI * 2);
             var cycle = Mathf.Sin(stride);
             var breathing = Mathf.Sin(idlePhase);
             var scaleY = Mathf.Lerp(grounded ? 1 + breathing * idleBreath * (1 - walkWeight) - squash : 1,
@@ -199,6 +213,7 @@ namespace SmallArena.Client.Presentation
         {
             if (actor == null) return;
             previous = actor.position; velocity = Vector3.zero; stride = idlePhase = walkWeight = airWeight = 0;
+            fixedPosition = actor.position; fixedVelocity = Vector3.zero; observedFixedTime = Time.fixedTimeAsDouble;
             desiredFacing = facing;
             moving = false;
             motionReady = grounded = landingArmed = false; airTime = landingTime = 0;
