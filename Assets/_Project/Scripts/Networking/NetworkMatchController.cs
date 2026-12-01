@@ -13,6 +13,7 @@ namespace SmallArena.Networking
         public long LifeId;
         public ParticipantLifeState LifeState;
         public bool IsConnected;
+        public SessionConnectionState ConnectionState;
     }
     public struct MatchKillFeedEntry
     {
@@ -30,6 +31,8 @@ namespace SmallArena.Networking
         [SyncVar] private double sampledAt;
         [SyncVar] private string winnerId = "";
         [SyncVar] private double postMatchDeadline;
+        [SyncVar] private ulong stateRevision;
+        public ulong StateRevision => stateRevision;
         private readonly SyncList<MatchScoreEntry> scores = new SyncList<MatchScoreEntry>();
         private readonly SyncList<MatchKillFeedEntry> feed = new SyncList<MatchKillFeedEntry>();
         public System.Collections.Generic.IReadOnlyList<MatchScoreEntry> Scores => scores;
@@ -46,6 +49,7 @@ namespace SmallArena.Networking
         [Server] public void Publish(MatchSessionRuntime session, double now, double returnDeadline = 0)
         {
             if (!isServer) return;
+            stateRevision++;
             sessionId = session.SessionId; phase = session.Phase;
             phaseDeadline = session.PhaseDeadline; matchClock = session.ClockRemaining(now); sampledAt = now;
             winnerId = session.WinnerParticipantId; postMatchDeadline = returnDeadline;
@@ -55,7 +59,7 @@ namespace SmallArena.Networking
                 var p = standings[i];
                 var row = new MatchScoreEntry { ParticipantId = p.ParticipantId, SlotIndex = p.SlotIndex,
                     Rank = p.Rank, Kills = p.Kills, Deaths = p.Deaths, DamageDealt = p.DamageDealt,
-                    LifeState = p.LifeState, LifeId = p.LifeId, IsConnected = p.IsConnected };
+                    LifeState = p.LifeState, LifeId = p.LifeId, IsConnected = p.IsConnected, ConnectionState = p.ConnectionState };
                 if (i >= scores.Count) scores.Add(row); else if (!scores[i].Equals(row)) scores[i] = row;
             }
         }

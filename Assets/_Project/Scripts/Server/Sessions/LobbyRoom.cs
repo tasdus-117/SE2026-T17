@@ -12,7 +12,7 @@ namespace SmallArena.Server.Sessions
         public LobbyPhase Phase { get; private set; } = LobbyPhase.Offline;
         public int Count => members.Count;
         public bool CanStart => Phase == LobbyPhase.Waiting && Count >= 2 && AllReady;
-        public bool AllReady => Count > 0 && members.Values.All(member => member.IsReady);
+        public bool AllReady => Count > 0 && members.Values.All(member => member.IsReady && !member.IsDisconnectedGrace);
         public LobbyMember[] Members => members.Values.OrderBy(member => member.SlotIndex).ToArray();
 
         public void Open() { members.Clear(); Phase = LobbyPhase.Waiting; }
@@ -25,9 +25,37 @@ namespace SmallArena.Server.Sessions
             return true;
         }
         public bool Remove(int id) => members.Remove(id);
+        public bool RemoveSession(string session)
+        {
+            if (string.IsNullOrEmpty(session)) return false;
+            var member = members.Values.FirstOrDefault(m => m.PlayerSessionId == session);
+            return member.PlayerSessionId == session && members.Remove(member.ConnectionId);
+        }
+        public bool AssignSession(int id, string session)
+        {
+            if (!members.TryGetValue(id, out var member)) return false;
+            member.PlayerSessionId = session; members[id] = member; return true;
+        }
+        public bool Retain(int id)
+        {
+            if (!members.TryGetValue(id, out var member)) return false;
+            member.IsDisconnectedGrace = true; member.IsReady = false; members[id] = member; return true;
+        }
+        public bool Rebind(string session, int newConnection)
+        {
+            var found = members.Values.FirstOrDefault(m => m.PlayerSessionId == session);
+            if (string.IsNullOrEmpty(found.PlayerSessionId) || !found.IsDisconnectedGrace || members.ContainsKey(newConnection) && newConnection != found.ConnectionId) return false;
+            members.Remove(found.ConnectionId); found.ConnectionId = newConnection; found.IsReady = false;
+            members.Add(newConnection, found); return true;
+        }
+        public void CommitBinding(string session)
+        {
+            foreach (var id in members.Keys.ToArray())
+            { var member = members[id]; if (member.PlayerSessionId == session) { member.IsDisconnectedGrace = false; members[id] = member; } }
+        }
         public bool SetReady(int id, bool ready)
         {
-            if (Phase != LobbyPhase.Waiting || !members.TryGetValue(id, out var member) || member.IsReady == ready) return false;
+            if (Phase != LobbyPhase.Waiting || !members.TryGetValue(id, out var member) || member.IsDisconnectedGrace || member.IsReady == ready) return false;
             member.IsReady = ready;
             members[id] = member;
             return true;

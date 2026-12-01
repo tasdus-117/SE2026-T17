@@ -37,11 +37,16 @@ namespace SmallArena.Networking
             CmdSubmitMovement(new MovementInput
             {
                 Sequence = unchecked(++sequence), MoveX = move.x, MoveZ = move.y, JumpSequence = jumpSequence,
-                LifeId = health != null ? health.LifeId : 0
+                LifeId = health != null ? health.LifeId : 0, BindingGeneration = health != null ? health.BindingGeneration : 0
             });
         }
 
         [Command(channel = Channels.Unreliable, requiresAuthority = true)]
-        private void CmdSubmitMovement(MovementInput input) => ServerInputReceived?.Invoke(input);
+        private void CmdSubmitMovement(MovementInput input)
+        {
+            var health = GetComponent<NetworkHealth>();
+            if (health != null && !health.AcceptsBinding(input.BindingGeneration)) return;
+            ServerInputReceived?.Invoke(input);
+        }
     }
 }

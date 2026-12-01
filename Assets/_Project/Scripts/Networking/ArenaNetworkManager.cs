@@ -16,6 +16,7 @@ namespace SmallArena.Networking
         [SerializeField] private bool roomEnabled = false;
         [SerializeField] private string arenaScenePath = "Assets/_Project/Scenes/Arena_MVP.unity";
         private bool clientArenaLoading;
+        private System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object> processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
         public event Action ClientArenaLoadStarted;
         public event Action ClientArenaLoadFinished;
         public event Action ClientArenaLoadAborted;
@@ -35,6 +36,7 @@ namespace SmallArena.Networking
         public event Action<NetworkConnectionToClient, GameObject> ServerPlayerSpawned;
         public Func<NetworkConnectionToClient, bool> ServerCanBindParticipant;
         public Func<bool> ServerCanSpawnPlayer { get; set; }
+        public Func<NetworkConnectionToClient, SmallArena.Domain.RetainedPlayerSession> ServerPlayerSession;
 
         public override void Awake()
         {
@@ -64,6 +66,8 @@ namespace SmallArena.Networking
         }
         private void ConfigureRoom()
         {
+            voluntaryExit = leavingAcknowledged = clientWasBound = ReconnectFailed = false;
+            clientCredential = default;
             dontDestroyOnLoad = true;
             DontDestroyOnLoad(gameObject);
             maxConnections = 4;
@@ -76,6 +80,7 @@ namespace SmallArena.Networking
         }
         public void LeaveRoom()
         {
+            PrepareVoluntaryExit();
             ConnectionStatus = "";
             rejectionReason = null;
             var returnScene = offlineScene;
@@ -172,11 +177,13 @@ namespace SmallArena.Networking
                 }, false);
             }
             base.OnStartServer();
+            RegisterReconnectServerMessages();
             if (roomEnabled) BeginDirectoryHosting();
             ServerStarted?.Invoke();
         }
         public override void OnStartClient()
         {
+            RegisterReconnectClientMessages();
             rejectionReason = null;
             rejectionReason = null;
             rejectionReason = null;
@@ -203,6 +210,16 @@ namespace SmallArena.Networking
         }
         public override void OnClientConnect()
         {
+            if (IsReconnecting)
+            {
+                ReconnectStatus = "Connected. Restoring session...";
+                NetworkClient.Send(new ReconnectAttemptMessage { Value = new SmallArena.Protocol.ReconnectAttemptRequest {
+                    Version = SmallArena.Protocol.ReconnectProtocol.Version, RoomCode = clientCredential.RoomCode,
+                    RoomInstanceId = clientCredential.RoomInstanceId, PlayerSessionId = clientCredential.PlayerSessionId,
+                    ReconnectToken = clientCredential.ReconnectToken, RequestId = reconnectRequestId } });
+                if (!NetworkClient.ready) NetworkClient.Ready();
+                return;
+            }
             if (roomEnabled)
                 NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
                     RoomCode = expectedDirectoryCode, RoomInstanceId = expectedDirectoryRoom });
@@ -213,6 +230,11 @@ namespace SmallArena.Networking
         }
         public override void OnClientDisconnect()
         {
+            if (HandleUnexpectedClientDisconnect() || ReconnectFailed)
+            {
+                SuppressOfflineScene();
+                base.OnClientDisconnect(); return;
+            }
             var wasLoading = clientArenaLoading;
             if (!MatchSessionNavigation.IsReturning && (wasLoading || IsArena(networkSceneName)))
                 MatchSessionNavigation.RecordNotice(wasLoading ? "Disconnected while entering the arena." : "Disconnected from match.");
@@ -230,7 +252,7 @@ namespace SmallArena.Networking
         {
             CancelRoomCodeJoin();
             expectedDirectoryRoom = expectedDirectoryCode = null;
-            if (!NetworkServer.active) CurrentRoomCode = "";
+            if (!IsReconnecting && !NetworkServer.active) { CurrentRoomCode = ""; clientCredential = default; clientWasBound = false; }
             EndClientArenaLoad(false);
             CurrentRoom = default;
             RoomChanged?.Invoke();
@@ -243,7 +265,7 @@ namespace SmallArena.Networking
         }
         public override void OnClientSceneChanged()
         {
-            if (roomEnabled) autoCreatePlayer = IsArena(networkSceneName);
+            if (roomEnabled) autoCreatePlayer = !IsReconnecting && IsArena(networkSceneName);
             base.OnClientSceneChanged();
             EndClientArenaLoad(true);
         }
@@ -273,7 +295,7 @@ namespace SmallArena.Networking
 
         public override void OnServerConnect(NetworkConnectionToClient conn)
         {
-            if (roomEnabled && NetworkServer.connections.Values.Count(connection => connection.isAuthenticated) > LobbyLimits.Capacity)
+            if (roomEnabled && ServerHasRetainedSlots?.Invoke() != true && NetworkServer.connections.Values.Count(connection => connection.isAuthenticated) > LobbyLimits.Capacity)
             {
                 RejectRoomConnection(conn, LobbyLimits.FullReason);
                 return;
@@ -365,8 +387,13 @@ namespace SmallArena.Networking
         public override void OnServerDisconnect(NetworkConnectionToClient conn)
         {
             if (conn == null) return;
+            if (processedDisconnects.TryGetValue(conn, out _)) return;
+            processedDisconnects.Add(conn, new object());
+            if (NetworkServer.connections.TryGetValue(conn.connectionId, out var current) && !ReferenceEquals(current, conn)) return;
             pendingRoomAdmissions.Remove(conn);
             rejectedConnections.Remove(conn);
+            if (ServerTryRetainConnection?.Invoke(conn) == true)
+            { ServerConnectionRetained?.Invoke(conn); return; }
             reservedSpawns.TryGetValue(conn, out var released);
             try
             {
@@ -384,6 +411,7 @@ namespace SmallArena.Networking
 
         public override void OnStopServer()
         {
+            processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
             pendingRoomAdmissions.Clear();
             StopDirectoryHosting();
             rejectedConnections.Clear();

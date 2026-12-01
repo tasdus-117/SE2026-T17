@@ -348,6 +348,12 @@ namespace SmallArena.Tests.PlayMode
         private bool client;
         private readonly Dictionary<int, LobbySnapshot> lobbySnapshots = new Dictionary<int, LobbySnapshot>();
         private readonly Dictionary<int, string> lobbyRejections = new Dictionary<int, string>();
+        public event Action<int, ushort, NetworkReader> MessageToVirtual;
+        public void ConnectResumeVirtual(int id)
+        {
+            visible[id] = new HashSet<uint>(); states[id] = new Dictionary<uint, int>();
+            pending.Enqueue(() => OnServerConnectedWithAddress.Invoke(id, "memory-resume"));
+        }
         public LobbySnapshot SnapshotTo(int id) => lobbySnapshots.TryGetValue(id, out var value) ? value : default;
         public string RejectionTo(int id) => lobbyRejections.TryGetValue(id, out var value) ? value : null;
         public CommandMessage? MovementTemplate { get; private set; }
@@ -425,6 +431,9 @@ namespace SmallArena.Tests.PlayMode
                 pending.Enqueue(() => { if (client) OnClientDataReceived.Invoke(new ArraySegment<byte>(copy), channelId); });
             else if (visible.ContainsKey(connectionId)) ReadMessages(new ArraySegment<byte>(copy), (id, reader) =>
             {
+                var position = reader.Position;
+                MessageToVirtual?.Invoke(connectionId, id, reader);
+                reader.Position = position;
                 if (id == NetworkMessages.GetId<LobbySnapshot>()) lobbySnapshots[connectionId] = reader.Read<LobbySnapshot>();
                 else if (id == NetworkMessages.GetId<LobbyRejection>())
                 {

@@ -20,6 +20,7 @@ namespace SmallArena.Networking
         {
             if (IsReturning) return;
             var manager = NetworkManager.singleton;
+            if (manager is ArenaNetworkManager reconnect) reconnect.PrepareVoluntaryExit();
             if (manager != null) manager.offlineScene = ""; // This operation, not Mirror's delayed scene load, owns navigation.
             var stopServer = NetworkServer.active && (NetworkClient.activeHost
                 || manager != null && (manager.mode == NetworkManagerMode.Host || manager.mode == NetworkManagerMode.ServerOnly));
@@ -33,6 +34,7 @@ namespace SmallArena.Networking
         {
             // Disconnect callbacks run before Mirror finalizes connectState. Never re-enter them synchronously.
             yield return null;
+            if (manager is ArenaNetworkManager reconnect) yield return reconnect.WaitForVoluntaryLeave();
             if (manager != null)
             {
                 if (stopServer && NetworkClient.activeHost) manager.StopHost();

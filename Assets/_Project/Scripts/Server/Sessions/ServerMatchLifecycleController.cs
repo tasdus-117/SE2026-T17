@@ -37,6 +37,8 @@ namespace SmallArena.Server.Sessions
         public MatchSessionRuntime Session { get; private set; }
         public NetworkMatchController ReplicatedState => replicated;
         public BoxCollider ArenaFloor => arenaFloor;
+        public double ReconnectGraceSeconds => Session?.Configuration.ReconnectGraceSeconds ?? configuration?.ReconnectGraceSeconds ?? 15;
+        public double PostMatchDeadline => postMatchDeadline;
         public void Configure(GameplayConfiguration value, GameObject statePrefab, BoxCollider floor = null)
         {
             if (Session != null) throw new InvalidOperationException("Configure before starting a session.");
@@ -95,10 +97,13 @@ namespace SmallArena.Server.Sessions
             if (Session == null || !connections.TryGetValue(conn.connectionId, out var expected) || expected != conn
                 || !Session.BindSpawn(conn.connectionId, ServerNow)) return;
             var p = Session.ByConnection(conn.connectionId);
+            var binding = manager.ServerPlayerSession?.Invoke(conn);
+            if (binding != null) Session.AssignPlayerSession(conn.connectionId, binding.PlayerSessionId, binding.BindingGeneration);
             var health = player.GetComponent<NetworkHealth>();
             actors.Add(conn.connectionId, health);
             health.BindRuntime(() => Session != null && Session.CanAct(p, ServerNow),
                 (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p));
+            health.BindDamageEligibility(() => Session != null && Session.CanReceiveDamage(p, ServerNow));
             EnsureState(); Publish();
         }
         private bool BeginAttack(MatchParticipantRuntime participant)
@@ -124,9 +129,10 @@ namespace SmallArena.Server.Sessions
             Session.Tick(now);
             foreach (var p in Session.Participants)
             {
-                if (!p.IsConnected && connections.TryGetValue(p.ConnectionId, out var conn))
+                if (p.ConnectionState == SessionConnectionState.Expired && connections.TryGetValue(p.ConnectionId, out var conn))
                 { connections.Remove(p.ConnectionId); conn.Disconnect(); }
                 if (p.LifeState != ParticipantLifeState.Respawning || p.RespawnRemainingSeconds(now) > 0
+                    || !p.IsConnected || p.ConnectionState != SessionConnectionState.Connected
                     || Session.Phase != MatchLifecyclePhase.InProgress
                     || nextSpawnAttempt.TryGetValue(p.ConnectionId, out var retryAt) && now < retryAt
                     || !actors.TryGetValue(p.ConnectionId, out var actor) || actor == null) continue;
@@ -196,11 +202,12 @@ namespace SmallArena.Server.Sessions
                     : Session.WinnerParticipantId == "" ? PlayerMatchResult.Draw
                     : Session.WinnerParticipantId == p.ParticipantId ? PlayerMatchResult.Victory : PlayerMatchResult.Defeat;
                 actor.PublishRuntime(p, Session.Configuration, Session.Phase, outcome);
+                actor.PublishBinding(p.BindingGeneration, p.ConnectionState == SessionConnectionState.Connected, p.ConnectionState);
                 var lifeChanged = !publishedLives.TryGetValue(p.ConnectionId, out var life) || life != p.LifeId;
                 if (lifeChanged || p.LifeState != ParticipantLifeState.Alive) actor.GetComponent<NetworkCombat>().ResetForLife();
                 publishedLives[p.ConnectionId] = p.LifeId;
-                actor.GetComponent<CharacterController>().enabled = p.IsConnected && p.LifeState == ParticipantLifeState.Alive;
-                if (!actor.CanAct) actor.GetComponent<ServerPlayerMovement>().ClearRuntimeInput();
+                actor.GetComponent<CharacterController>().enabled = p.ConnectionState != SessionConnectionState.Expired && p.LifeState == ParticipantLifeState.Alive;
+                if (!actor.CanAct && !actor.IsRetainedBody) actor.GetComponent<ServerPlayerMovement>().ClearRuntimeInput();
             }
             if (replicated != null) replicated.Publish(Session, ServerNow, postMatchDeadline);
         }
@@ -211,6 +218,34 @@ namespace SmallArena.Server.Sessions
             connections.Remove(connection.connectionId); actors.Remove(connection.connectionId); publishedLives.Remove(connection.connectionId);
             Publish();
         }
+        public void Retain(NetworkConnectionToClient connection, double graceDeadline)
+        {
+            if (Session == null || !connections.TryGetValue(connection.connectionId, out var expected) || expected != connection) return;
+            Session.RetainConnection(connection.connectionId, ServerNow, graceDeadline); connections.Remove(connection.connectionId); Publish();
+        }
+        public bool Rebind(NetworkConnectionToClient connection, NetworkHealth actor, uint generation)
+        {
+            if (Session == null || actor == null) return false;
+            var p = Session.ByParticipant(actor.ParticipantId); if (p == null) return false;
+            var old = p.ConnectionId;
+            if (!Session.RebindConnection(p.ParticipantId, connection.connectionId, generation, ServerNow)) return false;
+            var publishedLife = publishedLives.TryGetValue(old, out var priorLife) ? priorLife : p.LifeId;
+            actors.Remove(old); publishedLives.Remove(old); nextSpawnAttempt.Remove(old);
+            publishedLives[connection.connectionId] = publishedLife;
+            actors[connection.connectionId] = actor; connections[connection.connectionId] = connection; Publish(); return true;
+        }
+        public void CommitReconnect(string participant, uint generation)
+        {
+            if (Session?.CommitBinding(participant, generation, ServerNow) == true)
+            { if (actors.TryGetValue(Session.ByParticipant(participant).ConnectionId, out var actor)) actor.GetComponent<ServerPlayerMovement>().ResetForBinding(); Publish(); }
+        }
+        public void ExpireReconnect(string participant)
+        {
+            var p = Session?.ByParticipant(participant); if (p == null) return;
+            Session.ExpireRetainedParticipant(participant, ServerNow); connections.Remove(p.ConnectionId);
+            actors.Remove(p.ConnectionId); publishedLives.Remove(p.ConnectionId); nextSpawnAttempt.Remove(p.ConnectionId); Publish();
+        }
+        public void PublishNow() => Publish();
         private void Close()
         {
             if (Session != null) { Session.Eliminated -= Eliminated; Session.Teardown(ServerNow); }

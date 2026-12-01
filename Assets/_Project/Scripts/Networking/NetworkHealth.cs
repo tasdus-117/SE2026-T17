@@ -26,9 +26,28 @@ namespace SmallArena.Networking
         [SyncVar] private double attackCooldown = 1;
         [SyncVar] private double shotRange = 1.8;
         private Func<bool> runtimeCanAct;
+        private Func<bool> runtimeCanReceiveDamage;
+        [SyncVar(hook = nameof(BindingChanged))] private uint bindingGeneration;
+        [SyncVar(hook = nameof(BindingReadyChanged))] private bool bindingReady = true;
+        [SyncVar] private SessionConnectionState connectionState;
+        public uint BindingGeneration => bindingGeneration;
+        public bool IsBindingReady => bindingReady;
+        public SessionConnectionState ConnectionState => connectionState;
+        public bool IsRetainedBody => connectionState == SessionConnectionState.DisconnectedGrace || connectionState == SessionConnectionState.AwaitingBaselineAck;
+        public bool AcceptsBinding(uint generation) => generation == bindingGeneration && bindingReady && !IsRetainedBody;
+        [Server] public void PublishBinding(uint generation, bool ready, SessionConnectionState state)
+        {
+            var changed = bindingGeneration != generation || bindingReady != ready || connectionState != state;
+            bindingGeneration = generation; bindingReady = ready; connectionState = state;
+            if (changed) OnLifecycleChanged?.Invoke();
+        }
+        private void BindingChanged(uint previous, uint current) => OnLifecycleChanged?.Invoke();
+        private void BindingReadyChanged(bool previous, bool current) => OnLifecycleChanged?.Invoke();
         private Func<int, NetworkHealth, bool> runtimeDamage;
         private Func<bool> runtimeAttack;
         private GameplayConfiguration runtimeConfiguration;
+        [SyncVar] private double reconnectGraceSeconds = 15;
+        public double ReconnectGraceSeconds => reconnectGraceSeconds;
         public double MovementSpeed => runtimeConfiguration == null ? 5 : Math.Min(5, runtimeConfiguration.MaxHorizontalSpeedMetresPerSecond);
         public double InputTimeoutSeconds => runtimeConfiguration?.ValidInputTimeoutSeconds ?? .25;
         public bool IsLifecycleBound => !string.IsNullOrEmpty(sessionId);
@@ -47,9 +66,11 @@ namespace SmallArena.Networking
         public int MaxHealth => maxHealth;
         public int CurrentHealth => currentHealth;
         public bool IsDead => currentHealth <= 0;
-        public bool CanAct => !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
+        public bool CanAct => bindingReady && !IsRetainedBody && !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
             || (isServer ? runtimeCanAct != null && runtimeCanAct() : matchPhase == MatchLifecyclePhase.InProgress && lifeState == ParticipantLifeState.Alive));
         public PlayerMatchResult Result => result;
+        public bool CanBeDamaged => !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
+            || (isServer ? (runtimeCanReceiveDamage ?? runtimeCanAct)?.Invoke() == true : matchPhase == MatchLifecyclePhase.InProgress && lifeState == ParticipantLifeState.Alive));
         public event Action<int, int> OnHealthChanged;
         public event Action<PlayerMatchResult> OnResultChanged;
         public event Action OnDeath;
@@ -76,7 +97,7 @@ namespace SmallArena.Networking
         }
         private bool ApplyDamage(int amount, NetworkHealth attacker)
         {
-            if (!isServer || !CanAct || amount <= 0) return false;
+            if (!isServer || !CanBeDamaged || amount <= 0) return false;
             if (IsLifecycleBound)
             {
                 if (attacker != null && (!attacker.IsLifecycleBound || attacker.SessionId != sessionId)) return false;
@@ -91,6 +112,7 @@ namespace SmallArena.Networking
             }
             return true;
         }
+        [Server] public void BindDamageEligibility(Func<bool> eligible) { runtimeCanReceiveDamage = eligible; }
         [Server] public void BindRuntime(Func<bool> canAct, Func<int, NetworkHealth, bool> damage, Func<bool> attack)
         {
             if (!isServer) return;
@@ -102,6 +124,7 @@ namespace SmallArena.Networking
         {
             if (!isServer) return;
             runtimeConfiguration = configuration;
+            reconnectGraceSeconds = configuration.ReconnectGraceSeconds;
             var changed = sessionId != participant.SessionId || lifeId != participant.LifeId
                 || lifeState != participant.LifeState || matchPhase != phase;
             var died = currentHealth > 0 && participant.Character.Health == 0;

@@ -32,6 +32,7 @@ namespace SmallArena.Client.UI
             if (view.DismissErrorButton != null) view.DismissErrorButton.onClick.AddListener(view.DismissError);
             if (manager != null) { manager.RoomChanged += Refresh; manager.RoomRejected += Rejected; }
             ArenaLoadingOverlay.Observe(manager);
+            ReconnectOverlay.Observe(manager);
             var notice = MatchSessionNavigation.TakeNotice();
             if (!string.IsNullOrEmpty(notice)) view.ShowSessionError(notice);
             if (NetworkClient.isConnected && manager != null) ShowConnectionPanel();
@@ -51,7 +52,7 @@ namespace SmallArena.Client.UI
         private void ReleaseIdleManager()
         {
             // Idle roots belong to the menu scene. Only active sessions persist across arena loads.
-            if (manager == null || NetworkClient.active || NetworkServer.active || NetworkClient.connection != null) return;
+            if (manager == null || manager.IsReconnecting || manager.ReconnectFailed || NetworkClient.active || NetworkServer.active || NetworkClient.connection != null) return;
             manager.dontDestroyOnLoad = false;
             if (manager.gameObject.scene != gameObject.scene) SceneManager.MoveGameObjectToScene(manager.gameObject, gameObject.scene);
         }
@@ -93,7 +94,9 @@ namespace SmallArena.Client.UI
         private void StartMatch() { if (manager != null) manager.RequestRoomStart(); }
         private void Refresh()
         {
-            if (!visible || manager == null) return;
+            if (manager == null) return;
+            if (!visible && NetworkClient.isConnected && manager.CurrentRoom.Phase != LobbyPhase.Offline) visible = true;
+            if (!visible) return;
             ReleaseIdleManager();
             SceneNavigation.ShowMenuCursor();
             wasConnecting = NetworkClient.active && manager.CurrentRoom.Phase == LobbyPhase.Offline;

@@ -16,6 +16,7 @@ namespace SmallArena.Networking
         private ulong sequence;
         private readonly ShotFeedbackState feedback = new ShotFeedbackState();
         private long life;
+        private uint binding;
         private string session;
         private bool available;
         public event Action Invalidated;
@@ -23,6 +24,7 @@ namespace SmallArena.Networking
         public ShotOutcome Outcome { get { RefreshFeedback(); return feedback.Outcome; } }
         public bool CanSubmit => isActiveAndEnabled && isLocalPlayer && isClient && NetworkClient.ready
             && NetworkClient.connection != null && NetworkClient.connection.isAuthenticated
+            && (!(NetworkManager.singleton is ArenaNetworkManager manager) || manager.ClientBaselineReady)
             && health != null && health.IsLifecycleBound && health.CanAct && presentation != null
             && presentation.Current != null && presentation.SessionId == health.SessionId
             && presentation.Current.LifeId == health.LifeId && presentation.Current.Phase == health.MatchPhase;
@@ -36,12 +38,12 @@ namespace SmallArena.Networking
         public override void OnStopAuthority() => Invalidate();
         private void Update()
         {
-            if (available != CanSubmit || life != health.LifeId || session != health.SessionId) Invalidate();
+            if (available != CanSubmit || life != health.LifeId || session != health.SessionId || binding != health.BindingGeneration) Invalidate();
         }
         private void Invalidate()
         {
-            if (life != health.LifeId || session != health.SessionId)
-            { sequence = 0; life = health.LifeId; session = health.SessionId; gate.Reset(); }
+            if (life != health.LifeId || session != health.SessionId || binding != health.BindingGeneration)
+            { sequence = 0; life = health.LifeId; session = health.SessionId; binding = health.BindingGeneration; gate.Reset(); ClearFeedback(); }
             RefreshFeedback();
             available = CanSubmit;
             Invalidated?.Invoke();
@@ -57,7 +59,7 @@ namespace SmallArena.Networking
             if (!CanSubmit || sequence == ulong.MaxValue) return;
             if (!CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var dx, out var dz)) return;
             CmdSubmitShot(new ShotIntent { AimX = dx, AimZ = dz, Timestamp = NetworkTime.predictedTime,
-                Sequence = ++sequence, LifeId = health.LifeId });
+                Sequence = ++sequence, LifeId = health.LifeId, BindingGeneration = health.BindingGeneration });
         }
         [Command(channel = Channels.Reliable, requiresAuthority = true)]
         private void CmdSubmitShot(ShotIntent intent, NetworkConnectionToClient sender = null)
@@ -65,18 +67,20 @@ namespace SmallArena.Networking
             if (sender == null || !sender.isAuthenticated || sender != connectionToClient || sender.identity != netIdentity
                 || !NetworkServer.connections.TryGetValue(sender.connectionId, out var active) || !ReferenceEquals(active, sender)) return;
             ShotRejection rejection;
-            if (!health.IsLifecycleBound || intent.LifeId != health.LifeId || health.LifeState != ParticipantLifeState.Alive)
+            if (!health.AcceptsBinding(intent.BindingGeneration)) rejection = ShotRejection.WrongBinding;
+            else if (!health.IsLifecycleBound || intent.LifeId != health.LifeId || health.LifeState != ParticipantLifeState.Alive)
                 rejection = ShotRejection.WrongLife;
             else if (health.MatchPhase != MatchLifecyclePhase.InProgress || !health.CanAct) rejection = ShotRejection.NotPlaying;
-            else rejection = gate.Process(health.LifeId, intent.LifeId, intent.Sequence, intent.Timestamp, NetworkTime.localTime);
+            else rejection = gate.Process(health.LifeId, intent.LifeId, intent.Sequence, intent.Timestamp, NetworkTime.localTime,
+                health.BindingGeneration, intent.BindingGeneration, health.IsBindingReady);
             var outcome = ShotOutcome.Rejected;
             if (rejection == ShotRejection.None) rejection = combat.PerformShot(intent.AimX, intent.AimZ, out outcome);
-            TargetFeedback(sender, health.SessionId, intent.LifeId, intent.Sequence, outcome, rejection);
+            TargetFeedback(sender, health.SessionId, intent.LifeId, intent.Sequence, intent.BindingGeneration, outcome, rejection);
         }
         [TargetRpc(channel = Channels.Reliable)]
-        private void TargetFeedback(NetworkConnectionToClient target, string sessionId, long lifeId, ulong request, ShotOutcome outcome, ShotRejection rejection)
+        private void TargetFeedback(NetworkConnectionToClient target, string sessionId, long lifeId, ulong request, uint generation, ShotOutcome outcome, ShotRejection rejection)
         {
-            if (!isLocalPlayer || presentation == null || presentation.Current == null
+            if (health.BindingGeneration != generation || !isLocalPlayer || presentation == null || presentation.Current == null
                 || health.LifeState != ParticipantLifeState.Alive || health.MatchPhase == MatchLifecyclePhase.Ended
                 || health.SessionId != sessionId || health.LifeId != lifeId) return;
             RefreshFeedback();

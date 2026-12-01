@@ -20,6 +20,9 @@ namespace SmallArena.Client
             input = GetComponent<PlayerInputHandler>();
             shots = GetComponent<NetworkShotIntentAdapter>();
         }
+        private void OnEnable() { if (input != null) input.GameplayInvalidated += ResetRequest; }
+        private void OnDisable() { if (input != null) input.GameplayInvalidated -= ResetRequest; ResetRequest(); }
+        private void ResetRequest() => nextAttackRequestTime = 0;
         private void Update()
         {
             if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) return;

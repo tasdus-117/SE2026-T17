@@ -12,6 +12,7 @@ namespace SmallArena.Server.Sessions
         private ArenaNetworkManager manager;
         private readonly LobbyRoom room = new LobbyRoom();
         private LobbyStartOperation startOperation;
+        private readonly System.Collections.Generic.Dictionary<int, NetworkConnectionToClient> admitted = new System.Collections.Generic.Dictionary<int, NetworkConnectionToClient>();
         public LobbyRoom Room => room;
         public string SessionId { get; private set; } = "";
 
@@ -25,6 +26,7 @@ namespace SmallArena.Server.Sessions
             manager.ServerSceneLoaded += SceneLoaded;
             manager.RoomDirectoryIdentityChanged += Publish;
             manager.ServerCanSpawnPlayer = CanSpawn;
+            if (manager.RoomEnabled && GetComponent<ServerReconnectController>() == null) gameObject.AddComponent<ServerReconnectController>();
         }
         private void OnDisable()
         {
@@ -42,7 +44,7 @@ namespace SmallArena.Server.Sessions
         private void Open()
         {
             if (!manager.RoomEnabled) return;
-            room.Open();
+            room.Open(); admitted.Clear();
             SessionId = System.Guid.NewGuid().ToString("N");
             startOperation = new LobbyStartOperation(room, () =>
             {
@@ -58,7 +60,7 @@ namespace SmallArena.Server.Sessions
                     if (member.ConnectionId == connection.connectionId && member.IsHost) { ReturnToLobby(); break; }
             });
         }
-        private void Close() { startOperation = null; room.Close(); SessionId = ""; }
+        private void Close() { startOperation = null; room.Close(); admitted.Clear(); SessionId = ""; }
         private void Join(NetworkConnectionToClient connection)
         {
             if (!manager.RoomEnabled) return;
@@ -68,12 +70,22 @@ namespace SmallArena.Server.Sessions
                     ? LobbyLimits.FullReason : "The match has already started.");
                 return;
             }
+            admitted[connection.connectionId] = connection;
+            GetComponent<ServerReconnectController>()?.Register(connection);
             Publish();
         }
         private void Leave(NetworkConnectionToClient connection)
         {
+            if (!ForgetConnection(connection)) return;
             if (room.Remove(connection.connectionId)) Publish();
         }
+        public bool ForgetConnection(NetworkConnectionToClient connection)
+        {
+            if (connection == null || !admitted.TryGetValue(connection.connectionId, out var expected) || !ReferenceEquals(expected, connection)) return false;
+            return admitted.Remove(connection.connectionId);
+        }
+        public void BindResumedConnection(NetworkConnectionToClient previous, NetworkConnectionToClient current)
+        { ForgetConnection(previous); admitted[current.connectionId] = current; }
         private void Ready(NetworkConnectionToClient connection, LobbyReadyRequest request)
         {
             if (room.SetReady(connection.connectionId, request.IsReady)) Publish();
@@ -100,6 +112,7 @@ namespace SmallArena.Server.Sessions
             SessionId = System.Guid.NewGuid().ToString("N");
             Publish(); manager.LoadRoomMenu(); return true;
         }
+        public void PublishRoomState() => Publish();
         private void Publish()
         {
             if (!NetworkServer.active) return;
@@ -108,7 +121,7 @@ namespace SmallArena.Server.Sessions
             foreach (var connection in NetworkServer.connections.Values)
                 if (connection.isAuthenticated && System.Array.Exists(members, member => member.ConnectionId == connection.connectionId))
                     connection.Send(new LobbySnapshot { Phase = room.Phase, LocalConnectionId = connection.connectionId, CanStart = room.CanStart, Members = members,
-                        RoomCode = manager.CurrentRoomCode, RoomInstanceId = manager.RoomInstanceId, IsPublic = manager.IsRoomPublic });
+                        RoomCode = manager.CurrentRoomCode, RoomInstanceId = manager.RoomInstanceId, IsPublic = manager.IsRoomPublic, LobbySessionId = SessionId });
         }
     }
 }

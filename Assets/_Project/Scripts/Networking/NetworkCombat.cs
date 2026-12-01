@@ -66,7 +66,7 @@ namespace SmallArena.Networking
                 if (hit.transform.IsChildOf(transform)) continue;
                 var target = hit.collider.GetComponentInParent<NetworkHealth>();
                 if (target != null && target != health && target.isServer && target.IsLifecycleBound
-                    && target.SessionId == health.SessionId && target.LifeId > 0 && target.CanAct)
+                    && target.SessionId == health.SessionId && target.LifeId > 0 && target.CanBeDamaged)
                 {
                     if (hit.distance < targetDistance) { targetDistance = hit.distance; nearestTarget = target; }
                 }
@@ -97,7 +97,7 @@ namespace SmallArena.Networking
                 if (hit == null || !MeleeHitGeometry.InReach(transform.position, Vector3.forward, hit.bounds.center)
                     || !MeleeHitGeometry.TouchesSphere(hit, center, Radius)) continue;
                 var target = hit.GetComponentInParent<NetworkHealth>();
-                if (target == null || target == health || !target.isServer || !target.CanAct || !damaged.Add(target)) continue;
+                if (target == null || target == health || !target.isServer || !target.CanBeDamaged || !damaged.Add(target)) continue;
                 if (Physics.Linecast(center - Vector3.forward * Offset.z, hit.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
                 target.TakeDamageFrom(health, attackDamage);
             }
