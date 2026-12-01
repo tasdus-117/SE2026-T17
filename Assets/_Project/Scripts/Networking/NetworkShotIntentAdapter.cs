@@ -74,7 +74,11 @@ namespace SmallArena.Networking
             else rejection = gate.Process(health.LifeId, intent.LifeId, intent.Sequence, intent.Timestamp, NetworkTime.localTime,
                 health.BindingGeneration, intent.BindingGeneration, health.IsBindingReady);
             var outcome = ShotOutcome.Rejected;
-            if (rejection == ShotRejection.None) rejection = combat.PerformShot(intent.AimX, intent.AimZ, out outcome);
+            if (rejection == ShotRejection.None)
+            {
+                rejection = combat.PerformShot(intent.AimX, intent.AimZ, out outcome);
+                if (rejection == ShotRejection.None) combat.PublishExecution(sender, intent.Sequence, intent.BindingGeneration);
+            }
             TargetFeedback(sender, health.SessionId, intent.LifeId, intent.Sequence, intent.BindingGeneration, outcome, rejection);
         }
         [TargetRpc(channel = Channels.Reliable)]

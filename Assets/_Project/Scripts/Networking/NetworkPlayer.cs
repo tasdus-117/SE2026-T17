@@ -40,6 +40,17 @@ namespace SmallArena.Networking
             if (TryGetComponent<NetworkCombat>(out var combat)) combat.PerformAttack(aimDirection);
         }
 
+        public void RequestWeaponSwitch()
+        {
+            if (!isLocalPlayer || !isClient || !NetworkClient.ready) return;
+            var health = GetComponent<NetworkHealth>(); CmdSwitchWeapon(health.LifeId, health.BindingGeneration);
+        }
+        [Command(channel = Channels.Reliable, requiresAuthority = true)]
+        private void CmdSwitchWeapon(long life, uint generation)
+        {
+            var health = GetComponent<NetworkHealth>();
+            if (health != null && health.LifeId == life && health.AcceptsBinding(generation)) health.ToggleCombatWeapon();
+        }
         public void RequestPickup(uint itemNetId)
         {
             if (!isLocalPlayer || !isClient || !NetworkClient.ready) return;

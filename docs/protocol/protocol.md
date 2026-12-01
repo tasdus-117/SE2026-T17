@@ -41,4 +41,6 @@ Hiện hành 25/11/2026 tại main74a6c56: #31/#37 đã có CmdSubmitShot(ShotIn
 
 ## Draft giao thức Milestone 4
 
+Triển khai M4.4 opt-in: xem [ranged hitscan, pickup, hit feedback và baseline v3](../testing/m4.4-combat-ballistics.md). M3 melee mặc định được giữ nguyên; host/client phải dùng cùng build khi bật profile mới.
+
 [M4.0 — Room Directory/Code, Public Multiplayer Hub và Retained-Session Reconnect](tv1-m4-contracts.md) đề xuất CT-401–408, baseline ACK barrier và checklist review TV1/TV2/TV3. Đây là draft chưa ký duyệt/chưa triển khai; không thay wire, luật hoặc phạm vi nghiệm thu M3 hiện hữu.

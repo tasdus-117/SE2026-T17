@@ -9,7 +9,7 @@ namespace SmallArena.Networking
 {
     /// <summary>Trusted melee simulation. No input devices, UI, client pose, or client damage values.</summary>
     [DisallowMultipleComponent, RequireComponent(typeof(NetworkHealth))]
-    public sealed class NetworkCombat : NetworkBehaviour
+    public sealed partial class NetworkCombat : NetworkBehaviour
     {
         public const float Cooldown = MeleeHitGeometry.Cooldown;
         public const int UnarmedDamage = 1;
@@ -28,10 +28,12 @@ namespace SmallArena.Networking
         public override void OnStartServer() { nextAttackTime = 0; attackDamage = UnarmedDamage; }
         public override void OnStartClient() => OnDamageChanged?.Invoke(attackDamage);
         [Server]
-        internal void GrantWeapon() { if (CanReceiveWeapon) attackDamage = health.BaseDamage + 1; }
+        internal void GrantWeapon() { if (CanReceiveWeapon) { if (health.IsLifecycleBound) health.ApplyCombatPickup(CombatPickupKind.DamageBuff); else attackDamage = health.BaseDamage + 1; } }
+        [Server] public void PublishDamage(int amount) { if (isServer) attackDamage = amount; }
         [Server] public void ResetForLife()
         {
             if (!isServer) return;
+            if (health.IsLifecycleBound) health.RemoveCombatBuff();
             attackDamage = health.BaseDamage;
             if (!health.IsLifecycleBound) nextAttackTime = 0;
         }
@@ -49,7 +51,9 @@ namespace SmallArena.Networking
 
         [Server] internal ShotRejection PerformShot(float aimX, float aimZ, out ShotOutcome outcome)
         {
+            LastExecution = default;
             outcome = ShotOutcome.Rejected;
+            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(aimX, aimZ, out var dx, out var dz)) return ShotRejection.InvalidAim;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
@@ -73,7 +77,9 @@ namespace SmallArena.Networking
                 else blockerDistance = Math.Min(blockerDistance, hit.distance);
             }
             outcome = ShotHitRules.Resolve(targetDistance, blockerDistance, health.ShotRangeMetres);
-            if (outcome == ShotOutcome.Hit && !nearestTarget.TakeDamageFrom(health, attackDamage)) outcome = ShotOutcome.Missed;
+            var impact = origin + new Vector3(dx, 0, dz) * (float)Math.Min(health.ShotRangeMetres, Math.Min(targetDistance, blockerDistance));
+            LastExecution = ResolveExecution(origin, impact, nearestTarget, outcome, attackDamage);
+            outcome = ToShotOutcome(LastExecution.Outcome);
             return ShotRejection.None;
         }
 
@@ -85,7 +91,7 @@ namespace SmallArena.Networking
                 foreach (var connection in NetworkServer.connections.Values)
                     if (connection.isAuthenticated && connection.identity == null) return;
             // This arena keeps world +Z facing. Requests cannot extend range or rotate the hitbox.
-            if (!isServer || !health.CanAct
+            if (!isServer || !health.CanAct || health.WeaponMode != WeaponMode.Melee
                 || !CombatAim.IsLegacyMeleeDirection(aimDirection.x, aimDirection.y, aimDirection.z)
                 || !TryBeginAttack()) return;
             var center = MeleeHitGeometry.Center(transform, Offset);

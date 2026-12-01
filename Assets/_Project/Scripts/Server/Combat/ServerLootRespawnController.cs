@@ -26,6 +26,9 @@ namespace SmallArena.Server.Combat
         private LootRespawnTracker tracker;
         private readonly System.Random random = new System.Random();
         private bool requested;
+        private readonly List<NetworkLootItem> combatItems = new List<NetworkLootItem>(2);
+        private int combatItemsSpawned;
+        private double nextCombatPlacement;
         private double lastTick, nextPlacement, respawnNotBefore;
         public LootLifecycleState State => tracker?.State ?? LootLifecycleState.Cancelled;
         public double RemainingSeconds => tracker?.RemainingSeconds ?? 0;
@@ -60,6 +63,18 @@ namespace SmallArena.Server.Combat
                 tracker = new LootRespawnTracker(current.Configuration.WeaponRespawnDelaySeconds); lastTick = now;
             }
             tracker.Tick(Math.Max(0, now - lastTick)); lastTick = now;
+            if (current.Configuration.EnableRangedWeapons && combatItemsSpawned < 2 && now >= nextCombatPlacement
+                && (current.Phase == MatchLifecyclePhase.Countdown || current.Phase == MatchLifecyclePhase.InProgress))
+            {
+                nextCombatPlacement = now + .5;
+                if (TrySelectPosition(random.Next(), out var spot) && !combatItems.Any(i => i != null && Vector3.Distance(i.transform.position, spot) < 2)
+                    && (mapItem == null || Vector3.Distance(mapItem.transform.position, spot) >= 2))
+                {
+                    var extra = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
+                    extra.ConfigureKind(combatItemsSpawned == 0 ? CombatPickupKind.RangedWeapon : CombatPickupKind.Ammo);
+                    NetworkServer.Spawn(extra.gameObject); combatItems.Add(extra); combatItemsSpawned++;
+                }
+            }
             if (State == LootLifecycleState.CarriedByPlayer) return;
             if (current.Phase != MatchLifecyclePhase.InProgress && current.Phase != MatchLifecyclePhase.Countdown) return;
             if (State == LootLifecycleState.RespawningAfterDeath && (!tracker.IsReady || now < respawnNotBefore || current.Phase != MatchLifecyclePhase.InProgress)) return;
@@ -106,12 +121,15 @@ namespace SmallArena.Server.Combat
         private void Cancel()
         {
             tracker?.Cancel(); ReleaseCarrier();
+            foreach (var extra in combatItems) if (extra != null && NetworkServer.active) NetworkServer.Destroy(extra.gameObject);
+            combatItems.Clear();
             if (mapItem != null && NetworkServer.active) NetworkServer.Destroy(mapItem.gameObject);
             mapItem = null;
         }
         private void Close()
         {
             Cancel(); tracker = null; session = null; requested = false; nextPlacement = respawnNotBefore = 0;
+            combatItemsSpawned = 0; nextCombatPlacement = 0;
             LastCandidates = Array.Empty<Vector3>();
             LastPlayers = Array.Empty<Vector3>();
         }

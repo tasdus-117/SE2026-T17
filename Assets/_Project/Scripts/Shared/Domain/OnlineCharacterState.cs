@@ -18,7 +18,7 @@ namespace SmallArena.Domain
         public OnlineCharacterState(OnlineMatch match, string participantId, long lifeId,
             CharacterLifeState lifeState, CharacterConnectionState connectionState, int health,
             int score, int deaths, double nextShotAtSeconds, double protectionUntilSeconds,
-            double? respawnAtSeconds = null)
+            double? respawnAtSeconds = null, CombatLoadout loadout = null)
         {
             Match = match ?? throw new ArgumentNullException(nameof(match));
             if (string.IsNullOrWhiteSpace(participantId)) throw new ArgumentException("Participant identity required.", nameof(participantId));
@@ -43,7 +43,7 @@ namespace SmallArena.Domain
             Deaths = deaths;
             NextShotAtSeconds = nextShotAtSeconds;
             ProtectionUntilSeconds = protectionUntilSeconds;
-            RespawnAtSeconds = respawnAtSeconds;
+            RespawnAtSeconds = respawnAtSeconds; Loadout = loadout ?? CombatLoadout.Empty;
         }
 
         /// <summary>Initial roster spawn: full HP, zero ledger/cooldown, same protection as respawn.</summary>
@@ -57,6 +57,8 @@ namespace SmallArena.Domain
                 OnlineMatch.AddDuration(serverTimeSeconds, match.Configuration.SpawnProtectionSeconds));
         }
 
+        public CombatLoadout Loadout { get; }
+        public OnlineCharacterState WithLoadout(CombatLoadout loadout) => new OnlineCharacterState(Match, ParticipantId, LifeId, LifeState, ConnectionState, Health, Score, Deaths, NextShotAtSeconds, ProtectionUntilSeconds, RespawnAtSeconds, loadout);
         public OnlineMatch Match { get; }
         public string ParticipantId { get; }
         public long LifeId { get; }
@@ -70,7 +72,7 @@ namespace SmallArena.Domain
         public double? RespawnAtSeconds { get; }
         internal OnlineCharacterState WithStatistics(int kills, int deaths) => new OnlineCharacterState(Match,
             ParticipantId, LifeId, LifeState, ConnectionState, Health, kills, deaths,
-            NextShotAtSeconds, ProtectionUntilSeconds, RespawnAtSeconds);
+            NextShotAtSeconds, ProtectionUntilSeconds, RespawnAtSeconds, Loadout);
 
         public bool IsCurrentLife(string participantId, long lifeId) => ParticipantId == participantId && LifeId == lifeId;
 
@@ -78,7 +80,8 @@ namespace SmallArena.Domain
             && LifeState == CharacterLifeState.Alive && ConnectionState == CharacterConnectionState.Connected;
 
         // Protection is [spawnTime, ProtectionUntilSeconds); both deadlines are inclusive for eligibility.
-        public bool CanFire(double serverTimeSeconds) => CanReceiveControl(serverTimeSeconds)
+        public bool CanFire(double serverTimeSeconds) => CanReceiveControl(serverTimeSeconds) && Loadout.HasAmmunition
+            && (Loadout.Mode != WeaponMode.Ranged || Match.Configuration.EnableRangedWeapons)
             && serverTimeSeconds >= ProtectionUntilSeconds && serverTimeSeconds >= NextShotAtSeconds;
 
         public bool CanReceiveDamage(double serverTimeSeconds) => Match.IsGameplayActive(serverTimeSeconds)
@@ -87,10 +90,10 @@ namespace SmallArena.Domain
         public bool TryBeginAttack(long expectedLifeId, double serverTimeSeconds, out OnlineCharacterState next)
         {
             next = this;
-            if (expectedLifeId != LifeId || !CanFire(serverTimeSeconds)) return false;
+            if (expectedLifeId != LifeId || !Loadout.HasAmmunition || !CanFire(serverTimeSeconds)) return false;
             next = new OnlineCharacterState(Match, ParticipantId, LifeId, LifeState, ConnectionState, Health,
-                Score, Deaths, OnlineMatch.AddDuration(serverTimeSeconds, Match.Configuration.ShotCooldownSeconds),
-                ProtectionUntilSeconds, RespawnAtSeconds);
+                Score, Deaths, OnlineMatch.AddDuration(serverTimeSeconds, Loadout.Mode == WeaponMode.Ranged ? WeaponProfile.Ranged.Cooldown : Match.Configuration.ShotCooldownSeconds),
+                ProtectionUntilSeconds, RespawnAtSeconds, Loadout.Consume());
             return true;
         }
 
@@ -140,6 +143,6 @@ namespace SmallArena.Domain
 
         private OnlineCharacterState Copy(long lifeId, CharacterLifeState life, CharacterConnectionState connection,
             int health, double protection, double? respawn) => new OnlineCharacterState(Match, ParticipantId, lifeId,
-                life, connection, health, Score, Deaths, NextShotAtSeconds, protection, respawn);
+                life, connection, health, Score, Deaths, NextShotAtSeconds, protection, respawn, lifeId != LifeId || life != CharacterLifeState.Alive ? CombatLoadout.Empty : Loadout);
     }
 }

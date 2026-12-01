@@ -247,7 +247,8 @@ namespace SmallArena.Input
         {
             if (!requireNeutral || gameplay == null || !gameplay.enabled) return;
             if (move.ReadValue<Vector2>() != Vector2.zero || jump.IsPressed() || punch.IsPressed() || interact.IsPressed()
-                || Mouse.current != null && Mouse.current.leftButton.isPressed) return;
+                || Mouse.current != null && Mouse.current.leftButton.isPressed
+                || Keyboard.current != null && Keyboard.current.qKey.isPressed) return;
             requireNeutral = false; ClearInput();
         }
         private void LifecycleChanged()

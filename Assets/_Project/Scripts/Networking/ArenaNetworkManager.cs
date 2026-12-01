@@ -21,6 +21,7 @@ namespace SmallArena.Networking
         public event Action ClientArenaLoadFinished;
         public event Action ClientArenaLoadAborted;
         public bool RoomEnabled => roomEnabled;
+        public bool EnableRangedCombat { get; private set; }
         public LobbySnapshot CurrentRoom { get; private set; }
         private readonly HashSet<NetworkConnectionToClient> rejectedConnections = new HashSet<NetworkConnectionToClient>();
         private string rejectionReason;
@@ -273,6 +274,7 @@ namespace SmallArena.Networking
         public override void Start()
         {
             var launch = ArenaLaunchOptions.Read(System.Environment.GetCommandLineArgs());
+            EnableRangedCombat = launch.RangedCombat;
             DiscoveryPort = launch.DiscoveryPort;
             assignedRoomCode = launch.RoomCode;
             if (launch.Role == ArenaNetworkRole.None) { base.Start(); return; }

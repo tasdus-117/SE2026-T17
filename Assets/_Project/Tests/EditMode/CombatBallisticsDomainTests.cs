@@ -1,0 +1,98 @@
+using System;
+using NUnit.Framework;
+using SmallArena.Domain;
+
+namespace SmallArena.Tests.EditMode
+{
+    public sealed class CombatBallisticsDomainTests
+    {
+        [TestCase(-2, 2, true, .25)] [TestCase(0, 2, true, 0)]
+        [TestCase(2, 3, false, 0)] [TestCase(2, -2, true, .25)]
+        public void SegmentAabbClipsBothDirectionsAndInsideOrigins(double a, double b, bool hit, double expected)
+        {
+            var result = Ballistics.SegmentAabb(new BallisticPoint(a, 0, 0), new BallisticPoint(b, 0, 0),
+                new BallisticPoint(-1, -1, -1), new BallisticPoint(1, 1, 1), out var fraction);
+            Assert.That(result, Is.EqualTo(hit)); if (hit) Assert.That(fraction, Is.EqualTo(expected).Within(1e-9));
+        }
+        [TestCase(0, true)] [TestCase(1, true)] [TestCase(1.01, false)]
+        public void PlayerCircleIncludesTangentAndRejectsOutside(double y, bool expected)
+            => Assert.That(Ballistics.SegmentSphere(new BallisticPoint(-2, y, 0), new BallisticPoint(2, y, 0),
+                new BallisticPoint(0, 0, 0), 1, out _), Is.EqualTo(expected));
+        [Test] public void InvalidAndOverflowGeometryFailsClosed()
+        {
+            Assert.That(Ballistics.SegmentAabb(new BallisticPoint(double.NaN, 0, 0), default, default, new BallisticPoint(1, 1, 1), out _), Is.False);
+            Assert.That(Ballistics.SegmentAabb(new BallisticPoint(-double.MaxValue, 0, 0), new BallisticPoint(double.MaxValue, 0, 0), default, new BallisticPoint(1, 1, 1), out _), Is.False);
+            Assert.That(Ballistics.SegmentSphere(default, default, new BallisticPoint(2, 0, 0), 1, out _), Is.False);
+            Assert.That(Ballistics.SegmentSphere(default, default, default, double.NaN, out _), Is.False);
+        }
+        [Test] public void MeleeAndRangedProfilesDoNotChangeM3Defaults()
+        {
+            var melee = WeaponProfile.Melee;
+            Assert.That(melee.Damage, Is.EqualTo(1)); Assert.That(melee.Cooldown, Is.EqualTo(1)); Assert.That(melee.Range, Is.EqualTo(1.8));
+            var match = Match(false); Assert.That(match.Configuration.MaxHealth, Is.EqualTo(10));
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1), Is.False);
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1), Is.True);
+            Assert.That(match.ByParticipant("A").Character.Loadout.DamageBonus + melee.Damage, Is.EqualTo(2));
+            Assert.That(WeaponProfile.Ranged.Range, Is.EqualTo(30)); Assert.That(WeaponProfile.Ranged.ProjectileSpeed, Is.Zero);
+        }
+        [Test] public void AtomicAmmoCooldownAndSwitchPreserveOneDeadline()
+        {
+            var match = Match(); var player = match.ByParticipant("A");
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1), Is.True);
+            Assert.That(match.TryAttack("A", player.LifeId, 1), Is.True);
+            Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(11)); Assert.That(player.Character.NextShotAtSeconds, Is.EqualTo(2));
+            Assert.That(match.TryAttack("A", player.LifeId, 1.99), Is.False);
+            Assert.That(match.ToggleWeapon("A", 1.99), Is.True); Assert.That(match.TryAttack("A", player.LifeId, 1.99), Is.False);
+            Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(11));
+            Assert.That(match.TryAttack("A", player.LifeId, 2), Is.True); Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(11));
+        }
+        [Test] public void EmptyMagazineRejectsWithoutCooldownAndAmmoPickupIsCapped()
+        {
+            var match = Match(); var player = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            for (var i = 1; i <= 12; i++) Assert.That(match.TryAttack("A", player.LifeId, i), Is.True);
+            Assert.That(player.Character.Loadout.Ammo, Is.Zero); Assert.That(match.TryAttack("A", player.LifeId, 13), Is.False);
+            Assert.That(player.Character.NextShotAtSeconds, Is.EqualTo(13));
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.True);
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.True);
+            Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(24)); Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.False);
+        }
+        [Test] public void WrongLifeGraceAndUnackedBindingsCannotSpendAmmunition()
+        {
+            var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            Assert.That(match.TryAttack("A", p.LifeId + 1, 1), Is.False);
+            match.AssignPlayerSession(1, "player-A", 1); match.RetainConnection(1, 1);
+            Assert.That(match.TryAttack("A", p.LifeId, 1), Is.False); match.RebindConnection("A", 3, 2, 1);
+            Assert.That(match.TryAttack("A", p.LifeId, 1), Is.False);
+            Assert.That(p.Character.Loadout.Ammo, Is.EqualTo(12)); match.CommitBinding("A", 2, 1);
+            var gate = new ShotRequestGate();
+            Assert.That(gate.Process(1, 1, 999, 1, 1, 2, 1, true), Is.EqualTo(ShotRejection.WrongBinding));
+            Assert.That(gate.Process(1, 1, 999, 1, 1, 2, 2, false), Is.EqualTo(ShotRejection.WrongBinding));
+            Assert.That(gate.Process(1, 1, 1, 1, 1, 2, 2, true), Is.EqualTo(ShotRejection.None));
+            Assert.That(match.TryAttack("A", p.LifeId, 1), Is.True);
+        }
+        [Test] public void DeathClearsWeaponAmmoBuffAndRespawnDoesNotRestoreThem()
+        {
+            var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.TryDamage("A", p.LifeId, 10, 1);
+            Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
+            Assert.That(match.TryRespawn("A", p.LifeId, 4, true), Is.True);
+            Assert.That(p.Character.Loadout.Mode, Is.EqualTo(WeaponMode.Melee)); Assert.That(p.Character.Loadout.Ammo, Is.Zero);
+        }
+        [Test] public void ReconnectRetainsWeaponAmmoAndDeadlineWhileBuffLossIsIndependent()
+        {
+            var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.TryAttack("A", p.LifeId, 1);
+            match.AssignPlayerSession(1, "A-session", 1); match.RetainConnection(1, 1); match.RemoveCombatBuff("A");
+            match.RebindConnection("A", 3, 2, 1.1); match.CommitBinding("A", 2, 1.1);
+            Assert.That(p.Character.Loadout.Mode, Is.EqualTo(WeaponMode.Ranged)); Assert.That(p.Character.Loadout.Ammo, Is.EqualTo(11));
+            Assert.That(p.Character.Loadout.DamageBonus, Is.Zero); Assert.That(p.Character.NextShotAtSeconds, Is.EqualTo(2));
+        }
+        private static MatchSessionRuntime Match(bool ranged = true)
+        {
+            var match = new MatchSessionRuntime("ballistics", new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
+                shotRangeMetres: 1.8, countdownDurationSeconds: 0, spawnProtectionSeconds: .01, enableRangedWeapons: ranged));
+            match.AddParticipant("A", 1, 0, 0); match.AddParticipant("B", 2, 1, 0); match.LockRoster(0);
+            match.BindSpawn(1, 0); match.BindSpawn(2, 0); match.Tick(0); return match;
+        }
+    }
+}
