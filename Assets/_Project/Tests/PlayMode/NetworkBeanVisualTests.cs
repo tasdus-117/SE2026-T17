@@ -17,6 +17,41 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class NetworkBeanVisualTests : NetworkGameplayFixture
     {
+        [UnityTest] public IEnumerator OwnerReplica_WalksAfterJumpWithServerComparableStride()
+        {
+            yield return StartWorld();
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); floor.layer = 6;
+            floor.transform.position = new Vector3(0, -.5f, 0); floor.transform.localScale = new Vector3(100, 1, 100);
+            otherServer.transform.position = new Vector3(30, 1, 30);
+            ownerServer.GetComponent<ArenaNetworkTransform>().ServerTeleport(new Vector3(-6, 1, -6), Quaternion.identity);
+            ownerServer.GetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>().enabled = true;
+            owner.GetComponent<SmallArena.Client.PlayerController>().enabled = true;
+            Physics.SyncTransforms();
+            for (var i = 0; i < 60; i++) yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.Space)); InputSystem.Update();
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W)); InputSystem.Update();
+            var serverFoot = ownerServer.transform.Find("VisualRoot/Foot0");
+            var clientFoot = owner.transform.Find("VisualRoot/Foot0");
+            var serverMin = float.PositiveInfinity; var serverMax = float.NegativeInfinity;
+            var clientMin = float.PositiveInfinity; var clientMax = float.NegativeInfinity;
+            var startY = ownerServer.transform.position.y; var highestY = startY;
+            for (var i = 0; i < 180; i++)
+            {
+                yield return null;
+                highestY = Mathf.Max(highestY, ownerServer.transform.position.y);
+                if (i < 60) continue;
+                serverMin = Mathf.Min(serverMin, serverFoot.localPosition.z); serverMax = Mathf.Max(serverMax, serverFoot.localPosition.z);
+                clientMin = Mathf.Min(clientMin, clientFoot.localPosition.z); clientMax = Mathf.Max(clientMax, clientFoot.localPosition.z);
+            }
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
+            Debug.Log($"GAIT serverY={ownerServer.transform.position.y:R} clientY={owner.transform.position.y:R} serverRange={serverMax-serverMin:R} clientRange={clientMax-clientMin:R} clientFoot={clientFoot.localPosition}");
+            Assert.That(highestY - startY, Is.GreaterThan(.5f), "The input must actually jump before testing the landing gait.");
+            Assert.That(serverMax - serverMin, Is.GreaterThan(.4f), "The server must visibly swing its feet while walking.");
+            Assert.That(clientMax - clientMin, Is.GreaterThan((serverMax - serverMin) * .75f), "The joiner's owner replica must retain the server's walking gait.");
+            Assert.That(owner.GetComponent<CharacterController>().enabled, Is.False);
+        }
+
         [UnityTest] public IEnumerator EightKeyboardDirections_ReachServerAndOwnerWithoutRootOrMuzzleRotation()
         {
             yield return StartWorld();
