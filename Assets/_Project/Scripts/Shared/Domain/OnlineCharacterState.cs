@@ -58,6 +58,7 @@ namespace SmallArena.Domain
         }
 
         public CombatLoadout Loadout { get; }
+        public OnlineCharacterState WithCombat(CombatLoadout loadout, double deadline) => new OnlineCharacterState(Match, ParticipantId, LifeId, LifeState, ConnectionState, Health, Score, Deaths, deadline, ProtectionUntilSeconds, RespawnAtSeconds, loadout);
         public OnlineCharacterState WithLoadout(CombatLoadout loadout) => new OnlineCharacterState(Match, ParticipantId, LifeId, LifeState, ConnectionState, Health, Score, Deaths, NextShotAtSeconds, ProtectionUntilSeconds, RespawnAtSeconds, loadout);
         public OnlineMatch Match { get; }
         public string ParticipantId { get; }

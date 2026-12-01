@@ -97,6 +97,17 @@ namespace SmallArena.Server.Combat
             carrier.OnDeath += CarrierDied; return true;
         }
         private void CarrierDied() => LoseCarrier();
+        public void TransferToThrow(NetworkHealth owner, NetworkLootItem item)
+        {
+            if (owner != carrier || tracker == null || !tracker.DropOnMap(owner.ParticipantId)) return;
+            ReleaseCarrier(); mapItem = item; item.SetServerClaim(Claim);
+        }
+        public void ThrownItemLost(NetworkLootItem item)
+        {
+            if (mapItem != item || tracker == null || State != LootLifecycleState.AvailableOnMap) return;
+            tracker.MapItemLost(); mapItem = null;
+            lastTick = NetworkTime.localTime; respawnNotBefore = lastTick + tracker.DelaySeconds;
+        }
         private void Disconnected(NetworkConnectionToClient connection)
         { if (ReferenceEquals(carrierConnection, connection)) LoseCarrier(); }
         private void LoseCarrier()

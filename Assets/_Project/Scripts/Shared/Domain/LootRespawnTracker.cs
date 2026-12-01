@@ -23,10 +23,20 @@ namespace SmallArena.Domain
             if (State != LootLifecycleState.AvailableOnMap || string.IsNullOrWhiteSpace(participantId)) return false;
             CarrierId = participantId; State = LootLifecycleState.CarriedByPlayer; return true;
         }
+        public bool DropOnMap(string participantId)
+        {
+            if (State != LootLifecycleState.CarriedByPlayer || CarrierId != participantId) return false;
+            CarrierId = null; RemainingSeconds = 0; State = LootLifecycleState.AvailableOnMap; return true;
+        }
         public bool CarrierLost(string participantId)
         {
             if (State != LootLifecycleState.CarriedByPlayer || CarrierId != participantId) return false;
             CarrierId = null; RemainingSeconds = DelaySeconds; State = LootLifecycleState.RespawningAfterDeath; return true;
+        }
+        public bool MapItemLost()
+        {
+            if (State != LootLifecycleState.AvailableOnMap) return false;
+            RemainingSeconds = DelaySeconds; State = LootLifecycleState.RespawningAfterDeath; return true;
         }
         public void Tick(double deltaSeconds)
         {

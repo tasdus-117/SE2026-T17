@@ -11,6 +11,8 @@ namespace SmallArena.Protocol
         public WeaponMode Weapon;
         public HitOutcome Outcome;
         public int Damage;
+        public bool IsThrow;
+        public double ServerTime;
         public float OriginX, OriginY, OriginZ, ImpactX, ImpactY, ImpactZ;
     }
     public struct HitConfirmedMessage { public AttackExecutedEvent Attack; }
@@ -18,6 +20,8 @@ namespace SmallArena.Protocol
     {
         public uint TargetNetId;
         public long TargetLifeId;
+        public bool Contact;
+        public float NormalX, NormalY, NormalZ;
         public bool Blocked;
         public float X, Y, Z;
     }

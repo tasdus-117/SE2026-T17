@@ -6,7 +6,7 @@ namespace SmallArena.Networking
 {
     /// <summary>Single server commit before buff/hooks/destroy. Mirror Commands execute serially on Unity's main thread.</summary>
     [DisallowMultipleComponent]
-    public sealed class NetworkLootItem : NetworkBehaviour
+    public sealed partial class NetworkLootItem : NetworkBehaviour
     {
         public const float InteractionRadius = 1.5f;
         [SyncVar] private CombatPickupKind kind;
@@ -31,7 +31,7 @@ namespace SmallArena.Networking
         [Server]
         public bool TryCollectServer(NetworkPlayer player)
         {
-            if (!isServer || isCollected || player == null || !player.isServer
+            if (!isServer || isCollected || IsFlying || IsBullet || player == null || !player.isServer
                 || !NetworkServer.spawned.TryGetValue(netId, out var registered) || registered != netIdentity
                 || !NetworkServer.spawned.TryGetValue(player.netId, out var owner) || owner != player.netIdentity
                 || !player.TryGetComponent<NetworkCombat>(out var combat) || !combat.CanReceivePickup(kind)
@@ -40,7 +40,8 @@ namespace SmallArena.Networking
             isCollected = true;
             if (serverClaim != null && !serverClaim(player)) { isCollected = false; return false; }
             foreach (var collider in GetComponents<Collider>()) collider.enabled = false;
-            if (!combat.ApplyPickup(kind)) { isCollected = false; foreach (var collider in GetComponents<Collider>()) collider.enabled = true; return false; }
+            var applied = IsDroppedWeapon ? player.GetComponent<NetworkHealth>().RecoverCombatWeapon(new CombatWeaponDrop(kind, StoredAmmo, StoredDeadline)) : combat.ApplyPickup(kind);
+            if (!applied) { isCollected = false; foreach (var collider in GetComponents<Collider>()) collider.enabled = true; return false; }
             NetworkServer.Destroy(gameObject);
             return true;
         }

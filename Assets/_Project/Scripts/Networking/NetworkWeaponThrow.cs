@@ -1,0 +1,57 @@
+using System;
+using Mirror;
+using SmallArena.Domain;
+using SmallArena.Protocol;
+using UnityEngine;
+
+namespace SmallArena.Networking
+{
+    public sealed partial class NetworkCombat
+    {
+        [SyncVar] private Vector3 facingDirection = Vector3.forward;
+        public Vector3 FacingDirection => facingDirection;
+        public Func<bool> ServerCanLaunch;
+        public Action<AttackExecutedEvent, CombatWeaponDrop?> ServerLaunch;
+        private readonly ShotRequestGate facingGate = new ShotRequestGate(), throwGate = new ShotRequestGate();
+        private ulong localFacingSequence, localThrowSequence, executionSequence;
+        private CombatWeaponDrop? pendingDrop;
+        public Vector3 MuzzlePosition => transform.position + ShotMuzzleOffset + Vector3.Cross(Vector3.up, facingDirection) * -.42f + facingDirection * .65f;
+        private bool CanRequest => isLocalPlayer && isClient && NetworkClient.ready && health != null && health.CanAct
+            && (!(NetworkManager.singleton is ArenaNetworkManager manager) || manager.ClientBaselineReady);
+        public void RequestFacing(Vector3 direction)
+        {
+            if (CanRequest && localFacingSequence < ulong.MaxValue)
+                CmdFacing(new ShotIntent { AimX = direction.x, AimZ = direction.z, LifeId = health.LifeId,
+                    BindingGeneration = health.BindingGeneration, Timestamp = NetworkTime.predictedTime, Sequence = ++localFacingSequence });
+        }
+        public void RequestThrow()
+        {
+            if (CanRequest && localThrowSequence < ulong.MaxValue)
+                CmdThrow(new ShotIntent { LifeId = health.LifeId, BindingGeneration = health.BindingGeneration,
+                    Timestamp = NetworkTime.predictedTime, Sequence = ++localThrowSequence });
+        }
+        private bool ValidOwner(NetworkConnectionToClient sender) => sender != null && sender.isAuthenticated && sender == connectionToClient
+            && sender.identity == netIdentity && NetworkServer.connections.TryGetValue(sender.connectionId, out var current) && ReferenceEquals(current, sender);
+        private bool ValidAction(ShotIntent intent, NetworkConnectionToClient sender, ShotRequestGate gate) => ValidOwner(sender)
+            && health.IsLifecycleBound && health.CanAct && health.AcceptsBinding(intent.BindingGeneration)
+            && gate.Process(health.LifeId, intent.LifeId, intent.Sequence, intent.Timestamp, NetworkTime.localTime,
+                health.BindingGeneration, intent.BindingGeneration, health.IsBindingReady) == ShotRejection.None;
+        [Command(channel = Channels.Reliable)] private void CmdFacing(ShotIntent intent, NetworkConnectionToClient sender = null)
+        {
+            if (ValidAction(intent, sender, facingGate) && CombatAim.TryNormalizeHorizontal(intent.AimX, intent.AimZ, out var x, out var z))
+                facingDirection = new Vector3(x, 0, z);
+        }
+        [Command(channel = Channels.Reliable)] private void CmdThrow(ShotIntent intent, NetworkConnectionToClient sender = null)
+        {
+            if (!ValidAction(intent, sender, throwGate) || ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return;
+            var weapon = health.WeaponMode;
+            var drop = health.ThrowCombatWeapon(); if (!drop.HasValue) return;
+            pendingDrop = drop;
+            var origin = MuzzlePosition;
+            LastExecution = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
+                Weapon = weapon, IsThrow = true, Outcome = HitOutcome.Missed, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
+                ImpactX = origin.x + facingDirection.x * 10, ImpactY = origin.y, ImpactZ = origin.z + facingDirection.z * 10 };
+            PublishExecution(sender, intent.Sequence, intent.BindingGeneration);
+        }
+    }
+}

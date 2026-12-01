@@ -2,7 +2,7 @@ using SmallArena.Domain;
 
 namespace SmallArena.Protocol
 {
-    public static class ReconnectProtocol { public const int Version = 3; public const int MaximumSnapshotBytes = 256 * 1024; }
+    public static class ReconnectProtocol { public const int Version = 4; public const int MaximumSnapshotBytes = 256 * 1024; }
     public struct SessionCredentialAssignedMessage
     {
         public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, Host;
@@ -30,12 +30,22 @@ namespace SmallArena.Protocol
         public int Ammunition, DamageBonus;
         public uint NetId;
         public float X, Y, Z, RotationY;
+        public float FacingX, FacingZ;
         public double NextShotAt, ProtectionUntil, RespawnAt;
         public ParticipantLifeState LifeState;
         public SessionConnectionState ConnectionState;
     }
     public struct BaselineObstacle { public int Shape; public float X, Y, Z, SizeX, SizeY, SizeZ; }
-    public struct BaselineLoot { public uint NetId; public float X, Y, Z; public bool IsCollected; public CombatPickupKind Kind; }
+    public struct BaselineLoot
+    {
+        public uint NetId, ActorNetId;
+        public ulong Sequence;
+        public float X, Y, Z, VelocityX, VelocityY, VelocityZ;
+        public bool IsCollected, IsFlying, IsBullet, IsDroppedWeapon;
+        public CombatPickupKind Kind;
+        public int Ammunition;
+        public double NextAttackAt, StartedAt;
+    }
     public struct BaselineRoomMember { public string PlayerSessionId; public int ConnectionId, Slot; public bool IsHost, IsReady, IsDisconnectedGrace; }
     public sealed class MatchBaselineSnapshot
     {

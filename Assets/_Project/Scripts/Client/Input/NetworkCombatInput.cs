@@ -13,6 +13,10 @@ namespace SmallArena.Client
         private NetworkHealth health;
         private PlayerInputHandler input;
         private NetworkShotIntentAdapter shots;
+        private NetworkCombat combat;
+        private Camera aimCamera;
+        private double nextFacing;
+        private Vector3 previousFacing;
         private double nextAttackRequestTime;
         private void Awake()
         {
@@ -20,14 +24,17 @@ namespace SmallArena.Client
             health = GetComponent<NetworkHealth>();
             input = GetComponent<PlayerInputHandler>();
             shots = GetComponent<NetworkShotIntentAdapter>();
+            combat = GetComponent<NetworkCombat>();
         }
         private void OnEnable() { if (input != null) input.GameplayInvalidated += ResetRequest; }
         private void OnDisable() { if (input != null) input.GameplayInvalidated -= ResetRequest; ResetRequest(); }
-        private void ResetRequest() => nextAttackRequestTime = 0;
+        private void ResetRequest() { nextAttackRequestTime = nextFacing = 0; previousFacing = Vector3.zero; }
         private void Update()
         {
             if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) return;
+            UpdateFacing();
             if (input.CanCollectGameplayInput && health != null && health.CanAct && Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame) player.RequestWeaponSwitch();
+            if (input.ConsumeThrowPressed() && health != null && health.CanAct) combat.RequestThrow();
             // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
             if (input.ConsumeInteractPressed() && health != null && health.CanAct) RequestNearbyLoot();
             // Consume early clicks without queuing them. This is traffic control, never hit authority.
@@ -37,6 +44,16 @@ namespace SmallArena.Client
                 nextAttackRequestTime = Time.unscaledTimeAsDouble + health.AttackCooldownSeconds;
                 player.RequestAttack(Vector3.forward);
             }
+        }
+        private void UpdateFacing()
+        {
+            if (combat == null || !input.TryReadHeldFire(out _) || Time.unscaledTimeAsDouble < nextFacing) return;
+            if (aimCamera == null) aimCamera = Camera.main;
+            if (aimCamera == null || Mouse.current == null || !MouseAim.TryDirection(aimCamera.ScreenPointToRay(Mouse.current.position.ReadValue()),
+                transform.position + NetworkCombat.ShotMuzzleOffset, out var direction)) return;
+            nextFacing = Time.unscaledTimeAsDouble + 1d / 30;
+            if (Vector3.Angle(previousFacing, direction) < .5f && previousFacing != Vector3.zero) return;
+            previousFacing = direction; combat.RequestFacing(direction);
         }
         private void RequestNearbyLoot()
         {

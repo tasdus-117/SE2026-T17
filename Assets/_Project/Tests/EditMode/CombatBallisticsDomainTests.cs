@@ -33,7 +33,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1), Is.False);
             Assert.That(match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1), Is.True);
             Assert.That(match.ByParticipant("A").Character.Loadout.DamageBonus + melee.Damage, Is.EqualTo(2));
-            Assert.That(WeaponProfile.Ranged.Range, Is.EqualTo(30)); Assert.That(WeaponProfile.Ranged.ProjectileSpeed, Is.Zero);
+            Assert.That(WeaponProfile.Ranged.Range, Is.EqualTo(30)); Assert.That(WeaponProfile.Ranged.ProjectileSpeed, Is.EqualTo(24));
         }
         [Test] public void AtomicAmmoCooldownAndSwitchPreserveOneDeadline()
         {
@@ -86,6 +86,47 @@ namespace SmallArena.Tests.EditMode
             match.RebindConnection("A", 3, 2, 1.1); match.CommitBinding("A", 2, 1.1);
             Assert.That(p.Character.Loadout.Mode, Is.EqualTo(WeaponMode.Ranged)); Assert.That(p.Character.Loadout.Ammo, Is.EqualTo(11));
             Assert.That(p.Character.Loadout.DamageBonus, Is.Zero); Assert.That(p.Character.NextShotAtSeconds, Is.EqualTo(2));
+        }
+        [Test] public void ThrowAndReclaimPreserveAmmoAndSharedDeadline()
+        {
+            var match = Match(); var p = match.ByParticipant("A");
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 1, out _), Is.False);
+            match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            match.TryAttack("A", p.LifeId, 1);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 1.5, out _), Is.False);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 2, out var drop), Is.True);
+            Assert.That(drop.Ammo, Is.EqualTo(11)); Assert.That(drop.NextAttackAt, Is.EqualTo(3));
+            Assert.That(p.Character.Loadout.OwnsRanged, Is.False);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 2, out _), Is.False);
+            Assert.That(match.TryRecoverWeapon("B", drop, 2), Is.True);
+            var b = match.ByParticipant("B"); Assert.That(b.Character.Loadout.Ammo, Is.EqualTo(11));
+            Assert.That(match.TryAttack("B", b.LifeId, 2.9), Is.False);
+            Assert.That(match.TryAttack("B", b.LifeId, 3), Is.True);
+        }
+        [Test] public void EmptyGunCanBeThrownButWrongLifeAndUnackedCannotThrow()
+        {
+            var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            for (var i = 1; i <= 12; i++) match.TryAttack("A", p.LifeId, i);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId + 1, 13, out _), Is.False);
+            match.AssignPlayerSession(1, "A", 1); match.RetainConnection(1, 13); match.RebindConnection("A", 3, 2, 13);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 13, out _), Is.False);
+            match.CommitBinding("A", 2, 13);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 13, out var drop), Is.True);
+            Assert.That(drop.Ammo, Is.Zero); Assert.That(match.TryRecoverWeapon("A", drop, 13), Is.True);
+            Assert.That(p.Character.Loadout.Ammo, Is.Zero); Assert.That(match.TryAttack("A", p.LifeId, 14), Is.False);
+        }
+        [Test] public void ThrownBuffTransfersOneLeaseAndDoesNotDuplicateStoredGun()
+        {
+            var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.ToggleWeapon("A", 1);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 1, out var drop), Is.True);
+            Assert.That(drop.Kind, Is.EqualTo(CombatPickupKind.DamageBuff));
+            Assert.That(p.Character.Loadout.DamageBonus, Is.Zero); Assert.That(p.Character.Loadout.OwnsRanged, Is.True);
+            var tracker = new LootRespawnTracker(); tracker.TryPickUp("A");
+            Assert.That(tracker.DropOnMap("A"), Is.True); Assert.That(tracker.DropOnMap("A"), Is.False);
+            Assert.That(tracker.TryPickUp("B"), Is.True);
+            tracker.DropOnMap("B"); Assert.That(tracker.MapItemLost(), Is.True);
+            Assert.That(tracker.MapItemLost(), Is.False); Assert.That(tracker.RemainingSeconds, Is.EqualTo(30));
         }
         private static MatchSessionRuntime Match(bool ranged = true)
         {

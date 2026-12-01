@@ -40,6 +40,15 @@
                                          "processors":  "",
                                          "interactions":  "Press(behavior=0)",
                                          "initialStateCheck":  false
+                                     },
+                                     {
+                                         "name":  "Throw",
+                                         "type":  "Button",
+                                         "id":  "9ad94fae-6a32-4419-b575-a9d75ad6a78b",
+                                         "expectedControlType":  "Button",
+                                         "processors":  "",
+                                         "interactions":  "Press(behavior=0)",
+                                         "initialStateCheck":  false
                                      }
                                  ],
                      "bindings":  [
@@ -112,7 +121,7 @@
                                       {
                                           "name":  "",
                                           "id":  "dd5fd351-aabe-46d3-a2b0-2b17df4b10b6",
-                                          "path":  "<Mouse>/leftButton",
+                                          "path":  "\u003cMouse\u003e/leftButton",
                                           "interactions":  "",
                                           "processors":  "",
                                           "groups":  "",
@@ -139,6 +148,17 @@
                                           "processors":  "",
                                           "groups":  "Keyboard",
                                           "action":  "Interact",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
+                                      {
+                                          "name":  "",
+                                          "id":  "bab9a221-0c09-4388-887b-3d2bd84f8f2c",
+                                          "path":  "\u003cKeyboard\u003e/g",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "Keyboard",
+                                          "action":  "Throw",
                                           "isComposite":  false,
                                           "isPartOfComposite":  false
                                       }

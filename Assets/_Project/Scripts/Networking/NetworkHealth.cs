@@ -37,6 +37,12 @@ namespace SmallArena.Networking
         public int DamageBonus => damageBonus;
         private Func<CombatPickupKind, bool> pickup;
         private Func<bool> switchWeapon, removeBuff;
+        private Func<CombatWeaponDrop?> throwWeapon;
+        private Func<CombatWeaponDrop, bool> recoverWeapon;
+        [Server] public void BindWeaponTransfer(Func<CombatWeaponDrop?> drop, Func<CombatWeaponDrop, bool> recover)
+        { throwWeapon = drop; recoverWeapon = recover; }
+        [Server] public CombatWeaponDrop? ThrowCombatWeapon() => isServer && CanAct ? throwWeapon?.Invoke() : null;
+        [Server] public bool RecoverCombatWeapon(CombatWeaponDrop drop) => isServer && CanAct && recoverWeapon != null && recoverWeapon(drop);
         [Server] public void BindCombat(Func<CombatPickupKind, bool> collect, Func<bool> toggle, Func<bool> clearBuff)
         { pickup = collect; switchWeapon = toggle; removeBuff = clearBuff; }
         [Server] public bool ApplyCombatPickup(CombatPickupKind kind) => isServer && pickup != null && pickup(kind);
