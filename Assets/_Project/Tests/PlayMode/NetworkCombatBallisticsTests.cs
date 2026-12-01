@@ -11,6 +11,7 @@ using SmallArena.Client.UI;
 using SmallArena.Client;
 using SmallArena.Client.Presentation;
 using SmallArena.Domain;
+using SmallArena.Input;
 using SmallArena.Networking;
 using SmallArena.Protocol;
 using SmallArena.Server.Combat;
@@ -70,6 +71,37 @@ namespace SmallArena.Tests.PlayMode
         }
         private void Arrange()
         { Place(shooter, new Vector3(0, 1.05f, -3)); Place(target, new Vector3(0, 1.05f, 3)); }
+        private IEnumerator CursorShotConvergesFromOffsetMuzzle(float edge)
+        {
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
+            var mouse = InputSystem.AddDevice<Mouse>(); InputSystem.AddDevice<Keyboard>();
+            var camera = new GameObject("Cursor shot camera").AddComponent<Camera>();
+            camera.transform.SetParent(shooter.transform, false); camera.transform.localPosition = new Vector3(0, 10, 3);
+            camera.transform.rotation = Quaternion.Euler(90, 0, 0); camera.orthographic = true; camera.orthographicSize = 8;
+            camera.pixelRect = new Rect(0, 0, Screen.width, Screen.height);
+            var combatInput = shooter.GetComponent<NetworkCombatInput>();
+            typeof(NetworkCombatInput).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(combatInput, camera);
+            var aimPoint = target.transform.position + NetworkCombat.ShotMuzzleOffset + Vector3.right * edge;
+            Set(mouse.position, (Vector2)camera.WorldToScreenPoint(aimPoint)); InputSystem.Update();
+            shooter.GetComponent<HeldFireInput>().Configure(shooter.GetComponent<PlayerInputHandler>(), camera,
+                shooter.transform.Find("ShotMuzzle"), shooter.GetComponent<NetworkShotIntentAdapter>());
+            yield return null; yield return null;
+            Press(mouse.leftButton); InputSystem.Update();
+            yield return Until(() => shooter.Ammunition == 11);
+            Release(mouse.leftButton); InputSystem.Update();
+            var launch = shooter.GetComponent<NetworkCombat>().LastExecution;
+            var origin = new Vector3(launch.OriginX, launch.OriginY, launch.OriginZ);
+            var direction = new Vector3(launch.ImpactX, launch.ImpactY, launch.ImpactZ) - origin;
+            var toCursor = aimPoint - origin; toCursor.y = 0;
+            Assert.That(Vector3.Cross(direction.normalized, toCursor).magnitude, Is.LessThan(.01f), "The offset muzzle trajectory must pass through the cursor point.");
+            yield return Until(() => confirmed.HasValue);
+            Assert.That(confirmed.Value.Outcome, Is.EqualTo(HitOutcome.Normal));
+            Assert.That(confirmed.Value.TargetNetId, Is.EqualTo(target.netId));
+            Assert.That(target.CurrentHealth, Is.EqualTo(9));
+            Assert.That(shooter.Ammunition, Is.EqualTo(11));
+        }
+        [UnityTest] public IEnumerator LeftEdgeCursorShotConvergesFromOffsetMuzzle() => CursorShotConvergesFromOffsetMuzzle(-.25f);
+        [UnityTest] public IEnumerator RightEdgeCursorShotConvergesFromOffsetMuzzle() => CursorShotConvergesFromOffsetMuzzle(.25f);
         [UnityTest] public IEnumerator UnchangedMouseAimReturnsAfterLegacyMeleeAndDrivesNextThrow()
         {
             yield return Live(); yield return Equip(shooter, CombatPickupKind.DamageBuff); Arrange();
@@ -249,7 +281,7 @@ namespace SmallArena.Tests.PlayMode
             var p = lifecycle.Session.ByParticipant(shooter.ParticipantId); Assert.That(p.Kills, Is.EqualTo(1)); Assert.That(p.DamageDealt, Is.EqualTo(2));
             Assert.That(lifecycle.Session.ByParticipant(target.ParticipantId).Deaths, Is.EqualTo(1));
         }
-        private void GuestShot(int id, uint generation, ulong sequence)
+        private void GuestShot(int id, uint generation, ulong sequence, float aimDistance = 0)
         {
             ushort hash = 0; var found = false;
             for (var n = 0; n <= ushort.MaxValue; n++)
@@ -258,10 +290,25 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(found, Is.True);
             using (var writer = NetworkWriterPool.Get())
             {
-                writer.Write(new ShotIntent { AimZ = -1, LifeId = target.LifeId, Timestamp = NetworkTime.localTime, Sequence = sequence, BindingGeneration = generation });
+                writer.Write(new ShotIntent { AimZ = -1, LifeId = target.LifeId, Timestamp = NetworkTime.localTime, Sequence = sequence, BindingGeneration = generation, AimDistance = aimDistance });
                 transport.SendFromVirtual(id, new CommandMessage { netId = target.netId, componentIndex = target.GetComponent<NetworkShotIntentAdapter>().ComponentIndex,
                     functionHash = hash, payload = writer.ToArraySegment() });
             }
+        }
+        [UnityTest] public IEnumerator InvalidCursorDistanceCannotSpendAmmoOrLaunchAndValidDistanceStillHits()
+        {
+            yield return Live(); yield return Equip(target, CombatPickupKind.RangedWeapon); Arrange();
+            var fence = 0; NetworkServer.RegisterHandler<BallisticsFixtureFence>((_, value) => fence = value.Value);
+            ulong sequence = 0;
+            foreach (var distance in new[] { float.NaN, float.PositiveInfinity, -1f, 31f })
+                GuestShot(2, target.BindingGeneration, ++sequence, distance);
+            transport.SendFromVirtual(2, new BallisticsFixtureFence { Value = 1 });
+            yield return Until(() => fence == 1);
+            Assert.That(target.Ammunition, Is.EqualTo(12));
+            Assert.That(target.GetComponent<NetworkCombat>().CooldownRemaining, Is.Zero);
+            Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>()?.IsBullet == true), Is.False);
+            GuestShot(2, target.BindingGeneration, ++sequence, 6);
+            yield return Until(() => target.Ammunition == 11 && shooter.CurrentHealth == 9);
         }
         private void GuestCombat(string method, ShotIntent intent, uint? identity = null)
         {

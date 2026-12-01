@@ -46,6 +46,28 @@ namespace SmallArena.Tests.PlayMode
             }
         }
         private int Damage(NetworkIdentity identity) => identity.GetComponent<NetworkCombat>().CurrentDamage;
+        private IEnumerator FlightDoesNotMaskPickup(bool bullet, bool flying)
+        {
+            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position + Vector3.left * .8f);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
+            var flight = Track(Object.Instantiate(prefab, ownerServer.transform.position + Vector3.right * .1f, Quaternion.identity)).GetComponent<NetworkLootItem>();
+            flight.ConfigureFlight(bullet, "flight-selection", ownerServer.netId, 1, 0, 0, Vector3.forward);
+            NetworkServer.Spawn(flight.gameObject);
+            if (!flying) flight.PublishFlight(flight.transform.position, Vector3.zero, false);
+            yield return Until(() => NetworkClient.spawned.TryGetValue(flight.netId, out var identity)
+                && identity.GetComponent<NetworkLootItem>().IsFlying == flying && identity.GetComponent<NetworkLootItem>().IsBullet == bullet);
+            Physics.SyncTransforms();
+            Assert.That(flight.TryCollectServer(ownerServer.GetComponent<NetworkPlayer>()), Is.False, "Server must still reject flight pickup requests.");
+            NetworkClient.localPlayer.GetComponent<NetworkCombatInput>().enabled = true;
+            Press(keyboard.eKey); InputSystem.Update(); yield return null; Release(keyboard.eKey); InputSystem.Update();
+            yield return new WaitForSeconds(.2f);
+            Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.False, "E must select the ground pickup even when a flight is closer.");
+            Assert.That(Damage(ownerServer), Is.EqualTo(2));
+            Assert.That(NetworkServer.spawned.ContainsKey(flight.netId), Is.True);
+        }
+        [UnityTest] public IEnumerator BulletDoesNotMaskNearbyGroundPickup() => FlightDoesNotMaskPickup(true, true);
+        [UnityTest] public IEnumerator AirborneWeaponDoesNotMaskNearbyGroundPickup() => FlightDoesNotMaskPickup(false, true);
+        [UnityTest] public IEnumerator StoppedBulletDoesNotMaskNearbyGroundPickup() => FlightDoesNotMaskPickup(true, false);
 
         [UnityTest]
         public IEnumerator Metrics_StartAtTen_AndUnarmedHitDealsExactlyOne()

@@ -64,7 +64,7 @@ namespace SmallArena.Client
             foreach (var collider in Physics.OverlapSphere(transform.position, NetworkLootItem.InteractionRadius, 1 << 9, QueryTriggerInteraction.Collide))
             {
                 var item = collider.GetComponentInParent<NetworkLootItem>();
-                if (item == null || !item.isClient || item.IsCollected) continue;
+                if (item == null || !item.isClient || item.IsCollected || item.IsFlying || item.IsBullet) continue;
                 var distance = (item.transform.position - transform.position).sqrMagnitude;
                 if (distance <= best && (closest == null || distance < best || item.netId < closest.netId))
                 { closest = item; best = distance; }

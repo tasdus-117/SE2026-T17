@@ -29,7 +29,7 @@ namespace SmallArena.Networking
             if (kind == CombatPickupKind.DamageBuff) { GrantWeapon(); return true; }
             return health.ApplyCombatPickup(kind);
         }
-        private ShotRejection PerformRanged(float x, float z, out ShotOutcome outcome)
+        private ShotRejection PerformRanged(float x, float z, float aimDistance, out ShotOutcome outcome)
         {
             outcome = ShotOutcome.Rejected;
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
@@ -39,7 +39,9 @@ namespace SmallArena.Networking
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
             facingDirection = new Vector3(dx, 0, dz);
             var origin = MuzzlePosition;
-            LastExecution = ResolveExecution(origin, origin + facingDirection * (float)health.ShotRangeMetres, null, ShotOutcome.Missed, 0);
+            var direction = aimDistance > 0
+                ? (transform.position + ShotMuzzleOffset + facingDirection * aimDistance - origin).normalized : facingDirection;
+            LastExecution = ResolveExecution(origin, origin + direction * (float)health.ShotRangeMetres, null, ShotOutcome.Missed, 0);
             outcome = ShotOutcome.None; return ShotRejection.None;
         }
         private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage)

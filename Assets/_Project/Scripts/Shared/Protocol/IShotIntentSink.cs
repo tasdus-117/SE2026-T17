@@ -10,4 +10,9 @@ namespace SmallArena.Protocol
         event Action Invalidated;
         void SubmitAim(float worldX, float worldZ);
     }
+    /// <summary>Optional cursor point input; the server still determines the launch origin and trajectory.</summary>
+    public interface IShotAimPointSink : IShotIntentSink
+    {
+        void SubmitAimPoint(float worldX, float worldZ);
+    }
 }

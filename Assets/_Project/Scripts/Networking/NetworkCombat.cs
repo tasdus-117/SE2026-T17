@@ -50,10 +50,13 @@ namespace SmallArena.Networking
         private void DamageChanged(int previous, int current) => OnDamageChanged?.Invoke(current);
 
         [Server] internal ShotRejection PerformShot(float aimX, float aimZ, out ShotOutcome outcome)
+            => PerformAimedShot(aimX, aimZ, 0, out outcome);
+        [Server] internal ShotRejection PerformAimedShot(float aimX, float aimZ, float aimDistance, out ShotOutcome outcome)
         {
             LastExecution = default;
             outcome = ShotOutcome.Rejected;
-            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, out outcome);
+            if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return ShotRejection.InvalidAim;
+            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, aimDistance, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(aimX, aimZ, out var dx, out var dz)) return ShotRejection.InvalidAim;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
