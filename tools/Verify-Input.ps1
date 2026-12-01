@@ -12,8 +12,8 @@ $assetPath = Join-Path $taskRoot 'Assets/_Project/Input/SmallArena.inputactions'
 $asset = Get-Content -LiteralPath $assetPath -Raw | ConvertFrom-Json
 Assert-Input ($asset.name -eq 'SmallArena' -and @($asset.maps).Count -eq 1) 'Expected one SmallArena action map.'
 $map = $asset.maps[0]
-Assert-Input ($map.name -eq 'Gameplay' -and @($map.actions).Count -eq 4) 'Expected Gameplay with four actions.'
-$expectedButtons = [ordered]@{ Jump = '<Keyboard>/space'; Punch = '<Keyboard>/j'; Interact = '<Keyboard>/e' }
+Assert-Input ($map.name -eq 'Gameplay' -and @($map.actions).Count -eq 5) 'Expected Gameplay with five actions including Throw.'
+$expectedButtons = [ordered]@{ Jump = '<Keyboard>/space'; Punch = '<Keyboard>/j'; Interact = '<Keyboard>/e'; Throw = '<Keyboard>/g' }
 $move = @($map.actions | Where-Object { $_.name -eq 'Move' })
 Assert-Input ($move.Count -eq 1 -and $move[0].type -eq 'Value' -and $move[0].expectedControlType -eq 'Vector2' -and $move[0].initialStateCheck -eq $true) 'Move must be a Vector2 Value action with initial-state check.'
 $composite = @($map.bindings | Where-Object { $_.isComposite })
@@ -31,7 +31,7 @@ foreach ($name in $expectedButtons.Keys) {
     $paths = if ($name -eq 'Punch') { @('<Mouse>/leftButton', '<Keyboard>/j') } else { @($expectedButtons[$name]) }
     Assert-Input (($binding.path -join '|') -eq ($paths -join '|') -and @($binding | Where-Object { $_.isComposite -or $_.isPartOfComposite }).Count -eq 0) "Wrong button bindings: $name"
 }
-Assert-Input (@($map.bindings).Count -eq 9) 'Expected nine bindings including LMB, J and composite parts.'
+Assert-Input (@($map.bindings).Count -eq 10) 'Expected ten bindings including LMB, J, G and composite parts.'
 $ids = @($map.id) + @($map.actions | ForEach-Object { $_.id }) + @($map.bindings | ForEach-Object { $_.id })
 foreach ($id in $ids) {
     $parsed = [guid]::Empty
@@ -51,7 +51,7 @@ $runtimeSource = [IO.File]::ReadAllText((Join-Path $taskRoot 'Assets/_Project/Sc
 Assert-Input ($runtimeSource -notmatch 'CharacterController|Rigidbody|Physics\.|ApplyDamage|\.TakeDamage\(|FindObject|FindAnyObject|FindFirstObject') 'Adapter must not implement physics/gameplay/lookups (read-only NetworkHealth gating is allowed).'
 $testSource = [IO.File]::ReadAllText((Join-Path $taskRoot 'Assets/_Project/Tests/PlayMode/PlayerInputHandlerTests.cs'))
 $caseCount = [regex]::Matches($testSource, '(?m)^\s*\[(?:Test|TestCase)\b').Count
-[pscustomobject]@{ SavedAssetAssertionsPassed = $script:checks; Maps = 1; Actions = 4; Bindings = 9; DeclaredPlayModeCases = $caseCount; NativeExecution = 'Not established by this verifier' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'results.json')
+[pscustomobject]@{ SavedAssetAssertionsPassed = $script:checks; Maps = 1; Actions = 5; Bindings = 10; DeclaredPlayModeCases = $caseCount; NativeExecution = 'Not established by this verifier' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'results.json')
 Write-Output "PASS: $script:checks saved-asset/adapter-scope assertions; $caseCount declared PlayMode cases."
 if (-not $SkipCompilation) {
     & (Join-Path $PSScriptRoot 'Compile-UnityAssemblies.ps1') -EditorRoot $EditorRoot -OutputDirectory (Join-Path $output 'Assemblies')
