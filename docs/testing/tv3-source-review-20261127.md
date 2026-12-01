@@ -1,5 +1,8 @@
 # TV3 source review — 27-Nov-2026
 
+The [01-Dec source follow-up](#source-follow-up--01-dec-2026) reviews the current
+merged candidate and supersedes only current-status questions, not historical evidence.
+
 Agent-assisted review for TV3 @tasdus-117. Recommendation: **needs more evidence**
 for final acceptance. This is source review, not a human PR approval, runtime
 certification or rollout decision. No production changes, merge or cherry-pick.
@@ -112,3 +115,56 @@ Author/CI counts remain historical, not added to these totals. No candidate
 build, full native suites, hardware held-fire/cadence, latency/LAN or lifecycle
 window evidence. Recommendation remains needs more evidence for final #41/#26/#27;
 no human approval or profile/rollout decision inferred.
+
+## Source follow-up — 01-Dec-2026
+
+### Overview
+
+Reviewed candidate `92f0e4a2e223c918bacc0fc9a1f433beea5680dd`, agent-assisted
+TV3 review plus an independent read-only agent review. Assemblies inspected:
+Client, Networking, Server and pure Domain/Protocol contracts; no runtime diff
+is proposed. [Fresh execution/limits](tv3-acceptance-20261127.md#technical-follow-up--01-dec-2026)
+and [machine-readable receipt](evidence/tv3-20261201.json) belong to this source.
+Owner baseline confirmation and human PR approvals remain pending.
+
+| Review | Source evidence / result |
+|---|---|
+| #40 / #13 | `ServerPlayerMovement.cs` matches final#13 `1bc4e4a`; clear/revoke/restore, watermarks, current-life/order/finite validation retained. Receipt freshness remains server receipt time per [TV1 conclusion](https://github.com/tasdus-117/SE2026-T17/issues/40#issuecomment-7238936048); no in-flight revoke fence is promised |
+| #41 / final#39 | Reviewed head `2243451d7a0f8cdf679074db340a0a196ae283b7`, merge `b26326f3f613c98468e095177c95bb902a13db61`. Three cooldown runtime files match prior-reviewed `78130ba` and current candidate. Later revision integrated#13/#30 and documentation; not a separate cooldown runtime patch |
+| Single cooldown authority | `ServerMatchLifecycleController.cs:104` samplesServerNow once and commits runtime; `NetworkHealth.cs:113` publishesCharacter.NextShotAtSeconds; `NetworkCombat.cs:32` keeps bound deadline over life reset and delegates eligibility to runtime |
+| #20/#24 axes/aim | WorldXZ movement, camera yaw0/pitch30; camera-ray horizontal muzzle plane; `Characters/Player.prefab` input/sink/muzzle wiring, offset(0,.25,0), authoritative muzzle and layers6/7/8 agree. No new LMB collector; fallback suppressed by installed adapter |
+| Feedback/HUD/replicas | Owner/life/phase/revision gates retained; HP/score from server replicas, shooter-only feedback, context reset on respawn/session/lobby, feedSyncList notRPC; HUD copy maps Hit/Missed/Blocked/rejection |
+| #53 reuse | Hub state/controller events and teardown inspected; Hide cancels join/browsing. Existing native tests cover Back stopping polling, code-only join, Copy confirmation and public/full/in-game rows. No directory/Hub rebuild |
+| Rollback history | `git diff --quiet b26326f 628fc07` exits0: #51 restored the pre#50 tree. Current oracle/audit match#30 `d34ecfa`; #48/#49/#52/#53 are present |
+
+Input interpretation: `PlayerInputHandler.cs` intentionally keeps the Value
+action's initial-state check for movement. Existing
+`ReenableWhileHeld_RestoresMovement_ButDoesNotReplayButtons` expects a direction
+still physically held to resume. Test stale/released input separately from that
+case. Jump/Punch/Interact do not replay pending presses; held fire uses the
+release latch in `HeldFireCadence`. This is distinct from the server's documented
+receipt-time limitation and does not add a protocol epoch.
+
+### Actionable findings
+
+Không phát hiện vấn đề runtime TV3 mới nào cần khắc phục trong phạm vi rà tĩnh.
+Known documentation follow-up, ownerTV2: oracle
+`docs/testing/tv2-four-player-oracle.md:52` says snapshots about0.1s, while
+`tools/FourPlayerAutomation.cs:108` schedules `nextSample = now + .2`.
+This gives readers the wrong sampling rationale. Use0.2s/5Hz nominal plus
+scheduling jitter, with the [TV1 tolerance/coverage policy](https://github.com/tasdus-117/SE2026-T17/issues/24#issuecomment-7238963125).
+The mismatch was already reported in#24; no cross-owner patch or tracker closure.
+
+### Test assessment / review conclusion
+
+No runtime behavior changed, so no new regression test was added. Fresh full
+PlayMode includes passing movement38, match-lifecycle17, shot/presentation12,
+input39, raycast/HUD5, scoreboard/rematch5, Hub4 and TV3presentation4. Those
+subsets are included in466passes, not additional tests. Full EditMode329,
+strict7assembly compile and current XML gates pass; details/limits are in the
+linked acceptance follow-up. No new mutation run was needed for a docs-only diff.
+
+**INCOMPLETE for final integrated acceptance**: source/native results do not
+certify held physical input, every visible state at both sizes, LAN/impairment
+or three novices. New localhost harness evidence retains those limits. No
+human approval, rollout change or owner checklist completion is inferred.
