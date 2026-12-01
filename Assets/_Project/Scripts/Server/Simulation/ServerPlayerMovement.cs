@@ -80,10 +80,18 @@ namespace SmallArena.Server.Simulation
             ClearIntent();
             verticalVelocity = 0;
         }
+        public void ResetForBinding()
+        {
+            if (!isServer) return;
+            var gravityVelocity = verticalVelocity;
+            ClearRuntimeInput(); verticalVelocity = gravityVelocity;
+            hasSequence = false; lastSequence = lastJumpSequence = 0;
+        }
 
         private void ReceiveInput(MovementInput input)
         {
             if (!isServer || !isActiveAndEnabled) return;
+            if (health != null && !health.AcceptsBinding(input.BindingGeneration)) { ClearIntent(); return; }
             if (!character.enabled || health != null && !health.CanAct) { ClearIntent(); return; }
             if (hasSequence && !MovementInputValidator.IsNewer(input.Sequence, lastSequence)) return;
             if (health != null && health.IsLifecycleBound && input.LifeId != health.LifeId) return;
@@ -110,8 +118,14 @@ namespace SmallArena.Server.Simulation
         {
             if (!isServer || !NetworkServer.active || !isActiveAndEnabled) return;
             if (!character.enabled) { ClearIntent(); return; }
-            if (health != null && health.IsLifecycleBound && !health.CanAct) { ClearRuntimeInput(); return; }
-            if (health != null && !health.CanAct) ClearIntent();
+            var retainedBody = health != null && health.IsRetainedBody && health.MatchPhase == SmallArena.Domain.MatchLifecyclePhase.InProgress
+                && health.LifeState == SmallArena.Domain.ParticipantLifeState.Alive;
+            if (health != null && health.IsLifecycleBound && !health.CanAct && !retainedBody) { ClearRuntimeInput(); return; }
+            if (health != null && !health.CanAct)
+            {
+                if (retainedBody) { move = Vector2.zero; pendingJump = hasInput = false; lastInputTime = 0; }
+                else ClearIntent();
+            }
             var fresh = hasInput && serverTime - lastInputTime <= (health?.InputTimeoutSeconds ?? InputTimeout);
             var direction = fresh ? move : Vector2.zero;
             var jump = fresh && pendingJump;

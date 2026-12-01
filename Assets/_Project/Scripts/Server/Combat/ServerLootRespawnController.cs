@@ -40,6 +40,7 @@ namespace SmallArena.Server.Combat
             lifecycle = GetComponent<ServerMatchLifecycleController>();
             spawner.ServerSpawnOverride = Request;
             manager.ServerDisconnected += Disconnected; manager.ServerStopped += Close;
+            manager.ServerConnectionRetained += Disconnected;
         }
         private bool Request()
         {
@@ -149,6 +150,7 @@ namespace SmallArena.Server.Combat
         {
             if (spawner != null) spawner.ServerSpawnOverride = null;
             if (manager != null) { manager.ServerDisconnected -= Disconnected; manager.ServerStopped -= Close; }
+            if (manager != null) manager.ServerConnectionRetained -= Disconnected;
             Close();
         }
         public void ResetForLobby() { if (NetworkServer.active) Close(); }

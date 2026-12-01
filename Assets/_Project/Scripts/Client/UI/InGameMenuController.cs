@@ -47,6 +47,7 @@ namespace SmallArena.Client.UI
         }
         private void Toggle(InputAction.CallbackContext context)
         {
+            if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
             if (leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
             if (IsPaused) Resume();
             else
@@ -59,6 +60,7 @@ namespace SmallArena.Client.UI
         }
         public void Resume()
         {
+            if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
             if (leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
             view.ShowPause(false);
             ApplyInputGate();

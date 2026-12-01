@@ -32,12 +32,15 @@ namespace SmallArena.Input
         private bool menuInputBlocked;
         private bool focused = true;
         private bool paused;
+        private bool requireNeutral;
+        private ArenaNetworkManager sessionManager;
         public event Action GameplayInvalidated;
         public bool IsMenuInputBlocked => menuInputBlocked;
 
         private Vector2 moveInput;
         private NetworkHealth lifecycle;
-        private bool LifecycleAllowsInput => lifecycle == null || !lifecycle.IsLifecycleBound || lifecycle.CanAct;
+        private bool LifecycleAllowsInput => !requireNeutral && (sessionManager == null || sessionManager.ClientBaselineReady)
+            && (lifecycle == null || !lifecycle.IsLifecycleBound || lifecycle.CanAct);
         public Vector2 MoveInput { get => LifecycleAllowsInput ? moveInput : Vector2.zero; private set => moveInput = value; }
         public bool IsInputReady => isActiveAndEnabled && CanReadInput && ownedActions != null;
         public bool CanCollectGameplayInput => IsInputReady && focused && !paused && !menuInputBlocked
@@ -115,6 +118,8 @@ namespace SmallArena.Input
         private void OnEnable()
         {
             ClearInput();
+            sessionManager = NetworkManager.singleton as ArenaNetworkManager;
+            if (sessionManager != null) sessionManager.ClientReconnectChanged += ReconnectChanged;
             if (lifecycle != null) lifecycle.OnLifecycleChanged += LifecycleChanged;
             NetworkPlayer.OnLocalPlayerSpawned += HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned += HandleLocalPlayerDespawned;
@@ -150,6 +155,7 @@ namespace SmallArena.Input
 
         private void OnDisable()
         {
+            if (sessionManager != null) sessionManager.ClientReconnectChanged -= ReconnectChanged;
             if (lifecycle != null) lifecycle.OnLifecycleChanged -= LifecycleChanged;
             NetworkPlayer.OnLocalPlayerSpawned -= HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= HandleLocalPlayerDespawned;
@@ -233,8 +239,20 @@ namespace SmallArena.Input
             if (context.ReadValueAsButton()) interactPressed = true;
         }
 
+        private void ReconnectChanged()
+        {
+            requireNeutral = true; ClearInput(); GameplayInvalidated?.Invoke();
+        }
+        private void Update()
+        {
+            if (!requireNeutral || gameplay == null || !gameplay.enabled) return;
+            if (move.ReadValue<Vector2>() != Vector2.zero || jump.IsPressed() || punch.IsPressed() || interact.IsPressed()
+                || Mouse.current != null && Mouse.current.leftButton.isPressed) return;
+            requireNeutral = false; ClearInput();
+        }
         private void LifecycleChanged()
         {
+            if (lifecycle != null && lifecycle.BindingGeneration > 1) requireNeutral = true;
             ClearInput();
             GameplayInvalidated?.Invoke();
         }

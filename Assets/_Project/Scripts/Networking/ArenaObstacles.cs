@@ -25,6 +25,10 @@ namespace SmallArena.Networking
         [SerializeField] private Material material = null;
         [SerializeField] private GameObject[] reservedSpawns = new GameObject[0];
         private readonly SyncList<ArenaObstacle> networkLayout = new SyncList<ArenaObstacle>();
+        [SyncVar] private int obstacleSeed;
+        [SyncVar] private bool hasObstacleSeed;
+        public int ObstacleSeed => obstacleSeed;
+        public bool HasObstacleSeed => hasObstacleSeed;
         private List<ArenaObstacle> offlineLayout = new List<ArenaObstacle>();
         public IReadOnlyList<ArenaObstacle> Layout => NetworkServer.active || NetworkClient.active ? networkLayout : offlineLayout;
         public IReadOnlyList<Bounds> ReservedBounds => GetReservations();
@@ -45,7 +49,8 @@ namespace SmallArena.Networking
 
         private void Generate(bool networked)
         {
-            var generated = CreateLayout(Guid.NewGuid().GetHashCode(), ColliderBounds(floor, floor.transform.position), GetReservations());
+            obstacleSeed = Guid.NewGuid().GetHashCode(); hasObstacleSeed = true;
+            var generated = CreateLayout(obstacleSeed, ColliderBounds(floor, floor.transform.position), GetReservations());
             if (networked) foreach (var obstacle in generated) networkLayout.Add(obstacle);
             else offlineLayout = generated;
             RenderLayout();

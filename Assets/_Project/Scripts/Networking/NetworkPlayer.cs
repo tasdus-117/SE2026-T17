@@ -18,25 +18,48 @@ namespace SmallArena.Networking
 
         public void RequestAttack(Vector3 aimDirection)
         {
-            if (isLocalPlayer && isClient && NetworkClient.ready) CmdPerformAttack(aimDirection, GetComponent<NetworkHealth>()?.LifeId ?? 0);
+            if (!isLocalPlayer || !isClient || !NetworkClient.ready) return;
+            var health = GetComponent<NetworkHealth>();
+            if (health != null && health.BindingGeneration != 0) CmdPerformAttackBound(aimDirection, health.LifeId, health.BindingGeneration);
+            else CmdPerformAttack(aimDirection, health?.LifeId ?? 0);
+        }
+        [Command(requiresAuthority = true)]
+        private void CmdPerformAttackBound(Vector3 direction, long life, uint generation)
+        {
+            var health = GetComponent<NetworkHealth>();
+            if (health == null || health.LifeId != life || !health.AcceptsBinding(generation)) return;
+            GetComponent<NetworkCombat>()?.PerformAttack(direction);
         }
 
         [Command(requiresAuthority = true)]
         private void CmdPerformAttack(Vector3 aimDirection, long lifeId)
         {
             var health = GetComponent<NetworkHealth>();
+            if (health != null && health.BindingGeneration != 0) return; // Legacy wire is only for unmanaged Bootstrap fixtures.
             if (health != null && health.IsLifecycleBound && health.LifeId != lifeId) return;
             if (TryGetComponent<NetworkCombat>(out var combat)) combat.PerformAttack(aimDirection);
         }
 
         public void RequestPickup(uint itemNetId)
         {
-            if (isLocalPlayer && isClient && NetworkClient.ready) CmdRequestPickup(itemNetId, GetComponent<NetworkHealth>()?.LifeId ?? 0);
+            if (!isLocalPlayer || !isClient || !NetworkClient.ready) return;
+            var health = GetComponent<NetworkHealth>();
+            if (health != null && health.BindingGeneration != 0) CmdRequestPickupBound(itemNetId, health.LifeId, health.BindingGeneration);
+            else CmdRequestPickup(itemNetId, health?.LifeId ?? 0);
+        }
+        [Command(requiresAuthority = true)]
+        private void CmdRequestPickupBound(uint item, long life, uint generation)
+        {
+            var health = GetComponent<NetworkHealth>();
+            if (health == null || health.LifeId != life || !health.AcceptsBinding(generation)) return;
+            if (NetworkServer.spawned.TryGetValue(item, out var identity) && identity != null
+                && identity.TryGetComponent<NetworkLootItem>(out var loot)) loot.TryCollectServer(this);
         }
         [Command(requiresAuthority = true)]
         private void CmdRequestPickup(uint itemNetId, long lifeId)
         {
             var health = GetComponent<NetworkHealth>();
+            if (health != null && health.BindingGeneration != 0) return;
             if (health != null && health.IsLifecycleBound && health.LifeId != lifeId) return;
             if (NetworkServer.spawned.TryGetValue(itemNetId, out var item)
                 && item != null && item.TryGetComponent<NetworkLootItem>(out var loot)) loot.TryCollectServer(this);

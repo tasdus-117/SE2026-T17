@@ -167,6 +167,7 @@ namespace SmallArena.Networking
         public override void Update()
         {
             base.Update();
+            UpdateReconnectClient();
             if (roomDirectory == null) return;
             roomDirectory.Tick();
             if (NetworkServer.active && roomDirectory is LanRoomDirectoryService lan && lan.HostedClaimLost)

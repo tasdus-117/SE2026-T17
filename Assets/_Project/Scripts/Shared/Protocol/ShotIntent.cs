@@ -7,5 +7,6 @@ namespace SmallArena.Protocol
         public double Timestamp;
         public ulong Sequence;
         public long LifeId;
+        public uint BindingGeneration;
     }
 }

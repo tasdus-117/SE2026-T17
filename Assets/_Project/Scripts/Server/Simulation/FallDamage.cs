@@ -20,7 +20,7 @@ namespace SmallArena.Server.Simulation
             if (transform.position.y >= ArenaObstacles.FallHeight) return;
             if (networkHealth != null)
             {
-                if (NetworkServer.active && networkHealth.isServer && networkHealth.CanAct)
+                if (NetworkServer.active && networkHealth.isServer && networkHealth.CanBeDamaged)
                     networkHealth.TakeDamage(networkHealth.CurrentHealth);
             }
             else if (!NetworkServer.active && !NetworkClient.active && offlineHealth != null && !offlineHealth.IsDead)

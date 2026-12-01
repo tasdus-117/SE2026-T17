@@ -20,7 +20,11 @@ namespace SmallArena.Domain
         { SessionId = sessionId; ConnectionId = connectionId; SlotIndex = slot; Character = character; RemainingLives = lives; }
         public string SessionId { get; }
         public string ParticipantId => Character.ParticipantId;
-        public int ConnectionId { get; }
+        public int ConnectionId { get; internal set; }
+        public string PlayerSessionId { get; internal set; } = "";
+        public uint BindingGeneration { get; internal set; }
+        public SessionConnectionState ConnectionState { get; internal set; }
+        public double GraceDeadline { get; internal set; }
         public int SlotIndex { get; }
         public long LifeId => Character.LifeId;
         public bool IsConnected { get; internal set; } = true;
@@ -103,9 +107,54 @@ namespace SmallArena.Domain
             Observe(now); var p = ByConnection(connectionId);
             if (p == null) return false;
             connections.Remove(connectionId); p.IsConnected = false; p.IsSpawned = false; p.LifeState = ParticipantLifeState.Disconnected;
+            p.ConnectionState = SessionConnectionState.Expired;
             if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
             EvaluateElimination(now); return true;
         }
+        public bool AssignPlayerSession(int connectionId, string playerSessionId, uint generation)
+        {
+            var p = ByConnection(connectionId);
+            if (p == null || string.IsNullOrEmpty(playerSessionId) || generation == 0) return false;
+            p.PlayerSessionId = playerSessionId; p.BindingGeneration = generation; return true;
+        }
+        public bool RetainConnection(int connectionId, double now, double? graceDeadline = null)
+        {
+            Observe(now); var p = ByConnection(connectionId);
+            if (p == null || !p.IsSpawned || Phase == MatchLifecyclePhase.WaitingForPlayers) return false;
+            connections.Remove(connectionId); p.IsConnected = false; p.ConnectionState = SessionConnectionState.DisconnectedGrace;
+            p.GraceDeadline = graceDeadline ?? OnlineMatch.AddDuration(now, Configuration.ReconnectGraceSeconds);
+            if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
+            return true;
+        }
+        public bool ExpireRetainedParticipant(string participantId, double now)
+        {
+            Observe(now); var p = ByParticipant(participantId);
+            if (p == null || p.ConnectionState == SessionConnectionState.Expired) return false;
+            connections.Remove(p.ConnectionId); p.IsConnected = p.IsSpawned = false;
+            p.ConnectionState = SessionConnectionState.Expired; p.LifeState = ParticipantLifeState.Disconnected;
+            if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
+            EvaluateElimination(now); return true;
+        }
+        public bool RebindConnection(string participantId, int connectionId, uint generation, double now)
+        {
+            Observe(now); var p = ByParticipant(participantId);
+            if (p == null || p.ConnectionState != SessionConnectionState.DisconnectedGrace || connections.ContainsKey(connectionId)
+                || generation <= p.BindingGeneration) return false;
+            p.ConnectionId = connectionId; p.BindingGeneration = generation;
+            p.ConnectionState = SessionConnectionState.AwaitingBaselineAck;
+            connections.Add(connectionId, p); return true;
+        }
+        public bool CommitBinding(string participantId, uint generation, double now)
+        {
+            Observe(now); var p = ByParticipant(participantId);
+            if (p == null || p.ConnectionState != SessionConnectionState.AwaitingBaselineAck || p.BindingGeneration != generation) return false;
+            p.ConnectionState = SessionConnectionState.Connected; p.IsConnected = true;
+            if (p.Character.TrySetConnection(CharacterConnectionState.Connected, out var next)) p.Character = next;
+            return true;
+        }
+        public bool CanReceiveDamage(MatchParticipantRuntime p, double now) => p != null && ByParticipant(p.ParticipantId) == p
+            && p.IsSpawned && p.ConnectionState != SessionConnectionState.Expired && p.LifeState == ParticipantLifeState.Alive
+            && Phase == MatchLifecyclePhase.InProgress && p.Character.CanReceiveDamage(now);
         public void Tick(double now)
         {
             Observe(now);
@@ -120,7 +169,7 @@ namespace SmallArena.Domain
                 Phase = MatchLifecyclePhase.Countdown;
                 PhaseDeadline = Configuration.CountdownDurationSeconds == 0 ? now : OnlineMatch.AddDuration(now, Configuration.CountdownDurationSeconds);
             }
-            if (Phase == MatchLifecyclePhase.Countdown && Participants.Count(p => p.IsConnected && p.IsSpawned) < 2)
+            if (Phase == MatchLifecyclePhase.Countdown && Participants.Count(p => p.ConnectionState != SessionConnectionState.Expired && p.IsSpawned && (p.IsConnected || now < p.GraceDeadline)) < 2)
             { End(now); return; }
             if (Phase == MatchLifecyclePhase.Countdown && now >= PhaseDeadline)
             {
@@ -131,7 +180,7 @@ namespace SmallArena.Domain
             EvaluateElimination(now);
         }
         public bool CanAct(MatchParticipantRuntime p, double now) => p != null && p.SessionId == SessionId
-            && ByParticipant(p.ParticipantId) == p && p.IsConnected && p.IsSpawned && p.LifeState == ParticipantLifeState.Alive
+            && ByParticipant(p.ParticipantId) == p && p.IsConnected && p.ConnectionState == SessionConnectionState.Connected && p.IsSpawned && p.LifeState == ParticipantLifeState.Alive
             && Phase == MatchLifecyclePhase.InProgress && p.Character.CanReceiveControl(now);
         public bool TryAttack(string id, long lifeId, double now)
         {
@@ -142,7 +191,7 @@ namespace SmallArena.Domain
         public bool TryDamage(string id, long lifeId, int amount, double now, string attackerId = null, long attackerLifeId = 0)
         {
             Observe(now); var p = ByParticipant(id);
-            if (amount <= 0 || !CanAct(p, now)) return false;
+            if (amount <= 0 || !CanReceiveDamage(p, now)) return false;
             var attacker = ByParticipant(attackerId);
             if (attackerId != null && (attacker == null || !CanAct(attacker, now) || attacker.LifeId != attackerLifeId)) return false;
             var actualDamage = Math.Min(amount, p.Character.Health);
@@ -207,7 +256,7 @@ namespace SmallArena.Domain
         private void EvaluateElimination(double now)
         {
             if (Phase == MatchLifecyclePhase.InProgress && Configuration.MaximumLives > 0 && participants.Count >= 2
-                && participants.Values.Count(p => p.IsConnected && p.LifeState != ParticipantLifeState.Eliminated) <= 1) End(now);
+                && participants.Values.Count(p => p.ConnectionState != SessionConnectionState.Expired && p.LifeState != ParticipantLifeState.Eliminated) <= 1) End(now);
         }
         private void End(double now)
         {
@@ -224,7 +273,7 @@ namespace SmallArena.Domain
         public void Teardown(double now)
         {
             Observe(now);
-            foreach (var p in Participants) { p.IsConnected = false; p.IsSpawned = false; p.LifeState = ParticipantLifeState.Disconnected; }
+            foreach (var p in Participants) { p.IsConnected = false; p.IsSpawned = false; p.LifeState = ParticipantLifeState.Disconnected; p.ConnectionState = SessionConnectionState.Expired; }
             connections.Clear();
             if (Phase != MatchLifecyclePhase.Ended) Match.TryAbort();
             End(now);

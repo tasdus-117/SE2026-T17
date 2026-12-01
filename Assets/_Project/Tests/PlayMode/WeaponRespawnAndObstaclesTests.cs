@@ -60,12 +60,12 @@ namespace SmallArena.Tests.PlayMode
         {
             ushort hash = 0; bool found = false;
             for (var n = 0; n <= ushort.MaxValue; n++)
-                if (RemoteProcedureCalls.GetDelegate((ushort)n)?.Method.Name.Contains("CmdPerformAttack") == true)
+                if (RemoteProcedureCalls.GetDelegate((ushort)n)?.Method.Name.Contains("CmdPerformAttackBound") == true)
                 { hash = (ushort)n; found = true; break; }
             Assert.That(found, Is.True);
             using (var writer = NetworkWriterPool.Get())
             {
-                writer.WriteVector3(Vector3.forward); writer.WriteVarLong(guest.LifeId);
+                writer.WriteVector3(Vector3.forward); writer.WriteVarLong(guest.LifeId); writer.WriteVarUInt(guest.BindingGeneration);
                 transport.SendFromVirtual(2, new CommandMessage { netId = guest.netId,
                     componentIndex = guest.GetComponent<NetworkPlayer>().ComponentIndex, functionHash = hash, payload = writer.ToArraySegment() });
             }

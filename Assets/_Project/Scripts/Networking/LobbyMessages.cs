@@ -10,12 +10,15 @@ namespace SmallArena.Networking
         public int SlotIndex;
         public bool IsReady;
         public bool IsHost;
+        public string PlayerSessionId;
+        public bool IsDisconnectedGrace;
     }
 
     public struct LobbySnapshot : NetworkMessage
     {
         public string RoomCode;
         public string RoomInstanceId;
+        public string LobbySessionId;
         public bool IsPublic;
         public LobbyPhase Phase;
         public int LocalConnectionId;
@@ -26,7 +29,7 @@ namespace SmallArena.Networking
     public struct LobbyReadyRequest : NetworkMessage { public bool IsReady; }
     public struct LobbyAdmissionRequest : NetworkMessage
     {
-        public const int CurrentVersion = 1;
+        public const int CurrentVersion = SmallArena.Protocol.ReconnectProtocol.Version;
         public int Version;
         public string RoomCode;
         public string RoomInstanceId;

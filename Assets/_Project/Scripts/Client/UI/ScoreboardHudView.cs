@@ -31,7 +31,8 @@ namespace SmallArena.Client.UI
             var text = new StringBuilder("<mspace=15>RK  PLAYER    K   D   DAMAGE  STATUS\n");
             foreach (var row in rows)
                 text.AppendFormat("{0,-4}Player {1,-3}{2,-4}{3,-4}{4,-8}{5}\n", row.Rank, row.SlotIndex + 1,
-                    row.Kills, row.Deaths, row.DamageDealt, row.IsConnected ? row.LifeState.ToString() : "Disconnected");
+                    row.Kills, row.Deaths, row.DamageDealt, row.IsConnected ? row.LifeState.ToString() : row.ConnectionState == SessionConnectionState.DisconnectedGrace
+                        || row.ConnectionState == SessionConnectionState.AwaitingBaselineAck ? "Reconnecting" : "Disconnected");
             return text.Append("</mspace>").ToString();
         }
     }

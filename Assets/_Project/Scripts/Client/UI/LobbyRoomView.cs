@@ -111,14 +111,14 @@ namespace SmallArena.Client.UI
                         : $"{index + 1}. Empty slot";
                 if (index < slotStatuses.Length && slotStatuses[index] != null)
                 {
-                    slotStatuses[index].text = !occupied ? "Waiting..." : member.IsReady ? "READY" : "Not Ready";
+                    slotStatuses[index].text = !occupied ? "Waiting..." : member.IsDisconnectedGrace ? "Reconnecting..." : member.IsReady ? "READY" : "Not Ready";
                     slotStatuses[index].color = !occupied ? Color.gray : member.IsReady
                         ? new Color(0.3f, 0.9f, 0.45f) : new Color(1f, 0.6f, 0.25f);
                 }
             }
             var local = members.FirstOrDefault(member => member.ConnectionId == snapshot.LocalConnectionId);
             readyLabel.text = local.IsReady ? "Not Ready" : "Ready";
-            readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting;
+            readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && !local.IsDisconnectedGrace;
             startButton.gameObject.SetActive(local.IsHost);
             startButton.interactable = local.IsHost && snapshot.CanStart;
             leaveButton.interactable = snapshot.Phase == LobbyPhase.Waiting;
