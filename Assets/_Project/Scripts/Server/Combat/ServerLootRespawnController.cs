@@ -67,6 +67,8 @@ namespace SmallArena.Server.Combat
                 UpdateCombatLoot(current, now);
                 return;
             }
+            // A finite club can leave its carrier alive and unarmed without a death or throw.
+            if (State == LootLifecycleState.CarriedByPlayer && carrier != null && !carrier.HasEquippedWeapon) LoseCarrier();
             tracker.Tick(Math.Max(0, now - lastTick)); lastTick = now;
             if (State == LootLifecycleState.CarriedByPlayer) return;
             if (current.Phase != MatchLifecyclePhase.InProgress && current.Phase != MatchLifecyclePhase.Countdown) return;

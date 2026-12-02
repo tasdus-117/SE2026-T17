@@ -22,6 +22,12 @@ destroyed merely to make room for a fresh spawn. Only newly spawned weapons star
 full. Match end/leave/replay cancels spawning
 and clears round-owned items and flights.
 
+Melee-only sessions (`EnableRangedWeapons == false`) retain the single-pickup
+lease. Breaking the club releases that lease on the next server loot tick and
+starts the full configured respawn delay (30 seconds by default), even while its
+former carrier remains alive. The accepted attack cooldown is preserved; the
+broken club does not become a dropped pickup.
+
 Camera aims horizontally along screen centre; pitch changes the view, not the
 weapon's vertical trajectory. Movement uses camera forward/right on XZ, clamped
 to unit length. Camera look while idle does not turn the actor. Accepted attack
@@ -143,6 +149,14 @@ ignored under `TestResults`; none are staged. `gameplay-editmode-final.xml`,
 `GameplaySmokeRun-2/summary.json` and native logs
 record the runs on 02/12/2026. Domain runner and Roslyn results are not presented
 as native tests.
+
+PR #60 follow-up: the new melee-only club-break test failed before the fix with
+`CarriedByPlayer` instead of `RespawningAfterDeath`. After the fix, the loot
+PlayMode group passed 7/7 and the full native PlayMode run passed 537/539 (535
+project cases, zero failures, two existing vendor skips), validated by the strict
+XML checker. Reports: `review60-lease-red.xml`, `review60-loot-green.xml` and
+`review60-playmode.xml` under ignored `TestResults`. Seven-assembly compilation,
+369 domain tests, scaffold, input and `git diff --check` also passed.
 
 ## Quick manual check and limits
 
