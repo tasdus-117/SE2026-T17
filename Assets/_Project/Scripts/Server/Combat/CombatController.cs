@@ -99,10 +99,11 @@ namespace SmallArena.Player
             var weaponInput = inputSource as IWeaponInputSource;
             var throwPressed = weaponInput != null && weaponInput.ConsumeThrowPressed();
             var attack = weaponInput != null ? weaponInput.ConsumeKeyboardAttackPressed() : inputSource.ConsumePunchPressed();
-            if (interact && CanInteract) TryCollectNearbyPickup();
             var aim = transform.forward;
             if (weaponInput != null && weaponInput.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            // G then E: an unarmed same-frame press keeps the pickup, matching reliable online Commands.
             if (throwPressed) TryThrow(aim.x, aim.z);
+            if (interact && CanInteract) TryCollectNearbyPickup();
             if (attack) SubmitAttack(aim.x, aim.z, weaponInput == null);
         }
         private void FixedUpdate() { if (CanSimulate) flights?.Tick(Time.fixedDeltaTime); else flights?.Clear(); }

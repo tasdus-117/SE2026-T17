@@ -19,6 +19,7 @@ using SmallArena.Server.Sessions;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
@@ -218,6 +219,31 @@ namespace SmallArena.Tests.PlayMode
             yield break;
         }
         private static NetworkLootItem Dropped() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.IsDroppedWeapon);
+        [UnityTest] public IEnumerator SameFrameThrowAndPickup_UnarmedKeepsFullClubWithoutLaunching()
+        {
+            yield return Live();
+            InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
+            var item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
+                .First(i => i != null && i.Kind == CombatPickupKind.DamageBuff && !i.IsFlying);
+            Place(shooter, item.transform.position + Vector3.up * .74f);
+            yield return null; yield return null;
+            Assert.That(shooter.HasEquippedWeapon, Is.False);
+            Assert.That(shooter.GetComponent<PlayerInputHandler>().CanCollectGameplayInput, Is.True);
+            try
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E, Key.G)); InputSystem.Update();
+                yield return Until(() => item == null);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
+                yield return null;
+                Assert.That(shooter.HasEquippedWeapon, Is.True, "Same G-before-E contract as offline: keep the pickup.");
+                Assert.That(shooter.GetComponent<NetworkCombat>().CurrentDamage, Is.EqualTo(2));
+                Assert.That(shooter.Durability, Is.EqualTo(12));
+                Assert.That(shooter.GetComponent<NetworkCombat>().CooldownRemaining, Is.Zero);
+                Assert.That(shooter.GetComponent<NetworkCombat>().LastExecution.Sequence, Is.Zero);
+                Assert.That(Dropped(), Is.Null, "An empty throw must not create a flight.");
+            }
+            finally { InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update(); }
+        }
         [UnityTest] public IEnumerator ThrowFollowsStationaryFacingRemovesGunOnceAndRecoversOriginalAmmo()
         {
             yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
@@ -422,6 +448,127 @@ namespace SmallArena.Tests.PlayMode
             lifecycle.ResetForLobby(); yield return new WaitForSeconds(.6f);
             Assert.That(NetworkServer.spawned.Values.Any(i=>i.GetComponent<NetworkLootItem>()!=null),Is.False);
         }
+        private IEnumerator ResumeGuestDuringFlight(NetworkLootItem flight)
+        {
+            var actor = target.netIdentity; var life = target.LifeId; var generation = target.BindingGeneration;
+            var position = flight.transform.position; var velocity = flight.FlightVelocity;
+            Assert.That(flight.IsFlying, Is.True);
+            Assert.That(velocity.sqrMagnitude, Is.GreaterThan(0));
+            transport.DisconnectVirtual(2); yield return Until(() => !NetworkServer.connections.ContainsKey(2));
+            transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
+            transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest { Version = ReconnectProtocol.Version,
+                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId,
+                ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
+            transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
+            Assert.That(baseline.Version, Is.EqualTo(5));
+            Assert.That(baseline.BindingGeneration, Is.GreaterThan(generation));
+            Assert.That(target.LifeId, Is.EqualTo(life));
+            Assert.That(target.CanAct, Is.False, "Rebind must remain input-locked before the exact ACK.");
+            var saved = baseline.Loot.Single(item => item.NetId == flight.netId);
+            Assert.That(saved.IsFlying && saved.IsDroppedWeapon && !saved.IsBullet, Is.True);
+            Assert.That(saved.ActorNetId, Is.EqualTo(flight.FlightActor));
+            Assert.That(saved.Sequence, Is.EqualTo(flight.FlightSequence));
+            Assert.That(Vector3.Distance(new Vector3(saved.X, saved.Y, saved.Z), position), Is.LessThan(.001f));
+            Assert.That(Vector3.Distance(new Vector3(saved.VelocityX, saved.VelocityY, saved.VelocityZ), velocity), Is.LessThan(.001f));
+            Assert.That(saved.Kind, Is.EqualTo(flight.Kind));
+            Assert.That(saved.Ammunition, Is.EqualTo(flight.StoredAmmo));
+            Assert.That(saved.Durability, Is.EqualTo(flight.StoredDurability));
+            Assert.That(saved.NextAttackAt, Is.EqualTo(flight.StoredDeadline));
+            var row = baseline.Participants.Single(p => p.PlayerSessionId == credential.PlayerSessionId);
+            var character = lifecycle.Session.ByParticipant(target.ParticipantId).Character;
+            Assert.That(row.LifeId, Is.EqualTo(life));
+            Assert.That(row.Weapon, Is.EqualTo(target.WeaponMode));
+            Assert.That(row.Ammunition, Is.EqualTo(target.Ammunition));
+            Assert.That(row.Durability, Is.EqualTo(target.Durability));
+            Assert.That(row.NextShotAt, Is.EqualTo(character.NextShotAtSeconds));
+            transport.SendFromVirtual(5, new ReconnectAckMessage { Value = new MatchBaselineAckMessage { PlayerSessionId = baseline.PlayerSessionId,
+                SnapshotId = baseline.SnapshotId, MatchSessionId = baseline.MatchSessionId, StateRevision = baseline.StateRevision, BindingGeneration = baseline.BindingGeneration } });
+            yield return Until(() => target.CanAct);
+            Assert.That(target.BindingGeneration, Is.EqualTo(baseline.BindingGeneration));
+            Assert.That(NetworkServer.connections[5].identity, Is.SameAs(actor));
+            Assert.That(flight.IsFlying, Is.True, "Network handshake must not advance the paused physics fixture.");
+        }
+
+        [UnityTest] public IEnumerator TargetReconnectDuringThrowRestoresFlightAndAttributesOneElimination()
+        {
+            yield return Live(respawn: 30); Arrange();
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 7, 0)), Is.True);
+            var deadline = NetworkTime.localTime + 10;
+            Assert.That(target.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 5, deadline)), Is.True);
+            Assert.That(target.TakeDamage(9), Is.True);
+            var generation = shooter.BindingGeneration; var victimLife = target.LifeId;
+            var hits = 0;
+            Action<HitConfirmedMessage> observe = _ => hits++;
+            var combat = shooter.GetComponent<NetworkCombat>(); combat.HitConfirmed += observe;
+            var previousScale = Time.timeScale;
+            try
+            {
+                combat.RequestFacing(Vector3.forward); combat.RequestThrow();
+                yield return Until(() => Dropped() != null);
+                var flight = Dropped(); var origin = flight.transform.position;
+                yield return Until(() => flight != null && flight.transform.position != origin);
+                Assert.That(target.CurrentHealth, Is.EqualTo(1), "The fixture must disconnect before impact.");
+                // Pause fixed-step physics only; real Mirror disconnect/rebind/ACK messages keep pumping.
+                Time.timeScale = 0;
+                Assert.That(flight.StoredAmmo, Is.EqualTo(7));
+                yield return ResumeGuestDuringFlight(flight);
+                var row = baseline.Participants.Single(p => p.PlayerSessionId == credential.PlayerSessionId);
+                Assert.That(row.CurrentHp, Is.EqualTo(1)); Assert.That(row.Durability, Is.EqualTo(5));
+                Assert.That(row.NextShotAt, Is.EqualTo(deadline));
+                Assert.That(shooter.BindingGeneration, Is.EqualTo(generation), "Only the target rebinds; the flight's attacker remains valid.");
+                Time.timeScale = previousScale;
+                yield return Until(() => target.CurrentHealth == 0 && confirmed.HasValue && !flight.IsFlying);
+                var attacker = lifecycle.Session.ByParticipant(shooter.ParticipantId);
+                var victim = lifecycle.Session.ByParticipant(target.ParticipantId);
+                Assert.That(confirmed.Value.Outcome, Is.EqualTo(HitOutcome.Elimination));
+                Assert.That(confirmed.Value.TargetLifeId, Is.EqualTo(victimLife));
+                Assert.That(confirmed.Value.Sequence, Is.EqualTo(flight.FlightSequence));
+                Assert.That(confirmed.Value.Damage, Is.EqualTo(1));
+                Assert.That(attacker.Kills, Is.EqualTo(1)); Assert.That(attacker.DamageDealt, Is.EqualTo(1));
+                Assert.That(victim.Deaths, Is.EqualTo(1)); Assert.That(hits, Is.EqualTo(1));
+                Assert.That(flight.StoredAmmo, Is.EqualTo(7), "In-flight baseline restoration must not refill the dropped gun.");
+                for (var frame = 0; frame < 5; frame++) yield return new WaitForFixedUpdate();
+                Assert.That(target.CurrentHealth, Is.Zero); Assert.That(victim.Deaths, Is.EqualTo(1));
+                Assert.That(attacker.Kills, Is.EqualTo(1)); Assert.That(attacker.DamageDealt, Is.EqualTo(1));
+                Assert.That(hits, Is.EqualTo(1), "A settled throw cannot confirm or score the impact twice.");
+            }
+            finally { Time.timeScale = previousScale; if (combat != null) combat.HitConfirmed -= observe; }
+        }
+
+        [UnityTest] public IEnumerator AttackerReconnectDuringThrowDoesNotReauthorizeOldGenerationImpact()
+        {
+            yield return Live(); Arrange();
+            Assert.That(target.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 7, 0)), Is.True);
+            var previousScale = Time.timeScale;
+            try
+            {
+                GuestCombat("CmdFacing", GuestIntent(1)); GuestCombat("CmdThrow", GuestIntent(1));
+                yield return Until(() => Dropped() != null);
+                var flight = Dropped(); var origin = flight.transform.position;
+                yield return Until(() => flight != null && flight.transform.position != origin);
+                Assert.That(shooter.CurrentHealth, Is.EqualTo(10), "Disconnect must precede the old-generation impact.");
+                Time.timeScale = 0;
+                yield return ResumeGuestDuringFlight(flight);
+                Assert.That(target.HasEquippedWeapon, Is.False);
+                Assert.That(flight.StoredAmmo, Is.EqualTo(7));
+                Time.timeScale = previousScale;
+                yield return Until(() => !flight.IsFlying);
+                Assert.That(shooter.CurrentHealth, Is.EqualTo(10), "Rebinding the attacker must not authorize its old-generation flight.");
+                var attacker = lifecycle.Session.ByParticipant(target.ParticipantId);
+                Assert.That(attacker.Kills, Is.Zero); Assert.That(attacker.DamageDealt, Is.Zero);
+                // The reconnected generation can still fire a fresh intent after the preserved cooldown.
+                yield return Until(() => target.GetComponent<NetworkCombat>().CooldownRemaining == 0);
+                Assert.That(target.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 7, 0)), Is.True);
+                GuestShot(5, baseline.BindingGeneration, 1);
+                yield return Until(() => shooter.CurrentHealth == 9);
+                Assert.That(target.Ammunition, Is.EqualTo(6));
+                Assert.That(attacker.DamageDealt, Is.EqualTo(1)); Assert.That(attacker.Kills, Is.Zero);
+                for (var frame = 0; frame < 5; frame++) yield return new WaitForFixedUpdate();
+                Assert.That(shooter.CurrentHealth, Is.EqualTo(9)); Assert.That(attacker.DamageDealt, Is.EqualTo(1));
+            }
+            finally { Time.timeScale = previousScale; }
+        }
+
         [UnityTest] public IEnumerator ReconnectBaselineKeepsWeaponAmmoAndFencesFireUntilExactAck()
         {
             yield return Live(); yield return Equip(target, CombatPickupKind.RangedWeapon); Arrange();
