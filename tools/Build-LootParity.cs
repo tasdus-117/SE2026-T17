@@ -21,6 +21,7 @@ namespace SmallArena.Tools
             var loot = Object.Instantiate(source); loot.name = "NetworkLootItem";
             Object.DestroyImmediate(loot.GetComponent<SmallArena.Pickups.WeaponPickup>());
             loot.AddComponent<NetworkIdentity>(); loot.AddComponent<NetworkLootItem>();
+            if (loot.GetComponent<NetworkLootPresentation>() == null) loot.AddComponent<NetworkLootPresentation>();
             var trigger = loot.AddComponent<SphereCollider>(); trigger.isTrigger = true;
             trigger.radius = NetworkLootItem.InteractionRadius / loot.transform.lossyScale.x;
             var lootAsset = PrefabUtility.SaveAsPrefabAsset(loot, "Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");

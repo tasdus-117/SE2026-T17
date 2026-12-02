@@ -40,9 +40,9 @@ namespace SmallArena.Server.Combat
             var muzzleCheck = ServerBallisticsResolver.Trace(attacker, chest, arm.normalized, arm.magnitude, radius);
             if (muzzleCheck.Contact) origin = new Vector3(muzzleCheck.X, muzzleCheck.Y, muzzleCheck.Z);
             var item = Object.Instantiate(spawner.LootPrefab, origin, Quaternion.identity).GetComponent<NetworkLootItem>();
-            item.ConfigureKind(drop?.Kind ?? CombatPickupKind.Ammo);
+            item.ConfigureKind(drop?.Kind ?? CombatPickupKind.RangedWeapon);
             var velocity = direction * (action.IsThrow ? 10 : (float)WeaponProfile.Ranged.ProjectileSpeed) + (action.IsThrow ? Vector3.up * 3 : Vector3.zero);
-            item.ConfigureFlight(!action.IsThrow, action.SessionId, attacker.netId, action.Sequence, drop?.Ammo ?? 0, drop?.NextAttackAt ?? 0, velocity);
+            item.ConfigureFlight(!action.IsThrow, action.SessionId, attacker.netId, action.Sequence, drop?.Ammo ?? 0, drop?.Durability ?? 0, drop?.NextAttackAt ?? 0, velocity);
             var now = NetworkTime.time;
             var flight = new Flight { Item = item, Attacker = attacker, Action = action, Velocity = velocity,
                 Expires = now + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed), FlightExpires = now + 4 };

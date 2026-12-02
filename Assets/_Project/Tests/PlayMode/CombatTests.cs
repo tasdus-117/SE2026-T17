@@ -4,6 +4,8 @@ using System.Collections;
 using System.Linq;
 using NUnit.Framework;
 using SmallArena.Client;
+using SmallArena.Domain;
+using SmallArena.Pickups;
 using SmallArena.Input;
 using SmallArena.Player;
 using SmallArena.Server.Combat;
@@ -195,19 +197,19 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator Punch_IgnoresPlayerAndEnvironmentHealth()
+        public IEnumerator AimedPunch_EnvironmentBlocksBotDamage_AndCannotDamageEnvironmentHealth()
         {
             var self = player.GetComponent<Health>();
             extra = GameObject.CreatePrimitive(PrimitiveType.Cube);
             extra.layer = LayerMask.NameToLayer("Environment");
-            extra.transform.position = player.transform.position + new Vector3(0f, 1f, 0.8f);
+            extra.transform.position = player.transform.position + new Vector3(0f, .25f, 0.8f);
             var environment = extra.AddComponent<Health>();
             Physics.SyncTransforms();
             SetKeys(Key.J);
             yield return null;
             Assert.That(self.CurrentHealth, Is.EqualTo(10));
             Assert.That(environment.CurrentHealth, Is.EqualTo(10));
-            Assert.That(health.CurrentHealth, Is.EqualTo(9));
+            Assert.That(health.CurrentHealth, Is.EqualTo(10));
         }
 
         [UnityTest]
@@ -234,6 +236,121 @@ namespace SmallArena.Tests.PlayMode
             SetKeys(Key.J);
             yield return null;
             Assert.That(health.CurrentHealth, Is.EqualTo(5));
+        }
+
+        [UnityTest]
+        public IEnumerator Club_TwelfthAcceptedMissConsumesLastUse_ThenReturnsToUnarmed()
+        {
+            bot.transform.position += Vector3.forward * 5;
+            Physics.SyncTransforms();
+            combat.SetDamage(2);
+            for (var attack = 0; attack < 12; attack++)
+            {
+                SetKeys(Key.J);
+                yield return null;
+                Assert.That(combat.CurrentDamage, Is.EqualTo(attack == 11 ? 1 : 2));
+                SetKeys();
+                for (var frame = 0; frame < 64; frame++) yield return null;
+            }
+            Assert.That(health.CurrentHealth, Is.EqualTo(10));
+        }
+
+        [UnityTest]
+        public IEnumerator LastClubUse_DealsTwoDamage_AndRejectedCooldownDoesNotSpendUses()
+        {
+            Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
+            combat.SubmitAim(0, 1);
+            Assert.That(health.CurrentHealth, Is.EqualTo(8));
+            Assert.That(combat.HasEquippedWeapon, Is.False);
+            combat.SubmitAim(0, 1);
+            Assert.That(health.CurrentHealth, Is.EqualTo(8));
+            for (var frame = 0; frame < 64; frame++) yield return null;
+            combat.SubmitAim(0, 1);
+            Assert.That(health.CurrentHealth, Is.EqualTo(7));
+        }
+
+        [UnityTest]
+        public IEnumerator RangedShot_TravelsBeforeDamage_AndSpendsOnlyAcceptedAmmo()
+        {
+            var diagnostic = "No impact";
+            combat.ImpactConfirmed += value => diagnostic = $"{value.Outcome} damage={value.Damage} impact=({value.ImpactX},{value.ImpactY},{value.ImpactZ})";
+            Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
+            combat.SubmitAim(float.NaN, 1);
+            Assert.That(combat.RemainingUses, Is.EqualTo(12));
+            combat.SubmitAim(0, 1);
+            Assert.That(combat.RemainingUses, Is.EqualTo(11));
+            Assert.That(health.CurrentHealth, Is.EqualTo(10));
+            combat.SubmitAim(0, 1);
+            Assert.That(combat.RemainingUses, Is.EqualTo(11));
+            yield return WaitForHealthChange(health);
+            Assert.That(health.CurrentHealth, Is.EqualTo(9), diagnostic + " remaining=" + string.Join(",", WeaponPickup.ActivePickups.Select(item => item.transform.position.ToString())));
+        }
+
+        [UnityTest]
+        public IEnumerator EmptyGun_RemainsEquipped_AndCanBeThrown()
+        {
+            yield return null;
+            var diagnostic = "No impact";
+            combat.ImpactConfirmed += value => diagnostic = $"{value.Outcome} damage={value.Damage} impact=({value.ImpactX},{value.ImpactY},{value.ImpactZ})";
+            Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 0, 0, 0)), Is.True);
+            combat.SubmitAim(0, 1);
+            Assert.That(combat.RemainingUses, Is.Zero);
+            Assert.That(combat.CooldownRemaining, Is.Zero);
+            Assert.That(combat.HasEquippedWeapon, Is.True);
+            Assert.That(combat.TryApplyPickup(CombatPickupKind.DamageBuff), Is.False);
+            Assert.That(combat.TryThrow(0, 1), Is.True);
+            Assert.That(combat.HasEquippedWeapon, Is.False);
+            yield return WaitForHealthChange(health);
+            Assert.That(health.CurrentHealth, Is.EqualTo(9), diagnostic + " remaining=" + string.Join(",", WeaponPickup.ActivePickups.Select(item => item.transform.position.ToString())));
+        }
+
+        [UnityTest]
+        public IEnumerator GameplayRevoked_CleansFlightsBeforeTheyCanDamage()
+        {
+            combat.TryApplyPickup(CombatPickupKind.RangedWeapon);
+            combat.SubmitAim(0, 1);
+            combat.SetGameplayAllowed(false);
+            for (var frame = 0; frame < 20; frame++) yield return null;
+            Assert.That(health.CurrentHealth, Is.EqualTo(10));
+            Assert.That(combat.CanSubmit, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator MenuBlocksNewShots_WhileAcceptedProjectileStillFinishes()
+        {
+            yield return null;
+            var diagnostic = "No impact";
+            combat.ImpactConfirmed += value => diagnostic = $"{value.Outcome} damage={value.Damage} impact=({value.ImpactX},{value.ImpactY},{value.ImpactZ})";
+            combat.TryApplyPickup(CombatPickupKind.RangedWeapon);
+            combat.SubmitAim(0, 1);
+            Assert.That(combat.RemainingUses, Is.EqualTo(11));
+            player.GetComponent<PlayerInputHandler>().SetMenuInputBlocked(true);
+            Assert.That(combat.CanSubmit, Is.False);
+            Assert.That(combat.CanInteract, Is.True);
+            yield return WaitForHealthChange(health);
+            Assert.That(health.CurrentHealth, Is.EqualTo(9), diagnostic + " remaining=" + string.Join(",", WeaponPickup.ActivePickups.Select(item => item.transform.position.ToString())));
+        }
+
+        [UnityTest]
+        public IEnumerator RangedShot_EnvironmentHealthIsObstacle_AndCannotReceiveDamage()
+        {
+            yield return null;
+            var diagnostic = "No impact";
+            var outcome = HitOutcome.Missed;
+            combat.ImpactConfirmed += value => { outcome = value.Outcome; diagnostic = $"damage={value.Damage} impact=({value.ImpactX},{value.ImpactY},{value.ImpactZ})"; };
+            bot.transform.position += Vector3.forward * 3;
+            extra = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            extra.layer = 6;
+            extra.transform.position = player.transform.position + new Vector3(0, .25f, 2);
+            var wallHealth = extra.AddComponent<Health>();
+            Physics.SyncTransforms();
+            combat.TryApplyPickup(CombatPickupKind.RangedWeapon);
+            combat.SubmitAim(0, 1);
+            Assert.That(combat.RemainingUses, Is.EqualTo(11));
+            for (var frame = 0; frame < 20; frame++) yield return null;
+            Assert.That(outcome, Is.EqualTo(HitOutcome.BlockedByObstacle), diagnostic + " remaining=" + string.Join(",", WeaponPickup.ActivePickups.Select(item => item.transform.position.ToString())));
+            Assert.That(wallHealth.CurrentHealth, Is.EqualTo(10));
+            Assert.That(health.CurrentHealth, Is.EqualTo(10));
         }
 
         [UnityTest]
@@ -274,6 +391,13 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(serialized.FindProperty("targetLayerMask").intValue, Is.EqualTo(1 << 8));
             }
             finally { SceneManager.UnloadSceneAsync(arena); }
+        }
+
+        private static IEnumerator WaitForHealthChange(Health target)
+        {
+            var deadline = Time.timeAsDouble + 1;
+            while (target.CurrentHealth == 10 && Time.timeAsDouble < deadline)
+                yield return new WaitForFixedUpdate();
         }
 
         private void SetKeys(params Key[] keys)

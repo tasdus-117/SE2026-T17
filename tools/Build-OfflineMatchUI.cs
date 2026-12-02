@@ -55,7 +55,7 @@ namespace SmallArena.Tools
                 new Vector2(32f, -32f), new Vector2(470f, 126f), new Color(0.035f, 0.055f, 0.09f, 0.9f));
             var hp = Text("BotHpText", hud, font, "Bot HP: 10 / 10", 32f, Color.white,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(22f, -15f), new Vector2(426f, 42f));
-            var damage = Text("DamageText", hud, font, "Damage: 1 HP (Unarmed)", 26f,
+            var damage = Text("DamageText", hud, font, "Damage: 1 HP", 26f,
                 new Color(0.66f, 0.85f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
                 new Vector2(22f, -66f), new Vector2(426f, 36f));
             var controls = Text("ControlsText", canvasObject.transform, font, "WASD Move   SPACE Jump\nJ Punch   E Collect", 24f,

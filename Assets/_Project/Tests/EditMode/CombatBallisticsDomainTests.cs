@@ -6,6 +6,44 @@ namespace SmallArena.Tests.EditMode
 {
     public sealed class CombatBallisticsDomainTests
     {
+        [TestCase(CombatPickupKind.DamageBuff, CombatPickupKind.RangedWeapon)]
+        [TestCase(CombatPickupKind.RangedWeapon, CombatPickupKind.DamageBuff)]
+        [TestCase(CombatPickupKind.RangedWeapon, CombatPickupKind.RangedWeapon)]
+        public void HoldingAnyWeaponRejectsAnotherWithoutChangingLoadout(CombatPickupKind first, CombatPickupKind second)
+        {
+            var match = Match(); var p = match.ByParticipant("A");
+            Assert.That(match.TryCombatPickup("A", first, 1), Is.True);
+            var held = p.Character.Loadout;
+            Assert.That(match.TryCombatPickup("A", second, 1), Is.False);
+            Assert.That(p.Character.Loadout, Is.SameAs(held));
+            Assert.That(match.ToggleWeapon("A", 1), Is.False);
+        }
+        [Test] public void ClubSpendsAcceptedMissesAndBreaksOnTwelfthAttack()
+        {
+            var match = Match(); var p = match.ByParticipant("A");
+            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1);
+            for (var i = 1; i <= 12; i++)
+            {
+                Assert.That(p.Character.Loadout.DamageBonus, Is.EqualTo(1));
+                Assert.That(match.TryAttack("A", p.LifeId, i), Is.True);
+                Assert.That(match.TryAttack("A", p.LifeId, i + .5), Is.False);
+            }
+            Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 13, out _), Is.False);
+        }
+        [Test] public void EmptyGunStaysEquippedAndCannotBeRefilledByAnyPickup()
+        {
+            var match = Match(); var p = match.ByParticipant("A");
+            match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
+            for (var i = 1; i <= 12; i++) match.TryAttack("A", p.LifeId, i);
+            Assert.That(p.Character.Loadout.OwnsRanged, Is.True);
+            var empty = p.Character.Loadout;
+            foreach (CombatPickupKind kind in Enum.GetValues(typeof(CombatPickupKind)))
+                Assert.That(match.TryCombatPickup("A", kind, 13), Is.False);
+            Assert.That(p.Character.Loadout, Is.SameAs(empty));
+            Assert.That(match.TryAttack("A", p.LifeId, 13), Is.False);
+            Assert.That(p.Character.NextShotAtSeconds, Is.EqualTo(13));
+        }
         [TestCase(-2, 2, true, .25)] [TestCase(0, 2, true, 0)]
         [TestCase(2, 3, false, 0)] [TestCase(2, -2, true, .25)]
         public void SegmentAabbClipsBothDirectionsAndInsideOrigins(double a, double b, bool hit, double expected)
@@ -35,26 +73,26 @@ namespace SmallArena.Tests.EditMode
             Assert.That(match.ByParticipant("A").Character.Loadout.DamageBonus + melee.Damage, Is.EqualTo(2));
             Assert.That(WeaponProfile.Ranged.Range, Is.EqualTo(30)); Assert.That(WeaponProfile.Ranged.ProjectileSpeed, Is.EqualTo(24));
         }
-        [Test] public void AtomicAmmoCooldownAndSwitchPreserveOneDeadline()
+        [Test] public void AtomicAmmoCooldownAndRejectedSwitchPreserveOneDeadline()
         {
             var match = Match(); var player = match.ByParticipant("A");
             Assert.That(match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1), Is.True);
             Assert.That(match.TryAttack("A", player.LifeId, 1), Is.True);
             Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(11)); Assert.That(player.Character.NextShotAtSeconds, Is.EqualTo(2));
             Assert.That(match.TryAttack("A", player.LifeId, 1.99), Is.False);
-            Assert.That(match.ToggleWeapon("A", 1.99), Is.True); Assert.That(match.TryAttack("A", player.LifeId, 1.99), Is.False);
+            Assert.That(match.ToggleWeapon("A", 1.99), Is.False); Assert.That(match.TryAttack("A", player.LifeId, 1.99), Is.False);
             Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(11));
-            Assert.That(match.TryAttack("A", player.LifeId, 2), Is.True); Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(11));
+            Assert.That(match.TryAttack("A", player.LifeId, 2), Is.True); Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(10));
         }
-        [Test] public void EmptyMagazineRejectsWithoutCooldownAndAmmoPickupIsCapped()
+        [Test] public void EmptyMagazineRejectsWithoutCooldownAndAmmoPickupIsDisabled()
         {
             var match = Match(); var player = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
             for (var i = 1; i <= 12; i++) Assert.That(match.TryAttack("A", player.LifeId, i), Is.True);
             Assert.That(player.Character.Loadout.Ammo, Is.Zero); Assert.That(match.TryAttack("A", player.LifeId, 13), Is.False);
             Assert.That(player.Character.NextShotAtSeconds, Is.EqualTo(13));
-            Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.True);
-            Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.True);
-            Assert.That(player.Character.Loadout.Ammo, Is.EqualTo(24)); Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.False);
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.Ammo, 13), Is.False);
+            Assert.That(player.Character.Loadout.Ammo, Is.Zero);
+            Assert.That(CombatLoadout.Empty.Pickup(CombatPickupKind.Ammo, true), Is.SameAs(CombatLoadout.Empty));
         }
         [Test] public void WrongLifeGraceAndUnackedBindingsCannotSpendAmmunition()
         {
@@ -115,13 +153,21 @@ namespace SmallArena.Tests.EditMode
             Assert.That(drop.Ammo, Is.Zero); Assert.That(match.TryRecoverWeapon("A", drop, 13), Is.True);
             Assert.That(p.Character.Loadout.Ammo, Is.Zero); Assert.That(match.TryAttack("A", p.LifeId, 14), Is.False);
         }
-        [Test] public void ThrownBuffTransfersOneLeaseAndDoesNotDuplicateStoredGun()
+        [Test] public void ThrownClubTransfersRemainingDurabilityWithoutReserveSlot()
         {
-            var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
-            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.ToggleWeapon("A", 1);
-            Assert.That(match.TryThrowWeapon("A", p.LifeId, 1, out var drop), Is.True);
+            var match = Match(); var p = match.ByParticipant("A");
+            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.TryAttack("A", p.LifeId, 1);
+            Assert.That(match.TryThrowWeapon("A", p.LifeId, 2, out var drop), Is.True);
             Assert.That(drop.Kind, Is.EqualTo(CombatPickupKind.DamageBuff));
-            Assert.That(p.Character.Loadout.DamageBonus, Is.Zero); Assert.That(p.Character.Loadout.OwnsRanged, Is.True);
+            Assert.That(drop.Durability, Is.EqualTo(11)); Assert.That(drop.Ammo, Is.Zero);
+            Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
+            Assert.That(match.TryRecoverWeapon("B", drop, 2), Is.True);
+            var b = match.ByParticipant("B");
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(11));
+            Assert.That(match.TryAttack("B", b.LifeId, 2.9), Is.False);
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(11));
+            Assert.That(match.TryAttack("B", b.LifeId, 3), Is.True);
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(10));
             var tracker = new LootRespawnTracker(); tracker.TryPickUp("A");
             Assert.That(tracker.DropOnMap("A"), Is.True); Assert.That(tracker.DropOnMap("A"), Is.False);
             Assert.That(tracker.TryPickUp("B"), Is.True);

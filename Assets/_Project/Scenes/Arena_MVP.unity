@@ -325,6 +325,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9e6ebbde5a944061adf0aa4cfeb75b14, type: 3}
   m_Name:
   m_EditorClassIdentifier: SmallArena.Networking::SmallArena.Networking.ArenaObstacles
+  syncDirection: 0
+  syncMode: 0
+  syncInterval: 0
   floor: {fileID: 1100005}
   material: {fileID: 2100000, guid: 9a07cd24dc784485af626c5975137907, type: 2}
   reservedSpawns:
@@ -371,7 +374,13 @@ PrefabInstance:
     - {fileID: 1009, guid: cf2ac3b249e940d4af247e7ec57e65f7, type: 3}
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 1001, guid: cf2ac3b249e940d4af247e7ec57e65f7, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2000008}
+    - targetCorrespondingSourceObject: {fileID: 1001, guid: cf2ac3b249e940d4af247e7ec57e65f7, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2000007}
   m_SourcePrefab: {fileID: 100100000, guid: cf2ac3b249e940d4af247e7ec57e65f7, type: 3}
 --- !u!4 &2000002 stripped
 Transform:
@@ -700,6 +709,10 @@ MonoBehaviour:
   followOffset: {x: 0, y: 4.5, z: -6}
   smoothTime: 0.15
   pitchAngle: 30
+  lookSensitivity: 0.12
+  minimumPitch: 5
+  maximumPitch: 65
+  orbitSmoothTime: 0.05
 --- !u!114 &330585549
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1262,7 +1275,7 @@ RectTransform:
   m_AnchorMin: {x: 1, y: 1}
   m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: -32, y: -32}
-  m_SizeDelta: {x: 560, y: 90}
+  m_SizeDelta: {x: 680, y: 90}
   m_Pivot: {x: 1, y: 1}
 --- !u!114 &1225129960
 MonoBehaviour:
@@ -1284,9 +1297,9 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 'WASD Move   SPACE Jump
+  m_text: 'Mouse Look   WASD Move   SPACE Jump
 
-    LMB/J Punch   E Collect   ESC Menu'
+    LMB/J Attack   E Pick up   G Throw   ESC Menu'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -1403,7 +1416,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 32, y: -32}
+  m_AnchoredPosition: {x: 32, y: -180}
   m_SizeDelta: {x: 400, y: 130}
   m_Pivot: {x: 0, y: 1}
 --- !u!114 &1281188077
@@ -2142,7 +2155,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 'Damage: 1 HP (Unarmed)'
+  m_text: 'Damage: 1 HP'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -2856,6 +2869,10 @@ PrefabInstance:
       propertyPath: matchMenu
       value:
       objectReference: {fileID: 4856845769174889503}
+    - target: {fileID: 1567765628433207121, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: offlineSource
+      value:
+      objectReference: {fileID: 2000004}
     - target: {fileID: 4289589290411360377, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_AdditionalShaderChannelsFlag
       value: 25
@@ -2947,7 +2964,10 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 7389523686229651602, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 5590149539074003455}
   m_SourcePrefab: {fileID: 100100000, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
@@ -2970,3 +2990,55 @@ SceneRoots:
   - {fileID: 3000031}
   - {fileID: 4856845769174889502}
   - {fileID: 5590149539074003453}
+--- !u!4 &2000006 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 2002, guid: cf2ac3b249e940d4af247e7ec57e65f7, type: 3}
+  m_PrefabInstance: {fileID: 2000001}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &2000007
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2000003}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3d6cd2ea80bc42179a3deea267f42a33, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: SmallArena.Server::SmallArena.Server.Combat.OfflineLootRespawnController
+  arenaFloor: {fileID: 1100005}
+  initialPickup: {fileID: 2200002}
+--- !u!114 &2000008
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2000003}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 020915e91182470fa4044b6b93ac52b2, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: SmallArena.Client::SmallArena.Client.HeldFireInput
+  input: {fileID: 2000005}
+  muzzle: {fileID: 2000006}
+  sinkProvider: {fileID: 2000004}
+--- !u!1 &5590149539074003454 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 7389523686229651602, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+  m_PrefabInstance: {fileID: 5590149539074003453}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &5590149539074003455
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5590149539074003454}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 609b963e64804b7cb2bdfed729341a36, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: SmallArena.Client::SmallArena.Client.UI.CombatFeedbackPresenter
+  offlineCombat: {fileID: 2000004}

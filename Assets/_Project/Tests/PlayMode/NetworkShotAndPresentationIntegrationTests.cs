@@ -188,23 +188,31 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator HeldLmbUsesFreshHorizontalAim_WithoutLegacyMeleeOrRetryCollector()
         {
             yield return Begin(cooldown: .15);
-            Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None)); Assert.That(Cursor.visible, Is.True);
-            menu.Resume(); Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
+            Assert.That(Cursor.visible, Is.False);
+            menu.Resume();
+            Assert.That(Cursor.visible, Is.False);
+            if (!Application.isBatchMode) Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.Locked));
             var camera = Track(new GameObject("Shot aim camera")).AddComponent<Camera>();
             camera.pixelRect = new Rect(0, 0, Screen.width, Screen.height);
             camera.transform.position = new Vector3(998, 10, 996);
-            camera.transform.LookAt(new Vector3(1001.2f, 1.25f, 1000));
+            camera.transform.rotation = Quaternion.Euler(35, 90, 0);
             var muzzle = NetworkClient.localPlayer.transform.Find("ShotMuzzle");
             // First bring the native replica onto the server's pose; the target is sideways from fixed +Z melee.
             yield return Until(() => Vector3.Distance(owner.transform.position, ownerServer.transform.position) < .05);
             var held = NetworkClient.localPlayer.GetComponent<HeldFireInput>();
             held.Configure(NetworkClient.localPlayer.GetComponent<PlayerInputHandler>(), camera, muzzle, sink);
             NetworkClient.localPlayer.GetComponent<NetworkCombatInput>().enabled = true;
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(Screen.width * .5f, Screen.height * .5f) });
+            // Cursor position and pitch must not steer the horizontal camera-center shot.
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(Screen.width * .1f, Screen.height * .9f) });
             InputSystem.Update(); yield return null; yield return null;
             Press(mouse.leftButton); InputSystem.Update();
             yield return Until(() => other.CurrentHealth <= 8 && source.Current.DamageDealt >= 2);
             Assert.That(transport.ShotTemplate.HasValue, Is.True); Assert.That(source.Current.WeaponDamage, Is.EqualTo(1));
+            camera.transform.rotation = Quaternion.Euler(-45, -90, 0);
+            var combat = ownerServer.GetComponent<NetworkCombat>();
+            yield return Until(() => combat.LastExecution.ImpactX < combat.LastExecution.OriginX);
+            Assert.That(combat.LastExecution.ImpactY, Is.EqualTo(combat.LastExecution.OriginY).Within(.001f));
+            camera.transform.rotation = Quaternion.Euler(35, 90, 0);
             Release(mouse.leftButton); InputSystem.Update(); yield return null; yield return null; var hp = other.CurrentHealth;
             yield return new WaitForSeconds(.2f); Assert.That(other.CurrentHealth, Is.EqualTo(hp));
         }

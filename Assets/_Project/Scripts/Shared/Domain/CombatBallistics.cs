@@ -27,35 +27,41 @@ namespace SmallArena.Domain
 
     public sealed class CombatLoadout
     {
+        public const int ClubDurability = 12;
         public static readonly CombatLoadout Empty = new CombatLoadout(WeaponMode.Melee, false, 0, 0);
-        private CombatLoadout(WeaponMode mode, bool ownsRanged, int ammo, int bonus)
-        { Mode = mode; OwnsRanged = ownsRanged; Ammo = ammo; DamageBonus = bonus; }
+        private CombatLoadout(WeaponMode mode, bool ownsRanged, int ammo, int durability)
+        { Mode = mode; OwnsRanged = ownsRanged; Ammo = ammo; Durability = durability; }
         public WeaponMode Mode { get; }
         public bool OwnsRanged { get; }
         public int Ammo { get; }
-        public int DamageBonus { get; }
+        public int Durability { get; }
+        public bool HasWeapon => OwnsRanged || Durability > 0;
+        public int RemainingUses => OwnsRanged ? Ammo : Durability;
+        public int MaximumUses => OwnsRanged ? WeaponProfile.Ranged.Magazine : HasWeapon ? ClubDurability : 0;
+        public int DamageBonus => Durability > 0 ? 1 : 0;
         public bool HasAmmunition => Mode == WeaponMode.Melee || OwnsRanged && Ammo > 0;
-        public CombatLoadout WithoutBuff() => DamageBonus == 0 ? this : new CombatLoadout(Mode, OwnsRanged, Ammo, 0);
-        public CombatLoadout Consume() => Mode == WeaponMode.Ranged && Ammo > 0 ? new CombatLoadout(Mode, OwnsRanged, Ammo - 1, DamageBonus) : this;
-        public CombatLoadout Toggle() => OwnsRanged ? new CombatLoadout(Mode == WeaponMode.Melee ? WeaponMode.Ranged : WeaponMode.Melee, true, Ammo, DamageBonus) : this;
-        public CombatLoadout DropEquipped() => Mode == WeaponMode.Ranged && OwnsRanged
-            ? new CombatLoadout(WeaponMode.Melee, false, 0, DamageBonus)
-            : Mode == WeaponMode.Melee && DamageBonus > 0 ? WithoutBuff() : this;
+        public CombatLoadout WithoutBuff() => Durability > 0 ? Empty : this;
+        public CombatLoadout Consume() => OwnsRanged && Ammo > 0 ? new CombatLoadout(Mode, true, Ammo - 1, 0)
+            : Durability > 1 ? new CombatLoadout(WeaponMode.Melee, false, 0, Durability - 1) : Durability == 1 ? Empty : this;
+        // Legacy requests remain rejected at the domain boundary; there is no reserve slot.
+        public CombatLoadout Toggle() => this;
+        public CombatLoadout DropEquipped() => HasWeapon ? Empty : this;
         public CombatLoadout Recover(CombatWeaponDrop drop, bool rangedEnabled)
         {
-            if (drop.Kind == CombatPickupKind.DamageBuff) return Pickup(drop.Kind, rangedEnabled);
-            return rangedEnabled && drop.Kind == CombatPickupKind.RangedWeapon && !OwnsRanged
-                && drop.Ammo >= 0 && drop.Ammo <= WeaponProfile.Ranged.Magazine * 2
-                ? new CombatLoadout(WeaponMode.Ranged, true, drop.Ammo, DamageBonus) : this;
+            if (HasWeapon || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return this;
+            if (drop.Kind == CombatPickupKind.DamageBuff && drop.Durability > 0 && drop.Durability <= ClubDurability && drop.Ammo == 0)
+                return new CombatLoadout(WeaponMode.Melee, false, 0, drop.Durability);
+            return rangedEnabled && drop.Kind == CombatPickupKind.RangedWeapon && drop.Durability == 0
+                && drop.Ammo >= 0 && drop.Ammo <= WeaponProfile.Ranged.Magazine
+                ? new CombatLoadout(WeaponMode.Ranged, true, drop.Ammo, 0) : this;
         }
         public CombatLoadout Pickup(CombatPickupKind kind, bool rangedEnabled)
         {
+            if (HasWeapon) return this;
             switch (kind)
             {
-                case CombatPickupKind.DamageBuff: return DamageBonus == 0 ? new CombatLoadout(Mode, OwnsRanged, Ammo, 1) : this;
-                case CombatPickupKind.RangedWeapon: return rangedEnabled && !OwnsRanged ? new CombatLoadout(WeaponMode.Ranged, true, WeaponProfile.Ranged.Magazine, DamageBonus) : this;
-                case CombatPickupKind.Ammo: return rangedEnabled && OwnsRanged && Ammo < WeaponProfile.Ranged.Magazine * 2
-                    ? new CombatLoadout(Mode, true, Math.Min(WeaponProfile.Ranged.Magazine * 2, Ammo + WeaponProfile.Ranged.Magazine), DamageBonus) : this;
+                case CombatPickupKind.DamageBuff: return new CombatLoadout(WeaponMode.Melee, false, 0, ClubDurability);
+                case CombatPickupKind.RangedWeapon: return rangedEnabled ? new CombatLoadout(WeaponMode.Ranged, true, WeaponProfile.Ranged.Magazine, 0) : this;
                 default: return this;
             }
         }
@@ -64,9 +70,12 @@ namespace SmallArena.Domain
     public readonly struct CombatWeaponDrop
     {
         public CombatWeaponDrop(CombatPickupKind kind, int ammo, double nextAttackAt)
-        { Kind = kind; Ammo = ammo; NextAttackAt = nextAttackAt; }
+            : this(kind, ammo, kind == CombatPickupKind.DamageBuff ? CombatLoadout.ClubDurability : 0, nextAttackAt) { }
+        public CombatWeaponDrop(CombatPickupKind kind, int ammo, int durability, double nextAttackAt)
+        { Kind = kind; Ammo = ammo; Durability = durability; NextAttackAt = nextAttackAt; }
         public CombatPickupKind Kind { get; }
         public int Ammo { get; }
+        public int Durability { get; }
         public double NextAttackAt { get; }
     }
 

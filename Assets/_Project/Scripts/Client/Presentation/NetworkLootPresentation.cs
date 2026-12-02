@@ -1,4 +1,5 @@
 using SmallArena.Networking;
+using SmallArena.Protocol;
 using UnityEngine;
 
 namespace SmallArena.Client.Presentation
@@ -6,24 +7,54 @@ namespace SmallArena.Client.Presentation
     [DisallowMultipleComponent]
     public sealed class NetworkLootPresentation : MonoBehaviour
     {
-        private NetworkLootItem item;
+        private ICombatLootPresentationSource item;
+        private NetworkLootItem networkItem;
         private GameObject model;
         private Material material;
-        private void Awake() => item = GetComponent<NetworkLootItem>();
+        private Renderer[] originals;
+        private bool[] previousForceOff;
+        private bool flying;
+        private void Awake()
+        {
+            item = GetComponent<ICombatLootPresentationSource>();
+            networkItem = GetComponent<NetworkLootItem>();
+        }
+        private void Start() => Initialize();
+        private void Initialize()
+        {
+            if (model != null || item == null || networkItem != null && !networkItem.isClient) return;
+            originals = GetComponentsInChildren<Renderer>(true); previousForceOff = new bool[originals.Length];
+            for (var i = 0; i < originals.Length; i++)
+            { previousForceOff[i] = originals[i].forceRenderingOff; originals[i].forceRenderingOff = true; }
+            material = CombatModels.Material(); model = CombatModels.Build(transform, material, item.Kind, item.IsBullet);
+            flying = item.IsFlying; SetScale();
+        }
+        private void SetScale()
+        {
+            var scale = transform.lossyScale;
+            var size = item.IsBullet || item.IsFlying ? 1 : 1.5f;
+            model.transform.localScale = new Vector3(size / Mathf.Max(.001f, Mathf.Abs(scale.x)),
+                size / Mathf.Max(.001f, Mathf.Abs(scale.y)), size / Mathf.Max(.001f, Mathf.Abs(scale.z)));
+        }
         private void Update()
         {
-            if (item == null || !item.isClient) return;
-            if (model == null)
-            {
-                foreach (var renderer in GetComponentsInChildren<Renderer>()) renderer.enabled = false;
-                material = CombatModels.Material(); model = CombatModels.Build(transform, material, item.Kind, item.IsBullet);
-                // Props are authored in metres; the existing loot root has scale 0.6.
-                model.transform.localScale = Vector3.one / .6f * (item.IsBullet || item.IsFlying ? 1 : 1.5f);
-            }
-            if (item.IsFlying && item.FlightVelocity.sqrMagnitude > .001f)
-                model.transform.rotation = Quaternion.LookRotation(item.FlightVelocity) * (item.IsBullet ? Quaternion.identity : Quaternion.Euler((float)(Mirror.NetworkTime.time - item.FlightStarted) * 450, 0, 0));
-            else model.transform.localRotation = Quaternion.Euler(0, (float)Mirror.NetworkTime.time * 45, 0);
+            Initialize(); if (model == null) return;
+            model.SetActive(!item.IsCollected && (networkItem == null || networkItem.isClient));
+            if (!model.activeSelf) return;
+            if (flying != item.IsFlying) { flying = item.IsFlying; SetScale(); }
+            var now = networkItem != null ? Mirror.NetworkTime.time : Time.timeAsDouble;
+            var velocity = new Vector3(item.VelocityX, item.VelocityY, item.VelocityZ);
+            if (item.IsFlying && velocity.sqrMagnitude > .001f)
+                model.transform.rotation = Quaternion.LookRotation(velocity) * (item.IsBullet ? Quaternion.identity : Quaternion.Euler((float)(now - item.FlightStarted) * 450, 0, 0));
+            else model.transform.localRotation = Quaternion.Euler(0, (float)now * 45, 0);
         }
-        private void OnDestroy() { if (material != null) Destroy(material); }
+        private void OnDestroy()
+        {
+            if (originals != null)
+                for (var i = 0; i < originals.Length; i++)
+                    if (originals[i] != null) originals[i].forceRenderingOff = previousForceOff[i];
+            if (model != null) Destroy(model);
+            if (material != null) Destroy(material);
+        }
     }
 }

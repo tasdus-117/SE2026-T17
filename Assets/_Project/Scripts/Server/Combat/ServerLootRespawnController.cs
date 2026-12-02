@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Mirror;
 using SmallArena.Domain;
 using SmallArena.Networking;
@@ -29,6 +28,7 @@ namespace SmallArena.Server.Combat
         private readonly List<NetworkLootItem> combatItems = new List<NetworkLootItem>(2);
         private int combatItemsSpawned;
         private double nextCombatPlacement;
+        private double nextCombatRenewal;
         private double lastTick, nextPlacement, respawnNotBefore;
         public LootLifecycleState State => tracker?.State ?? LootLifecycleState.Cancelled;
         public double RemainingSeconds => tracker?.RemainingSeconds ?? 0;
@@ -62,19 +62,12 @@ namespace SmallArena.Server.Combat
                 Close(); requested = true; session = current;
                 tracker = new LootRespawnTracker(current.Configuration.WeaponRespawnDelaySeconds); lastTick = now;
             }
-            tracker.Tick(Math.Max(0, now - lastTick)); lastTick = now;
-            if (current.Configuration.EnableRangedWeapons && combatItemsSpawned < 2 && now >= nextCombatPlacement
-                && (current.Phase == MatchLifecyclePhase.Countdown || current.Phase == MatchLifecyclePhase.InProgress))
+            if (current.Configuration.EnableRangedWeapons)
             {
-                nextCombatPlacement = now + .5;
-                if (TrySelectPosition(random.Next(), out var spot) && !combatItems.Any(i => i != null && Vector3.Distance(i.transform.position, spot) < 2)
-                    && (mapItem == null || Vector3.Distance(mapItem.transform.position, spot) >= 2))
-                {
-                    var extra = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
-                    extra.ConfigureKind(combatItemsSpawned == 0 ? CombatPickupKind.RangedWeapon : CombatPickupKind.Ammo);
-                    NetworkServer.Spawn(extra.gameObject); combatItems.Add(extra); combatItemsSpawned++;
-                }
+                UpdateCombatLoot(current, now);
+                return;
             }
+            tracker.Tick(Math.Max(0, now - lastTick)); lastTick = now;
             if (State == LootLifecycleState.CarriedByPlayer) return;
             if (current.Phase != MatchLifecyclePhase.InProgress && current.Phase != MatchLifecyclePhase.Countdown) return;
             if (State == LootLifecycleState.RespawningAfterDeath && (!tracker.IsReady || now < respawnNotBefore || current.Phase != MatchLifecyclePhase.InProgress)) return;
@@ -85,6 +78,23 @@ namespace SmallArena.Server.Combat
             NetworkServer.Spawn(item); mapItem = item.GetComponent<NetworkLootItem>();
             mapItem.SetServerClaim(Claim);
             if (tracker.IsReady) tracker.ConfirmSpawn();
+        }
+        private void UpdateCombatLoot(MatchSessionRuntime current, double now)
+        {
+            if (now < nextCombatPlacement || current.Phase != MatchLifecyclePhase.Countdown && current.Phase != MatchLifecyclePhase.InProgress) return;
+            nextCombatPlacement = now + .5;
+            combatItems.RemoveAll(item => item == null);
+            // Two initial types ensure each match exposes both weapons; renewals are random.
+            if (combatItemsSpawned >= 2 && (current.Phase != MatchLifecyclePhase.InProgress || now < nextCombatRenewal)) return;
+            var count = 0;
+            foreach (var identity in NetworkServer.spawned.Values)
+                if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected) count++;
+            if (count >= 4 || !TrySelectPosition(random.Next(), out var spot)) return;
+            var extra = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
+            extra.ConfigureKind(combatItemsSpawned == 0 ? CombatPickupKind.DamageBuff : combatItemsSpawned == 1
+                ? CombatPickupKind.RangedWeapon : random.Next(2) == 0 ? CombatPickupKind.DamageBuff : CombatPickupKind.RangedWeapon);
+            NetworkServer.Spawn(extra.gameObject); combatItems.Add(extra); combatItemsSpawned++;
+            nextCombatRenewal = now + current.Configuration.WeaponRespawnDelaySeconds;
         }
         private bool Claim(NetworkPlayer player)
         {
@@ -140,40 +150,28 @@ namespace SmallArena.Server.Combat
         private void Close()
         {
             Cancel(); tracker = null; session = null; requested = false; nextPlacement = respawnNotBefore = 0;
-            combatItemsSpawned = 0; nextCombatPlacement = 0;
+            combatItemsSpawned = 0; nextCombatPlacement = nextCombatRenewal = 0;
             LastCandidates = Array.Empty<Vector3>();
             LastPlayers = Array.Empty<Vector3>();
         }
         [Server] public bool TrySelectPosition(int seed, out Vector3 position)
         {
             position = default;
-            var floor = lifecycle.ArenaFloor;
-            if (!NetworkServer.active || lifecycle.Session == null || floor == null || !floor.enabled) return false;
-            Physics.SyncTransforms(); var bounds = floor.bounds;
-            if (bounds.size.x <= WallMargin * 2 || bounds.size.z <= WallMargin * 2) return false;
-            var players = NetworkServer.spawned.Values.Where(i => i != null).Select(i => i.GetComponent<NetworkHealth>())
-                .Where(h => h != null && h.IsLifecycleBound && h.SessionId == lifecycle.Session.SessionId
-                    && h.LifeState == ParticipantLifeState.Alive && !h.IsDead)
-                .Select(h => new LootPoint(h.transform.position.x, h.transform.position.z)).ToArray();
-            LastPlayers = players.Select(p => new Vector3((float)p.X, 0, (float)p.Z)).ToArray();
-            var candidates = new List<Vector3>(); var rng = new System.Random(seed);
-            for (var row = 0; row < 4; row++) for (var col = 0; col < 6; col++)
+            if (!NetworkServer.active || lifecycle.Session == null) return false;
+            Physics.SyncTransforms();
+            var players = new List<Vector3>(4);
+            var pickups = new List<Vector3>(4);
+            foreach (var identity in NetworkServer.spawned.Values)
             {
-                var x = bounds.min.x + WallMargin + (float)((col + .15 + .7 * rng.NextDouble()) / 6) * (bounds.size.x - 2 * WallMargin);
-                var z = bounds.min.z + WallMargin + (float)((row + .15 + .7 * rng.NextDouble()) / 4) * (bounds.size.z - 2 * WallMargin);
-                var ray = new Vector3(x, bounds.max.y + 10, z);
-                if (!Physics.Raycast(ray, Vector3.down, out var hit, bounds.size.y + 11, 1 << 6, QueryTriggerInteraction.Ignore)
-                    || hit.collider != floor || hit.normal.y < .9f) continue;
-                var clearanceCenter = new Vector3(x, hit.point.y + Clearance + .04f, z);
-                if (Physics.CheckBox(clearanceCenter, Vector3.one * Clearance, Quaternion.identity, (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore)) continue;
-                if (players.Any(p => p.DistanceSquared(new LootPoint(x, z)) < MinimumPlayerDistance * MinimumPlayerDistance)) continue;
-                candidates.Add(new Vector3(x, hit.point.y + .3f, z));
+                if (identity.TryGetComponent<NetworkHealth>(out var health) && health.IsLifecycleBound
+                    && health.SessionId == lifecycle.Session.SessionId && health.LifeState == ParticipantLifeState.Alive && !health.IsDead)
+                    players.Add(health.transform.position);
+                if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected)
+                    pickups.Add(item.transform.position);
             }
-            LastCandidates = candidates.ToArray();
-            var index = FairLootSpawnSelector.SelectIndex(candidates.Select(p => new LootPoint(p.x, p.z)).ToArray(), players,
-                candidates.Count == 0 ? 0 : rng.Next(candidates.Count));
-            if (index < 0) return false;
-            position = candidates[index]; return true;
+            LastPlayers = players.ToArray();
+            var result = LootSpawnPlacement.TrySelect(lifecycle.ArenaFloor, players, pickups, seed, out position, out var candidates);
+            LastCandidates = candidates; return result;
         }
         private void OnDisable()
         {

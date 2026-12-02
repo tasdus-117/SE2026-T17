@@ -77,7 +77,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Damage(ownerServer), Is.EqualTo(1));
             AttackOwner(Vector3.forward); yield return Until(() => other.CurrentHealth == 9);
             Assert.That(hud.HealthView.HealthBar.maxValue, Is.EqualTo(10));
-            Assert.That(hud.DamageText, Is.EqualTo("Damage: 1 HP (Unarmed)"));
+            Assert.That(hud.DamageText, Is.EqualTo("Damage: 1 HP"));
         }
         [UnityTest]
         public IEnumerator FreshE_CollectsAuthoritatively_ReplicatesBuffAndDealsTwo()
@@ -89,7 +89,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(NetworkClient.spawned.ContainsKey(lootId), Is.True, "No client-side consume prediction.");
             yield return Until(() => !NetworkClient.spawned.ContainsKey(lootId) && owner.GetComponent<NetworkCombat>().CurrentDamage == 2);
             Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.False);
-            Assert.That(hud.DamageText, Is.EqualTo("Damage: 2 HP (Buffed)"));
+            Assert.That(hud.DamageText, Is.EqualTo("Damage: 2 HP"));
             AttackOwner(Vector3.forward); yield return Until(() => other.CurrentHealth == 8);
             for (var i = 0; i < 35; i++) yield return null;
             Assert.That(Damage(ownerServer), Is.EqualTo(2), "Held E never stacks damage.");

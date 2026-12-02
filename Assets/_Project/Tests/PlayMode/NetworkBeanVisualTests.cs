@@ -52,7 +52,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(owner.GetComponent<CharacterController>().enabled, Is.False);
         }
 
-        [UnityTest] public IEnumerator EightKeyboardDirections_ReachServerAndOwnerWithoutRootOrMuzzleRotation()
+        [UnityTest] public IEnumerator EightKeyboardDirections_ReplicateAuthoritativeHeadingAndKeepMuzzleLocalPose()
         {
             yield return StartWorld();
             var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); floor.layer = 6;
@@ -79,9 +79,10 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(Vector3.Dot(clientDelta, heading), Is.GreaterThan(3));
                 Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), heading), Is.LessThan(10));
                 Assert.That(owner.GetComponent<CharacterController>().enabled, Is.False);
-                Assert.That(owner.transform.rotation, Is.EqualTo(Quaternion.identity));
+                Assert.That(Vector3.Angle(ownerServer.transform.forward, heading), Is.LessThan(.1f));
+                Assert.That(Vector3.Angle(owner.transform.forward, heading), Is.LessThan(.1f));
                 Assert.That(muzzle.localPosition, Is.EqualTo(new Vector3(0, .25f, 0)));
-                Assert.That(muzzle.rotation, Is.EqualTo(Quaternion.identity));
+                Assert.That(muzzle.localRotation, Is.EqualTo(Quaternion.identity));
             }
             InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
         }

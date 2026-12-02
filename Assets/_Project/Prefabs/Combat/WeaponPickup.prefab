@@ -15,6 +15,7 @@ GameObject:
   - component: {fileID: 1006}
   - component: {fileID: 1007}
   - component: {fileID: 1008}
+  - component: {fileID: 5463006893052853443}
   m_Layer: 9
   m_Name: WeaponPickup
   m_TagString: Untagged
@@ -156,9 +157,9 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   interactionRadius: 1.5
-  buffedDamage: 2
   pickupCollider: {fileID: 1005}
   pickupRenderer: {fileID: 1004}
+  kind: 0
 --- !u!114 &1008
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -171,6 +172,18 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8a869bd212284fd6abbee6a25d9a1be5, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+--- !u!114 &5463006893052853443
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d81dfc267a4740c6a28315d708445cce, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: SmallArena.Client::SmallArena.Client.Presentation.NetworkLootPresentation
 --- !u!1001 &578286882389170635
 PrefabInstance:
   m_ObjectHideFlags: 0

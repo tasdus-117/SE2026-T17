@@ -1,0 +1,26 @@
+using SmallArena.Protocol;
+using UnityEngine;
+
+namespace SmallArena.Client
+{
+    /// <summary>Pitch changes the view; combat and locomotion remain on the horizontal arena plane.</summary>
+    public static class CameraAim
+    {
+        public static bool TryDirection(Camera camera, out Vector3 direction)
+        {
+            direction = Vector3.zero;
+            if (camera == null || !CombatAim.TryNormalizeHorizontal(camera.transform.forward.x,
+                camera.transform.forward.z, out var x, out var z)) return false;
+            direction = new Vector3(x, 0, z);
+            return true;
+        }
+
+        public static Vector2 Move(Vector2 input, Camera camera)
+        {
+            if (!TryDirection(camera, out var forward)) forward = Vector3.forward;
+            var right = Vector3.Cross(Vector3.up, forward);
+            var world = Vector3.ClampMagnitude(right * input.x + forward * input.y, 1);
+            return new Vector2(world.x, world.z);
+        }
+    }
+}

@@ -130,7 +130,7 @@ internal static class ArenaLayoutVerifier
             expectedTypes.Add(name == "Player" ? "CharacterController" : name == "Bot" ? "CapsuleCollider" : "BoxCollider");
             if (name == "WeaponPickup") expectedTypes.Add("Rigidbody");
             expectedTypes.Add("MonoBehaviour");
-            var expectedCount = expectedTypes.Count + (name == "Player" ? 19 : name == "Bot" ? 2 : 1) + 2;
+            var expectedCount = expectedTypes.Count + (name == "Player" ? 19 : 2) + 2;
             expectedTypes.Add("PrefabInstance");
             Check(prefab.Records.Count == expectedCount && expectedTypes.SetEquals(prefab.Records.Values.Select(item => item.Type)), "Unexpected/duplicate prefab component.");
             var owner = prefab.Named(name);
@@ -226,7 +226,9 @@ internal static class ArenaLayoutVerifier
         Near(Number(health.Data, "maxHealth"), 10); Near(Number(health.Data, "currentHealth"), 10);
         Check(Id(Field(combat.Data, "inputHandler")) == inputAdapter.Id, "Combat input reference is not wired.");
         Check(Number(Map(Field(combat.Data, "targetLayerMask")), "m_Bits") == (1 << expectedLayers["Bot"]), "Punches must target only the Bot layer.");
-        Near(Number(combat.Data, "punchCooldown"), 1); Near(Number(combat.Data, "punchDamage"), 1);
+        var weaponRules = File.ReadAllText(System.IO.Path.Combine(prefix, "Scripts/Shared/Domain/CombatBallistics.cs"));
+        Check(Regex.IsMatch(weaponRules, @"Melee\s*=\s*new WeaponProfile\(WeaponMode.Melee,\s*1,\s*1,\s*1\.8,\s*0\)"), "Shared melee damage/cooldown/range must preserve M3 tuning.");
+        Check(Regex.IsMatch(weaponRules, @"ClubDurability\s*=\s*12") && Regex.IsMatch(weaponRules, @"DamageBonus\s*=>\s*Durability\s*>\s*0\s*\?\s*1\s*:\s*0"), "Only a finite equipped club may add one damage.");
         Near(Number(combat.Data, "hitSphereRadius"), 1.2);
         Check(Vector(combat.Data, "hitSphereOffset") == new Vector3(0, 0.25f, 0.5f), "Unexpected punch sphere offset.");
         Check(!bot.OfType("Rigidbody").Any(), "Bot collider must be static.");
@@ -237,7 +239,10 @@ internal static class ArenaLayoutVerifier
         var pickupGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Server/Combat/WeaponPickup.cs.meta"));
         var pickupComponent = pickup.OfType("MonoBehaviour").Single(item => Text(Map(Field(item.Data, "m_Script")), "guid") == pickupGuid);
         Check(Number(pickupComponent.Data, "m_Enabled") == 1, "WeaponPickup must be enabled.");
-        Near(Number(pickupComponent.Data, "interactionRadius"), 1.5); Near(Number(pickupComponent.Data, "buffedDamage"), 2);
+        Near(Number(pickupComponent.Data, "interactionRadius"), 1.5);
+        Check(Number(pickupComponent.Data, "kind") == 0, "Initial offline pickup must be a new club.");
+        var lootPresentationGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/Presentation/NetworkLootPresentation.cs.meta"));
+        Check(pickup.OfType("MonoBehaviour").Count(item => Text(Map(Field(item.Data, "m_Script")), "guid") == lootPresentationGuid) == 1, "Offline loot must use the shared combat model presenter.");
         Check(Id(Field(pickupComponent.Data, "pickupCollider")) == pickup.Only("BoxCollider").Id, "Pickup collider reference is not wired.");
         Check(Id(Field(pickupComponent.Data, "pickupRenderer")) == pickup.Only("MeshRenderer").Id, "Pickup renderer reference is not wired.");
         Check(Number(pickup.Only("BoxCollider").Data, "m_IsTrigger") == 1, "Pickup collider must be a trigger.");
@@ -298,8 +303,25 @@ internal static class ArenaLayoutVerifier
             if (name == "Player")
                 Check(removed.Select(Id).OrderBy(id => id).SequenceEqual(new long[] { 1009, 1010, 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018, 1021, 1022, 1023 }), "Offline player must remove all network simulation, health, combat, separation and presentation components.");
             else Check(removed.Length == 0, "Unexpected removed prefab component.");
-            foreach (var key in new[] { "m_RemovedGameObjects", "m_AddedGameObjects", "m_AddedComponents" })
+            foreach (var key in new[] { "m_RemovedGameObjects", "m_AddedGameObjects" })
                 Check(!Sequence(Field(modification, key)).Any(), "Unexpected structural prefab override.");
+            var additions = Sequence(Field(modification, "m_AddedComponents")).Select(Map).ToArray();
+            if (name == "Player")
+            {
+                Check(additions.Length == 2, "Offline player requires exactly fire and replenishment adapters.");
+                var expectedScripts = new HashSet<string> { ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/Input/HeldFireInput.cs.meta")),
+                    ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Server/Combat/OfflineLootRespawnController.cs.meta")) };
+                var addedScripts = new HashSet<string>();
+                foreach (var addition in additions)
+                {
+                    Check(Id(Field(addition, "targetCorrespondingSourceObject")) == prefab.Named(name).Id, "Offline adapter must belong to the player root.");
+                    var record = scene.Records[Id(Field(addition, "addedObject"))];
+                    Check(record.Type == "MonoBehaviour" && Number(record.Data, "m_Enabled") == 1, "Offline adapter must be an enabled behaviour.");
+                    addedScripts.Add(Text(Map(Field(record.Data, "m_Script")), "guid"));
+                }
+                Check(expectedScripts.SetEquals(addedScripts), "Only offline fire and loot adapters are permitted.");
+            }
+            else Check(additions.Length == 0, "Unexpected structural prefab component.");
             var changes = Sequence(Field(modification, "m_Modifications")).Select(Map).ToArray();
             Check(changes.Length == 3, "Only XYZ spawn overrides are allowed.");
             var transform = prefab.RootTransform;
@@ -309,7 +331,9 @@ internal static class ArenaLayoutVerifier
             Check(Vector3.Distance(position, spawns[name]) < 0.00001, "Unexpected spawn: " + name);
             Check(roots.Contains(instance.Id), "Prefab instance is missing from SceneRoots.");
             foreach (var strippedTransform in scene.OfType("Transform").Where(item => item.Stripped && Id(Field(item.Data, "m_PrefabInstance")) == instance.Id))
-                Check(Id(Field(strippedTransform.Data, "m_CorrespondingSourceObject")) == transform.Id, "Stripped transform source mismatch.");
+                Check(Id(Field(strippedTransform.Data, "m_CorrespondingSourceObject")) == transform.Id
+                    || name == "Player" && Id(Field(strippedTransform.Data, "m_CorrespondingSourceObject")) == prefab.Component(prefab.Named("ShotMuzzle"), "Transform").Id,
+                    "Stripped transform must be the actor root or explicit shot muzzle.");
             var strippedObject = scene.OfType("GameObject").Single(item => item.Stripped && Id(Field(item.Data, "m_PrefabInstance")) == instance.Id);
             Check(Id(Field(strippedObject.Data, "m_CorrespondingSourceObject")) == prefab.Named(name).Id,
                 "Stripped GameObject source mismatch.");
@@ -322,6 +346,24 @@ internal static class ArenaLayoutVerifier
             Check(box.Min.X > floor.Min.X && box.Max.X < floor.Max.X && box.Min.Z > floor.Min.Z && box.Max.Z < floor.Max.Z, "Spawn outside playable area: " + name);
             Near(box.Min.Y, floor.Max.Y);
         }
+        var offlineLoot = scene.OfType("MonoBehaviour").Single(item => !item.Stripped && Text(Map(Field(item.Data, "m_Script")), "guid")
+            == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Server/Combat/OfflineLootRespawnController.cs.meta")));
+        Check(Id(Field(offlineLoot.Data, "m_GameObject")) == entityObjects["Player"] && Id(Field(offlineLoot.Data, "arenaFloor")) == floorCollider.Id,
+            "Offline replenishment must bind the player and official floor.");
+        var initialLoot = scene.Records[Id(Field(offlineLoot.Data, "initialPickup"))];
+        Check(initialLoot.Stripped && Id(Field(initialLoot.Data, "m_GameObject")) == entityObjects["WeaponPickup"], "Offline replenishment must reuse the initial pickup template.");
+        var offlineFire = scene.OfType("MonoBehaviour").Single(item => !item.Stripped && Text(Map(Field(item.Data, "m_Script")), "guid")
+            == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/Input/HeldFireInput.cs.meta")));
+        Check(Id(Field(offlineFire.Data, "m_GameObject")) == entityObjects["Player"], "Offline fire must belong to the offline player.");
+        var offlineSink = scene.Records[Id(Field(offlineFire.Data, "sinkProvider"))];
+        Check(offlineSink.Stripped && Id(Field(offlineSink.Data, "m_GameObject")) == entityObjects["Player"]
+            && Text(Map(Field(offlineSink.Data, "m_Script")), "guid") == combatGuid, "Offline fire must bind only the offline combat adapter.");
+        var offlineInput = scene.Records[Id(Field(offlineFire.Data, "input"))];
+        Check(offlineInput.Stripped && Id(Field(offlineInput.Data, "m_GameObject")) == entityObjects["Player"]
+            && Text(Map(Field(offlineInput.Data, "m_Script")), "guid") == inputGuid, "Offline fire must bind local input.");
+        var offlineMuzzle = scene.Records[Id(Field(offlineFire.Data, "muzzle"))];
+        Check(offlineMuzzle.Stripped && Id(Field(offlineMuzzle.Data, "m_CorrespondingSourceObject")) == player.Component(player.Named("ShotMuzzle"), "Transform").Id,
+            "Offline fire must bind the same muzzle anchor as multiplayer.");
         for (var first = 0; first < names.Length; first++)
             for (var second = first + 1; second < names.Length; second++)
                 Check(!entityBoxes[names[first]].Overlaps(entityBoxes[names[second]]), "Entity spawns overlap.");
@@ -387,7 +429,7 @@ internal static class ArenaLayoutVerifier
         var damageLabel = scene.Records[Id(Field(ui.Data, "damageText"))];
         var victoryLabel = scene.Records[Id(Field(ui.Data, "victoryText"))];
         Check(Text(hpLabel.Data, "m_text") == "Bot HP: 10 / 10", "Initial HP label is incorrect.");
-        Check(Text(damageLabel.Data, "m_text") == "Damage: 1 HP (Unarmed)", "Initial damage label is incorrect.");
+        Check(Text(damageLabel.Data, "m_text") == "Damage: 1 HP", "Initial damage label is incorrect.");
         Check(Text(victoryLabel.Data, "m_text") == "VICTORY!", "Victory label is incorrect.");
         Check(Id(Field(ui.Data, "victoryBanner")) == scene.Named("VictoryBanner").Id && Number(scene.Named("VictoryBanner").Data, "m_IsActive") == 0,
             "Victory banner must start hidden.");
@@ -422,9 +464,23 @@ internal static class ArenaLayoutVerifier
             "The obstacle generator must reserve every offline and multiplayer spawn.");
         var scope = sceneBehaviours.Single(item => Text(Map(Field(item.Data, "m_Script")), "guid") == scopeGuid);
         Check(Sequence(Field(scope.Data, "offlineRoots")).Select(Id).ToHashSet().SetEquals(new[] { entityObjects["Player"], entityObjects["Bot"], entityObjects["WeaponPickup"], managerObject.Id, Id(Field(ui.Data, "m_GameObject")) }), "Offline scope must disable only offline actors, coordinator and HUD.");
+        var offlineFeedback = sceneBehaviours.Single(item => Text(Map(Field(item.Data, "m_Script")), "guid")
+            == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/UI/CombatFeedbackPresenter.cs.meta")));
+        Check(Id(Field(offlineFeedback.Data, "offlineCombat")) == offlineSink.Id, "Offline HUD must bind the same combat source as fire.");
+        var feedbackOwner = scene.Records[Id(Field(offlineFeedback.Data, "m_GameObject"))];
+        Check(feedbackOwner.Stripped && Text(Map(Field(feedbackOwner.Data, "m_CorrespondingSourceObject")), "guid") == ReadGuid(networkHud.Path + ".meta"),
+            "Shared combat feedback must belong to the saved HUD instance.");
+        var hudInstance = instances.Single(item => Text(Map(Field(item.Data, "m_SourcePrefab")), "guid") == ReadGuid(networkHud.Path + ".meta"));
+        var hpBinding = Sequence(Field(Map(Field(hudInstance.Data, "m_Modification")), "m_Modifications")).Select(Map)
+            .Single(item => Text(item, "propertyPath") == "offlineSource");
+        var hpPresenter = networkHud.OfType("MonoBehaviour").Single(item => Text(Map(Field(item.Data, "m_Script")), "guid")
+            == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/UI/NetworkHealthHUD.cs.meta")));
+        Check(Id(Field(hpBinding, "target")) == hpPresenter.Id && Id(Field(hpBinding, "objectReference")) == offlineSink.Id,
+            "Offline HP and damage HUD must bind the same local actor as its fire and feedback.");
         Check(sceneBehaviours.All(item => packageReferences.Contains(Text(Map(Field(item.Data, "m_Script")), "guid"))
             || Text(Map(Field(item.Data, "m_Script")), "guid") == startGuid || item.Id == scope.Id || item.Id == obstacles.Id || item.Id == layoutIdentity.Id
-            || item.Id == manager.Id || item.Id == follow.Id || item.Id == occlusion.Id || item.Id == readiness.Id || item.Id == ui.Id), "Unexpected scene gameplay script.");
+            || item.Id == manager.Id || item.Id == follow.Id || item.Id == occlusion.Id || item.Id == readiness.Id || item.Id == ui.Id
+            || item.Id == offlineLoot.Id || item.Id == offlineFire.Id || item.Id == offlineFeedback.Id), "Unexpected scene gameplay script.");
         var build = Read(System.IO.Path.Combine(root, "ProjectSettings/EditorBuildSettings.asset")).Only("EditorBuildSettings");
         var buildScenes = Sequence(Field(build.Data, "m_Scenes")).Select(Map).ToArray();
         Check(buildScenes.Length == 3 && Text(buildScenes[0], "path") == "Assets/_Project/Scenes/MainMenu.unity" && Number(buildScenes[0], "enabled") == 1, "MainMenu must be the enabled startup scene.");

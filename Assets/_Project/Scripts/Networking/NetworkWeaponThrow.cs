@@ -10,6 +10,12 @@ namespace SmallArena.Networking
     {
         [SyncVar] private Vector3 facingDirection = Vector3.forward;
         public Vector3 FacingDirection => facingDirection;
+        [Server] public void PublishMovementFacing(Vector3 direction)
+        {
+            if (AttackPoseActive || direction.sqrMagnitude < .0001f) return;
+            facingDirection = new Vector3(direction.x, 0, direction.z).normalized;
+            transform.rotation = Quaternion.LookRotation(facingDirection);
+        }
         public Func<bool> ServerCanLaunch;
         public Action<AttackExecutedEvent, CombatWeaponDrop?> ServerLaunch;
         private readonly ShotRequestGate facingGate = new ShotRequestGate(), throwGate = new ShotRequestGate();
@@ -39,13 +45,14 @@ namespace SmallArena.Networking
         [Command(channel = Channels.Reliable)] private void CmdFacing(ShotIntent intent, NetworkConnectionToClient sender = null)
         {
             if (ValidAction(intent, sender, facingGate) && CombatAim.TryNormalizeHorizontal(intent.AimX, intent.AimZ, out var x, out var z))
-                facingDirection = new Vector3(x, 0, z);
+            { facingDirection = new Vector3(x, 0, z); transform.rotation = Quaternion.LookRotation(facingDirection); }
         }
         [Command(channel = Channels.Reliable)] private void CmdThrow(ShotIntent intent, NetworkConnectionToClient sender = null)
         {
             if (!ValidAction(intent, sender, throwGate) || ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return;
             var weapon = health.WeaponMode;
             var drop = health.ThrowCombatWeapon(); if (!drop.HasValue) return;
+            attackPoseUntil = NetworkTime.time + .5;
             pendingDrop = drop;
             var origin = MuzzlePosition;
             LastExecution = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,

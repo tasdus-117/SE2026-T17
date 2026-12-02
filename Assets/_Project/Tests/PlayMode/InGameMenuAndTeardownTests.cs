@@ -133,11 +133,29 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(input.ConsumeJumpPressed() || input.ConsumePunchPressed() || input.ConsumeInteractPressed(), Is.False);
             view.ResumeButton.onClick.Invoke();
             InputSystem.Update();
-            Assert.That(input.MoveInput.y, Is.EqualTo(1));
+            Assert.That(input.MoveInput, Is.EqualTo(Vector2.zero));
             Assert.That(input.ConsumeJumpPressed() || input.ConsumePunchPressed() || input.ConsumeInteractPressed(), Is.False);
-            Release(keyboard.spaceKey); InputSystem.Update();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
+            yield return null;
             Press(keyboard.spaceKey); InputSystem.Update();
             Assert.That(input.ConsumeJumpPressed(), Is.True, "A new press after resume is accepted.");
+        }
+
+        [UnityTest]
+        public IEnumerator ResumeCapturesCursor_WhileHeldMovementStillRequiresRelease()
+        {
+            yield return OfflineArena();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            InputSystem.Update();
+            Escape();
+            menu.Resume();
+            Assert.That(input.CanCollectGameplayInput, Is.False, "Held movement must remain gated after resume.");
+            Assert.That(Cursor.visible, Is.False, "The release gate must not leave the gameplay cursor visible.");
+            if (!Application.isBatchMode) Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.Locked));
+            input.gameObject.SendMessage("OnApplicationFocus", false);
+            AssertMenuCursor();
+            input.gameObject.SendMessage("OnApplicationFocus", true);
+            Assert.That(Cursor.visible, Is.False, "Focus restoration must refresh cursor capture without another menu action.");
         }
 
         [UnityTest]

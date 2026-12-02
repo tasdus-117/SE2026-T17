@@ -29,8 +29,12 @@ namespace SmallArena.Networking
         [SyncVar] private int ammunition;
         [SyncVar] private bool ownsRanged;
         [SyncVar] private int damageBonus;
+        [SyncVar] private int durability;
         public WeaponMode WeaponMode => weaponMode;
         public int Ammunition => ammunition;
+        public int Durability => durability;
+        public bool HasEquippedWeapon => ownsRanged || durability > 0;
+        public int RemainingWeaponUses => ownsRanged ? ammunition : durability;
         public bool OwnsRangedWeapon => ownsRanged;
         public bool RangedWeaponsEnabled => runtimeConfiguration != null && runtimeConfiguration.EnableRangedWeapons;
         private NetworkCombat runtimeCombat;
@@ -156,6 +160,7 @@ namespace SmallArena.Networking
             maxHealth = configuration.MaxHealth; currentHealth = participant.Character.Health;
             weaponMode = participant.Character.Loadout.Mode; ammunition = participant.Character.Loadout.Ammo;
             ownsRanged = participant.Character.Loadout.OwnsRanged; damageBonus = participant.Character.Loadout.DamageBonus;
+            durability = participant.Character.Loadout.Durability;
             baseDamage = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Damage : configuration.ShotDamage;
             attackCooldown = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Cooldown : configuration.ShotCooldownSeconds;
             shotRange = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Range : configuration.ShotRangeMetres;

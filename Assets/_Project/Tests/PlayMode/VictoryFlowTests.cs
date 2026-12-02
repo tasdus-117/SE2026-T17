@@ -86,7 +86,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
             Assert.That(ui.IsReady && ui.IsBoundTo(manager, health, combat), Is.True);
             Assert.That(hpText.text, Is.EqualTo("Bot HP: 10 / 10"));
-            Assert.That(damageText.text, Is.EqualTo("Damage: 1 HP (Unarmed)"));
+            Assert.That(damageText.text, Is.EqualTo("Damage: 1 HP"));
             Assert.That(banner.activeSelf, Is.False);
             Assert.That(hpText.font, Is.Not.Null);
             Assert.That(ui.GetComponent<Canvas>().renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
@@ -145,8 +145,17 @@ namespace SmallArena.Tests.PlayMode
             SetKeys(Key.E);
             yield return null;
             Assert.That(pickup.IsCollected, Is.True);
-            Assert.That(damageText.text, Is.EqualTo("Damage: 2 HP (Buffed)"));
+            Assert.That(damageText.text, Is.EqualTo("Damage: 2 HP"));
             Assert.That(hpText.text, Is.EqualTo("Bot HP: 7 / 10"));
+        }
+
+        [UnityTest]
+        public IEnumerator Readiness_RejectsEquippedGunEvenWhenDamageStillEqualsOne()
+        {
+            yield return LoadArena();
+            Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.RangedWeapon), Is.True);
+            Assert.That(combat.CurrentDamage, Is.EqualTo(1));
+            Assert.That(manager.GetComponent<OfflineMatchReadinessProbe>().ValidateReadiness().IsReady, Is.False);
         }
 
         [UnityTest]
@@ -197,10 +206,10 @@ namespace SmallArena.Tests.PlayMode
             health.TakeDamage(1);
             combat.SetDamage(2);
             Assert.That(hpText.text, Is.EqualTo("Bot HP: 10 / 10"));
-            Assert.That(damageText.text, Is.EqualTo("Damage: 1 HP (Unarmed)"));
+            Assert.That(damageText.text, Is.EqualTo("Damage: 1 HP"));
             ui.enabled = true;
             Assert.That(hpText.text, Is.EqualTo("Bot HP: 9 / 10"));
-            Assert.That(damageText.text, Is.EqualTo("Damage: 2 HP (Buffed)"));
+            Assert.That(damageText.text, Is.EqualTo("Damage: 2 HP"));
             Object.DestroyImmediate(ui);
             Assert.That(Subscribers(manager, "OnMatchStateChanged"), Is.EqualTo(stateSubscriptions - 1));
             Assert.That(Subscribers(health, "OnHealthChanged"), Is.EqualTo(healthSubscriptions - 1));

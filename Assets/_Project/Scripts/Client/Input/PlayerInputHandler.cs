@@ -7,12 +7,13 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
 using System.Collections.Generic;
+using SmallArena.Client;
 
 namespace SmallArena.Input
 {
     /// <summary>Keyboard actions to intent only. Consumers own match, movement and combat rules.</summary>
     [DisallowMultipleComponent]
-    public sealed class PlayerInputHandler : MonoBehaviour, ICombatInputSource, IMatchEndParticipant
+    public sealed class PlayerInputHandler : MonoBehaviour, IWeaponInputSource, IMatchEndParticipant, IMatchGameplayParticipant
     {
         [SerializeField] private InputActionAsset inputActions;
 
@@ -29,28 +30,52 @@ namespace SmallArena.Input
         private bool mousePunchPressed;
         private Mouse punchMouse;
         private readonly List<RaycastResult> uiHits = new List<RaycastResult>();
+        private EventSystem pointerEventSystem;
+        private PointerEventData pointerEventData;
+        private Camera aimCamera;
         private bool interactPressed;
         private NetworkIdentity netIdentity;
         private bool menuInputBlocked;
         private bool focused = true;
         private bool paused;
         private bool requireNeutral;
+        // A scene coordinator can gate startup without making standalone adapters depend on that coordinator.
+        private bool gameplayAllowed = true;
         private ArenaNetworkManager sessionManager;
         public event Action GameplayInvalidated;
+        public event Action AvailabilityChanged;
         public bool IsMenuInputBlocked => menuInputBlocked;
 
         private Vector2 moveInput;
         private NetworkHealth lifecycle;
-        private bool LifecycleAllowsInput => !requireNeutral && (sessionManager == null || sessionManager.ClientBaselineReady)
+        private bool GameplayContextAllowsInput => gameplayAllowed && (sessionManager == null || sessionManager.ClientBaselineReady)
             && (lifecycle == null || !lifecycle.IsLifecycleBound || lifecycle.CanAct);
+        private bool LifecycleAllowsInput => !requireNeutral && GameplayContextAllowsInput;
         public Vector2 MoveInput { get => LifecycleAllowsInput ? moveInput : Vector2.zero; private set => moveInput = value; }
+        public Vector2 WorldMoveInput => CameraAim.Move(MoveInput, AimCamera);
+        public Vector2 LookInput => CanCollectGameplayInput && Mouse.current != null && !PointerOverUI()
+            ? Mouse.current.delta.ReadValue() : Vector2.zero;
+        private Camera AimCamera { get { if (aimCamera == null) aimCamera = Camera.main; return aimCamera; } }
+        public bool TryReadAim(out float x, out float z)
+        {
+            x = z = 0;
+            if (!CanCollectGameplayInput || !CameraAim.TryDirection(AimCamera, out var direction)) return false;
+            x = direction.x; z = direction.z; return true;
+        }
         public bool IsInputReady => isActiveAndEnabled && CanReadInput && ownedActions != null;
-        public bool CanCollectGameplayInput => IsInputReady && focused && !paused && !menuInputBlocked
-            && gameplay != null && gameplay.enabled && LifecycleAllowsInput;
+        public bool CanCaptureCursor => IsInputReady && focused && !paused && !menuInputBlocked
+            && gameplay != null && gameplay.enabled && GameplayContextAllowsInput;
+        public bool CanCollectGameplayInput => CanCaptureCursor && !requireNeutral;
         private bool CanReadInput => netIdentity == null || netIdentity.isLocalPlayer;
         private bool CanEnableGameplay => CanReadInput && focused && !paused;
 
         public void EndMatch() => enabled = false;
+        public void SetGameplayAllowed(bool allowed)
+        {
+            if (gameplayAllowed == allowed) return;
+            gameplayAllowed = allowed;
+            InvalidateContext();
+        }
 
         public void SetMenuInputBlocked(bool blocked)
         {
@@ -86,6 +111,7 @@ namespace SmallArena.Input
 
         public bool ConsumeJumpPressed() => Consume(ref jumpPressed) && LifecycleAllowsInput;
         public bool ConsumePunchPressed() => ConsumePunchPressed(true);
+        public bool ConsumeKeyboardAttackPressed() => ConsumePunchPressed(false);
         public bool ConsumePunchPressed(bool includeMouse)
         {
             var keyboard = Consume(ref punchPressed);
@@ -101,7 +127,14 @@ namespace SmallArena.Input
             var pointer = punchMouse ?? Mouse.current;
             if (pointer == null) return false;
             uiHits.Clear();
-            system.RaycastAll(new PointerEventData(system) { position = pointer.position.ReadValue() }, uiHits);
+            if (pointerEventSystem != system)
+            {
+                pointerEventSystem = system;
+                pointerEventData = new PointerEventData(system);
+            }
+            pointerEventData.Reset();
+            pointerEventData.position = pointer.position.ReadValue();
+            system.RaycastAll(pointerEventData, uiHits);
             return uiHits.Count != 0;
         }
         public bool ConsumeInteractPressed() => Consume(ref interactPressed) && LifecycleAllowsInput;
@@ -155,6 +188,7 @@ namespace SmallArena.Input
             interact.performed += OnInteract;
             if (throwWeapon != null) throwWeapon.performed += OnThrow;
             gameplay.Enable();
+            AvailabilityChanged?.Invoke();
         }
 
         private void OnDisable()
@@ -168,6 +202,7 @@ namespace SmallArena.Input
 
         private void DisableGameplay()
         {
+            requireNeutral = true;
             GameplayInvalidated?.Invoke();
             if (move != null) { move.performed -= OnMove; move.canceled -= OnMove; }
             if (jump != null) jump.performed -= OnJump;
@@ -176,6 +211,7 @@ namespace SmallArena.Input
             if (throwWeapon != null) throwWeapon.performed -= OnThrow;
             gameplay?.Disable();
             ClearInput();
+            AvailabilityChanged?.Invoke();
         }
 
         private void OnDestroy()
@@ -215,8 +251,7 @@ namespace SmallArena.Input
                 return false;
             }
 
-            // A held button at enable is not a fresh press. Movement still performs
-            // its normal Value-action initial-state check on the next input update.
+            // Initial movement performs its Value-action check; invalidated input waits for release.
             jump.wantsInitialStateCheck = false;
             punch.wantsInitialStateCheck = false;
             interact.wantsInitialStateCheck = false;
@@ -247,24 +282,30 @@ namespace SmallArena.Input
         }
         private void OnThrow(InputAction.CallbackContext context) { if (context.ReadValueAsButton()) throwPressed = true; }
 
-        private void ReconnectChanged()
-        {
-            requireNeutral = true; ClearInput(); GameplayInvalidated?.Invoke();
-        }
+        private void ReconnectChanged() => InvalidateContext();
         private void Update()
         {
             if (!requireNeutral || gameplay == null || !gameplay.enabled) return;
-            if (move.ReadValue<Vector2>() != Vector2.zero || jump.IsPressed() || punch.IsPressed() || interact.IsPressed()
-                || Mouse.current != null && Mouse.current.leftButton.isPressed
-                || Keyboard.current != null && Keyboard.current.qKey.isPressed) return;
-            if (throwWeapon != null && throwWeapon.IsPressed()) return;
+            if (HasHeldControl(move) || HasHeldControl(jump) || HasHeldControl(punch) || HasHeldControl(interact)
+                || Mouse.current != null && Mouse.current.leftButton.isPressed) return;
+            if (HasHeldControl(throwWeapon)) return;
             requireNeutral = false; ClearInput();
         }
-        private void LifecycleChanged()
+        private static bool HasHeldControl(InputAction action)
         {
-            if (lifecycle != null && lifecycle.BindingGeneration > 1) requireNeutral = true;
+            if (action == null) return false;
+            // Read bound devices directly: opposing keys cancel an action value, and enable checks run later.
+            foreach (var control in action.controls)
+                if (control.IsPressed()) return true;
+            return false;
+        }
+        private void LifecycleChanged() => InvalidateContext();
+        private void InvalidateContext()
+        {
+            requireNeutral = true;
             ClearInput();
             GameplayInvalidated?.Invoke();
+            AvailabilityChanged?.Invoke();
         }
 
         private void ClearInput()

@@ -48,3 +48,25 @@ Combat hiện hành: ranged được bật trong prefab multiplayer production, 
 **ReconnectProtocol v4** bổ sung facing, trạng thái/vận tốc/danh tính flight và ammo/cooldown của vật ném vào baseline. Mirror spawn/SyncVar truyền trạng thái hiện hành cho replica; không phát lại action đã kết thúc. Giới hạn baseline loot là 64 vật combat + 3 pickup đầu round. Flight có thể đã kết thúc khi baseline tới, nên không chờ identity flight cũ để ACK. Host/client phải rebuild cùng phiên bản. Xem [quy tắc và bằng chứng combat](../testing/combat-implementation.md); [báo cáo M4.4 ban đầu](../testing/m4.4-combat-ballistics.md) được giữ làm lịch sử.
 
 [M4.0 — Room Directory/Code, Public Multiplayer Hub và Retained-Session Reconnect](tv1-m4-contracts.md) đề xuất CT-401–408, baseline ACK barrier và checklist review TV1/TV2/TV3. Đây là draft chưa ký duyệt/chưa triển khai; không thay wire, luật hoặc phạm vi nghiệm thu M3 hiện hữu.
+
+
+### Single weapon and offline parity (02/12/2026)
+
+M?i participant ch? gi? m?t g?y ho?c m?t s?ng. `DamageBuff` ???c gi? t?n enum
+?? t??ng th?ch d? li?u asset, nh?ng nay l? g?y trang b? 12 l??t, +1 damage so
+v?i tay kh?ng; kh?ng c?ng d?n l?n s?ng. `ToggleWeapon` v? `Ammo` lu?n b? t? ch?i
+? domain/server. G?y d?ng h?t l??t bi?n m?t sau khi ??n cu?i resolve; s?ng b?n
+h?t 12 vi?n v?n ???c gi?. Kh?ng reload/??n d? tr?. Pickup th?t b?i gi? nguy?n
+v?t ph?m v? loadout. Drop c? Kind/Ammo/Durability/NextAttackAt; recovery d?ng
+max deadline hi?n t?i v? deadline drop, kh?ng refill/reset cooldown.
+
+SyncVar v? reconnect baseline v5 truy?n lo?i/ownership/??n/?? b?n/cooldown; hai
+client ph?i c?ng build. Ready/Start >=2 v? t?i ?a4 ng??i trong multiplayer gi?
+nguy?n. Offline kh?ng kh?i t?o Mirror: CombatController d?ng chung CombatLoadout,
+WeaponProfile, CombatRaycastTrace, swept physics v? c?c interface presentation.
+
+Camera orbit l? local presentation; movement intent ?? ??i sang h??ng XZ c?a
+camera, server v?n clamp v? m? ph?ng. J/LMB d?ng c?ng horizontal camera aim.
+??ng y?n look kh?ng g?i facing; input sau focus/menu/life/binding invalidation
+ph?i v? neutral. Reconnect v?n kh?a ShotRequestGate/movement t?i baseline ACK.
+Chi ti?t tuning, test v? th? nhanh: [single weapon/orbit](../testing/single-weapon-orbit.md).

@@ -208,7 +208,8 @@ namespace SmallArena.Domain
             var previous = p.Character.Loadout; var next = previous.DropEquipped();
             if (ReferenceEquals(previous, next)) return false;
             var deadline = OnlineMatch.AddDuration(now, WeaponProfile.Melee.Cooldown);
-            drop = new CombatWeaponDrop(previous.Mode == WeaponMode.Ranged ? CombatPickupKind.RangedWeapon : CombatPickupKind.DamageBuff, previous.Mode == WeaponMode.Ranged ? previous.Ammo : 0, deadline);
+            drop = new CombatWeaponDrop(previous.Mode == WeaponMode.Ranged ? CombatPickupKind.RangedWeapon : CombatPickupKind.DamageBuff,
+                previous.Ammo, previous.Durability, Math.Max(deadline, p.Character.NextShotAtSeconds));
             p.Character = p.Character.WithCombat(next, deadline); return true;
         }
         public bool TryRecoverWeapon(string id, CombatWeaponDrop drop, double now)

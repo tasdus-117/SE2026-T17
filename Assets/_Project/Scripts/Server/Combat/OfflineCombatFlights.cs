@@ -1,0 +1,103 @@
+using System.Collections.Generic;
+using SmallArena.Domain;
+using SmallArena.Pickups;
+using SmallArena.Player;
+using SmallArena.Protocol;
+using UnityEngine;
+
+namespace SmallArena.Server.Combat
+{
+    /// <summary>Offline flights use authoritative Health directly, without a local transport session.</summary>
+    internal sealed class OfflineCombatFlights
+    {
+        private sealed class Flight
+        {
+            public WeaponPickup Item;
+            public AttackExecutedEvent Action;
+            public Vector3 Velocity;
+            public double Expires, FlightExpires;
+            public float Distance;
+            public bool DamagePending = true;
+        }
+        private readonly CombatController owner;
+        private readonly List<Flight> flights = new List<Flight>(64);
+        public OfflineCombatFlights(CombatController owner) { this.owner = owner; }
+        public bool CanLaunch => flights.Count < Ballistics.MaximumRoundObjects;
+        public void Launch(AttackExecutedEvent action, Vector3 direction, CombatWeaponDrop? drop)
+        {
+            var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
+            var chest = owner.transform.position + new Vector3(0, .25f, 0);
+            var arm = origin - chest;
+            var muzzle = CombatPhysicsTrace.Trace(owner.transform, chest, arm.normalized, arm.magnitude, action.IsThrow ? .12f : .04f);
+            if (muzzle.Contact) origin = muzzle.Point;
+            var item = WeaponPickup.Create(owner.PickupTemplate, origin, drop?.Kind ?? CombatPickupKind.RangedWeapon, owner.RoundObjectParent);
+            if (drop.HasValue) item.ConfigureDropped(drop.Value);
+            var velocity = direction * (action.IsThrow ? 10 : (float)WeaponProfile.Ranged.ProjectileSpeed)
+                + (action.IsThrow ? Vector3.up * 3 : Vector3.zero);
+            item.ConfigureFlight(!action.IsThrow, velocity);
+            var flight = new Flight { Item = item, Action = action, Velocity = velocity,
+                Expires = Time.timeAsDouble + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed),
+                FlightExpires = Time.timeAsDouble + 4 };
+            flights.Add(flight);
+            if (muzzle.Contact) Impact(flight, muzzle);
+        }
+        public void Tick(float dt)
+        {
+            for (var i = flights.Count - 1; i >= 0; i--)
+            {
+                var f = flights[i];
+                if (f.Item == null || f.Item.IsCollected) { Remove(i); continue; }
+                if (Time.timeAsDouble >= f.Expires || f.Item.transform.position.y < -10
+                    || f.Item.IsFlying && !f.Item.IsBullet && Time.timeAsDouble >= f.FlightExpires)
+                {
+                    Confirm(f, f.Item.transform.position, null, false);
+                    if (!owner.CanSimulate) return;
+                    Remove(i); continue;
+                }
+                if (!f.Item.IsFlying) continue;
+                var from = f.Item.transform.position;
+                var gravity = f.Item.IsBullet ? Vector3.zero : Vector3.down * 18;
+                var step = f.Velocity * dt + gravity * (.5f * dt * dt);
+                if (f.Item.IsBullet) step = Vector3.ClampMagnitude(step, Mathf.Max(0, (float)WeaponProfile.Ranged.Range - f.Distance));
+                var trace = CombatPhysicsTrace.Trace(owner.transform, from, step.normalized, step.magnitude, f.Item.IsBullet ? .04f : .12f, f.DamagePending);
+                f.Velocity += gravity * dt; f.Distance += step.magnitude;
+                if (trace.Contact) Impact(f, trace);
+                else f.Item.PublishFlight(from + step, f.Velocity, true);
+                if (!owner.CanSimulate) return;
+                if (f.Item == null) { flights.RemoveAt(i); continue; }
+                if (f.Item.IsBullet && f.Distance >= WeaponProfile.Ranged.Range)
+                {
+                    Confirm(f, from + step, null, false);
+                    if (!owner.CanSimulate) return;
+                    Remove(i);
+                }
+            }
+        }
+        private void Confirm(Flight f, Vector3 point, Health target, bool blocked)
+        {
+            if (!f.DamagePending) return;
+            f.DamagePending = false;
+            owner.ConfirmFlight(f.Action, point, target, blocked);
+        }
+        private void Impact(Flight f, CombatPhysicsContact trace)
+        {
+            var target = trace.Collider != null && trace.Collider.gameObject.layer != 6
+                ? trace.Collider.GetComponentInParent<Health>() : null;
+            if (target != null && target.IsDead) target = null;
+            var blocked = target == null;
+            Confirm(f, trace.Point, target, blocked);
+            if (!owner.CanSimulate || f.Item == null) return;
+            if (f.Item.IsBullet) { DestroyItem(f.Item); f.Item = null; return; }
+            var settled = blocked && trace.Normal.y > .6f;
+            f.Velocity = settled ? Vector3.zero : blocked ? Vector3.ProjectOnPlane(f.Velocity, trace.Normal) : Vector3.down;
+            f.Item.PublishFlight(trace.Point + trace.Normal * .015f, f.Velocity, !settled);
+        }
+        private static void DestroyItem(WeaponPickup item)
+        {
+            if (item == null) return;
+            item.gameObject.SetActive(false); Object.Destroy(item.gameObject);
+        }
+        private void Remove(int index) { DestroyItem(flights[index].Item); flights.RemoveAt(index); }
+        public void Clear() { for (var i = flights.Count - 1; i >= 0; i--) Remove(i); }
+    }
+}

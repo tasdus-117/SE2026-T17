@@ -15,7 +15,6 @@ namespace SmallArena.Client.UI
         [SerializeField] private MonoBehaviour matchStateSource = null;
         private InGameMenuView view;
         private PlayerInputHandler localInput;
-        private NetworkHealth cursorHealth;
         private InputAction toggle;
         private IMatchStateSource match;
         private bool leaving;
@@ -96,10 +95,9 @@ namespace SmallArena.Client.UI
         }
         private void GameplayCursor()
         {
-            var aim = cursorHealth != null && cursorHealth.IsLifecycleBound
-                && cursorHealth.GetComponent<NetworkShotIntentAdapter>() != null;
-            Cursor.lockState = aim ? CursorLockMode.None : CursorLockMode.Locked;
-            Cursor.visible = aim;
+            var allowed = localInput != null && localInput.CanCaptureCursor;
+            Cursor.lockState = allowed ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !allowed;
         }
         private void RefreshGameplayCursor() { if (!Blocked) GameplayCursor(); }
         private void LocalSpawned(NetworkPlayer player) { if (player.isLocalPlayer) BindInput(); }
@@ -107,19 +105,19 @@ namespace SmallArena.Client.UI
         {
             if (localInput != null && player.gameObject == localInput.gameObject)
             {
-                if (cursorHealth != null) cursorHealth.OnLifecycleChanged -= RefreshGameplayCursor;
-                cursorHealth = null; localInput.SetMenuInputBlocked(false); localInput = null;
+                localInput.AvailabilityChanged -= RefreshGameplayCursor;
+                localInput.SetMenuInputBlocked(false); localInput = null;
+                SceneNavigation.ShowMenuCursor();
             }
         }
         private void BindInput()
         {
-            if (cursorHealth != null) cursorHealth.OnLifecycleChanged -= RefreshGameplayCursor;
+            if (localInput != null) localInput.AvailabilityChanged -= RefreshGameplayCursor;
             var next = NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<PlayerInputHandler>()
                 : !NetworkClient.active && !NetworkServer.active ? offlineInput : null;
             if (localInput != next && localInput != null) localInput.SetMenuInputBlocked(false);
             localInput = next;
-            cursorHealth = next != null ? next.GetComponent<NetworkHealth>() : null;
-            if (cursorHealth != null) cursorHealth.OnLifecycleChanged += RefreshGameplayCursor;
+            if (localInput != null) localInput.AvailabilityChanged += RefreshGameplayCursor;
             ApplyInputGate();
             RefreshGameplayCursor();
         }
@@ -133,8 +131,7 @@ namespace SmallArena.Client.UI
         }
         private void OnDisable()
         {
-            if (cursorHealth != null) cursorHealth.OnLifecycleChanged -= RefreshGameplayCursor;
-            cursorHealth = null;
+            if (localInput != null) localInput.AvailabilityChanged -= RefreshGameplayCursor;
             if (toggle != null) { toggle.performed -= Toggle; toggle.Disable(); }
             view.ResumeButton.onClick.RemoveListener(Resume);
             view.LeaveButton.onClick.RemoveListener(LeaveMatch);

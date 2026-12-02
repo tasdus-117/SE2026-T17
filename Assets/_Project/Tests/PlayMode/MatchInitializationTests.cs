@@ -137,6 +137,11 @@ namespace SmallArena.Tests.PlayMode
             var before = player.transform.position; Keys(Key.D);
             for (var frame = 0; frame < 5; frame++) yield return null;
             Assert.That(player.transform.position.x, Is.GreaterThan(before.x + .1f));
+            Keys(); yield return null;
+            // Movement changes facing; a fresh J now attacks along the horizontal camera aim.
+            camera.tag = "MainCamera";
+            var aim = bot.transform.position - player.transform.position; aim.y = 0;
+            camera.transform.rotation = Quaternion.LookRotation(aim);
             Keys(Key.J); yield return null; yield return null;
             Assert.That(bot.GetComponent<Health>().CurrentHealth, Is.EqualTo(9));
             Keys(Key.E); yield return null; yield return null;

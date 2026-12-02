@@ -74,7 +74,7 @@ namespace SmallArena.Client.UI
 
         private void HandleDamageChanged(int damage)
         {
-            if (damageText != null) damageText.text = $"Damage: {damage} HP ({(damage > 1 ? "Buffed" : "Unarmed")})";
+            if (damageText != null) damageText.text = $"Damage: {damage} HP";
         }
 
         private void HandleStateChanged(MatchState state)

@@ -29,8 +29,8 @@ namespace SmallArena.Client.Presentation
         private Transform actor;
         private NetworkHealth health;
         private NetworkCombat combat;
+        private ICombatPresentationSource combatSource;
         private CharacterController observedController;
-        private IDamageSource offlineDamage;
         private IHealthSource offlineHealth;
         private Vector3 previous, velocity;
         private Vector3 fixedPosition, fixedVelocity;
@@ -51,9 +51,9 @@ namespace SmallArena.Client.Presentation
         private GameObject gun, muzzleFlash;
         private Material propMaterial;
         private AttackExecutedEvent action;
-        private double actionUntil;
+        private double actionUntil, actionStarted;
         public bool GunVisible => gun != null && gun.activeSelf;
-        public bool CombatPoseActive => Mirror.NetworkTime.time < actionUntil;
+        public bool CombatPoseActive => isActiveAndEnabled && combatSource != null && combatSource.CanPresentCombat && Time.timeAsDouble < actionUntil;
         private readonly struct RestPose
         {
             public readonly Transform Target;
@@ -70,7 +70,8 @@ namespace SmallArena.Client.Presentation
         {
             actor = transform.parent != null ? transform.parent : transform;
             health = actor.GetComponent<NetworkHealth>(); combat = actor.GetComponent<NetworkCombat>();
-            offlineDamage = actor.GetComponent<IDamageSource>(); offlineHealth = actor.GetComponent<IHealthSource>();
+            combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
+            offlineHealth = actor.GetComponent<IHealthSource>();
             rootPose = new RestPose(transform);
             facing = desiredFacing = actor == transform ? transform.rotation : Quaternion.LookRotation(actor.forward);
             limbPoses = new RestPose[limbs.Length];
@@ -82,7 +83,7 @@ namespace SmallArena.Client.Presentation
                 if (eye != null) eyePoses[i] = new RestPose(eye);
             }
             var socket = transform.Find("WeaponSocket"); if (socket != null) socketPose = new RestPose(socket);
-            if (health != null && socket != null)
+            if (combatSource != null && socket != null)
             {
                 propMaterial = CombatModels.Material(); gun = CombatModels.Build(socket, propMaterial, CombatPickupKind.RangedWeapon);
                 gun.transform.localPosition = Vector3.zero; gun.SetActive(false);
@@ -98,12 +99,12 @@ namespace SmallArena.Client.Presentation
                         if (component is IMatchStateSource source) offlineMatch = source;
             if (actor != transform && actor.TryGetComponent<Renderer>(out var legacy)) legacy.forceRenderingOff = true;
         }
-        private void OnEnable() { NetworkCombat.AttackObserved += ObserveAction; appliedSlot = -1; ResetMotion(); }
+        private void OnEnable() { if (combatSource != null) combatSource.AttackExecuted += ObserveAction; appliedSlot = -1; ResetMotion(); }
         private void ObserveAction(AttackExecutedEvent value)
         {
-            if (health == null || combat == null || value.ShooterNetId != combat.netId || value.SessionId != health.SessionId
-                || value.LifeId != health.LifeId || value.BindingGeneration != health.BindingGeneration) return;
-            action = value; actionUntil = value.ServerTime + (value.IsThrow ? .5 : value.Weapon == WeaponMode.Ranged ? .26 : .4);
+            if (combatSource == null || !combatSource.CanPresentCombat) return;
+            action = value; actionStarted = Time.timeAsDouble;
+            actionUntil = actionStarted + (value.IsThrow ? .5 : value.Weapon == WeaponMode.Ranged ? .26 : .4);
         }
         private void LateUpdate()
         {
@@ -116,12 +117,12 @@ namespace SmallArena.Client.Presentation
                 appliedSlot = slot;
             }
             var alive = health != null ? !health.IsDead : offlineHealth == null || offlineHealth.CurrentHealth > 0;
-            var damage = health != null ? combat != null ? combat.CurrentDamage : 1 : offlineDamage?.CurrentDamage ?? 1;
-            var buffed = alive && damage > (networked ? health.BaseDamage : 1);
-            var ranged = networked && alive && health.WeaponMode == WeaponMode.Ranged && health.OwnsRangedWeapon;
+            var equipped = alive && combatSource != null && combatSource.HasEquippedWeapon;
+            var ranged = equipped && combatSource.EquippedWeapon == WeaponMode.Ranged;
+            var buffed = equipped && !ranged;
             if (gun != null) gun.SetActive(ranged);
             if (stick != null && stick.activeSelf != (buffed && !ranged)) stick.SetActive(buffed && !ranged);
-            if (muzzleFlash != null) muzzleFlash.SetActive(ranged && !action.IsThrow && action.Weapon == WeaponMode.Ranged && Mirror.NetworkTime.time - action.ServerTime >= 0 && Mirror.NetworkTime.time - action.ServerTime < .08);
+            if (muzzleFlash != null) muzzleFlash.SetActive(ranged && CombatPoseActive && !action.IsThrow && action.Weapon == WeaponMode.Ranged && Time.timeAsDouble - actionStarted < .08);
             var delta = actor == transform ? Vector3.zero : actor.position - previous; previous = actor.position;
             var dt = Time.deltaTime;
             var terminal = health != null ? health.Result != PlayerMatchResult.Playing || networked && health.MatchPhase == MatchLifecyclePhase.Ended
@@ -145,6 +146,7 @@ namespace SmallArena.Client.Presentation
             var observedMove = new Vector3(observedVelocity.x, 0, observedVelocity.z);
             moving = observedMove.sqrMagnitude > (moving ? .08f * .08f : .18f * .18f);
             if (networked && combat != null) desiredFacing = Quaternion.LookRotation(combat.FacingDirection);
+            else if (combatSource != null && combatSource.AttackPoseActive) desiredFacing = Quaternion.LookRotation(actor.forward);
             else if (moving) desiredFacing = Quaternion.LookRotation(observedMove);
             facing = networked ? desiredFacing : Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
             var localVelocity = Quaternion.Inverse(facing) * velocity;
@@ -197,7 +199,7 @@ namespace SmallArena.Client.Presentation
                 var rotation = Quaternion.Euler(arm ? reach * armSwing * weight : -Mathf.Sin(phase) * 16 * weight, 0, 0);
                 if (arm && (ranged || CombatPoseActive))
                 {
-                    var remaining = Mathf.Clamp01((float)(actionUntil - Mirror.NetworkTime.time) / (action.IsThrow ? .5f : action.Weapon == WeaponMode.Ranged ? .26f : .4f));
+                    var remaining = Mathf.Clamp01((float)(actionUntil - Time.timeAsDouble) / (action.IsThrow ? .5f : action.Weapon == WeaponMode.Ranged ? .26f : .4f));
                     var extension = CombatPoseActive ? remaining * remaining : 0;
                     var angle = ranged ? -72 - extension * 16 : -95 * extension;
                     rotation = Quaternion.Euler(angle, (left ? -1 : 1) * extension * 12, 0);
@@ -223,7 +225,7 @@ namespace SmallArena.Client.Presentation
                     - arm.Position - arm.Rotation * hand;
                 // The existing stick uses world +Z melee, independent of locomotion yaw/sway.
                 socketPose.Target.rotation = (networked ? facing : Quaternion.LookRotation(actor.forward)) * socketPose.Rotation;
-                if (CombatPoseActive) socketPose.Target.rotation *= Quaternion.Euler(-12 * Mathf.Clamp01((float)(actionUntil - Mirror.NetworkTime.time) * 3), 0, 0);
+                if (CombatPoseActive) socketPose.Target.rotation *= Quaternion.Euler(-12 * Mathf.Clamp01((float)(actionUntil - Time.timeAsDouble) * 3), 0, 0);
             }
             // Anchor the lowest ellipsoid foot to its authored floor; never move the actor/collider.
             var lowest = float.PositiveInfinity; var floor = float.PositiveInfinity;
@@ -244,6 +246,8 @@ namespace SmallArena.Client.Presentation
         private void ResetMotion()
         {
             if (actor == null) return;
+            actionUntil = 0;
+            if (muzzleFlash != null) muzzleFlash.SetActive(false);
             previous = actor.position; velocity = Vector3.zero; stride = idlePhase = walkWeight = airWeight = 0;
             fixedPosition = actor.position; fixedVelocity = Vector3.zero; observedFixedTime = Time.fixedTimeAsDouble;
             desiredFacing = facing;
@@ -257,7 +261,7 @@ namespace SmallArena.Client.Presentation
         }
         private void OnDisable()
         {
-            NetworkCombat.AttackObserved -= ObserveAction; actionUntil = 0;
+            if (combatSource != null) combatSource.AttackExecuted -= ObserveAction;
             ResetMotion();
             if (stick != null) stick.SetActive(false);
             if (gun != null) gun.SetActive(false);
