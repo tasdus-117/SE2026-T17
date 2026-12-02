@@ -11,8 +11,9 @@ namespace SmallArena.Networking
         public Func<Vector3, Vector3, float, BallisticTraceResult> ServerTrace;
         public AttackExecutedEvent LastExecution { get; private set; }
         public static event Action<AttackExecutedEvent> AttackObserved;
+        public static event Action<AttackExecutedEvent> ImpactObserved;
         public event Action<HitConfirmedMessage> HitConfirmed;
-        private ulong confirmedSequence;
+        private readonly System.Collections.Generic.HashSet<ulong> confirmedSequences = new System.Collections.Generic.HashSet<ulong>();
         private long confirmedLife;
         private uint confirmedBinding;
         public bool CanReceivePickup(CombatPickupKind kind)
@@ -28,25 +29,20 @@ namespace SmallArena.Networking
             if (kind == CombatPickupKind.DamageBuff) { GrantWeapon(); return true; }
             return health.ApplyCombatPickup(kind);
         }
-        private ShotRejection PerformRanged(float x, float z, out ShotOutcome outcome)
+        private ShotRejection PerformRanged(float x, float z, float aimDistance, out ShotOutcome outcome)
         {
             outcome = ShotOutcome.Rejected;
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(x, z, out var dx, out var dz)) return ShotRejection.InvalidAim;
             if (health.Ammunition <= 0) return ShotRejection.NoAmmo;
-            if (ServerTrace == null) return ShotRejection.NotPlaying;
+            if (ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return ShotRejection.NotPlaying;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
-            var origin = transform.position + ShotMuzzleOffset;
-            var trace = ServerTrace(origin, new Vector3(dx, 0, dz), (float)health.ShotRangeMetres);
-            NetworkHealth target = null;
-            if (NetworkServer.spawned.TryGetValue(trace.TargetNetId, out var identity))
-            {
-                var candidate = identity.GetComponent<NetworkHealth>();
-                if (candidate != null && candidate.LifeId == trace.TargetLifeId && candidate.SessionId == health.SessionId) target = candidate;
-            }
-            LastExecution = ResolveExecution(origin, new Vector3(trace.X, trace.Y, trace.Z), target,
-                trace.Blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, attackDamage);
-            outcome = ToShotOutcome(LastExecution.Outcome); return ShotRejection.None;
+            facingDirection = new Vector3(dx, 0, dz);
+            var origin = MuzzlePosition;
+            var direction = aimDistance > 0
+                ? (transform.position + ShotMuzzleOffset + facingDirection * aimDistance - origin).normalized : facingDirection;
+            LastExecution = ResolveExecution(origin, origin + direction * (float)health.ShotRangeMetres, null, ShotOutcome.Missed, 0);
+            outcome = ShotOutcome.None; return ShotRejection.None;
         }
         private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage)
         {
@@ -65,9 +61,25 @@ namespace SmallArena.Networking
             : value == HitOutcome.Missed ? ShotOutcome.Missed : ShotOutcome.Hit;
         [Server] public void PublishExecution(NetworkConnectionToClient sender, ulong sequence, uint generation)
         {
-            var value = LastExecution; value.Sequence = sequence; value.BindingGeneration = generation;
-            RpcAttackExecuted(value); TargetHitConfirmed(sender, new HitConfirmedMessage { Attack = value });
+            var value = LastExecution; value.Sequence = ++executionSequence; value.BindingGeneration = generation; value.ServerTime = NetworkTime.time;
+            // Capture damage before a throw removes its buff, or a later weapon switch changes it.
+            value.Damage = value.IsThrow ? 1 : value.Weapon == WeaponMode.Ranged ? attackDamage : value.Damage;
+            LastExecution = value;
+            if (value.IsThrow || value.Weapon == WeaponMode.Ranged) { ServerLaunch(value, pendingDrop); pendingDrop = null; }
+            RpcAttackExecuted(value);
+            if (!value.IsThrow && value.Weapon == WeaponMode.Melee && sender != null) TargetHitConfirmed(sender, new HitConfirmedMessage { Attack = value });
         }
+        [Server] public void PublishImpact(AttackExecutedEvent launch, Vector3 point, NetworkHealth target, bool blocked)
+        {
+            var result = ResolveExecution(new Vector3(launch.OriginX, launch.OriginY, launch.OriginZ), point, target,
+                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage);
+            result.Sequence = launch.Sequence; result.BindingGeneration = launch.BindingGeneration; result.IsThrow = launch.IsThrow;
+            result.Weapon = launch.Weapon; result.ServerTime = NetworkTime.time;
+            RpcImpact(result);
+            if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
+        }
+        [ClientRpc(channel = Channels.Reliable)] private void RpcImpact(AttackExecutedEvent value)
+        { if (isClient && health.SessionId == value.SessionId && health.LifeId == value.LifeId && health.BindingGeneration == value.BindingGeneration && health.MatchPhase == MatchLifecyclePhase.InProgress) ImpactObserved?.Invoke(value); }
         [ClientRpc(channel = Channels.Reliable)] private void RpcAttackExecuted(AttackExecutedEvent value)
         { if (isClient && health.SessionId == value.SessionId && health.LifeId == value.LifeId && health.BindingGeneration == value.BindingGeneration && health.MatchPhase == MatchLifecyclePhase.InProgress) AttackObserved?.Invoke(value); }
         [TargetRpc(channel = Channels.Reliable)] private void TargetHitConfirmed(NetworkConnectionToClient sender, HitConfirmedMessage message)
@@ -77,9 +89,10 @@ namespace SmallArena.Networking
                 || health.BindingGeneration != value.BindingGeneration || health.MatchPhase != MatchLifecyclePhase.InProgress
                 || NetworkManager.singleton is ArenaNetworkManager manager && !manager.ClientBaselineReady) return;
             if (confirmedLife != value.LifeId || confirmedBinding != value.BindingGeneration)
-            { confirmedSequence = 0; confirmedLife = value.LifeId; confirmedBinding = value.BindingGeneration; }
-            if (value.Sequence <= confirmedSequence) return;
-            confirmedSequence = value.Sequence; HitConfirmed?.Invoke(message);
+            { confirmedSequences.Clear(); confirmedLife = value.LifeId; confirmedBinding = value.BindingGeneration; }
+            // Flight impacts may arrive in a different order from action acceptance.
+            if (!confirmedSequences.Add(value.Sequence)) return;
+            HitConfirmed?.Invoke(message);
         }
     }
 }

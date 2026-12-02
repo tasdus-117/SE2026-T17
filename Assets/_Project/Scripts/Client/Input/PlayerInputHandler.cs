@@ -22,6 +22,8 @@ namespace SmallArena.Input
         private InputAction jump;
         private InputAction punch;
         private InputAction interact;
+        private InputAction throwWeapon;
+        private bool throwPressed;
         private bool jumpPressed;
         private bool punchPressed;
         private bool mousePunchPressed;
@@ -103,6 +105,7 @@ namespace SmallArena.Input
             return uiHits.Count != 0;
         }
         public bool ConsumeInteractPressed() => Consume(ref interactPressed) && LifecycleAllowsInput;
+        public bool ConsumeThrowPressed() => Consume(ref throwPressed) && CanCollectGameplayInput;
 
         /// <summary>Optional composition seam; call while inactive, before the first enable.</summary>
         public void Configure(InputActionAsset actions)
@@ -150,6 +153,7 @@ namespace SmallArena.Input
             jump.performed += OnJump;
             punch.performed += OnPunch;
             interact.performed += OnInteract;
+            if (throwWeapon != null) throwWeapon.performed += OnThrow;
             gameplay.Enable();
         }
 
@@ -169,6 +173,7 @@ namespace SmallArena.Input
             if (jump != null) jump.performed -= OnJump;
             if (punch != null) punch.performed -= OnPunch;
             if (interact != null) interact.performed -= OnInteract;
+            if (throwWeapon != null) throwWeapon.performed -= OnThrow;
             gameplay?.Disable();
             ClearInput();
         }
@@ -198,6 +203,7 @@ namespace SmallArena.Input
             jump = gameplay?.FindAction("Jump");
             punch = gameplay?.FindAction("Punch");
             interact = gameplay?.FindAction("Interact");
+            throwWeapon = gameplay?.FindAction("Throw");
             if (move == null || move.type != InputActionType.Value || move.expectedControlType != "Vector2"
                 || jump == null || jump.type != InputActionType.Button
                 || punch == null || punch.type != InputActionType.Button
@@ -214,6 +220,7 @@ namespace SmallArena.Input
             jump.wantsInitialStateCheck = false;
             punch.wantsInitialStateCheck = false;
             interact.wantsInitialStateCheck = false;
+            if (throwWeapon != null) throwWeapon.wantsInitialStateCheck = false;
             return true;
         }
 
@@ -238,6 +245,7 @@ namespace SmallArena.Input
         {
             if (context.ReadValueAsButton()) interactPressed = true;
         }
+        private void OnThrow(InputAction.CallbackContext context) { if (context.ReadValueAsButton()) throwPressed = true; }
 
         private void ReconnectChanged()
         {
@@ -249,6 +257,7 @@ namespace SmallArena.Input
             if (move.ReadValue<Vector2>() != Vector2.zero || jump.IsPressed() || punch.IsPressed() || interact.IsPressed()
                 || Mouse.current != null && Mouse.current.leftButton.isPressed
                 || Keyboard.current != null && Keyboard.current.qKey.isPressed) return;
+            if (throwWeapon != null && throwWeapon.IsPressed()) return;
             requireNeutral = false; ClearInput();
         }
         private void LifecycleChanged()
@@ -266,6 +275,7 @@ namespace SmallArena.Input
             mousePunchPressed = false;
             punchMouse = null;
             interactPressed = false;
+            throwPressed = false;
         }
 
         private static bool Consume(ref bool pressed)

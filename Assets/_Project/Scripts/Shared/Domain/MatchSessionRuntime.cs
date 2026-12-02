@@ -201,6 +201,24 @@ namespace SmallArena.Domain
             var next = p.Character.Loadout.Toggle(); if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithLoadout(next); return true;
         }
+        public bool TryThrowWeapon(string id, long life, double now, out CombatWeaponDrop drop)
+        {
+            drop = default; Observe(now); var p = ByParticipant(id);
+            if (!CanAct(p, now) || p.LifeId != life || now < p.Character.NextShotAtSeconds || now < p.Character.ProtectionUntilSeconds) return false;
+            var previous = p.Character.Loadout; var next = previous.DropEquipped();
+            if (ReferenceEquals(previous, next)) return false;
+            var deadline = OnlineMatch.AddDuration(now, WeaponProfile.Melee.Cooldown);
+            drop = new CombatWeaponDrop(previous.Mode == WeaponMode.Ranged ? CombatPickupKind.RangedWeapon : CombatPickupKind.DamageBuff, previous.Mode == WeaponMode.Ranged ? previous.Ammo : 0, deadline);
+            p.Character = p.Character.WithCombat(next, deadline); return true;
+        }
+        public bool TryRecoverWeapon(string id, CombatWeaponDrop drop, double now)
+        {
+            Observe(now); var p = ByParticipant(id);
+            if (!CanAct(p, now) || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return false;
+            var next = p.Character.Loadout.Recover(drop, Configuration.EnableRangedWeapons);
+            if (ReferenceEquals(next, p.Character.Loadout)) return false;
+            p.Character = p.Character.WithCombat(next, Math.Max(p.Character.NextShotAtSeconds, drop.NextAttackAt)); return true;
+        }
         public bool RemoveCombatBuff(string id)
         {
             var p = ByParticipant(id); if (p == null) return false;

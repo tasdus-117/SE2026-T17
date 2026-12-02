@@ -50,17 +50,22 @@ namespace SmallArena.Networking
         private void DamageChanged(int previous, int current) => OnDamageChanged?.Invoke(current);
 
         [Server] internal ShotRejection PerformShot(float aimX, float aimZ, out ShotOutcome outcome)
+            => PerformAimedShot(aimX, aimZ, 0, out outcome);
+        [Server] internal ShotRejection PerformAimedShot(float aimX, float aimZ, float aimDistance, out ShotOutcome outcome)
         {
             LastExecution = default;
             outcome = ShotOutcome.Rejected;
-            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, out outcome);
+            if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return ShotRejection.InvalidAim;
+            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, aimDistance, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(aimX, aimZ, out var dx, out var dz)) return ShotRejection.InvalidAim;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
             var origin = transform.position + ShotMuzzleOffset;
+            facingDirection = new Vector3(dx, 0, dz);
             // Unity rays do not report a collider containing their origin.
             foreach (var overlap in Physics.OverlapSphere(origin, .02f, 1 << 6, QueryTriggerInteraction.Ignore))
-                if (!overlap.transform.IsChildOf(transform)) { outcome = ShotOutcome.Blocked; return ShotRejection.None; }
+                if (!overlap.transform.IsChildOf(transform))
+                { LastExecution = ResolveExecution(origin, origin, null, ShotOutcome.Blocked, 0); outcome = ShotOutcome.Blocked; return ShotRejection.None; }
             var hits = Physics.RaycastAll(origin, new Vector3(dx, 0, dz), (float)Math.Min(float.MaxValue, health.ShotRangeMetres),
                 (1 << 6) | (1 << 7) | (1 << 8), QueryTriggerInteraction.Ignore);
             double targetDistance = double.PositiveInfinity, blockerDistance = double.PositiveInfinity;
@@ -78,6 +83,7 @@ namespace SmallArena.Networking
             }
             outcome = ShotHitRules.Resolve(targetDistance, blockerDistance, health.ShotRangeMetres);
             var impact = origin + new Vector3(dx, 0, dz) * (float)Math.Min(health.ShotRangeMetres, Math.Min(targetDistance, blockerDistance));
+            facingDirection = new Vector3(dx, 0, dz);
             LastExecution = ResolveExecution(origin, impact, nearestTarget, outcome, attackDamage);
             outcome = ToShotOutcome(LastExecution.Outcome);
             return ShotRejection.None;
@@ -95,6 +101,7 @@ namespace SmallArena.Networking
                 || !CombatAim.IsLegacyMeleeDirection(aimDirection.x, aimDirection.y, aimDirection.z)
                 || !TryBeginAttack()) return;
             var center = MeleeHitGeometry.Center(transform, Offset);
+            LastExecution = ResolveExecution(transform.position + ShotMuzzleOffset, center, null, ShotOutcome.Missed, attackDamage);
             var hits = Physics.OverlapSphere(center, MeleeHitGeometry.CandidateRadius(Radius), (1 << 7) | (1 << 8), QueryTriggerInteraction.Ignore);
             damaged.Clear();
             foreach (var hit in hits)
@@ -105,8 +112,11 @@ namespace SmallArena.Networking
                 var target = hit.GetComponentInParent<NetworkHealth>();
                 if (target == null || target == health || !target.isServer || !target.CanBeDamaged || !damaged.Add(target)) continue;
                 if (Physics.Linecast(center - Vector3.forward * Offset.z, hit.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
-                target.TakeDamageFrom(health, attackDamage);
+                var execution = ResolveExecution(transform.position + ShotMuzzleOffset, hit.bounds.center, target, ShotOutcome.Hit, attackDamage);
+                if (execution.Damage > 0) LastExecution = execution;
             }
+            facingDirection = Vector3.forward;
+            PublishExecution(connectionToClient, 0, health.BindingGeneration);
         }
     }
 }

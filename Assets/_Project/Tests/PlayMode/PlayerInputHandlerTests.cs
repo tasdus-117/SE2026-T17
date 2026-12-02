@@ -101,6 +101,7 @@ namespace SmallArena.Tests.PlayMode
         [TestCase(Key.Space, "Jump")]
         [TestCase(Key.J, "Punch")]
         [TestCase(Key.E, "Interact")]
+        [TestCase(Key.G, "Throw")]
         public void FreshPress_IsConsumedExactlyOnce(Key key, string action)
         {
             Assert.That(Consume(action), Is.False);
@@ -113,6 +114,7 @@ namespace SmallArena.Tests.PlayMode
         [TestCase(Key.Space, "Jump")]
         [TestCase(Key.J, "Punch")]
         [TestCase(Key.E, "Interact")]
+        [TestCase(Key.G, "Throw")]
         public void HeldButton_DoesNotRepeatAcrossUpdatesOrKeyboardStateEvents(Key key, string action)
         {
             SetKeys(key);
@@ -129,6 +131,7 @@ namespace SmallArena.Tests.PlayMode
         [TestCase(Key.Space, "Jump")]
         [TestCase(Key.J, "Punch")]
         [TestCase(Key.E, "Interact")]
+        [TestCase(Key.G, "Throw")]
         public void ReleaseAndRepress_ProducesOneNewIntent(Key key, string action)
         {
             SetKeys(key);
@@ -156,9 +159,9 @@ namespace SmallArena.Tests.PlayMode
         [TestCase(true)]
         public void Disabling_ClearsMovementPendingButtonsAndEnabledActions(bool disableObject)
         {
-            SetKeys(Key.W, Key.Space, Key.J, Key.E);
+            SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             AssertMove(0, 1);
-            Assert.That(EnabledGameplayActions(), Is.EqualTo(4));
+            Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
 
             if (disableObject) owner.SetActive(false);
             else handler.enabled = false;
@@ -172,7 +175,7 @@ namespace SmallArena.Tests.PlayMode
         public void DisabledComponent_ReceivesNoNewInput()
         {
             handler.enabled = false;
-            SetKeys(Key.W, Key.Space, Key.J, Key.E);
+            SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             AssertMove(0, 0);
             AssertNoButtons();
         }
@@ -180,7 +183,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void ReenableWhileHeld_RestoresMovement_ButDoesNotReplayButtons()
         {
-            SetKeys(Key.W, Key.Space, Key.J, Key.E);
+            SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             handler.enabled = false;
             handler.enabled = true;
             InputSystem.Update();
@@ -197,7 +200,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [Test]
-        public void RepeatedEnableDisable_KeepsExactlyFourOwnedActions()
+        public void RepeatedEnableDisable_KeepsExactlyFiveOwnedActions()
         {
             for (var cycle = 0; cycle < 3; cycle++)
             {
@@ -205,7 +208,7 @@ namespace SmallArena.Tests.PlayMode
                 handler.enabled = false;
                 Assert.That(EnabledGameplayActions(), Is.EqualTo(0));
                 handler.enabled = true;
-                Assert.That(EnabledGameplayActions(), Is.EqualTo(4));
+                Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
                 SetKeys(Key.J);
                 Assert.That(handler.ConsumePunchPressed(), Is.True);
                 Assert.That(handler.ConsumePunchPressed(), Is.False);
@@ -241,7 +244,7 @@ namespace SmallArena.Tests.PlayMode
                 AssertNoButtons();
                 Assert.That(other.MoveInput, Is.EqualTo(Vector2.up));
                 Assert.That(other.ConsumePunchPressed(), Is.True);
-                Assert.That(EnabledGameplayActions(), Is.EqualTo(4));
+                Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
             }
             finally { Object.DestroyImmediate(otherOwner); }
         }
@@ -289,7 +292,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void FocusLoss_ConsumesPendingButtonsAndMovement()
         {
-            SetKeys(Key.W, Key.Space, Key.J, Key.E);
+            SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             owner.SendMessage("OnApplicationFocus", false, SendMessageOptions.DontRequireReceiver);
             AssertMove(0, 0);
             AssertNoButtons();
@@ -447,7 +450,7 @@ namespace SmallArena.Tests.PlayMode
                 handler.enabled = true;
                 var invalidations = 0;
                 handler.GameplayInvalidated += () => invalidations++;
-                SetKeys(Key.W, Key.Space, Key.J, Key.E);
+                SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
                 var changed = (Action)typeof(SmallArena.Networking.NetworkHealth).GetField("OnLifecycleChanged",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(health);
                 changed();
@@ -483,6 +486,7 @@ namespace SmallArena.Tests.PlayMode
                 case "Jump": return handler.ConsumeJumpPressed();
                 case "Punch": return handler.ConsumePunchPressed();
                 case "Interact": return handler.ConsumeInteractPressed();
+                case "Throw": return handler.ConsumeThrowPressed();
                 default: throw new ArgumentOutOfRangeException(nameof(action));
             }
         }
@@ -493,6 +497,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(handler.ConsumeJumpPressed(), Is.False);
             Assert.That(handler.ConsumePunchPressed(), Is.False);
             Assert.That(handler.ConsumeInteractPressed(), Is.False);
+            Assert.That(handler.ConsumeThrowPressed(), Is.False);
         }
         private static int EnabledGameplayActions() => InputSystem.ListEnabledActions().Count(action => action.actionMap.name == "Gameplay");
     }

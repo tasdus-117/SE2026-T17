@@ -7,7 +7,7 @@ using UnityEngine;
 namespace SmallArena.Networking
 {
     [DisallowMultipleComponent, RequireComponent(typeof(NetworkHealth), typeof(NetworkCombat))]
-    public sealed class NetworkShotIntentAdapter : NetworkBehaviour, IShotIntentSink
+    public sealed class NetworkShotIntentAdapter : NetworkBehaviour, IShotAimPointSink
     {
         private NetworkHealth health;
         private NetworkCombat combat;
@@ -54,12 +54,20 @@ namespace SmallArena.Networking
             feedback.Tick(NetworkTime.localTime);
         }
         internal void ClearFeedback() => feedback.SetContext("", 0, MatchLifecyclePhase.WaitingForPlayers, ParticipantLifeState.Disconnected);
-        public void SubmitAim(float worldX, float worldZ)
+        public void SubmitAim(float worldX, float worldZ) => Submit(worldX, worldZ, 0);
+        public void SubmitAimPoint(float worldX, float worldZ)
+        {
+            var origin = transform.position + NetworkCombat.ShotMuzzleOffset;
+            var x = (double)worldX - origin.x; var z = (double)worldZ - origin.z;
+            Submit((float)x, (float)z, (float)Math.Min(WeaponProfile.Ranged.Range, Math.Sqrt(x * x + z * z)));
+        }
+        private void Submit(float worldX, float worldZ, float aimDistance)
         {
             if (!CanSubmit || sequence == ulong.MaxValue) return;
-            if (!CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var dx, out var dz)) return;
+            if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range
+                || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var dx, out var dz)) return;
             CmdSubmitShot(new ShotIntent { AimX = dx, AimZ = dz, Timestamp = NetworkTime.predictedTime,
-                Sequence = ++sequence, LifeId = health.LifeId, BindingGeneration = health.BindingGeneration });
+                Sequence = ++sequence, LifeId = health.LifeId, BindingGeneration = health.BindingGeneration, AimDistance = aimDistance });
         }
         [Command(channel = Channels.Reliable, requiresAuthority = true)]
         private void CmdSubmitShot(ShotIntent intent, NetworkConnectionToClient sender = null)
@@ -76,7 +84,7 @@ namespace SmallArena.Networking
             var outcome = ShotOutcome.Rejected;
             if (rejection == ShotRejection.None)
             {
-                rejection = combat.PerformShot(intent.AimX, intent.AimZ, out outcome);
+                rejection = combat.PerformAimedShot(intent.AimX, intent.AimZ, intent.AimDistance, out outcome);
                 if (rejection == ShotRejection.None) combat.PublishExecution(sender, intent.Sequence, intent.BindingGeneration);
             }
             TargetFeedback(sender, health.SessionId, intent.LifeId, intent.Sequence, intent.BindingGeneration, outcome, rejection);

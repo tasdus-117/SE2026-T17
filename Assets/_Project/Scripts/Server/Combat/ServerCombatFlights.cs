@@ -1,0 +1,110 @@
+using System.Collections.Generic;
+using Mirror;
+using SmallArena.Domain;
+using SmallArena.Networking;
+using SmallArena.Protocol;
+using SmallArena.Server.Sessions;
+using UnityEngine;
+
+namespace SmallArena.Server.Combat
+{
+    /// <summary>Round-owned simulation; no renderer, input, camera or client physics participates.</summary>
+    public sealed class ServerCombatFlights
+    {
+        private sealed class Flight
+        {
+            public NetworkLootItem Item;
+            public NetworkHealth Attacker;
+            public AttackExecutedEvent Action;
+            public Vector3 Velocity;
+            public double Expires, FlightExpires;
+            public float Distance;
+            public bool DamagePending = true;
+            public readonly Dictionary<uint, long> Lives = new Dictionary<uint, long>(4);
+        }
+        private readonly List<Flight> flights = new List<Flight>(64);
+        private readonly ServerMatchLifecycleController lifecycle;
+        private readonly ArenaLootSpawner spawner;
+        private readonly ServerLootRespawnController loot;
+        public ServerCombatFlights(ServerMatchLifecycleController lifecycle, ArenaLootSpawner spawner, ServerLootRespawnController loot)
+        { this.lifecycle = lifecycle; this.spawner = spawner; this.loot = loot; }
+        public bool CanLaunch => NetworkServer.active && lifecycle.Session?.Phase == MatchLifecyclePhase.InProgress
+            && spawner != null && spawner.LootPrefab != null && flights.Count < Ballistics.MaximumRoundObjects;
+        public void Launch(NetworkHealth attacker, AttackExecutedEvent action, CombatWeaponDrop? drop)
+        {
+            var direction = new Vector3(action.ImpactX - action.OriginX, 0, action.ImpactZ - action.OriginZ).normalized;
+            var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
+            var radius = action.IsThrow ? .12f : .04f;
+            var chest = attacker.transform.position + NetworkCombat.ShotMuzzleOffset;
+            var arm = origin - chest;
+            var muzzleCheck = ServerBallisticsResolver.Trace(attacker, chest, arm.normalized, arm.magnitude, radius);
+            if (muzzleCheck.Contact) origin = new Vector3(muzzleCheck.X, muzzleCheck.Y, muzzleCheck.Z);
+            var item = Object.Instantiate(spawner.LootPrefab, origin, Quaternion.identity).GetComponent<NetworkLootItem>();
+            item.ConfigureKind(drop?.Kind ?? CombatPickupKind.Ammo);
+            var velocity = direction * (action.IsThrow ? 10 : (float)WeaponProfile.Ranged.ProjectileSpeed) + (action.IsThrow ? Vector3.up * 3 : Vector3.zero);
+            item.ConfigureFlight(!action.IsThrow, action.SessionId, attacker.netId, action.Sequence, drop?.Ammo ?? 0, drop?.NextAttackAt ?? 0, velocity);
+            var now = NetworkTime.time;
+            var flight = new Flight { Item = item, Attacker = attacker, Action = action, Velocity = velocity,
+                Expires = now + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed), FlightExpires = now + 4 };
+            foreach (var identity in NetworkServer.spawned.Values)
+                if (identity.TryGetComponent<NetworkHealth>(out var target) && target.SessionId == action.SessionId) flight.Lives[target.netId] = target.LifeId;
+            flights.Add(flight);
+            NetworkServer.Spawn(item.gameObject);
+            if (drop?.Kind == CombatPickupKind.DamageBuff) loot.TransferToThrow(attacker, item);
+            if (muzzleCheck.Contact) Impact(flight, muzzleCheck);
+        }
+        public void Tick(float dt)
+        {
+            for (var i = flights.Count - 1; i >= 0; i--)
+            {
+                var f = flights[i];
+                if (f.Item == null) { flights.RemoveAt(i); continue; }
+                if (lifecycle.Session == null || lifecycle.Session.SessionId != f.Action.SessionId || lifecycle.Session.Phase != MatchLifecyclePhase.InProgress
+                    || !lifecycle.Session.Match.IsGameplayActive(NetworkTime.localTime)) { Remove(i); continue; }
+                if (!CurrentAttacker(f)) f.DamagePending = false;
+                if (NetworkTime.time >= f.Expires || f.Item.transform.position.y < -10
+                    || f.Item.IsFlying && !f.Item.IsBullet && NetworkTime.time >= f.FlightExpires)
+                { if (f.Item.IsBullet) Confirm(f, null, f.Item.transform.position, false); Remove(i); continue; }
+                if (!f.Item.IsFlying) continue;
+                var from = f.Item.transform.position;
+                var gravity = f.Item.IsBullet ? Vector3.zero : Vector3.down * 18;
+                var step = f.Velocity * dt + gravity * (.5f * dt * dt);
+                if (f.Item.IsBullet) step = Vector3.ClampMagnitude(step, Mathf.Max(0, 30 - f.Distance));
+                var trace = ServerBallisticsResolver.Trace(f.Attacker, from, step.normalized, step.magnitude,
+                    f.Item.IsBullet ? .04f : .12f, f.DamagePending);
+                f.Velocity += gravity * dt; f.Distance += step.magnitude;
+                if (trace.Contact) Impact(f, trace);
+                else f.Item.PublishFlight(from + step, f.Velocity, true);
+                if (f.Item != null && f.Item.IsBullet && f.Distance >= 30) { Confirm(f, null, from + step, false); Remove(i); }
+            }
+        }
+        private static bool CurrentAttacker(Flight f) => f.Attacker != null && f.Attacker.CanAct && f.Attacker.SessionId == f.Action.SessionId
+            && f.Attacker.LifeId == f.Action.LifeId && f.Attacker.AcceptsBinding(f.Action.BindingGeneration);
+        private void Confirm(Flight f, NetworkHealth target, Vector3 point, bool blocked)
+        {
+            if (!f.DamagePending) return;
+            f.DamagePending = false;
+            if (CurrentAttacker(f)) f.Attacker.GetComponent<NetworkCombat>().PublishImpact(f.Action, point, target, blocked);
+        }
+        private void Impact(Flight f, BallisticTraceResult trace)
+        {
+            var point = new Vector3(trace.X, trace.Y, trace.Z); NetworkHealth target = null;
+            if (NetworkServer.spawned.TryGetValue(trace.TargetNetId, out var identity) && identity.TryGetComponent(out NetworkHealth candidate)
+                && candidate != f.Attacker && candidate.SessionId == f.Action.SessionId && candidate.CanBeDamaged
+                && f.Lives.TryGetValue(candidate.netId, out var life) && candidate.LifeId == life && life == trace.TargetLifeId) target = candidate;
+            Confirm(f, target, point, trace.Blocked || target == null);
+            if (f.Item.IsBullet) { NetworkServer.Destroy(f.Item.gameObject); return; }
+            var normal = new Vector3(trace.NormalX, trace.NormalY, trace.NormalZ);
+            var settled = trace.Blocked && normal.y > .6f;
+            f.Velocity = settled ? Vector3.zero : trace.Blocked ? Vector3.ProjectOnPlane(f.Velocity, normal) : Vector3.down;
+            f.Item.PublishFlight(point + normal * .015f, f.Velocity, !settled);
+        }
+        private void Remove(int index)
+        {
+            var item = flights[index].Item;
+            if (item != null) { loot?.ThrownItemLost(item); if (NetworkServer.active) NetworkServer.Destroy(item.gameObject); }
+            flights.RemoveAt(index);
+        }
+        public void Clear() { for (var i = flights.Count - 1; i >= 0; i--) Remove(i); }
+    }
+}

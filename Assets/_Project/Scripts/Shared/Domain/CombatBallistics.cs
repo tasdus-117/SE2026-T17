@@ -22,7 +22,7 @@ namespace SmallArena.Domain
         public double Cooldown { get; }
         public double Range { get; }
         public int Magazine { get; }
-        public double ProjectileSpeed => 0; // Hitscan: no delayed projectile can hit a later LifeId.
+        public double ProjectileSpeed => Mode == WeaponMode.Ranged ? 24 : 0;
     }
 
     public sealed class CombatLoadout
@@ -38,6 +38,16 @@ namespace SmallArena.Domain
         public CombatLoadout WithoutBuff() => DamageBonus == 0 ? this : new CombatLoadout(Mode, OwnsRanged, Ammo, 0);
         public CombatLoadout Consume() => Mode == WeaponMode.Ranged && Ammo > 0 ? new CombatLoadout(Mode, OwnsRanged, Ammo - 1, DamageBonus) : this;
         public CombatLoadout Toggle() => OwnsRanged ? new CombatLoadout(Mode == WeaponMode.Melee ? WeaponMode.Ranged : WeaponMode.Melee, true, Ammo, DamageBonus) : this;
+        public CombatLoadout DropEquipped() => Mode == WeaponMode.Ranged && OwnsRanged
+            ? new CombatLoadout(WeaponMode.Melee, false, 0, DamageBonus)
+            : Mode == WeaponMode.Melee && DamageBonus > 0 ? WithoutBuff() : this;
+        public CombatLoadout Recover(CombatWeaponDrop drop, bool rangedEnabled)
+        {
+            if (drop.Kind == CombatPickupKind.DamageBuff) return Pickup(drop.Kind, rangedEnabled);
+            return rangedEnabled && drop.Kind == CombatPickupKind.RangedWeapon && !OwnsRanged
+                && drop.Ammo >= 0 && drop.Ammo <= WeaponProfile.Ranged.Magazine * 2
+                ? new CombatLoadout(WeaponMode.Ranged, true, drop.Ammo, DamageBonus) : this;
+        }
         public CombatLoadout Pickup(CombatPickupKind kind, bool rangedEnabled)
         {
             switch (kind)
@@ -51,6 +61,15 @@ namespace SmallArena.Domain
         }
     }
 
+    public readonly struct CombatWeaponDrop
+    {
+        public CombatWeaponDrop(CombatPickupKind kind, int ammo, double nextAttackAt)
+        { Kind = kind; Ammo = ammo; NextAttackAt = nextAttackAt; }
+        public CombatPickupKind Kind { get; }
+        public int Ammo { get; }
+        public double NextAttackAt { get; }
+    }
+
     public readonly struct BallisticPoint
     {
         public BallisticPoint(double x, double y, double z) { X = x; Y = y; Z = z; }
@@ -60,6 +79,7 @@ namespace SmallArena.Domain
     }
     public static class Ballistics
     {
+        public const int MaximumRoundObjects = 64;
         public static bool Finite(double n) => !double.IsNaN(n) && !double.IsInfinity(n);
         private static bool Valid(BallisticPoint p) => Finite(p.X) && Finite(p.Y) && Finite(p.Z);
         private static bool Slab(double origin, double direction, double min, double max, ref double near, ref double far)

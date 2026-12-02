@@ -29,6 +29,7 @@ namespace SmallArena.Server.Sessions
         private BoxCollider arenaFloor;
         private double postMatchDeadline;
         private double lastServerTime;
+        private ServerCombatFlights combatFlights;
         // Unity's unscaled clock samples fixed time inside physics callbacks. Keep one
         // monotonic timeline across fixed-step, frame, Command and teardown callbacks.
         private double ServerNow => lastServerTime = Math.Max(lastServerTime, NetworkTime.localTime);
@@ -50,6 +51,7 @@ namespace SmallArena.Server.Sessions
         private void OnEnable()
         {
             manager = GetComponent<ArenaNetworkManager>();
+            combatFlights = new ServerCombatFlights(this, GetComponent<ArenaLootSpawner>(), GetComponent<ServerLootRespawnController>());
             manager.ServerPlayerSpawned += Spawned;
             manager.ServerDisconnected += Disconnected;
             manager.ServerStopped += Close;
@@ -109,6 +111,14 @@ namespace SmallArena.Server.Sessions
                 () => { var ok = Session != null && Session.ToggleWeapon(p.ParticipantId, ServerNow); if (ok) Publish(); return ok; },
                 () => { var ok = Session != null && Session.RemoveCombatBuff(p.ParticipantId); if (ok) Publish(); return ok; });
             player.GetComponent<NetworkCombat>().ServerTrace = (origin, direction, range) => ServerBallisticsResolver.Trace(health, origin, direction, range);
+            health.BindWeaponTransfer(() =>
+            {
+                if (Session == null || !Session.TryThrowWeapon(p.ParticipantId, p.LifeId, ServerNow, out var drop)) return null;
+                Publish(); return (CombatWeaponDrop?)drop;
+            }, drop => { var ok = Session != null && Session.TryRecoverWeapon(p.ParticipantId, drop, ServerNow); if (ok) Publish(); return ok; });
+            var combat = player.GetComponent<NetworkCombat>();
+            combat.ServerCanLaunch = () => combatFlights.CanLaunch;
+            combat.ServerLaunch = (action, drop) => combatFlights.Launch(health, action, drop);
             health.BindDamageEligibility(() => Session != null && Session.CanReceiveDamage(p, ServerNow));
             EnsureState(); Publish();
         }
@@ -128,6 +138,7 @@ namespace SmallArena.Server.Sessions
         }
         private void Eliminated(MatchElimination elimination)
         { if (replicated != null) replicated.PublishElimination(elimination, Session); }
+        private void FixedUpdate() { if (NetworkServer.active) combatFlights?.Tick(Time.fixedDeltaTime); }
         private void Update()
         {
             if (!NetworkServer.active || Session == null) return;
@@ -254,6 +265,7 @@ namespace SmallArena.Server.Sessions
         public void PublishNow() => Publish();
         private void Close()
         {
+            combatFlights?.Clear();
             if (Session != null) { Session.Eliminated -= Eliminated; Session.Teardown(ServerNow); }
             Session = null; connections.Clear(); actors.Clear(); publishedLives.Clear(); nextSpawnAttempt.Clear();
             postMatchDeadline = 0;

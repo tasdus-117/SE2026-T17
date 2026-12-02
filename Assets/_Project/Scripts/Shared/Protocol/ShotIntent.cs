@@ -1,6 +1,6 @@
 namespace SmallArena.Protocol
 {
-    // Direction-only intent. The server derives origin, range and damage from its own state.
+    // The server derives origin, range and damage. Zero AimDistance retains direction-only callers.
     public struct ShotIntent
     {
         public float AimX, AimZ;
@@ -8,5 +8,6 @@ namespace SmallArena.Protocol
         public ulong Sequence;
         public long LifeId;
         public uint BindingGeneration;
+        public float AimDistance;
     }
 }

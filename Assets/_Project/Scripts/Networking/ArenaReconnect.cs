@@ -176,7 +176,7 @@ namespace SmallArena.Networking
             if (!IsReconnecting || snapshot == null || snapshot.Version != ReconnectProtocol.Version
                 || snapshot.PlayerSessionId != clientCredential.PlayerSessionId || snapshot.RoomInstanceId != clientCredential.RoomInstanceId
                 || snapshot.Participants == null || snapshot.Participants.Length > 4 || snapshot.Obstacles == null || snapshot.Obstacles.Length > 128
-                || snapshot.Loot == null || snapshot.Loot.Length > 4 || snapshot.Room == null || snapshot.Room.Length > 4) return;
+                || snapshot.Loot == null || snapshot.Loot.Length > Ballistics.MaximumRoundObjects + 3 || snapshot.Room == null || snapshot.Room.Length > 4) return;
             clientBaseline = snapshot; commitReceived = false; ReconnectStatus = "Synchronizing world state...";
             if (baselineRoutine != null) StopCoroutine(baselineRoutine);
             baselineRoutine = StartCoroutine(ApplyBaseline(snapshot));
@@ -225,7 +225,7 @@ namespace SmallArena.Networking
             }
             // A newer authoritative revision may already include a pickup/death. Never roll it back to this snapshot.
             if (match.StateRevision == snapshot.StateRevision)
-                foreach (var loot in snapshot.Loot) if (!loot.IsCollected && !NetworkClient.spawned.ContainsKey(loot.NetId)) return BaselineWaiting("loot");
+                foreach (var loot in snapshot.Loot) if (!loot.IsCollected && !loot.IsFlying && !NetworkClient.spawned.ContainsKey(loot.NetId)) return BaselineWaiting("loot");
             var source = NetworkClient.localPlayer.GetComponent<NetworkPlayerPresentationAdapter>();
             return source != null && source.Current != null && source.SessionId == snapshot.MatchSessionId || BaselineWaiting("health HUD");
         }

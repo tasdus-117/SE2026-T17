@@ -152,6 +152,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4e2ec27c3cd443599d89134f3dadec60, type: 3}
   m_Name:
   m_EditorClassIdentifier: SmallArena.Server::SmallArena.Server.Sessions.ServerMatchLifecycleController
+  enableRangedWeapons: 1
   matchStatePrefab: {fileID: 8002964854329307603, guid: f30a7151bcffbc6448055d1b8a0a3897, type: 3}
   matchDurationSeconds: 180
   countdownSeconds: 3

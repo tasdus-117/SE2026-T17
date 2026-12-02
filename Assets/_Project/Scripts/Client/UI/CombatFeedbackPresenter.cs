@@ -9,7 +9,7 @@ using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
-    /// <summary>Cosmetic only. Eight reusable hitscan traces/impacts; never runs collision or damage.</summary>
+    /// <summary>Cosmetic only. Pooled melee/impact feedback; flight bodies are replicated loot identities.</summary>
     public sealed class CombatFeedbackPresenter : MonoBehaviour
     {
         private sealed class Effect
@@ -39,6 +39,7 @@ namespace SmallArena.Client.UI
             Create(); menu = FindAnyObjectByType<InGameMenuController>();
             NetworkPlayer.OnLocalPlayerSpawned += Spawned; NetworkPlayer.OnLocalPlayerDespawned += Despawned;
             NetworkCombat.AttackObserved += Attack;
+            NetworkCombat.ImpactObserved += Impact;
             Bind(NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<NetworkHealth>() : null);
         }
         private void Spawned(NetworkPlayer player) { if (player.isLocalPlayer) Bind(player.GetComponent<NetworkHealth>()); }
@@ -80,11 +81,17 @@ namespace SmallArena.Client.UI
         }
         private void Attack(AttackExecutedEvent hit)
         {
+            if (hit.IsThrow || hit.Weapon == WeaponMode.Ranged) return;
+            ShowEffect(hit, false);
+        }
+        private void Impact(AttackExecutedEvent hit) => ShowEffect(hit, true);
+        private void ShowEffect(AttackExecutedEvent hit, bool impactOnly)
+        {
             if (!Allowed || hit.SessionId != health.SessionId) return;
             var effect = effects[nextEffect]; nextEffect = (nextEffect + 1) % effects.Length;
             effect.Until = Time.unscaledTimeAsDouble + .12;
-            effect.Line.SetPosition(0, new Vector3(hit.OriginX, hit.OriginY, hit.OriginZ));
             var impact = new Vector3(hit.ImpactX, hit.ImpactY, hit.ImpactZ);
+            effect.Line.SetPosition(0, impactOnly ? impact + Vector3.up * .05f : new Vector3(hit.OriginX, hit.OriginY, hit.OriginZ));
             effect.Line.SetPosition(1, impact); effect.Line.startColor = effect.Line.endColor = Tint(hit.Outcome);
             effect.Line.enabled = true;
             effect.Impact.transform.position = impact; effect.Impact.SetActive(hit.Outcome != HitOutcome.Missed);
@@ -101,8 +108,8 @@ namespace SmallArena.Client.UI
             if (lastMode != health.WeaponMode || lastAmmo != health.Ammunition)
             {
                 lastMode = health.WeaponMode; lastAmmo = health.Ammunition;
-                if (lastMode == WeaponMode.Melee) weaponLabel.SetText("MELEE | Q: switch weapon");
-                else weaponLabel.SetText("RANGED | Ammo: {0} | Q: melee", lastAmmo);
+                if (lastMode == WeaponMode.Melee) weaponLabel.SetText("MELEE | E: pick up | Q: switch | G: throw");
+                else weaponLabel.SetText("RANGED | Ammo: {0} | E: pick up | Q: melee | G: throw", lastAmmo);
             }
             var tenth = Mathf.CeilToInt((float)combat.CooldownRemaining * 10);
             if (lastTenth != tenth) { lastTenth = tenth; cooldown.SetText("Cooldown: {0:1}s", tenth / 10f); }
@@ -118,9 +125,12 @@ namespace SmallArena.Client.UI
         private void Create()
         {
             canvas = new GameObject("Combat feedback", typeof(RectTransform), typeof(Canvas)); canvas.transform.SetParent(transform, false);
+            var canvasRect = canvas.GetComponent<RectTransform>();
+            canvasRect.anchorMin = Vector2.zero; canvasRect.anchorMax = Vector2.one;
+            canvasRect.offsetMin = canvasRect.offsetMax = Vector2.zero;
             var root = canvas.GetComponent<Canvas>(); root.renderMode = RenderMode.ScreenSpaceOverlay; root.sortingOrder = 20;
             marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(110, 50)); marker.alignment = TextAlignmentOptions.Center;
-            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-25, 70), new Vector2(360, 40));
+            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-25, 70), new Vector2(600, 40));
             cooldown = Label("Cooldown", Vector2.right, new Vector2(-25, 25), new Vector2(360, 40));
             var flash = new GameObject("Damage taken", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(canvas.transform, false);
             var rect = flash.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
@@ -141,6 +151,7 @@ namespace SmallArena.Client.UI
         {
             NetworkPlayer.OnLocalPlayerSpawned -= Spawned; NetworkPlayer.OnLocalPlayerDespawned -= Despawned;
             NetworkCombat.AttackObserved -= Attack; Bind(null);
+            NetworkCombat.ImpactObserved -= Impact;
             foreach (var effect in effects) if (effect != null) { Destroy(effect.Line.gameObject); Destroy(effect.Impact); }
             if (canvas != null) Destroy(canvas); if (material != null) Destroy(material);
         }

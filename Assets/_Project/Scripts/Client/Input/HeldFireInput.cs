@@ -54,7 +54,9 @@ namespace SmallArena.Client
                 SinkExists ? sink.RequestIntervalSeconds : double.NaN)) return;
             // Re-evaluate the camera ray and anchor at each attempt; never retain an old aim.
             var ray = aimCamera.ScreenPointToRay(pointer.position.ReadValue());
-            if (MouseAim.TryDirection(ray, muzzle.position, out var aim))
+            if (sink is IShotAimPointSink pointSink && MouseAim.TryPoint(ray, muzzle.position, out var point))
+                pointSink.SubmitAimPoint(point.x, point.z);
+            else if (MouseAim.TryDirection(ray, muzzle.position, out var aim))
                 sink.SubmitAim(aim.x, aim.z);
         }
     }
