@@ -9,6 +9,32 @@ namespace SmallArena.Networking.Verification
     // Test setup only: compiled into an isolated instrumented build, never the product build.
     public static class FourPlayerHarnessBridge
     {
+        public static void AtPickup(int slot, uint netId)
+        {
+            if (!NetworkServer.active || slot < 0 || slot > 3 || !NetworkServer.spawned.TryGetValue(netId, out var identity)
+                || !identity.TryGetComponent<NetworkLootItem>(out var item) || item.IsCollected || item.IsFlying || item.IsBullet)
+                throw new InvalidOperationException("An authoritative ground weapon and valid owner slot are required.");
+            var arena = UnityEngine.Object.FindAnyObjectByType<ArenaObstacles>();
+            if (arena == null || arena.FloorCollider == null) throw new InvalidOperationException("Missing arena floor.");
+            var bounds = arena.FloorCollider.bounds;
+            var point = new Vector3(item.transform.position.x, bounds.max.y + 1.04f, item.transform.position.z);
+            var actors = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkHealth>()).Where(h => h != null && h.IsLifecycleBound).ToArray();
+            foreach (var other in actors.Where(a => a.SlotIndex != slot && Vector3.Distance(a.transform.position, point) < 2))
+            {
+                var found = false;
+                for (var x = bounds.min.x + 2; x < bounds.max.x - 1 && !found; x += 1)
+                    for (var z = bounds.min.z + 2; z < bounds.max.z - 1 && !found; z += 1)
+                    {
+                        var candidate = new Vector3(x, point.y, z);
+                        if (Vector3.Distance(candidate, point) < 3 || actors.Any(a => a != other && Vector3.Distance(candidate, a.transform.position) < 2)
+                            || Physics.CheckCapsule(candidate + Vector3.up * .5f, candidate - Vector3.up * .5f, .49f, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
+                        other.GetComponent<ArenaNetworkTransform>().ServerTeleport(candidate, Quaternion.identity); found = true;
+                    }
+                if (!found) throw new InvalidOperationException("No safe space to clear the pickup fixture.");
+            }
+            actors.Single(a => a.SlotIndex == slot).GetComponent<ArenaNetworkTransform>().ServerTeleport(point, Quaternion.identity);
+            Physics.SyncTransforms();
+        }
         public static void Arrange(int attackerSlot, int victimSlot, bool atLoot)
         {
             if (!NetworkServer.active) throw new InvalidOperationException("Only the authoritative host arranges fixtures.");
@@ -40,6 +66,9 @@ namespace SmallArena.Networking.Verification
             {
                 var victim = point + Vector3.forward * 1.2f;
                 if (!clear(victim)) continue;
+                // Cover checks include the offset muzzle and the curved throw path, not only actor capsules.
+                if (Physics.CheckBox(point + new Vector3(-.21f, .3f, .6f), new Vector3(.7f, .65f, .9f),
+                    Quaternion.identity, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
                 var idle = points.Where(p => Vector3.Distance(p, point) > 3 && Vector3.Distance(p, victim) > 3).ToArray();
                 if (idle.Length < 2) continue;
                 var second = idle.FirstOrDefault(p => Vector3.Distance(p, idle[0]) > 2);

@@ -1,10 +1,11 @@
 param(
-    [string]$Commit = '8fba1c127f650615faec4f14b34b16da7552c858',
+    [Alias('SourceCommit')][string]$Commit = '',
     [string]$ValidationProject = 'TestResults/FourPlayerHarness/ValidationProject',
     [string]$EditorRoot = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Commit)) { $Commit = 'HEAD' }
 $resolvedCommit = (& git -C $root rev-parse ($Commit + '^{commit}')).Trim()
 if ($LASTEXITCODE -ne 0 -or $resolvedCommit -notmatch '^[a-f0-9]{40}$') { throw 'Invalid baseline commit.' }
 $project = [IO.Path]::GetFullPath((Join-Path $root $ValidationProject))
@@ -27,6 +28,7 @@ foreach ($folder in @('Assets', 'Packages', 'ProjectSettings')) {
 }
 $toolFiles = @('FourPlayerAutomation.cs', 'FourPlayerHarnessBridge.cs', 'FourPlayerBuild.cs', 'Build-FourPlayerHarness.ps1')
 $manifest = @($toolFiles | Sort-Object | ForEach-Object { @{ File = ('tools/' + $_); SHA256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() } })
+$manifest += @{ File = 'docs/testing/tv2-four-player-oracle.md'; SHA256 = (Get-FileHash -LiteralPath (Join-Path $root 'docs/testing/tv2-four-player-oracle.md') -Algorithm SHA256).Hash.ToLowerInvariant() }
 $canonical = ($manifest | ForEach-Object { $_.File + ':' + $_.SHA256 }) -join "`n"
 $sha = [Security.Cryptography.SHA256]::Create()
 try { $toolingHash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
@@ -36,7 +38,7 @@ $editorFolder = Join-Path $project 'Assets/_Project/Scripts/Editor/Build'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FourPlayerBuild.cs') -Destination (Join-Path $editorFolder 'FourPlayerBuild.cs')
 $identity = '#if SMALL_ARENA_FOUR_PLAYER_HARNESS' + "`n" + 'namespace SmallArena.Networking.Verification { public static class FourPlayerBuildIdentity { public const string Commit = "' + $resolvedCommit + '"; public const string Tooling = "' + $toolingHash + '"; } }' + "`n#endif`n"
 [IO.File]::WriteAllText((Join-Path $project 'Assets/_Project/Scripts/Networking/FourPlayerBuildIdentity.cs'), $identity)
-$identityReport = @{ Commit = $resolvedCommit; ToolingSHA256 = $toolingHash; ToolingFiles = $manifest; Instrumented = $true; Oracle = 'PENDING_TV2_ORACLE (#24)' }
+$identityReport = @{ Commit = $resolvedCommit; ToolingSHA256 = $toolingHash; ToolingFiles = $manifest; Instrumented = $true; TelemetryVersion = 2; SampleIntervalSeconds = .1; Oracle = 'POST_PR60_V5_PENDING_SIGNOFF (#24)' }
 $env:SMALL_ARENA_FOUR_PLAYER_BUILD = '1'
 $log = Join-Path $project 'Logs/FourPlayerBuild.log'
 New-Item -ItemType Directory -Path (Split-Path -Parent $log) -Force | Out-Null
