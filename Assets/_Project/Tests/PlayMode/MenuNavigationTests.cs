@@ -208,6 +208,46 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest] public IEnumerator SinglePlayer_UsesBothFiniteWeaponsAndSharedHud_ThenReplaysFresh()
+        {
+            yield return LoadMainMenu();
+            Object.FindAnyObjectByType<MainMenuController>().OnSinglePlayerClicked();
+            yield return WaitForScene("Arena_MVP"); yield return null;
+            Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
+            var combat = GameObject.Find("Player").GetComponent<CombatController>();
+            var visual = combat.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            var hud = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
+            var playerHud = Object.FindAnyObjectByType<NetworkHealthHUD>();
+            Assert.That(playerHud.IsVisible, Is.True, "Singleplayer must show the same local-player HP bar as multiplayer.");
+            Assert.That(playerHud.HealthView.HealthBar.value, Is.EqualTo(10));
+            combat.GetComponent<Health>().TakeDamage(1); yield return null;
+            Assert.That(playerHud.HealthView.HealthBar.value, Is.EqualTo(9));
+            void Collect(WeaponPickup item)
+            {
+                var body = combat.GetComponent<CharacterController>(); body.enabled = false;
+                combat.transform.position = item.transform.position + Vector3.up * .74f; body.enabled = true;
+                Physics.SyncTransforms(); Assert.That(item.TryCollect(combat, combat.transform.position), Is.True);
+            }
+            var club = WeaponPickup.ActivePickups.First(item => item.gameObject.scene == combat.gameObject.scene && item.Kind == CombatPickupKind.DamageBuff);
+            Collect(club); yield return null;
+            Assert.That(visual.WeaponVisible, Is.True); Assert.That(hud.WeaponText, Does.Contain("CLUB").And.Contain("12/12"));
+            combat.SubmitAim(0, -1); Assert.That(combat.RemainingUses, Is.EqualTo(11));
+            yield return new WaitForSeconds(1.05f); Assert.That(combat.TryThrow(0, -1), Is.True);
+            var gun = WeaponPickup.ActivePickups.First(item => item.gameObject.scene == combat.gameObject.scene && item.Kind == CombatPickupKind.RangedWeapon && !item.IsBullet);
+            Collect(gun); yield return null;
+            Assert.That(visual.GunVisible, Is.True); Assert.That(visual.WeaponVisible, Is.False);
+            Assert.That(hud.WeaponText, Does.Contain("GUN").And.Contain("12/12"));
+            var damageLabel = Object.FindAnyObjectByType<MatchUI>().GetComponentsInChildren<TMPro.TMP_Text>(true).Single(text => text.name == "DamageText");
+            Assert.That(damageLabel.text, Does.Not.Contain("Unarmed"), "The damage stat must not call an equipped gun unarmed.");
+            yield return new WaitForSeconds(1.05f); combat.SubmitAim(0, -1); yield return null;
+            Assert.That(combat.RemainingUses, Is.EqualTo(11)); Assert.That(hud.WeaponText, Does.Contain("11/12"));
+            Object.FindAnyObjectByType<GameManager>().ReportBotDefeated();
+            var previousScene = SceneManager.GetActiveScene(); ButtonNamed("PlayAgainButton").onClick.Invoke();
+            yield return WaitForReload(previousScene); AssertFreshMatch();
+            Assert.That(GameObject.Find("Player").GetComponent<CombatController>().HasEquippedWeapon, Is.False);
+            Assert.That(Object.FindAnyObjectByType<NetworkHealthHUD>().HealthView.HealthBar.value, Is.EqualTo(10));
+        }
+
         private static IEnumerator WaitForScene(string name)
         {
             for (var frame = 0; frame < 180 && SceneManager.GetActiveScene().name != name; frame++) yield return null;

@@ -180,8 +180,6 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   inputHandler: {fileID: 1006}
-  punchCooldown: 1
-  punchDamage: 1
   hitSphereRadius: 1.2
   hitSphereOffset: {x: 0, y: 0.25, z: 0.5}
   targetLayerMask:

@@ -8,6 +8,14 @@ namespace SmallArena.Protocol
         bool ConsumeInteractPressed();
     }
 
+    public interface IWeaponInputSource : ICombatInputSource
+    {
+        bool CanCollectGameplayInput { get; }
+        bool ConsumeThrowPressed();
+        bool ConsumeKeyboardAttackPressed();
+        bool TryReadAim(out float x, out float z);
+    }
+
     /// <summary>Offline startup readiness, not proof that movement is authoritative over the network.</summary>
     public interface IMovementReadiness
     {

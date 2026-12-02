@@ -211,6 +211,18 @@ SphereCollider:
   serializedVersion: 3
   m_Radius: 2.5
   m_Center: {x: 0, y: 0, z: 0}
+--- !u!114 &719338004176901231
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6031517200025167558}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d81dfc267a4740c6a28315d708445cce, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: SmallArena.Client::SmallArena.Client.Presentation.NetworkLootPresentation
 --- !u!1001 &2515575968424247595
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -285,16 +297,3 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 709588617080367862, guid: 97d04f9953d713044abc5b910a42c774, type: 3}
   m_PrefabInstance: {fileID: 2515575968424247595}
   m_PrefabAsset: {fileID: 0}
-
---- !u!114 &719338004176901231
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6031517200025167558}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: d81dfc267a4740c6a28315d708445cce, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: SmallArena.Client::SmallArena.Client.Presentation.NetworkLootPresentation

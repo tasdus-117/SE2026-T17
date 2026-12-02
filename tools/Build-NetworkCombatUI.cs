@@ -36,7 +36,7 @@ namespace SmallArena.Tools
             // A HUD click is UI, too. This panel intentionally consumes pointer clicks.
             panel.GetComponent<Image>().raycastTarget = true;
             var health = Bar(panel, font, false);
-            var damage = OfflineMatchSceneBuilder.Text("NetworkDamageText", panel, font, "Damage: 1 HP (Unarmed)", 22, Color.white,
+            var damage = OfflineMatchSceneBuilder.Text("NetworkDamageText", panel, font, "Damage: 1 HP", 22, Color.white,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -45), new Vector2(352, 32));
             damage.alignment = TextAlignmentOptions.Center;
             var controls = OfflineMatchSceneBuilder.Text("NetworkControls", root.transform, font,

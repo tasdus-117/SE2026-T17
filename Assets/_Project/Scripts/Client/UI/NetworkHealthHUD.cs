@@ -15,11 +15,12 @@ namespace SmallArena.Client.UI
         [SerializeField] private GameObject controls = null;
         [SerializeField] private TextMeshProUGUI damageText = null;
         [SerializeField] private TextMeshProUGUI presentationText = null;
+        [SerializeField] private MonoBehaviour offlineSource = null;
         private readonly PlayerPresentationBinding presentation = new PlayerPresentationBinding();
         public PlayerPresentationSnapshot Presentation => presentation.State;
         public string PresentationText => presentationText != null ? presentationText.text : "";
         private NetworkHealth source;
-        private NetworkCombat combat;
+        private IDamageSource combat;
         public string DamageText => damageText != null ? damageText.text : "";
         public NetworkHealthBarView HealthView => healthView;
         public bool IsVisible => panel.activeSelf;
@@ -36,25 +37,28 @@ namespace SmallArena.Client.UI
             Bind(NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<NetworkHealth>() : null);
         }
         private void Spawned(NetworkPlayer player) { if (player.isLocalPlayer) Bind(player.GetComponent<NetworkHealth>()); }
-        private void Despawned(NetworkPlayer player) { if (source != null && source.gameObject == player.gameObject) Bind(null); }
-        private void Bind(NetworkHealth health)
+        private void Despawned(NetworkPlayer player) { if (source != null && source.gameObject == player.gameObject) Bind(null, false); }
+        private void Bind(NetworkHealth health, bool allowOffline = true)
         {
             if (source != null) source.OnResultChanged -= ResultChanged;
             if (combat != null) combat.OnDamageChanged -= DamageChanged;
             source = health;
             presentation.Bind(source != null ? source.GetComponent<IPlayerPresentationSource>() : null);
-            combat = source != null ? source.GetComponent<NetworkCombat>() : null;
-            panel.SetActive(source != null);
+            var offline = allowOffline && source == null && !NetworkClient.active && !NetworkServer.active
+                && offlineSource != null && offlineSource.isActiveAndEnabled;
+            var observedHealth = source != null ? (IHealthSource)source : offline ? offlineSource.GetComponent<IHealthSource>() : null;
+            combat = source != null ? source.GetComponent<NetworkCombat>() : offline ? offlineSource as IDamageSource : null;
+            panel.SetActive(observedHealth != null);
             if (controls != null) controls.SetActive(source != null);
-            healthView.Bind(source);
+            healthView.Bind(observedHealth);
+            if (combat != null) { combat.OnDamageChanged += DamageChanged; DamageChanged(combat.CurrentDamage); }
             if (source == null) return;
             source.OnResultChanged += ResultChanged;
-            if (combat != null) { combat.OnDamageChanged += DamageChanged; DamageChanged(combat.CurrentDamage); }
             ResultChanged(source.Result);
         }
         private void DamageChanged(int damage)
         {
-            if (damageText != null) damageText.text = $"Damage: {damage} HP ({(damage > 1 ? "Buffed" : "Unarmed")})";
+            if (damageText != null) damageText.text = $"Damage: {damage} HP";
         }
         private void PresentationChanged(PlayerPresentationSnapshot value)
         {
@@ -81,7 +85,7 @@ namespace SmallArena.Client.UI
         {
             NetworkPlayer.OnLocalPlayerSpawned -= Spawned;
             NetworkPlayer.OnLocalPlayerDespawned -= Despawned;
-            Bind(null);
+            Bind(null, false);
             presentation.Changed -= PresentationChanged;
         }
     }

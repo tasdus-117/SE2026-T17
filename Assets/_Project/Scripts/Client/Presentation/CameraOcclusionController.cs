@@ -15,11 +15,15 @@ namespace SmallArena.Client.Presentation
 
         private ThirdPersonCameraController follow;
         private Transform boundsTarget;
+        private Collider targetCollider;
+        private Renderer legacyRenderer;
         private Renderer[] visualRenderers;
         private static readonly float[] EdgeFractions = { .9f, .95f };
         private readonly Dictionary<Renderer, ShadowCastingMode> hidden = new Dictionary<Renderer, ShadowCastingMode>();
         private readonly HashSet<Renderer> obstructing = new HashSet<Renderer>();
         private readonly List<Renderer> restored = new List<Renderer>();
+        private RaycastHit[] hits = new RaycastHit[32];
+        private readonly Dictionary<Collider, Renderer> hitRenderers = new Dictionary<Collider, Renderer>();
 
         private void Awake() => follow = GetComponent<ThirdPersonCameraController>();
 
@@ -29,16 +33,16 @@ namespace SmallArena.Client.Presentation
             var target = follow.Target;
             if (target != null)
             {
-                var collider = target.GetComponent<Collider>();
                 // Network replicas disable CharacterController; disabled collider bounds are empty at the origin.
                 if (boundsTarget != target)
                 {
                     boundsTarget = target;
+                    targetCollider = target.GetComponent<Collider>();
+                    legacyRenderer = target.GetComponent<Renderer>();
                     visualRenderers = target.GetComponentsInChildren<Renderer>(true);
                 }
-                var legacy = target.GetComponent<Renderer>();
-                var original = collider != null && collider.enabled ? collider.bounds
-                    : legacy != null ? legacy.bounds : new Bounds(target.position, Vector3.zero);
+                var original = targetCollider != null && targetCollider.enabled ? targetCollider.bounds
+                    : legacyRenderer != null ? legacyRenderer.bounds : new Bounds(target.position, Vector3.zero);
                 CheckBounds(original);
                 var bounds = original;
                 foreach (var renderer in visualRenderers)
@@ -72,10 +76,23 @@ namespace SmallArena.Client.Presentation
         {
             var direction = transform.position - point;
             // Cast from the actor so a camera inside a wall still detects that wall.
-            foreach (var hit in Physics.RaycastAll(point, direction.normalized, direction.magnitude,
-                occlusionLayers, QueryTriggerInteraction.Ignore))
+            var count = Physics.RaycastNonAlloc(point, direction.normalized, hits, direction.magnitude,
+                occlusionLayers, QueryTriggerInteraction.Ignore);
+            // Grow only on saturation so dense cover cannot silently hide a relevant obstruction.
+            while (count == hits.Length)
             {
-                var renderer = hit.collider.GetComponent<Renderer>();
+                System.Array.Resize(ref hits, hits.Length * 2);
+                count = Physics.RaycastNonAlloc(point, direction.normalized, hits, direction.magnitude,
+                    occlusionLayers, QueryTriggerInteraction.Ignore);
+            }
+            for (var index = 0; index < count; index++)
+            {
+                var collider = hits[index].collider;
+                if (!hitRenderers.TryGetValue(collider, out var renderer))
+                {
+                    renderer = collider.GetComponent<Renderer>();
+                    hitRenderers.Add(collider, renderer);
+                }
                 if (renderer == null) continue;
                 obstructing.Add(renderer);
                 if (!hidden.ContainsKey(renderer)) hidden.Add(renderer, renderer.shadowCastingMode);
@@ -88,6 +105,7 @@ namespace SmallArena.Client.Presentation
             foreach (var item in hidden)
                 if (item.Key != null) item.Key.shadowCastingMode = item.Value;
             hidden.Clear();
+            hitRenderers.Clear();
         }
     }
 }

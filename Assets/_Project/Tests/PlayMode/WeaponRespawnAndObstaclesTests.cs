@@ -98,6 +98,44 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(NetworkTime.localTime - beforeDeath, Is.GreaterThanOrEqualTo(30)); AssertPlacement();
             var id = loot.MapItem.netId; yield return Until(() => transport.VisibleTo(2).Contains(id));
         }
+        [UnityTest] public IEnumerator BrokenClubReleasesMeleeOnlyLease_AndRespawnsAfterFullDelay()
+        {
+            yield return Begin(.3); yield return Collect();
+            Assert.That(lifecycle.Session.Configuration.EnableRangedWeapons, Is.False);
+            var combat = host.GetComponent<NetworkCombat>();
+            var input = host.GetComponent<NetworkShotIntentAdapter>();
+            for (var remaining = 11; remaining >= 0; remaining--)
+            {
+                yield return Until(() => combat.CooldownRemaining == 0);
+                input.SubmitAim(0, 1);
+                var expected = remaining;
+                yield return Until(() => host.Durability == expected);
+                if (remaining > 0)
+                {
+                    input.SubmitAim(0, 1); yield return null;
+                    Assert.That(host.Durability, Is.EqualTo(remaining), "Cooldown rejection must not break the club early.");
+                    Assert.That(loot.State, Is.EqualTo(LootLifecycleState.CarriedByPlayer));
+                }
+            }
+            var brokenAt = NetworkTime.localTime;
+            Assert.That(host.HasEquippedWeapon, Is.False);
+            Assert.That(host.CurrentHealth, Is.EqualTo(10));
+            yield return null; yield return null;
+            Assert.That(loot.State, Is.EqualTo(LootLifecycleState.RespawningAfterDeath), "A broken club must release its carried loot lease.");
+            Assert.That(loot.CarrierId, Is.Null);
+            Assert.That(loot.RemainingSeconds, Is.GreaterThan(0));
+            Assert.That(combat.CooldownRemaining, Is.GreaterThan(0), "Breaking the lease must preserve the accepted attack cooldown.");
+            Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False);
+            while (NetworkTime.localTime - brokenAt < .3) { Assert.That(loot.MapItem == null, Is.True); yield return null; }
+            yield return Until(() => loot.MapItem != null); AssertPlacement();
+            Assert.That(loot.MapItem.Kind, Is.EqualTo(CombatPickupKind.DamageBuff));
+            Place(guest, loot.MapItem.transform.position + Vector3.up * .74f);
+            Assert.That(loot.MapItem.TryCollectServer(guest.GetComponent<NetworkPlayer>()), Is.True);
+            Assert.That(guest.Durability, Is.EqualTo(12));
+            Assert.That(host.TakeDamage(10), Is.True); yield return null;
+            Assert.That(loot.State, Is.EqualTo(LootLifecycleState.CarriedByPlayer));
+            Assert.That(loot.CarrierId, Is.EqualTo(guest.ParticipantId));
+        }
         [UnityTest] public IEnumerator TwentyActualRespawns_OnRealArena_StayClearAndMaximinFair()
         {
             yield return Begin(.03, 120); var ids = new HashSet<uint>(); var positions = new HashSet<Vector3>();

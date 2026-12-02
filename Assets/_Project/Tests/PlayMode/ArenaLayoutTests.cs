@@ -85,7 +85,10 @@ namespace SmallArena.Tests.PlayMode
         {
             var objects = Objects();
             Assert.That(objects.Count(item => item.name == name), Is.EqualTo(1));
-            Assert.That(objects.Count(item => item.layer == Layer(layer)), Is.EqualTo(1));
+            Assert.That(objects.Count(item => item.layer == Layer(layer)), Is.EqualTo(name == "WeaponPickup" ? 2 : 1));
+            if (name == "WeaponPickup")
+                Assert.That(objects.Where(item => item.layer == Layer(layer)).Select(item => item.GetComponent<SmallArena.Pickups.WeaponPickup>().Kind),
+                    Is.EquivalentTo(new[] { CombatPickupKind.DamageBuff, CombatPickupKind.RangedWeapon }));
             Assert.That(Entity(name).layer, Is.EqualTo(Layer(layer)));
         }
 
@@ -107,7 +110,13 @@ namespace SmallArena.Tests.PlayMode
         public void OpenArena_GeneratesSolidMixedObstaclesInsideTheFloor()
         {
             var floor = BoundsOf("Floor");
-            Assert.That(Entity("ArenaGeometry").GetComponentsInChildren<Collider>().Length, Is.EqualTo(1));
+            var geometryColliders = Entity("ArenaGeometry").GetComponentsInChildren<Collider>();
+            Assert.That(geometryColliders.Count(item => item.gameObject.layer == Layer("Environment")), Is.EqualTo(1));
+            foreach (var collider in geometryColliders.Where(item => item.gameObject.layer != Layer("Environment")))
+            {
+                Assert.That(collider.GetComponentInParent<SmallArena.Pickups.WeaponPickup>()?.IsRuntimeSpawned, Is.True, "Only round-owned loot may be parented to the static floor.");
+                if (collider.gameObject.layer != Layer("Pickup")) Assert.That(collider.enabled, Is.False, "Temporary prop colliders must never participate in gameplay.");
+            }
             var obstacles = ObstacleColliders();
             Assert.That(obstacles.Length, Is.InRange(3, 6));
             Assert.That(obstacles.Select(item => item.GetType()).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
@@ -290,6 +299,8 @@ namespace SmallArena.Tests.PlayMode
                 allowed.Add(typeof(SmallArena.Input.PlayerInputHandler));
                 allowed.Add(typeof(SmallArena.Client.PlayerController));
                 allowed.Add(typeof(SmallArena.Player.CombatController));
+                allowed.Add(typeof(SmallArena.Client.HeldFireInput));
+                allowed.Add(typeof(SmallArena.Server.Combat.OfflineLootRespawnController));
             }
             if (name == "Bot")
             {
@@ -303,6 +314,7 @@ namespace SmallArena.Tests.PlayMode
             {
                 allowed.Add(typeof(SmallArena.Pickups.WeaponPickup));
                 allowed.Add(typeof(SmallArena.Client.Presentation.PickupVisual));
+                allowed.Add(typeof(SmallArena.Client.Presentation.NetworkLootPresentation));
             }
             foreach (var component in Entity(name).GetComponentsInChildren<Component>(true))
             {

@@ -631,7 +631,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 'Damage: 1 HP (Unarmed)'
+  m_text: 'Damage: 1 HP'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -2284,6 +2284,7 @@ MonoBehaviour:
   controls: {fileID: 8372605578762451527}
   damageText: {fileID: 4807205321915579058}
   presentationText: {fileID: 8678135219507602914}
+  offlineSource: {fileID: 0}
 --- !u!114 &7522975835894281127
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2503,7 +2504,7 @@ RectTransform:
   m_AnchorMin: {x: 1, y: 1}
   m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: -32, y: -32}
-  m_SizeDelta: {x: 560, y: 90}
+  m_SizeDelta: {x: 680, y: 90}
   m_Pivot: {x: 1, y: 1}
 --- !u!222 &5570328667630356293
 CanvasRenderer:
@@ -2533,9 +2534,9 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 'WASD Move   SPACE Jump
+  m_text: 'Mouse Look   WASD Move   SPACE Jump
 
-    LMB Punch   E Collect   ESC Menu'
+    LMB/J Attack   E Pick up   G Throw   ESC Menu'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}

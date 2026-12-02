@@ -106,10 +106,17 @@ namespace SmallArena.Tests.PlayMode
             var bot = Track(Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
                 "Assets/_Project/Prefabs/Characters/Bot.prefab"), player.transform.position
                 + Quaternion.Euler(0, 30, 0) * Vector3.forward * 1.2f, Quaternion.identity));
+            yield return null;
             Physics.SyncTransforms();
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.J)); InputSystem.Update(); yield return null;
+            // Primary offline attacks use explicit aim; HitAt above retains legacy cone coverage.
+            var aim = bot.transform.position - player.transform.position;
+            var combat = player.GetComponent<CombatController>();
+            Assert.That(combat.CanSubmit, Is.True);
+            combat.SubmitAim(aim.x, aim.z);
             Assert.That(bot.GetComponent<Health>().CurrentHealth, Is.EqualTo(9));
-            Assert.That(player.GetComponent<CombatController>().CanPunch, Is.False);
+            Assert.That(combat.CanPunch, Is.False);
+            combat.SubmitAim(aim.x, aim.z);
+            Assert.That(bot.GetComponent<Health>().CurrentHealth, Is.EqualTo(9), "The same cooldown cannot deal a second hit.");
         }
 
         [UnityTest]

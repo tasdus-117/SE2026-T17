@@ -20,6 +20,7 @@ namespace SmallArena.Server.Simulation
         private CharacterController character;
         private NetworkMovement bridge;
         private NetworkHealth health;
+        private NetworkCombat combat;
         private Vector2 move;
         private float verticalVelocity;
         private bool pendingJump;
@@ -39,6 +40,7 @@ namespace SmallArena.Server.Simulation
             character = GetComponent<CharacterController>();
             bridge = GetComponent<NetworkMovement>();
             health = GetComponent<NetworkHealth>();
+            combat = GetComponent<NetworkCombat>();
         }
 
         public override void OnStartServer()
@@ -135,7 +137,12 @@ namespace SmallArena.Server.Simulation
             if (grounded && jump) verticalVelocity = Mathf.Sqrt(2f * JumpHeight * Mathf.Abs(Gravity));
             // Only the trusted server fixed delta advances position, once per physics tick.
             verticalVelocity += Gravity * Time.fixedDeltaTime;
-            transform.rotation = Quaternion.identity;
+            if (direction.sqrMagnitude > .000001f)
+            {
+                var heading = new Vector3(direction.x, 0, direction.y);
+                if (combat != null) combat.PublishMovementFacing(heading);
+                else transform.rotation = Quaternion.LookRotation(heading);
+            }
             var speed = (float)(health?.MovementSpeed ?? MoveSpeed);
             var velocity = new Vector3(direction.x * speed, verticalVelocity, direction.y * speed);
             var collisions = character.Move(velocity * Time.fixedDeltaTime);

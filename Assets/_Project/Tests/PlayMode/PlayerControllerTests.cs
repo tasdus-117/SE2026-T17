@@ -57,7 +57,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator WasdAndDiagonal_MoveAtFiveMetresPerSecond_WithFixedWorldHeading()
+        public IEnumerator WasdAndDiagonal_MoveAtFiveMetresPerSecond_AndFaceMovement()
         {
             yield return WaitForGround();
             var keys = new[] { new[] { Key.W }, new[] { Key.S }, new[] { Key.A }, new[] { Key.D }, new[] { Key.W, Key.D } };
@@ -77,9 +77,30 @@ namespace SmallArena.Tests.PlayMode
                 displacement.y = 0f;
                 Assert.That(Vector3.Distance(displacement, directions[index] * (5f * elapsed)), Is.LessThan(0.025f));
                 Assert.That(displacement.magnitude / elapsed, Is.LessThanOrEqualTo(5.05f));
-                Assert.That(Vector3.Distance(player.transform.forward, Vector3.forward), Is.LessThan(0.0001f));
+                Assert.That(Vector3.Distance(player.transform.forward, directions[index]), Is.LessThan(0.0001f));
             }
             SetKeys();
+        }
+
+        [UnityTest]
+        public IEnumerator Movement_UsesHorizontalCameraAxes_WithoutPitchOrDiagonalSpeedBoost()
+        {
+            var cameraOwner = new GameObject("movement camera", typeof(Camera));
+            cameraOwner.tag = "MainCamera";
+            cameraOwner.transform.rotation = Quaternion.Euler(55, 90, 0);
+            try
+            {
+                yield return WaitForGround();
+                SetKeys(Key.W, Key.D);
+                var start = player.transform.position;
+                var elapsed = 0f;
+                for (var frame = 0; frame < 12; frame++) { yield return null; elapsed += Time.deltaTime; }
+                var displacement = player.transform.position - start;
+                displacement.y = 0;
+                Assert.That(Vector3.Distance(displacement, new Vector3(1, 0, -1).normalized * 5 * elapsed), Is.LessThan(.025f));
+                Assert.That(Vector3.Dot(player.transform.forward, new Vector3(1, 0, -1).normalized), Is.GreaterThan(.999f));
+            }
+            finally { Object.DestroyImmediate(cameraOwner); }
         }
 
         [UnityTest]

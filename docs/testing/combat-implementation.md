@@ -1,5 +1,6 @@
 # Combat implementation — delta from d2245ca
 
+> C?p nh?t 02/12/2026: lu?t m?t v? kh? h?u h?n, offline parity v? camera orbit thay th? h??ng d?n Q/ammo/cursor b?n d??i. Xem [h?nh vi v? ki?m ch?ng hi?n h?nh](single-weapon-orbit.md). C?c s? li?u b?n d??i l? b?ng ch?ng l?ch s? tr??c thay ??i n?y.
 Requested scope and acceptance criteria are the user specification dated 2026-12-01. No new dependencies, assemblies, inventory slots or CI changes. Existing uncommitted ProjectSettings and root prefab edits are preserved. Git publication follows the user's subsequent explicit request for a new PR; merging remains a separate decision.
 
 ## Design and assumptions

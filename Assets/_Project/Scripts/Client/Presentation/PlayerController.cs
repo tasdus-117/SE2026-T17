@@ -23,6 +23,7 @@ namespace SmallArena.Client
         private bool gameplayAllowed;
         private NetworkIdentity netIdentity;
         private NetworkMovement networkMovement;
+        private ICombatPresentationSource combatPresentation;
 
         public bool IsMovementReady => isActiveAndEnabled && characterController != null
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;
@@ -40,6 +41,7 @@ namespace SmallArena.Client
         {
             netIdentity = GetComponent<NetworkIdentity>();
             networkMovement = GetComponent<NetworkMovement>();
+            combatPresentation = GetComponent<ICombatPresentationSource>();
             if (characterController == null) characterController = GetComponent<CharacterController>();
             if (inputHandler == null) inputHandler = GetComponent<PlayerInputHandler>();
         }
@@ -49,15 +51,15 @@ namespace SmallArena.Client
             if (netIdentity != null)
             {
                 if (netIdentity.isLocalPlayer && networkMovement != null)
-                    networkMovement.SubmitInput(inputHandler.MoveInput, inputHandler.ConsumeJumpPressed());
+                    networkMovement.SubmitInput(inputHandler.WorldMoveInput, inputHandler.ConsumeJumpPressed());
                 return;
             }
             // Keep input/readiness initialized, but discard jump intent while startup is blocked.
             if (!gameplayAllowed) { inputHandler.ConsumeJumpPressed(); return; }
-            // Heading never follows movement or camera rotation.
-            transform.rotation = Quaternion.identity;
-            var moveInput = Vector2.ClampMagnitude(inputHandler.MoveInput, 1f);
+            var moveInput = inputHandler.WorldMoveInput;
             var moveDir = new Vector3(moveInput.x, 0f, moveInput.y) * moveSpeed;
+            if (moveDir.sqrMagnitude > .000001f && (combatPresentation == null || !combatPresentation.AttackPoseActive))
+                transform.rotation = Quaternion.LookRotation(moveDir);
 
             // Consume even in the air: an ignored press must not jump on landing.
             var jumpPressed = inputHandler.ConsumeJumpPressed();

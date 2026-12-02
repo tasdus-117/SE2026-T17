@@ -20,16 +20,23 @@ namespace SmallArena.Networking
         public ulong FlightSequence => flightSequence;
         public double FlightStarted => flightStarted;
         public Vector3 FlightVelocity => flightVelocity;
+        public float VelocityX => flightVelocity.x;
+        public float VelocityY => flightVelocity.y;
+        public float VelocityZ => flightVelocity.z;
         [SyncVar] private int storedAmmo;
+        [SyncVar] private int storedDurability;
         [SyncVar] private double storedDeadline;
         public int StoredAmmo => storedAmmo;
+        public int StoredDurability => storedDurability;
         public double StoredDeadline => storedDeadline;
         public void ConfigureFlight(bool isBullet, string session, uint actor, ulong sequence, int ammo, double deadline, Vector3 velocity)
+            => ConfigureFlight(isBullet, session, actor, sequence, ammo, kind == SmallArena.Domain.CombatPickupKind.DamageBuff ? SmallArena.Domain.CombatLoadout.ClubDurability : 0, deadline, velocity);
+        public void ConfigureFlight(bool isBullet, string session, uint actor, ulong sequence, int ammo, int durability, double deadline, Vector3 velocity)
         {
             if (!NetworkServer.active || netId != 0) throw new System.InvalidOperationException("Configure server flight before spawn.");
             bullet = isBullet; droppedWeapon = !isBullet; flying = true;
             flightSession = session; flightActor = actor; flightSequence = sequence;
-            storedAmmo = ammo; storedDeadline = deadline; flightStarted = NetworkTime.time;
+            storedAmmo = ammo; storedDurability = durability; storedDeadline = deadline; flightStarted = NetworkTime.time;
             flightPosition = transform.position; flightVelocity = velocity; flightSampleTime = NetworkTime.time;
         }
         [Server] public void PublishFlight(Vector3 position, Vector3 velocity, bool active)

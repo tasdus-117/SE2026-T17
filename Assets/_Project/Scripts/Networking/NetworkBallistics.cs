@@ -20,8 +20,8 @@ namespace SmallArena.Networking
         {
             if (!isServer || health == null || !health.CanAct) return false;
             if (kind == CombatPickupKind.DamageBuff) return CanReceiveWeapon;
-            return health.IsLifecycleBound && health.RangedWeaponsEnabled && (kind == CombatPickupKind.RangedWeapon ? !health.OwnsRangedWeapon
-                : kind == CombatPickupKind.Ammo && health.OwnsRangedWeapon && health.Ammunition < WeaponProfile.Ranged.Magazine * 2);
+            return health.IsLifecycleBound && health.RangedWeaponsEnabled && !health.HasEquippedWeapon
+                && kind == CombatPickupKind.RangedWeapon;
         }
         [Server] public bool ApplyPickup(CombatPickupKind kind)
         {
@@ -38,6 +38,7 @@ namespace SmallArena.Networking
             if (ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return ShotRejection.NotPlaying;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
             facingDirection = new Vector3(dx, 0, dz);
+            transform.rotation = Quaternion.LookRotation(facingDirection);
             var origin = MuzzlePosition;
             var direction = aimDistance > 0
                 ? (transform.position + ShotMuzzleOffset + facingDirection * aimDistance - origin).normalized : facingDirection;
@@ -47,7 +48,7 @@ namespace SmallArena.Networking
         private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage)
         {
             var result = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
-                Weapon = health.WeaponMode, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
+                Weapon = executingWeapon, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
                 ImpactX = impact.x, ImpactY = impact.y, ImpactZ = impact.z,
                 Outcome = outcome == ShotOutcome.Blocked ? HitOutcome.BlockedByObstacle : HitOutcome.Missed };
             if (outcome != ShotOutcome.Hit || target == null) return result;
@@ -63,7 +64,7 @@ namespace SmallArena.Networking
         {
             var value = LastExecution; value.Sequence = ++executionSequence; value.BindingGeneration = generation; value.ServerTime = NetworkTime.time;
             // Capture damage before a throw removes its buff, or a later weapon switch changes it.
-            value.Damage = value.IsThrow ? 1 : value.Weapon == WeaponMode.Ranged ? attackDamage : value.Damage;
+            value.Damage = value.IsThrow ? 1 : value.Weapon == WeaponMode.Ranged ? executingDamage : value.Damage;
             LastExecution = value;
             if (value.IsThrow || value.Weapon == WeaponMode.Ranged) { ServerLaunch(value, pendingDrop); pendingDrop = null; }
             RpcAttackExecuted(value);
@@ -81,7 +82,7 @@ namespace SmallArena.Networking
         [ClientRpc(channel = Channels.Reliable)] private void RpcImpact(AttackExecutedEvent value)
         { if (isClient && health.SessionId == value.SessionId && health.LifeId == value.LifeId && health.BindingGeneration == value.BindingGeneration && health.MatchPhase == MatchLifecyclePhase.InProgress) ImpactObserved?.Invoke(value); }
         [ClientRpc(channel = Channels.Reliable)] private void RpcAttackExecuted(AttackExecutedEvent value)
-        { if (isClient && health.SessionId == value.SessionId && health.LifeId == value.LifeId && health.BindingGeneration == value.BindingGeneration && health.MatchPhase == MatchLifecyclePhase.InProgress) AttackObserved?.Invoke(value); }
+        { if (isClient && health.SessionId == value.SessionId && health.LifeId == value.LifeId && health.BindingGeneration == value.BindingGeneration && health.MatchPhase == MatchLifecyclePhase.InProgress) { AttackObserved?.Invoke(value); AttackExecuted?.Invoke(value); } }
         [TargetRpc(channel = Channels.Reliable)] private void TargetHitConfirmed(NetworkConnectionToClient sender, HitConfirmedMessage message)
         {
             var value = message.Attack;
@@ -93,6 +94,7 @@ namespace SmallArena.Networking
             // Flight impacts may arrive in a different order from action acceptance.
             if (!confirmedSequences.Add(value.Sequence)) return;
             HitConfirmed?.Invoke(message);
+            ImpactConfirmed?.Invoke(value);
         }
     }
 }

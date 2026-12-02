@@ -52,11 +52,8 @@ namespace SmallArena.Client
                 && (!NetworkClient.active || NetworkClient.ready);
             if (!cadence.TryRequest(allowed, held, Time.unscaledTimeAsDouble,
                 SinkExists ? sink.RequestIntervalSeconds : double.NaN)) return;
-            // Re-evaluate the camera ray and anchor at each attempt; never retain an old aim.
-            var ray = aimCamera.ScreenPointToRay(pointer.position.ReadValue());
-            if (sink is IShotAimPointSink pointSink && MouseAim.TryPoint(ray, muzzle.position, out var point))
-                pointSink.SubmitAimPoint(point.x, point.z);
-            else if (MouseAim.TryDirection(ray, muzzle.position, out var aim))
+            // The camera center supplies fresh horizontal intent; pitch never aims into the floor.
+            if (CameraAim.TryDirection(aimCamera, out var aim))
                 sink.SubmitAim(aim.x, aim.z);
         }
     }

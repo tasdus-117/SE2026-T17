@@ -3,6 +3,7 @@ using System.Collections;
 using System.Linq;
 using NUnit.Framework;
 using SmallArena.Client;
+using SmallArena.Domain;
 using SmallArena.Pickups;
 using SmallArena.Player;
 using SmallArena.Server.Combat;
@@ -140,6 +141,75 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(pickupObject.GetComponent<Collider>().enabled, Is.True);
             Assert.That(pickupObject.GetComponent<Renderer>().enabled, Is.True);
             Assert.That(notifications, Is.Zero);
+        }
+
+        [Test]
+        public void EquippedWeapon_RejectsAnotherPickupWithoutConsumingIt()
+        {
+            combat.SetDamage(2);
+            Assert.That(pickup.TryCollect(combat, player.transform.position), Is.False);
+            Assert.That(pickup.IsCollected, Is.False);
+            Assert.That(pickupObject.GetComponent<Collider>().enabled, Is.True);
+        }
+
+        [Test]
+        public void DisabledCombat_RejectsCollectionWithoutConsumingPickup()
+        {
+            combat.enabled = false;
+            Assert.That(pickup.TryCollect(combat, player.transform.position), Is.False);
+            Assert.That(pickup.IsCollected, Is.False);
+        }
+
+        [Test]
+        public void DroppedGun_RecoversRemainingAmmoAndDeadline_WithoutRefill()
+        {
+            pickup.ConfigureDropped(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 3, 0, Time.timeAsDouble + 5));
+            Assert.That(pickup.TryCollect(combat, player.transform.position), Is.True);
+            Assert.That(combat.EquippedWeapon, Is.EqualTo(WeaponMode.Ranged));
+            Assert.That(combat.RemainingUses, Is.EqualTo(3));
+            Assert.That(combat.CooldownRemaining, Is.InRange(4.9, 5.0));
+        }
+
+        [Test]
+        public void DroppedClub_RecoversRemainingDurability_WithoutRefill()
+        {
+            pickup.ConfigureDropped(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 2, 0));
+            Assert.That(pickup.TryCollect(combat, player.transform.position), Is.True);
+            Assert.That(combat.RemainingUses, Is.EqualTo(2));
+            Assert.That(combat.CurrentDamage, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AmmoPickup_IsRejectedAndPreserved()
+        {
+            pickup.ConfigureKind(CombatPickupKind.Ammo);
+            Assert.That(pickup.TryCollect(combat, player.transform.position), Is.False);
+            Assert.That(pickup.IsCollected, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineLoot_RenewsUntilFourPickups_AndCleansRuntimeItemsOnEnd()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = player.transform.position + Vector3.down * 1.2f;
+            floor.transform.localScale = new Vector3(24, .2f, 20);
+            var loot = player.AddComponent<OfflineLootRespawnController>();
+            loot.Configure(floor.GetComponent<Collider>(), pickup);
+            try
+            {
+                Physics.SyncTransforms();
+                loot.SetGameplayAllowed(true);
+                yield return null;
+                Assert.That(loot.ActivePickupCount, Is.EqualTo(2), "The authored club and a fresh gun are available on startup.");
+                Time.captureDeltaTime = .1f;
+                for (var frame = 0; frame < 920; frame++) yield return null;
+                Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
+                loot.EndMatch();
+                yield return null;
+                Assert.That(loot.ActivePickupCount, Is.Zero, "All map loot is removed or hidden at the end of the round.");
+            }
+            finally { Object.DestroyImmediate(floor); }
         }
 
         [UnityTest]

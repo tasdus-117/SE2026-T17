@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using SmallArena.Domain;
+using SmallArena.Pickups;
 using SmallArena.Server.Combat;
 using UnityEngine;
 
@@ -183,7 +184,12 @@ namespace SmallArena.Core
             // Startup-only traversal, scoped to this scene. Same-layer descendants are visuals, not extra actors.
             foreach (var root in gameObject.scene.GetRootGameObjects())
                 foreach (var item in root.GetComponentsInChildren<Transform>(true))
-                    if (item.gameObject.layer == layer && !HasRoleAncestor(item, layer)) count++;
+                    if (item.gameObject.layer == layer && !HasRoleAncestor(item, layer))
+                    {
+                        // Round-owned loot is not another authored startup dependency.
+                        if (role == "Pickup" && item.TryGetComponent<WeaponPickup>(out var pickup) && pickup.IsRuntimeSpawned) continue;
+                        count++;
+                    }
             return count == 1 ? MatchReadinessResult.Success()
                 : MatchReadinessResult.Fail("Expected exactly one " + role + " entity in this scene; found " + count + ".");
         }

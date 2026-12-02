@@ -2,7 +2,6 @@ using Mirror;
 using SmallArena.Input;
 using SmallArena.Networking;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace SmallArena.Client
 {
@@ -14,9 +13,6 @@ namespace SmallArena.Client
         private PlayerInputHandler input;
         private NetworkShotIntentAdapter shots;
         private NetworkCombat combat;
-        private Camera aimCamera;
-        private double nextFacing;
-        private Vector3 previousFacing;
         private double nextAttackRequestTime;
         private void Awake()
         {
@@ -28,34 +24,27 @@ namespace SmallArena.Client
         }
         private void OnEnable() { if (input != null) input.GameplayInvalidated += ResetRequest; }
         private void OnDisable() { if (input != null) input.GameplayInvalidated -= ResetRequest; ResetRequest(); }
-        private void ResetRequest() { nextAttackRequestTime = nextFacing = 0; previousFacing = Vector3.zero; }
+        private void ResetRequest() => nextAttackRequestTime = 0;
         private void Update()
         {
             if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) return;
-            UpdateFacing();
-            if (input.CanCollectGameplayInput && health != null && health.CanAct && Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame) player.RequestWeaponSwitch();
-            if (input.ConsumeThrowPressed() && health != null && health.CanAct) combat.RequestThrow();
+            var throwPressed = input.ConsumeThrowPressed();
+            var attackPressed = input.ConsumePunchPressed(health != null && !health.IsLifecycleBound);
+            var interactPressed = input.ConsumeInteractPressed();
+            if (health == null || !health.CanAct || !input.CanCollectGameplayInput) return;
+            var aim = transform.forward;
+            if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            // Accepted shots commit facing themselves; do not fight locomotion between shots.
+            if (throwPressed && combat != null) { combat.RequestFacing(aim); combat.RequestThrow(); }
             // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
-            if (input.ConsumeInteractPressed() && health != null && health.CanAct) RequestNearbyLoot();
+            if (interactPressed) RequestNearbyLoot();
             // Consume early clicks without queuing them. This is traffic control, never hit authority.
-            if (input.ConsumePunchPressed(shots == null || !shots.isActiveAndEnabled || !health.IsLifecycleBound)
-                && health != null && health.CanAct && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
+            if (attackPressed && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
             {
                 nextAttackRequestTime = Time.unscaledTimeAsDouble + health.AttackCooldownSeconds;
-                player.RequestAttack(Vector3.forward);
+                if (health.IsLifecycleBound) shots?.SubmitAim(aim.x, aim.z);
+                else player.RequestAttack(aim);
             }
-        }
-        private void UpdateFacing()
-        {
-            if (combat == null || !input.TryReadHeldFire(out _) || Time.unscaledTimeAsDouble < nextFacing) return;
-            if (aimCamera == null) aimCamera = Camera.main;
-            if (aimCamera == null || Mouse.current == null || !MouseAim.TryDirection(aimCamera.ScreenPointToRay(Mouse.current.position.ReadValue()),
-                transform.position + NetworkCombat.ShotMuzzleOffset, out var direction)) return;
-            nextFacing = Time.unscaledTimeAsDouble + 1d / 30;
-            // Legacy melee temporarily faces +Z; reconcile even when the cursor has not moved.
-            if (previousFacing != Vector3.zero && Vector3.Angle(previousFacing, direction) < .5f
-                && Vector3.Angle(combat.FacingDirection, direction) < .5f) return;
-            previousFacing = direction; combat.RequestFacing(direction);
         }
         private void RequestNearbyLoot()
         {

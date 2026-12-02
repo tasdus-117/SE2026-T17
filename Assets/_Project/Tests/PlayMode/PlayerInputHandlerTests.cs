@@ -181,18 +181,19 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [Test]
-        public void ReenableWhileHeld_RestoresMovement_ButDoesNotReplayButtons()
+        public void ReenableWhileHeld_WaitsForRelease_AndDoesNotReplayButtons()
         {
             SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             handler.enabled = false;
             handler.enabled = true;
             InputSystem.Update();
-            AssertMove(0, 1);
+            AssertMove(0, 0);
             AssertNoButtons();
 
             SetKeys(Key.W, Key.A, Key.Space, Key.J, Key.E);
             AssertNoButtons();
             SetKeys();
+            owner.SendMessage("Update");
             SetKeys(Key.Space, Key.J, Key.E);
             Assert.That(handler.ConsumeJumpPressed(), Is.True);
             Assert.That(handler.ConsumePunchPressed(), Is.True);
@@ -209,6 +210,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(EnabledGameplayActions(), Is.EqualTo(0));
                 handler.enabled = true;
                 Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
+                owner.SendMessage("Update"); // Observe neutral input before accepting a fresh press.
                 SetKeys(Key.J);
                 Assert.That(handler.ConsumePunchPressed(), Is.True);
                 Assert.That(handler.ConsumePunchPressed(), Is.False);
@@ -308,6 +310,92 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(handler.CanCollectGameplayInput, Is.False);
             Assert.That(handler.IsInputReady, Is.True);
         }
+
+        [Test]
+        public void OfflineReadiness_BlocksGameplayWhileKeepingTechnicalInputReady()
+        {
+            Assert.That(handler, Is.InstanceOf<SmallArena.Domain.IMatchGameplayParticipant>());
+            var participant = (SmallArena.Domain.IMatchGameplayParticipant)(object)handler;
+            participant.SetGameplayAllowed(false);
+            SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
+            Assert.That(handler.IsInputReady, Is.True);
+            Assert.That(handler.CanCollectGameplayInput, Is.False);
+            AssertMove(0, 0);
+            AssertNoButtons();
+            participant.SetGameplayAllowed(true);
+            AssertMove(0, 0);
+            SetKeys();
+            owner.SendMessage("Update");
+            SetKeys(Key.W);
+            AssertMove(0, 1);
+        }
+
+        [Test]
+        public void MenuResume_WithOpposingMovementHeld_StillRequiresAllKeysReleased()
+        {
+            SetKeys(Key.W, Key.S);
+            handler.SetMenuInputBlocked(true);
+            handler.SetMenuInputBlocked(false);
+            InputSystem.Update();
+            owner.SendMessage("Update");
+            SetKeys(Key.W);
+            AssertMove(0, 0);
+            SetKeys();
+            owner.SendMessage("Update");
+            SetKeys(Key.W);
+            AssertMove(0, 1);
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator OrbitLook_ChangesCameraOnly_AndMenuBlocksLook()
+        {
+            var previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var cameraObject = new GameObject("orbit camera");
+            try
+            {
+                var orbit = cameraObject.AddComponent<SmallArena.Client.Presentation.ThirdPersonCameraController>();
+                orbit.SetTarget(owner.transform);
+                yield return null;
+                Set(mouse.delta, new Vector2(120, 0));
+                InputSystem.Update();
+                Assert.That(handler.CanCollectGameplayInput, Is.True, "Orbit input must be available.");
+                Assert.That(mouse.delta.ReadValue().x, Is.GreaterThan(0), "Fixture must supply relative mouse motion.");
+                Assert.That(handler.LookInput.x, Is.GreaterThan(0), "Gameplay must expose relative mouse motion.");
+                cameraObject.SendMessage("Update");
+                Assert.That(Vector3.Angle(cameraObject.transform.forward, Quaternion.Euler(30, 0, 0) * Vector3.forward), Is.GreaterThan(.1f));
+                Assert.That(owner.transform.rotation, Is.EqualTo(Quaternion.identity), "Standing look must leave actor heading alone.");
+                handler.SetMenuInputBlocked(true);
+                var rotation = cameraObject.transform.rotation;
+                Set(mouse.delta, new Vector2(120, 0));
+                InputSystem.Update();
+                cameraObject.SendMessage("Update");
+                Assert.That(Quaternion.Angle(cameraObject.transform.rotation, rotation), Is.LessThan(.001f));
+            }
+            finally { Time.captureDeltaTime = previousCapture; Object.DestroyImmediate(cameraObject); }
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator FocusAndMenuInvalidation_RequireMovementReleaseBeforeResume()
+        {
+            foreach (var menu in new[] { false, true })
+            {
+                SetKeys(Key.W);
+                if (menu) handler.SetMenuInputBlocked(true);
+                else owner.SendMessage("OnApplicationFocus", false);
+                if (menu) handler.SetMenuInputBlocked(false);
+                else owner.SendMessage("OnApplicationFocus", true);
+                yield return null;
+                AssertMove(0, 0);
+                SetKeys();
+                yield return null;
+                SetKeys(Key.W);
+                AssertMove(0, 1);
+                SetKeys();
+                yield return null;
+            }
+        }
         private sealed class ShotSink : SmallArena.Protocol.IShotIntentSink
         {
             public bool CanSubmit { get; set; } = true;
@@ -328,7 +416,7 @@ namespace SmallArena.Tests.PlayMode
             {
                 var camera = cameraOwner.GetComponent<Camera>();
                 camera.transform.position = new Vector3(3, 10, 4);
-                camera.transform.rotation = Quaternion.LookRotation(Vector3.down, Vector3.forward);
+                camera.transform.rotation = Quaternion.Euler(30, 90, 0);
                 Set(mouse.position, new Vector2(Screen.width / 2f, Screen.height / 2f));
                 var sink = new ShotSink();
                 var adapter = owner.AddComponent<SmallArena.Client.HeldFireInput>();
@@ -337,14 +425,14 @@ namespace SmallArena.Tests.PlayMode
                 Press(mouse.leftButton);
                 yield return null;
                 Assert.That(sink.Shots, Is.GreaterThan(0));
-                Assert.That(Vector2.Distance(sink.Aim, new Vector2(.6f, .8f)), Is.LessThan(.001));
+                Assert.That(Vector2.Distance(sink.Aim, Vector2.right), Is.LessThan(.001));
                 sink.Invalidate();
                 var before = sink.Shots;
                 yield return null;
                 Assert.That(sink.Shots, Is.EqualTo(before));
                 Release(mouse.leftButton);
                 yield return null;
-                camera.transform.position = new Vector3(-3, 10, 4);
+                camera.transform.rotation = Quaternion.Euler(-20, -90, 0);
                 Press(mouse.leftButton);
                 yield return null;
                 Assert.That(sink.Shots, Is.GreaterThan(before));

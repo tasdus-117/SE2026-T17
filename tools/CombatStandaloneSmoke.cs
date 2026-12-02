@@ -18,11 +18,11 @@ namespace SmallArena.Client.Verification
     public sealed class CombatStandaloneSmoke : MonoBehaviour
     {
         [Serializable] private sealed class Command
-        { public int sequence = 0, slot = 0, kind = 0; public string action = ""; public float x = 0, z = 0; public float seconds = 0; }
+        { public int sequence = 0, slot = 0, kind = -1; public uint item = 0; public string action = ""; public float x = 0, z = 0; public float seconds = 0; }
         [Serializable] private sealed class Actor
-        { public int slot, hp, ammo, bonus; public uint id; public long life; public bool gun, pose, owns; public string weapon; public Vector3 position, facing; }
+        { public int slot, hp, ammo, bonus, durability; public uint id; public long life; public bool gun, club, pose, owns, hasweapon; public double cooldown; public string weapon; public Vector3 position, facing; }
         [Serializable] private sealed class Item
-        { public uint id, actor; public ulong sequence; public int kind, ammo; public bool flying, bullet, dropped; public Vector3 position, velocity; }
+        { public uint id, actor; public ulong sequence; public int kind, ammo, durability; public bool flying, bullet, dropped; public Vector3 position, velocity; }
         [Serializable] private sealed class Snapshot
         { public string role, scene, phase, fault; public int command, members; public double now; public Actor[] actors; public Item[] items; }
         [Serializable] private sealed class Observed
@@ -122,15 +122,19 @@ namespace SmallArena.Client.Verification
             {
                 case "ready": FindAnyObjectByType<LobbyRoomView>().ReadyButton.onClick.Invoke(); break;
                 case "start": FindAnyObjectByType<LobbyRoomView>().StartButton.onClick.Invoke(); break;
-                case "arrange": Arrange(value.x > .5f); break;
+                case "arrange": Arrange(value.x > .5f, value.seconds > 0 ? value.seconds : 5); break;
                 case "atPickup":
                     var actor = Actors().Single(h => h.SlotIndex == value.slot);
-                    var loot = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).First(i => i != null && !i.IsFlying && !i.IsBullet && (value.kind < 0 || (int)i.Kind == value.kind));
+                    var loot = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
+                        .Where(i => i != null && !i.IsFlying && !i.IsBullet && !i.IsCollected && (value.kind < 0 || (int)i.Kind == value.kind)
+                            && (value.item == 0 || i.netId == value.item))
+                        .OrderBy(i => (i.transform.position - actor.transform.position).sqrMagnitude).First();
                     CombatSmokeSetup.Place(actor, loot.transform.position + Vector3.up * .74f); break;
                 case "pickup":
-                    var item = NetworkClient.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null && !i.IsFlying && !i.IsBullet)
-                        .OrderBy(i => Vector3.Distance(i.transform.position, local.transform.position)).First();
-                    local.GetComponent<NetworkPlayer>().RequestPickup(item.netId); break;
+                    var item = NetworkClient.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null && !i.IsFlying && !i.IsBullet && !i.IsCollected
+                            && (value.kind < 0 || (int)i.Kind == value.kind) && (value.item == 0 || i.netId == value.item))
+                        .OrderBy(i => Vector3.Distance(i.transform.position, local.transform.position)).FirstOrDefault();
+                    if (item != null) local.GetComponent<NetworkPlayer>().RequestPickup(item.netId); break;
                 case "shoot": local.GetComponent<NetworkShotIntentAdapter>().SubmitAim(value.x, value.z); break;
                 case "face": local.GetComponent<NetworkCombat>().RequestFacing(new Vector3(value.x, 0, value.z)); break;
                 case "throw": local.GetComponent<NetworkCombat>().RequestThrow(); break;
@@ -144,17 +148,17 @@ namespace SmallArena.Client.Verification
             }
         }
         private static NetworkHealth[] Actors() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkHealth>()).Where(i => i != null && i.IsLifecycleBound).OrderBy(i => i.SlotIndex).ToArray();
-        private static void Arrange(bool sideways)
+        private static void Arrange(bool sideways, float distance)
         {
             if (!NetworkServer.active) throw new InvalidOperationException("Server fixture only.");
             var actors = Actors(); var floor = FindAnyObjectByType<ArenaObstacles>().FloorCollider.bounds;
             var y = floor.max.y + 1.04f;
             Physics.SyncTransforms();
-            for (var z = floor.min.z + 2; z < floor.max.z - (sideways ? 2 : 6); z += 2)
-                for (var x = floor.min.x + 2; x < floor.max.x - (sideways ? 6 : 2); x += 2)
+            for (var z = floor.min.z + 2; z < floor.max.z - (sideways ? 2 : distance + 1); z += 2)
+                for (var x = floor.min.x + 2; x < floor.max.x - (sideways ? distance + 1 : 2); x += 2)
                 {
-                    var a = new Vector3(x, y, z); var b = a + (sideways ? Vector3.right : Vector3.forward) * 5;
-                    if (Physics.CheckBox((a + b) * .5f, sideways ? new Vector3(3.2f, .8f, .8f) : new Vector3(.8f, .8f, 3.2f), Quaternion.identity, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
+                    var a = new Vector3(x, y, z); var b = a + (sideways ? Vector3.right : Vector3.forward) * distance;
+                    if (Physics.CheckBox((a + b) * .5f, sideways ? new Vector3(distance * .5f + .7f, .8f, .8f) : new Vector3(.8f, .8f, distance * .5f + .7f), Quaternion.identity, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
                     CombatSmokeSetup.Place(actors[0], a);
                     CombatSmokeSetup.Place(actors[1], b); return;
                 }
@@ -168,11 +172,12 @@ namespace SmallArena.Client.Verification
                 fault = fault, command = command, members = manager?.CurrentRoom.Members?.Length ?? 0, now = NetworkTime.time,
                 actors = identities.Select(i => i.GetComponent<NetworkHealth>()).Where(i => i != null).OrderBy(i => i.SlotIndex).Select(h =>
                 { var visual = h.GetComponentInChildren<BeanVisual>(); return new Actor { slot = h.SlotIndex, hp = h.CurrentHealth, ammo = h.Ammunition,
-                    bonus = h.DamageBonus, owns = h.OwnsRangedWeapon, weapon = h.WeaponMode.ToString(), life = h.LifeId, id = h.netId,
+                    bonus = h.DamageBonus, owns = h.OwnsRangedWeapon, durability = h.Durability, hasweapon = h.HasEquippedWeapon,
+                    cooldown = h.GetComponent<NetworkCombat>().CooldownRemaining, weapon = h.WeaponMode.ToString(), life = h.LifeId, id = h.netId,
                     position = h.transform.position, facing = h.GetComponent<NetworkCombat>().FacingDirection,
-                    gun = visual != null && visual.GunVisible, pose = visual != null && visual.CombatPoseActive }; }).ToArray(),
+                    gun = visual != null && visual.GunVisible, club = visual != null && visual.WeaponVisible, pose = visual != null && visual.CombatPoseActive }; }).ToArray(),
                 items = identities.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null).Select(i => new Item
-                { id = i.netId, actor = i.FlightActor, sequence = i.FlightSequence, kind = (int)i.Kind, ammo = i.StoredAmmo,
+                { id = i.netId, actor = i.FlightActor, sequence = i.FlightSequence, kind = (int)i.Kind, ammo = i.StoredAmmo, durability = i.StoredDurability,
                     flying = i.IsFlying, bullet = i.IsBullet, dropped = i.IsDroppedWeapon, position = i.transform.position, velocity = i.FlightVelocity }).ToArray() };
             File.AppendAllText(Path.Combine(directory, role + "-frames.jsonl"), JsonUtility.ToJson(snapshot) + "\n");
         }

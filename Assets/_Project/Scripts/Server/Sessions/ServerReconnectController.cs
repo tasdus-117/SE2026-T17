@@ -179,6 +179,7 @@ namespace SmallArena.Server.Sessions
                     FacingX = actor != null ? actor.GetComponent<NetworkCombat>().FacingDirection.x : 0,
                     FacingZ = actor != null ? actor.GetComponent<NetworkCombat>().FacingDirection.z : 1,
                     Weapon = p.Character.Loadout.Mode, Ammunition = p.Character.Loadout.Ammo, OwnsRangedWeapon = p.Character.Loadout.OwnsRanged, DamageBonus = p.Character.Loadout.DamageBonus,
+                    Durability = p.Character.Loadout.Durability,
                     LifeId = p.LifeId, Kills = p.Kills, Deaths = p.Deaths, DamageDealt = p.DamageDealt, Rank = p.Rank, RemainingLives = p.RemainingLives,
                     Damage = actor != null ? actor.GetComponent<NetworkCombat>().CurrentDamage : 1, NextShotAt = p.Character.NextShotAtSeconds,
                     ProtectionUntil = p.Character.ProtectionUntilSeconds, RespawnAt = p.Character.RespawnAtSeconds ?? 0,
@@ -199,7 +200,7 @@ namespace SmallArena.Server.Sessions
                 { NetId = i.netId, X = i.transform.position.x, Y = i.transform.position.y, Z = i.transform.position.z, IsCollected = i.IsCollected, Kind = i.Kind,
                     IsFlying = i.IsFlying, IsBullet = i.IsBullet, IsDroppedWeapon = i.IsDroppedWeapon, ActorNetId = i.FlightActor, Sequence = i.FlightSequence,
                     VelocityX = i.FlightVelocity.x, VelocityY = i.FlightVelocity.y, VelocityZ = i.FlightVelocity.z,
-                    Ammunition = i.StoredAmmo, NextAttackAt = i.StoredDeadline, StartedAt = i.FlightStarted }).ToArray(),
+                    Ammunition = i.StoredAmmo, Durability = i.StoredDurability, NextAttackAt = i.StoredDeadline, StartedAt = i.FlightStarted }).ToArray(),
                 Room = lobby.Room.Members.Select(m => new BaselineRoomMember { PlayerSessionId = m.PlayerSessionId, ConnectionId = m.ConnectionId,
                     Slot = m.SlotIndex, IsHost = m.IsHost, IsReady = m.IsReady, IsDisconnectedGrace = m.IsDisconnectedGrace }).ToArray() };
         }
