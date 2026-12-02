@@ -8,9 +8,9 @@ function Check([string]$Name, [scriptblock]$Action, [bool]$ShouldFail = $false) 
     $script:passed++; Write-Output "PASS: $Name"
 }
 function Frames {
-    $actors = @(0..3 | ForEach-Object { @{ slot = $_; hp = 10; damage = 1; life = 1; lifeState = 'Alive'; canAct = $true; result = 'Playing' } })
+    $actors = @(0..3 | ForEach-Object { @{ slot = $_; hp = 10; damage = 1; life = 1; lifeState = 'Alive'; canAct = $true; result = 'Playing'; weapon = 'Melee'; ammo = 0; durability = 0; generation = 1; bindingReady = $true; hasWeapon = $false } })
     $scores = @(0..3 | ForEach-Object { @{ participantId = "p$_"; slot = $_; rank = $_ + 1; kills = 0; deaths = 0; damage = 0; life = 1; lifeState = 'Alive'; connected = $true } })
-    return @(0..3 | ForEach-Object { @{ phase = 'InProgress'; avatars = 4; localSlot = $_; session = 'match'; clock = 60; actors = $actors; scores = $scores; winner = '' } } | ConvertTo-Json -Depth 8 | ConvertFrom-Json)
+    return @(0..3 | ForEach-Object { @{ phase = 'InProgress'; avatars = 4; localSlot = $_; session = 'match'; clock = 60; actors = $actors; scores = $scores; loot = @(); winner = '' } } | ConvertTo-Json -Depth 8 | ConvertFrom-Json)
 }
 Check 'runner PowerShell syntax' {
     $tokens = $null; $errors = $null
@@ -39,6 +39,12 @@ Check 'score desync rejected' { $f = Frames; $f[2].scores[0].kills = 1; Assert-F
 Check 'HP desync rejected' { $f = Frames; $f[3].actors[1].hp = 9; Assert-FourPlayerConvergence $f } $true
 Check 'out of bounds HP rejected' { $f = Frames; $f[0].actors[0].hp = 11; Assert-FourPlayerConvergence $f } $true
 Check 'fresh life mismatch rejected' { $f = Frames; $f[2].actors[1].life = 2; Assert-FourPlayerConvergence $f } $true
+Check 'ammo replica mismatch rejected' { $f = Frames; $f[2].actors[1].hasWeapon = $true; $f[2].actors[1].weapon = 'Ranged'; $f[2].actors[1].ammo = 11; Assert-FourPlayerConvergence $f } $true
+Check 'durability replica mismatch rejected' { $f = Frames; $f[2].actors[1].hasWeapon = $true; $f[2].actors[1].durability = 11; $f[2].actors[1].damage = 2; Assert-FourPlayerConvergence $f } $true
+Check 'generation mismatch rejected' { $f = Frames; $f[2].actors[1].generation = 2; Assert-FourPlayerConvergence $f } $true
+Check 'ammo over finite cap rejected' { $f = Frames; $f[0].actors[0].hasWeapon = $true; $f[0].actors[0].weapon = 'Ranged'; $f[0].actors[0].ammo = 13; Assert-FourPlayerConvergence $f } $true
+Check 'empty gun remains a valid equipped weapon' { $f = Frames; foreach ($frame in $f) { $frame.actors[0].hasWeapon = $true; $frame.actors[0].weapon = 'Ranged' }; Assert-FourPlayerConvergence $f }
+Check 'world weapon replica mismatch rejected' { $f = Frames; $f[2].loot = @([pscustomobject]@{netId=123;kind='RangedWeapon';dropped=$false;bullet=$false;ammo=0;durability=0}); Assert-FourPlayerConvergence $f } $true
 Check 'winner desync rejected' { $f = Frames; $f[0].winner = 'p0'; Assert-FourPlayerConvergence $f } $true
 Check 'exact event parsing' { Assert-FourPlayerEvents "{`"event`":`"MENU_ENTRY`"}`n{`"event`":`"CLEAN_SHUTDOWN`"}`n" @('MENU_ENTRY','CLEAN_SHUTDOWN') }
 Check 'event prefix does not pass' { Assert-FourPlayerEvents '{"event":"CLEAN_SHUTDOWN_FAKE"}' @('CLEAN_SHUTDOWN') } $true

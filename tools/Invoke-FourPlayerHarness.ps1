@@ -4,17 +4,20 @@ param(
     [ValidateRange(0, 65535)][int]$Port = 0,
     [ValidateRange(60, 3600)][int]$TimeoutSeconds = 900,
     [ValidateRange(5, 180)][int]$StepTimeoutSeconds = 90,
-    [string]$ExpectedCommit = '8fba1c127f650615faec4f14b34b16da7552c858'
+    [string]$ExpectedCommit = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FourPlayerHarnessChecks.ps1')
 if ($env:OS -ne 'Windows_NT') { throw 'Infrastructure: standalone harness requires Windows 10+/Server 2016+.' }
 if (-not ('SmallArena.Tools.FourPlayerProcessJob' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'FourPlayerProcessJob.cs') }
 $root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($ExpectedCommit)) { $ExpectedCommit = 'HEAD' }
+$ExpectedCommit = (& git -C $root rev-parse ($ExpectedCommit + '^{commit}')).Trim()
+if ($LASTEXITCODE -ne 0 -or $ExpectedCommit -notmatch '^[a-f0-9]{40}$') { throw 'Infrastructure: invalid expected source commit.' }
 $playerPath = [IO.Path]::GetFullPath((Join-Path $root $Player))
 $buildDirectory = Split-Path -Parent $playerPath
 $identity = Read-FourPlayerJson (Join-Path $buildDirectory 'four-player-build.json')
-if ($null -eq $identity -or -not $identity.Instrumented -or $identity.Commit -ne $ExpectedCommit) { throw 'Infrastructure: missing/mismatched instrumented build identity.' }
+if ($null -eq $identity -or -not $identity.Instrumented -or $identity.Commit -ne $ExpectedCommit -or $identity.TelemetryVersion -ne 2 -or $identity.SampleIntervalSeconds -ne .1) { throw 'Infrastructure: missing/mismatched instrumented build identity or obsolete telemetry; rebuild.' }
 $binaryHash = (Get-FileHash -LiteralPath $playerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($binaryHash -ne $identity.BinarySHA256 -or (Get-FourPlayerContentHash $buildDirectory) -ne $identity.ContentSHA256) { throw 'Infrastructure: executable/data content hashes do not match the build identity.' }
 $run = [guid]::NewGuid().ToString('N')
@@ -32,7 +35,7 @@ function Assert-PortReleased {
 Assert-PortReleased
 $workers = @{}; $commands = @{}; $seen = @{}; $streams = @{}; $frameCaches = @{}; $observations = New-Object Collections.Generic.List[object]
 $summary = [ordered]@{ Run = $run; Commit = $ExpectedCommit; BinarySHA256 = $binaryHash; ContentSHA256 = $identity.ContentSHA256;
-    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = 'PENDING_TV2_ORACLE (#24)'; Topology = '1 host + 3 independent clients; localhost KCP';
+    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 5; Topology = '1 host + 3 independent clients; localhost KCP';
     Port = $Port; RoundsRequested = $Rounds; RoundsCompleted = 0; Result = 'Failed'; FailureCategory = ''; Error = ''; Cleanup = $false; Workers = @(); Observations = @() }
 $summary.RunnerSources = @('Invoke-FourPlayerHarness.ps1','FourPlayerHarnessChecks.ps1','FourPlayerProcessJob.cs','Test-InvokeFourPlayerHarness.ps1') |
     ForEach-Object { @{ File = ('tools/' + $_); SHA256 = (Get-FileHash (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() } }
@@ -53,6 +56,8 @@ function Frame([int]$Id) {
     $frame = Read-FourPlayerSegments $prefix $streams[$Id]
     if ($null -ne $frame) {
         if ($frame.run -ne $run -or $frame.commit -ne $ExpectedCommit -or $frame.tooling -ne $identity.ToolingSHA256 -or $frame.process -ne $workers[$Id].Id) { throw "Infrastructure: stale/wrong worker identity $Id" }
+        if ($frame.telemetryVersion -ne 2 -or $frame.reconnectProtocol -ne 5 -or $frame.sampleInterval -ne .1) { throw 'Infrastructure: obsolete telemetry/protocol; rebuild all four players.' }
+        if ($Id -eq 0 -and ($frame.lootCount -gt 4 -or @($frame.loot | Where-Object kind -eq 'Ammo').Count)) { throw 'Product: authoritative world weapon cap exceeded or obsolete Ammo pickup spawned.' }
         if ($frame.fault) {
             $kind = if ($frame.fault.StartsWith('Infrastructure:')) { 'Infrastructure' } else { 'Product' }
             throw "${kind}: worker $Id reported $($frame.fault)"
@@ -88,7 +93,8 @@ function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category =
     }
 }
 function Send([int]$Id, [string]$Action, [hashtable]$Fields = @{}, [bool]$SkipAcknowledgement = $false) {
-    if ($Action -in @('arrange','loot') -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(1,2,3))) { throw 'Infrastructure: fixture requires an explicitly observed non-host slot.' }
+    if ($Action -eq 'arrange' -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(1,2,3))) { throw 'Infrastructure: combat fixture requires an explicitly observed non-host slot.' }
+    if ($Action -eq 'loot' -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(0,1,2,3) -or -not $Fields['netId'])) { throw 'Infrastructure: pickup fixture requires owner slot and exact netId.' }
     if (-not $commands.ContainsKey($Id)) { $commands[$Id] = 0 }
     $commands[$Id]++
     $payload = @{ sequence = $commands[$Id]; action = $Action }
@@ -110,7 +116,7 @@ function Converge([string]$Phase) {
 function Lobby {
     Wait-State 'four lobby slots, no avatars/score/feed, all Not Ready' {
         @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $null -ne $_ -and $_.scene -eq 'MainMenu' -and $_.room -eq 'Waiting' -and $_.members.Count -eq 4 -and
-            @($_.members | Where-Object IsReady).Count -eq 0 -and $_.avatars -eq 0 -and $_.identities -eq 0 -and $_.scores.Count -eq 0 -and $_.feedCount -eq 0 }).Count -eq 4
+            @($_.members | Where-Object IsReady).Count -eq 0 -and $_.avatars -eq 0 -and $_.identities -eq 0 -and $_.scores.Count -eq 0 -and $_.feedCount -eq 0 -and $_.loot.Count -eq 0 -and $_.actions.Count -eq 0 }).Count -eq 4
     }
 }
 function Start-Round {
@@ -123,21 +129,49 @@ function Start-Round {
     Wait-State 'all four participants Alive and can act' { @((Frame 0).actors | Where-Object { $_.canAct -and $_.hp -eq 10 }).Count -eq 4 }
     Start-Sleep -Milliseconds 1100 # Baseline spawn protection is 1 second; do not bypass it.
 }
-function Pickup([int]$VictimSlot) {
-    Send 0 'loot' @{ slot = $VictimSlot }
+function Pickup([int]$Worker, [int]$Slot, [uint32]$NetId, [string]$Weapon, [int]$Uses, [double]$Deadline = -1) {
+    Send 0 'loot' @{ slot = $Slot; netId = $NetId }
     Wait-State 'pickup owner within replicated interaction radius' {
-        $f = Frame 1; $a = Actor 1 $VictimSlot
-        $null -ne $a -and $f.lootCount -eq 1 -and [Math]::Pow($a.x - $f.lootPosition.x,2) + [Math]::Pow($a.y - $f.lootPosition.y,2) + [Math]::Pow($a.z - $f.lootPosition.z,2) -le 2.25
+        $f = Frame $Worker; $a = Actor $Worker $Slot; $item = @($f.loot | Where-Object netId -eq $NetId)[0]
+        $null -ne $a -and $null -ne $item -and -not $item.flying -and -not $item.bullet -and
+            [Math]::Pow($a.x - $item.position.x,2) + [Math]::Pow($a.y - $item.position.y,2) + [Math]::Pow($a.z - $item.position.z,2) -le 2.25
     }
-    Send 1 'pickup'
-    Wait-State 'atomic pickup replicated to four observers: damage 2, item gone' {
-        @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.lootCount -eq 0 -and @($_.actors | Where-Object { $_.slot -eq $VictimSlot -and $_.damage -eq 2 }).Count -eq 1 }).Count -eq 4
+    Send $Worker 'pickup' @{ netId = $NetId }
+    Wait-State 'selected item consumed; finite weapon replicated to four observers' {
+        @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
+            @($_.loot | Where-Object netId -eq $NetId).Count -eq 0 -and
+            @($_.actors | Where-Object { $_.slot -eq $Slot -and $_.hasWeapon -and $_.weapon -eq $Weapon -and
+                $(if ($Weapon -eq 'Ranged') { $_.ammo } else { $_.durability }) -eq $Uses }).Count -eq 1 }).Count -eq 4
+    }
+    if ($Deadline -ge 0) {
+        Wait-State 'recovery preserves cooldown deadline' {
+            $a = Actor 0 $Slot; [Math]::Abs($a.cooldown - [Math]::Max(0, $Deadline - (Frame 0).now)) -le .15
+        }
+    }
+}
+function Hit([int]$VictimSlot, [int]$ExpectedHp, [long]$ExpectedDamage, [string]$Action = 'aimed') {
+    Wait-State 'host accepted-attack deadline elapsed' { (Actor 0 0).cooldown -le 0 }
+    Send 0 $Action @{ moveZ = 1 }
+    Wait-State "authoritative $Action HP=$ExpectedHp damage=$ExpectedDamage on four observers" {
+        @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
+            @($_.actors | Where-Object { $_.slot -eq $VictimSlot -and $_.hp -eq $ExpectedHp }).Count -eq 1 -and
+            @($_.scores | Where-Object { $_.slot -eq 0 -and $_.damage -eq $ExpectedDamage }).Count -eq 1 }).Count -eq 4
+    }
+}
+function Observe-Impact([bool]$Thrown, [uint32]$TargetId) {
+    Wait-State 'all observers received one matching launch/impact event' {
+        $launch = @((Frame 0).actions | Where-Object { -not $_.impact -and $_.actor -eq (Actor 0 0).netId -and $_.thrown -eq $Thrown } | Select-Object -Last 1)[0]
+        if ($null -eq $launch) { return $false }
+        @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
+            @($_.actions | Where-Object { $_.actor -eq $launch.actor -and $_.life -eq $launch.life -and $_.generation -eq $launch.generation -and
+                $_.sequence -eq $launch.sequence -and $_.impact -and $_.target -eq $TargetId -and $_.damage -eq 1 }).Count -eq 1 }).Count -eq 4
     }
 }
 try {
     foreach ($id in 0..3) {
         $arguments = '-batchmode -nographics -silent-crashes --four-player-harness ' + $id + ' --four-results "' + $directory + '" --four-run ' + $run +
-            ' --four-port ' + $Port + ' --four-address 127.0.0.1 --four-max-runtime ' + $TimeoutSeconds + ' -logFile "' + (Join-Path $directory ("player-$id.log")) + '"'
+            ' --four-port ' + $Port + ' --four-max-runtime ' + $TimeoutSeconds + ' -logFile "' + (Join-Path $directory ("player-$id.log")) + '"'
+        if ($id -gt 0) { $arguments += ' --four-code ' + (Frame 0).roomCode }
         $workers[$id] = $job.Start($playerPath, $arguments, $buildDirectory, (Join-Path $directory ("player-$id.stdout.log")), (Join-Path $directory ("player-$id.stderr.log")))
         $summary.Workers += @{ Role = $id; PID = $workers[$id].Id; Executable = $playerPath; Arguments = $arguments }
         Wait-State "process $id joined through MainMenu" { $f = Frame $id; $null -ne $f -and $f.connected -and $f.scene -eq 'MainMenu' -and $f.members.Count -eq $id + 1 } 'Infrastructure'
@@ -151,35 +185,76 @@ try {
         $victimSlot = (Frame 1).localSlot
         if ($victimSlot -notin @(1,2,3)) { throw 'Product: invalid client participant binding.' }
         if (@((Frame 0).scores | Where-Object { $_.kills -ne 0 -or $_.deaths -ne 0 -or $_.damage -ne 0 -or $_.life -ne 1 }).Count) { throw 'Product: new round retained old score/life.' }
+        if (@((Frame 0).actors | Where-Object { $_.hasWeapon -or $_.ammo -ne 0 -or $_.durability -ne 0 -or -not $_.bindingReady }).Count) { throw 'Product: new round retained loadout or a closed baseline barrier.' }
+        Wait-State 'initial Club and Gun, two fresh world weapons on all observers' {
+            @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.lootCount -eq 2 -and $_.freshSpawns.Count -eq 2 -and
+                @($_.loot | Where-Object { $_.kind -eq 'DamageBuff' -and -not $_.dropped }).Count -eq 1 -and
+                @($_.loot | Where-Object { $_.kind -eq 'RangedWeapon' -and -not $_.dropped }).Count -eq 1 }).Count -eq 4
+        }
+        $initial = (Frame 0).loot
+        Pickup 1 $victimSlot (@($initial | Where-Object kind -eq 'DamageBuff')[0].netId) 'Melee' 12
+        Pickup 0 0 (@($initial | Where-Object kind -eq 'RangedWeapon')[0].netId) 'Ranged' 12
         Send 0 'arrange' @{ slot = $victimSlot }
-        Pickup $victimSlot
+        for ($use = 1; $use -le 12; $use++) {
+            Wait-State 'club cooldown elapsed' { (Actor 1 $victimSlot).cooldown -le 0 }
+            Send 1 'aimed' @{ moveZ = 1 }
+            Wait-State "club accepted miss $use consumes one finite use" {
+                @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
+                    @($_.actors | Where-Object { $_.slot -eq $victimSlot -and $_.durability -eq 12 - $use -and $_.hasWeapon -eq ($use -lt 12) }).Count -eq 1 }).Count -eq 4
+            }
+        }
+        if (@((Frame 0).actors | Where-Object hp -ne 10).Count -or @((Frame 0).scores | Where-Object damage -ne 0).Count) { throw 'Product: club miss fixture damaged a participant.' }
+        Hit $victimSlot 9 1; Observe-Impact $false (Actor 0 $victimSlot).netId
+        Wait-State 'accepted bullet consumes one round' { (Actor 0 0).ammo -eq 11 }
+        Hit $victimSlot 8 2 'throw'; Observe-Impact $true (Actor 0 $victimSlot).netId
+        Wait-State 'gun throw settles and removes equipped weapon' {
+            -not (Actor 0 0).hasWeapon -and @((Frame 0).loot | Where-Object { $_.dropped -and -not $_.flying -and $_.actor -eq (Actor 0 0).netId }).Count -eq 1
+        }
+        $drop = @((Frame 0).loot | Where-Object { $_.dropped -and $_.actor -eq (Actor 0 0).netId })[0]
+        if ($drop.ammo -ne 11) { throw 'Product: thrown gun lost or refilled its remaining ammunition.' }
+        Pickup 0 0 $drop.netId 'Ranged' 11 $drop.deadline
+        $emptyGunChecked = $false
         for ($kill = 1; $kill -le 5; $kill++) {
             Send 0 'arrange' @{ slot = $victimSlot }
             $life = (Actor 0 $victimSlot).life
-            for ($hit = 1; $hit -le 10; $hit++) {
-                Send 0 'attack'
-                Wait-State "round $round kill $kill hit ${hit}: authoritative HP/score replication" {
-                    $a = Actor 1 $victimSlot
-                    $null -ne $a -and $a.hp -eq 10 - $hit -and @((Frame 1).scores | Where-Object { $_.slot -eq 0 -and $_.damage -eq (($kill - 1) * 10 + $hit) }).Count -eq 1
+            $hp = (Actor 0 $victimSlot).hp
+            while ($hp -gt 0) {
+                $weapon = Actor 0 0; $action = 'aimed'
+                if ($weapon.hasWeapon -and $weapon.weapon -eq 'Ranged' -and $weapon.ammo -eq 0) {
+                    Wait-State 'empty gun cooldown elapsed' { (Actor 0 0).cooldown -le 0 }
+                    $before = (Frame 0).actionCount
+                    Send 0 'aimed' @{ moveZ = 1 }; Start-Sleep -Milliseconds 300
+                    if ((Frame 0).actionCount -ne $before -or (Actor 0 $victimSlot).hp -ne $hp -or -not (Actor 0 0).hasWeapon -or (Actor 0 0).cooldown -gt 0) { throw 'Product: empty gun fired, unequipped or consumed cooldown.' }
+                    $emptyGunChecked = $true; $action = 'throw'
                 }
-                if ($hit -lt 10) { Start-Sleep -Milliseconds 1100 }
+                Hit $victimSlot ($hp - 1) (($kill - 1) * 10 + 11 - $hp) $action
+                if ($weapon.hasWeapon -and $weapon.ammo -gt 0) {
+                    $remaining = $weapon.ammo - 1
+                    Wait-State 'one accepted shot spends exactly one round on all observers' {
+                        @((0..3 | ForEach-Object { Actor $_ 0 }) | Where-Object { $_.ammo -eq $remaining -and $_.hasWeapon }).Count -eq 4
+                    }
+                }
+                $hp--
             }
             if ($kill -lt 5) {
-                Wait-State 'carrier death resets damage and starts respawn state' { $a = Actor 0 $victimSlot; $a.lifeState -eq 'Respawning' -and $a.damage -eq 1 }
-                $deathAt = (Frame 0).lastDeathAt
                 Wait-State 'new life restored to HP10/base1' { $a = Actor 1 $victimSlot; $null -ne $a -and $a.life -gt $life -and $a.lifeState -eq 'Alive' -and $a.hp -eq 10 -and $a.damage -eq 1 }
+                if ((Actor 0 $victimSlot).hasWeapon) { throw 'Product: respawn retained a previous-life weapon.' }
                 Start-Sleep -Milliseconds 1100
                 Converge 'InProgress'
-                if ($kill -eq 1) {
-                    Wait-State 'weapon reappears only after carrier-death 30-second delay' {
-                        $f = Frame 0
-                        if ($f.lootCount -gt 0 -and $f.now - $deathAt -lt 30) { throw 'Product: weapon respawned early.' }
-                        $f.lootCount -eq 1 -and $f.now - $deathAt -ge 30
+                if ($kill -eq 4) {
+                    Wait-State 'periodic replenishment reaches four world weapons' { (Frame 0).lootCount -eq 4 }
+                    $fresh = @((Frame 0).freshSpawns | Sort-Object firstSeen)
+                    for ($i = 2; $i -lt $fresh.Count; $i++) {
+                        if ($fresh[$i].firstSeen - $fresh[$i - 1].firstSeen -lt 29.85) { throw 'Product: fresh replenishment interval is below 30s beyond sampling tolerance.' }
                     }
-                    Pickup $victimSlot
+                    $freshCount = $fresh.Count; $renewalAt = $fresh[-1].firstSeen + 30.6
+                    Wait-State 'full map remains capped through the next renewal deadline' { (Frame 0).now -ge $renewalAt }
+                    if ((Frame 0).lootCount -ne 4 -or (Frame 0).freshSpawns.Count -ne $freshCount) { throw 'Product: replenishment exceeded cap or replaced a full-map item.' }
+                    Converge 'InProgress'
                 }
             }
         }
+        if (-not $emptyGunChecked) { throw 'Infrastructure: finite-ammo scenario did not execute.' }
         Converge 'Ended'
         foreach ($id in 0..3) { Assert-FourPlayerFinalScores (Frame $id) $victimSlot }
         $idleSlot = (Frame 2).localSlot; $frozen = Actor 0 $idleSlot
@@ -232,5 +307,5 @@ finally {
     Write-Host ('Evidence: ' + $directory)
 }
 if ($summary.Result -ne 'Passed' -or -not $summary.Cleanup) { exit 1 }
-Write-Host 'PASS: four real processes; all exited 0; zero owned survivors; UDP port reusable. PENDING_TV2_ORACLE (#24).'
+Write-Host 'PASS: four real processes; all exited 0; zero owned survivors; UDP port reusable. POST_PR60_V5_PENDING_SIGNOFF (#24).'
 exit 0

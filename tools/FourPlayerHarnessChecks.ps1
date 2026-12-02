@@ -87,14 +87,20 @@ function Assert-FourPlayerConvergence([object[]]$Frames, [string]$Phase = 'InPro
     foreach ($frame in $Frames) {
         if ([double]::IsNaN($frame.clock) -or [double]::IsInfinity($frame.clock) -or $frame.clock -lt 0) { throw 'Product: invalid match clock.' }
         if (@($frame.actors | Where-Object { $_.hp -lt 0 -or $_.hp -gt 10 -or $_.damage -notin @(1, 2) }).Count) { throw 'Product: invalid HP/damage metrics.' }
+        if (@($frame.actors | Where-Object { $_.ammo -lt 0 -or $_.ammo -gt 12 -or $_.durability -lt 0 -or $_.durability -gt 12 -or
+            $_.generation -lt 1 -or $_.weapon -notin @('Melee','Ranged') -or
+            (-not $_.hasWeapon -and ($_.ammo -ne 0 -or $_.durability -ne 0 -or $_.weapon -ne 'Melee' -or $_.damage -ne 1)) -or
+            ($_.hasWeapon -and $_.weapon -eq 'Melee' -and ($_.durability -le 0 -or $_.ammo -ne 0 -or $_.damage -ne 2)) -or
+            ($_.hasWeapon -and $_.weapon -eq 'Ranged' -and ($_.durability -ne 0 -or $_.damage -ne 1)) }).Count) { throw 'Product: invalid finite loadout/binding.' }
         if ($Phase -eq 'Countdown' -and @($frame.actors | Where-Object canAct).Count) { throw 'Product: input enabled during Countdown.' }
     }
     $clock = $Frames | Measure-Object -Property clock -Minimum -Maximum
     if ($clock.Maximum - $clock.Minimum -gt $ClockTolerance) { throw 'Not converged: observer clocks.' }
     $keys = @($Frames | ForEach-Object {
         $scoreKey = (@($_.scores | Sort-Object slot | ForEach-Object { '{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}:{8}' -f $_.slot,$_.participantId,$_.rank,$_.kills,$_.deaths,$_.damage,$_.life,$_.lifeState,$_.connected }) -join '|')
-        $actorKey = (@($_.actors | Sort-Object slot | ForEach-Object { '{0}:{1}:{2}:{3}:{4}' -f $_.slot,$_.hp,$_.damage,$_.life,$_.lifeState }) -join '|')
-        $scoreKey + '/' + $actorKey + '/' + $_.winner
+        $actorKey = (@($_.actors | Sort-Object slot | ForEach-Object { '{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}:{8}:{9}:{10}' -f $_.slot,$_.hp,$_.damage,$_.life,$_.lifeState,$_.weapon,$_.ammo,$_.durability,$_.generation,$_.hasWeapon,$_.bindingReady }) -join '|')
+        $lootKey = (@($_.loot | Sort-Object netId | ForEach-Object { '{0}:{1}:{2}:{3}:{4}:{5}' -f $_.netId,$_.kind,$_.dropped,$_.bullet,$_.ammo,$_.durability }) -join '|')
+        $scoreKey + '/' + $actorKey + '/' + $lootKey + '/' + $_.winner
     } | Select-Object -Unique)
     if ($keys.Count -ne 1) { throw 'Not converged: health/life/buff/score/winner replicas.' }
 }
