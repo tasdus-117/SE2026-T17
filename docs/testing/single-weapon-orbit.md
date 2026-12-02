@@ -71,7 +71,7 @@ on teardown. Results below must distinguish actual native runs from static check
   each was reproduced and corrected.
 - Regression selection: 105/105 native PlayMode cases passed after updating the
   intentional movement, camera-aim and runtime-loot contracts.
-- MainMenu ? Single Player ? club/gun/shared HP/uses HUD ? replay integration:
+- MainMenu → Single Player → club/gun/shared HP/uses HUD → replay integration:
   native pass; HP updates from 10 to 9, replay restores 10 and unarmed state.
 - Windows x64 Mono development build: Succeeded, 0 errors, 15 existing Mirror
   analyzer warnings; no vendor source/dependency changes.

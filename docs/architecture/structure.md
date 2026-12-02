@@ -2,11 +2,13 @@
 
 ## Trạng thái sau di trú
 
-Đối chiếu main `995e6a4` ngày 22/11/2026: project có offline, lobby, combat mạng và lifecycle M3. Nguồn phục hồi, GUID, namespace tương thích và bảy assembly nằm trong [báo cáo di trú](main-migration-audit.md). Các tên ví dụ trong phần bố trí bên dưới là hướng dẫn kiến trúc; xem [contract/runtime hiện hành](../protocol/tv2-004-contracts.md) để biết entry point thật. PROJECT_CONTEXT.md là context local bị ignore, không phải dependency của tài liệu bàn giao.
+Baseline main `1c9b641a285c05bfb1783f76d8ffb4c57d677289` (PR #60): M1–M3 và M4.1–M4.4 đã tích hợp, gồm LAN room directory/Hub, retained reconnect và finite-weapon combat offline/online. Xem [runtime PR #60](../testing/single-weapon-orbit.md), [M4 contracts](../protocol/tv1-m4-contracts.md) và [contract/runtime](../protocol/tv2-004-contracts.md). [Báo cáo di trú](main-migration-audit.md) giữ evidence nguồn/GUID/namespace lịch sử. Các tên ví dụ bên dưới chỉ định hướng kiến trúc. `PROJECT_CONTEXT.md` là context local bị ignore, không phải dependency của tài liệu bàn giao.
 
 Scene hiện có: MainMenu (index 0), Bootstrap (index 1), Arena_MVP (index 2). GameManager/readiness ở Server/Simulation; Health/combat/pickup ở Server/Combat; local PlayerController/camera ở Client/Presentation; input ở Client/Input; HUD/menu ở Client/UI. Player/Bot prefab ở Characters, pickup ở Combat. Runtime tổng hợp cũ được thay bằng Shared.Protocol và hợp đồng Shared; không có tham chiếu Client↔Server.
 
-[TV1.1](tv1.1-network-lifecycle.md) thêm ArenaNetworkManager/NetworkPlayer. [TV1.2](tv1.2-server-movement.md) thêm MovementInput, NetworkMovement và ServerPlayerMovement; ArenaNetworkTransform thực hiện ServerToClient replication và teleport qua NetworkTransformReliable. OfflineMatchScope tách actor/HUD offline. NetworkCombat/NetworkHealth đã chạy melee mạng; MatchSessionRuntime dùng OnlineMatch/OnlineCharacterState trong production qua ServerMatchLifecycleController. Retained-session reconnect/token chưa được triển khai/chứng nhận. Báo cáo M1 là lịch sử theo baseline riêng.
+[TV1.1](tv1.1-network-lifecycle.md) thêm ArenaNetworkManager/NetworkPlayer. [TV1.2](tv1.2-server-movement.md) thêm MovementInput, NetworkMovement và ServerPlayerMovement; ArenaNetworkTransform thực hiện ServerToClient replication và teleport qua NetworkTransformReliable. OfflineMatchScope tách actor/HUD offline. NetworkCombat/NetworkHealth nối Domain với server runtime; MatchSessionRuntime dùng OnlineMatch/OnlineCharacterState qua ServerMatchLifecycleController. **ReconnectProtocol v5 đã triển khai**: grace mặc định15s, retained participant/body/score/LifeId, token CSPRNG/verifier, `BindingGeneration` fencing và baseline snapshot/ACK + server commit trước input unlock. Snapshot sender cap `min(8192 bytes, reliable transport maximum)`, gồm weapon/ammo/durability và loot/flight state. Voluntary Leave không giữ grace; không host migration/process-restart recovery hoặc chứng nhận Internet. Báo cáo M1 là lịch sử theo baseline riêng.
+
+M4 admission qua `ArenaRoomDirectory`/`IRoomBrowserPort`: MainMenu → MultiplayerHub → LobbyRoom, public LAN discovery UDP47777, room code CSPRNG6 ký tự và code+room-instance admission trước roster. `ServerReconnectController` giữ slot trong grace; client `ArenaReconnect`/overlay reset held input, chờ replicated world/baseline rồi ACK. Shared.Domain và Shared.Protocol vẫn engine-free; Networking không reference ngược Server/Client. Production bật ranged; một slot Club12/Gun12, server swept projectiles và offline adapters dùng shared rules. Implemented không thay thế nghiệm thu #24/#26/#27 trên cùng SHA/build.
 
 M2 TV1 bổ sung LobbyMessages trong Networking, LobbyRoom/ServerLobbyController trong Server/Sessions, view/controller UI trong Client/UI và ArenaNetworkRoot prefab cho MainMenu. [Phòng chờ cơ bản](m2-lobby-rooms.md) đã kiểm chứng Host/Join/Ready/Start và capacity bốn người; [kết quả native/standalone](../testing/m2-lobby-results.md) ghi rõ phạm vi. Bootstrap M1 trực tiếp và các tính năng offline vẫn giữ riêng.
 
@@ -19,13 +21,13 @@ M2 TV1 bổ sung LobbyMessages trong Networking, LobbyRoom/ServerLobbyController
 - `config/`: mẫu cấu hình chạy cho các môi trường, không chứa mật khẩu hoặc token thật.
 - `tools/`: công cụ kiểm thử bên ngoài game.
 - `scripts/`: tự động hóa build và chạy; khác với mã C# trong Assets.
-- `.github/workflows/`: Unity CI đã có unity-ci.yml: EditMode/PlayMode, XML gate, diff check và artifact upload; theo dõi cải tiến gate tại #18.
+- `.github/workflows/`: CI Phase1+2 gồm diff/static/unity/quality; Windows tests, XML gate, strict7 compile/layout và Windows x64 Mono build cùng job. Harness nhiều process chỉ local, không là required CI job.
 - `Packages/`, `ProjectSettings/`: Unity tạo khi khởi tạo project thật; phải quản lý bằng Git.
 - `Library/`, `Temp/`, `Builds/`, `TestResults/`, `reports/`: dữ liệu phát sinh; không commit.
 
 ## Scenes
 
-Build settings hiện có MainMenu, Bootstrap và Arena_MVP. MainMenu chứa Host/Join lobby UI bằng prefab; không có Lobby.unity riêng. Bootstrap là đường chẩn đoán M1. Arena_MVP phục vụ trận mạng và mẫu offline qua scope riêng.
+Build settings hiện có MainMenu, Bootstrap và Arena_MVP. MainMenu chứa MultiplayerHub và LobbyRoom UI; không có Lobby.unity riêng. Host/Join qua public list hoặc room code; raw-IP chỉ compatibility/debug. Bootstrap là đường chẩn đoán M1. Arena_MVP phục vụ trận mạng và mẫu offline qua scope riêng.
 
 ## Prefabs
 
@@ -49,7 +51,7 @@ Không phải prefab nào cũng là network object. UI và hiệu ứng thuần 
 - `UI/`: menu, lobby, HUD, bảng điểm và thông báo kết nối. Ví dụ `LobbyView.cs`, `MatchHud.cs`.
 - `Networking/`: vòng đời kết nối và yêu cầu reconnect phía client. Ví dụ `ClientConnectionController.cs`.
 
-Client có thể dự đoán di chuyển để phản hồi nhanh nhưng không quyết định máu, điểm hoặc kết quả trận đấu.
+Runtime không cho pure client mô phỏng CharacterController hoặc ghi official root pose; server mô phỏng rồi replicate ServerToClient. Client không quyết định HP/score/kết quả; input khóa khi chưa baseline ACK/commit.
 
 ## Scripts/Server
 
@@ -93,10 +95,10 @@ Tránh dùng `Resources/` như kho chứa toàn bộ project. Chỉ thêm cơ ch
 
 ## Quy mô vừa đủ
 
-Một repository, một Unity project, hai mục tiêu build client/server. Chưa cần microservices, database, tài khoản, Redis hoặc Kubernetes khi yêu cầu chưa có. Reconnect trong bản đầu có thể dùng phiên lưu trong RAM; server khởi động lại thì các phiên đó mất. Muốn khôi phục sau khi server chết là yêu cầu khác.
+Một repository, một Unity project; production CI build Windows x64 Mono player có Host/Client, không chứng nhận Dedicated Server artifact riêng. Không cần microservices/database/Redis/Kubernetes. Reconnect giữ phiên trong RAM; server/process khởi động lại mất phiên, ngoài phạm vi M4 hiện tại.
 
 Các tên file ví dụ trong phần định hướng là gợi ý triển khai; không phải tính năng đã hoàn thành. Danh mục thực tế đã có nằm ở mục “Trạng thái sau di trú” đầu tài liệu và PROJECT_CONTEXT.md.
 
-## Runtime audit 25-Nov-2026
+## [Historical Baseline] Runtime audit 25-Nov-2026
 
 Main74a6c56 chứa adapters #31, raycast/feedback/HUD #37 và harness/XML #38. NetworkShotIntentAdapter và NetworkPlayerPresentationAdapter đã gắn production; [source audit](../testing/tv2-current-contract-audit.md) và [oracle](../testing/tv2-four-player-oracle.md) phân biệt implemented/enabled với approved/accepted. #18 đã closed qua #38; #19 còn cần owner TV3 negative fixtures/review. CI vẫn Phase1+2, localhost harness không chạy như required CI acceptance.
