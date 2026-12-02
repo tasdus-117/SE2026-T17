@@ -305,6 +305,37 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SameFrameThrowAndPickup_UnarmedKeepsFullClubWithoutLaunching()
+        {
+            SetKeys();
+            yield return null;
+            bot.transform.position += Vector3.forward * 5;
+            var pickup = WeaponPickup.Create(null, player.transform.position + Vector3.forward * .5f, CombatPickupKind.DamageBuff);
+            extra = pickup.gameObject;
+            Physics.SyncTransforms();
+            Assert.That(combat.HasEquippedWeapon, Is.False);
+            Assert.That(pickup.CanCollect(player.transform.position), Is.True);
+            var executions = 0;
+            Action<SmallArena.Protocol.AttackExecutedEvent> observe = _ => executions++;
+            combat.AttackExecuted += observe;
+            try
+            {
+                SetKeys(Key.E, Key.G);
+                for (var frame = 0; frame < 10 && !pickup.IsCollected; frame++) yield return null;
+                SetKeys();
+                yield return null;
+                Assert.That(pickup.IsCollected, Is.True, "The input loop must process the simultaneous E/G edge.");
+                Assert.That(combat.HasEquippedWeapon, Is.True, "G must run before E so a newly picked weapon is kept.");
+                Assert.That(combat.CurrentDamage, Is.EqualTo(2));
+                Assert.That(combat.RemainingUses, Is.EqualTo(12));
+                Assert.That(combat.CooldownRemaining, Is.Zero);
+                Assert.That(executions, Is.Zero, "The empty throw must not launch or consume cooldown.");
+                Assert.That(WeaponPickup.ActivePickups.Any(item => item.IsFlying), Is.False);
+            }
+            finally { combat.AttackExecuted -= observe; SetKeys(); }
+        }
+
+        [UnityTest]
         public IEnumerator GameplayRevoked_CleansFlightsBeforeTheyCanDamage()
         {
             combat.TryApplyPickup(CombatPickupKind.RangedWeapon);

@@ -34,7 +34,7 @@ namespace SmallArena.Client
             if (health == null || !health.CanAct || !input.CanCollectGameplayInput) return;
             var aim = transform.forward;
             if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
-            // Accepted shots commit facing themselves; do not fight locomotion between shots.
+            // G then E: an unarmed same-frame press keeps the pickup, matching the offline loop.
             if (throwPressed && combat != null) { combat.RequestFacing(aim); combat.RequestThrow(); }
             // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
             if (interactPressed) RequestNearbyLoot();
