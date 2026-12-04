@@ -10,6 +10,7 @@ namespace SmallArena.Networking
         public int SlotIndex;
         public bool IsReady;
         public bool IsHost;
+        public bool IsLeader => IsHost; // Lobby permission alias; reconnect baseline IsHost retains server-host semantics.
         public string PlayerSessionId;
         public bool IsDisconnectedGrace;
     }
@@ -35,6 +36,7 @@ namespace SmallArena.Networking
         public string RoomInstanceId;
     }
     public struct LobbyStartRequest : NetworkMessage { }
+    public struct DedicatedRoomAdmissionRequest : NetworkMessage { public SmallArena.Protocol.RoomOwnerClaim Claim; }
     public struct LobbyReturnRequest : NetworkMessage { }
     public static class LobbyLimits
     {

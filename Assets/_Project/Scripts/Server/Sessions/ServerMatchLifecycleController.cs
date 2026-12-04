@@ -105,7 +105,7 @@ namespace SmallArena.Server.Sessions
             if (binding != null) Session.AssignPlayerSession(conn.connectionId, binding.PlayerSessionId, binding.BindingGeneration);
             var health = player.GetComponent<NetworkHealth>();
             actors.Add(conn.connectionId, health);
-            health.BindRuntime(() => Session != null && Session.CanAct(p, ServerNow),
+            health.BindRuntime(() => !manager.IsDedicatedDraining && Session != null && Session.CanAct(p, ServerNow),
                 (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p));
             health.BindCombat(kind => { var ok = Session != null && Session.TryCombatPickup(p.ParticipantId, kind, ServerNow); if (ok) Publish(); return ok; },
                 () => { var ok = Session != null && Session.ToggleWeapon(p.ParticipantId, ServerNow); if (ok) Publish(); return ok; },
@@ -119,29 +119,34 @@ namespace SmallArena.Server.Sessions
             var combat = player.GetComponent<NetworkCombat>();
             combat.ServerCanLaunch = () => combatFlights.CanLaunch;
             combat.ServerLaunch = (action, drop) => combatFlights.Launch(health, action, drop);
-            health.BindDamageEligibility(() => Session != null && Session.CanReceiveDamage(p, ServerNow));
+            health.BindDamageEligibility(() => !manager.IsDedicatedDraining && Session != null && Session.CanReceiveDamage(p, ServerNow));
             EnsureState(); Publish();
         }
         private bool BeginAttack(MatchParticipantRuntime participant)
         {
             // Sample the monotonic server clock once for both eligibility and commit.
             var now = ServerNow;
-            if (Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now)) return false;
+            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now)) return false;
             Publish();
             return true;
         }
         private bool Damage(MatchParticipantRuntime participant, int amount, NetworkHealth attacker)
         {
-            if (Session == null || !Session.TryDamage(participant.ParticipantId, participant.LifeId, amount, ServerNow,
+            if (manager.IsDedicatedDraining || Session == null || !Session.TryDamage(participant.ParticipantId, participant.LifeId, amount, ServerNow,
                 attacker?.ParticipantId, attacker?.LifeId ?? 0)) return false;
             Publish(); return true;
         }
         private void Eliminated(MatchElimination elimination)
         { if (replicated != null) replicated.PublishElimination(elimination, Session); }
-        private void FixedUpdate() { if (NetworkServer.active) combatFlights?.Tick(Time.fixedDeltaTime); }
+        private void FixedUpdate()
+        {
+            if (!NetworkServer.active) return;
+            if (manager.IsDedicatedDraining) combatFlights?.Clear();
+            else combatFlights?.Tick(Time.fixedDeltaTime);
+        }
         private void Update()
         {
-            if (!NetworkServer.active || Session == null) return;
+            if (!NetworkServer.active || manager.IsDedicatedDraining || Session == null) return;
             var now = ServerNow;
             Session.Tick(now);
             foreach (var p in Session.Participants)
@@ -273,7 +278,14 @@ namespace SmallArena.Server.Sessions
             if (replicated != null && NetworkServer.active) NetworkServer.Destroy(replicated.gameObject);
             replicated = null;
         }
-        public void ResetForLobby() { if (NetworkServer.active) Close(); }
+        public void ResetForLobby()
+        {
+            if (!NetworkServer.active) return;
+            Close();
+            if (manager.IsDedicatedServer)
+                foreach (var identity in NetworkServer.spawned.Values.ToArray())
+                    if (identity != null && identity.GetComponent<NetworkLootItem>() != null) NetworkServer.Destroy(identity.gameObject);
+        }
         private void OnDisable()
         {
             if (manager != null)

@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
             Transport.active = manager.transport;
             var options = Options();
             manager.StartDedicatedServer(options);
-            yield return Until(() => SceneManager.GetActiveScene().name == "Arena_MVP" && !NetworkServer.isLoadingScene);
+            yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene);
             Assert.That(manager.RoomEnabled, Is.True);
             Assert.That(manager.autoCreatePlayer, Is.False);
             Assert.That(manager.mode, Is.EqualTo(NetworkManagerMode.ServerOnly));

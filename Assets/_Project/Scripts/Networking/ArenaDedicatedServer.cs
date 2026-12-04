@@ -10,6 +10,11 @@ namespace SmallArena.Networking
     public sealed partial class ArenaNetworkManager
     {
         public bool IsDedicatedServer { get; private set; }
+        private bool dedicatedDraining;
+        private bool dedicatedClosingNotified;
+        private double dedicatedDrainDeadline;
+        public event Action ServerDedicatedDraining;
+        public bool IsDedicatedDraining => IsDedicatedServer && (dedicatedDraining || Volatile.Read(ref dedicatedShutdownRequested) != 0);
         private int dedicatedShutdownRequested;
         private bool dedicatedShutdownRegistered;
 
@@ -22,6 +27,8 @@ namespace SmallArena.Networking
             if (!(transport is PortTransport portTransport)) throw new InvalidOperationException("A port-based production transport is required.");
             ConfigureRoom();
             IsDedicatedServer = true;
+            dedicatedDraining = false;
+            dedicatedClosingNotified = false;
             portTransport.Port = options.Port;
             maxConnections = options.MaxPlayers;
             hostedRoomName = options.RoomName; assignedRoomCode = options.RoomCode;
@@ -44,6 +51,7 @@ namespace SmallArena.Networking
             if (dedicatedShutdownRegistered) return;
             // shortcut: verify Linux Mono SIGTERM delivery to quitting in M5-02 before container deployment.
             Application.quitting += ShutdownDedicatedServer;
+            Application.wantsToQuit += DedicatedWantsToQuit;
             Console.CancelKeyPress += DedicatedCancelKeyPress;
             dedicatedShutdownRegistered = true;
         }
@@ -54,20 +62,45 @@ namespace SmallArena.Networking
         }
         private bool ProcessDedicatedShutdown()
         {
-            if (!IsDedicatedServer || Interlocked.Exchange(ref dedicatedShutdownRequested, 0) == 0) return false;
+            if (!IsDedicatedServer) return false;
+            if (Interlocked.Exchange(ref dedicatedShutdownRequested, 0) != 0 && !dedicatedDraining)
+            {
+                dedicatedDraining = true;
+                dedicatedDrainDeadline = Time.realtimeSinceStartupAsDouble + 25;
+                roomDirectory?.RemoveRoom(RoomInstanceId);
+                NotifyDedicatedServerClosing();
+                ServerDedicatedDraining?.Invoke();
+            }
+            if (!dedicatedDraining) return false;
+            // Allow reliable close notices/voluntary ACKs to flush before disposing the UDP listener.
+            if (NetworkServer.connections.Count > 0 && Time.realtimeSinceStartupAsDouble < dedicatedDrainDeadline) return true;
             ShutdownDedicatedServer();
             Application.Quit();
             return true;
         }
+        private bool DedicatedWantsToQuit()
+        {
+            if (!IsDedicatedServer || !NetworkServer.active) return true;
+            RequestDedicatedShutdown(); return false;
+        }
         private void ShutdownDedicatedServer()
         {
+            dedicatedDraining = true;
             if (IsDedicatedServer && NetworkServer.active) StopServer();
             UnregisterDedicatedShutdown();
+        }
+        private void NotifyDedicatedServerClosing()
+        {
+            if (!IsDedicatedServer || dedicatedClosingNotified) return;
+            dedicatedClosingNotified = true;
+            foreach (var peer in NetworkServer.connections.Values)
+                if (peer.isAuthenticated) peer.Send(new HostedRoomClosedMessage());
         }
         private void UnregisterDedicatedShutdown()
         {
             if (!dedicatedShutdownRegistered) return;
             Application.quitting -= ShutdownDedicatedServer;
+            Application.wantsToQuit -= DedicatedWantsToQuit;
             Console.CancelKeyPress -= DedicatedCancelKeyPress;
             dedicatedShutdownRegistered = false;
         }

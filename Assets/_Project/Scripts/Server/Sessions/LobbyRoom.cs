@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using SmallArena.Networking;
+using SmallArena.Domain;
 
 namespace SmallArena.Server.Sessions
 {
@@ -9,27 +10,41 @@ namespace SmallArena.Server.Sessions
     {
         public const int Capacity = LobbyLimits.Capacity;
         private readonly Dictionary<int, LobbyMember> members = new Dictionary<int, LobbyMember>();
+        private RoomLeadershipState leadership;
+        public int? LeaderConnectionId => leadership != null ? leadership.LeaderConnectionId : members.Values.Where(m => m.IsHost).Select(m => (int?)m.ConnectionId).FirstOrDefault();
         public LobbyPhase Phase { get; private set; } = LobbyPhase.Offline;
         public int Count => members.Count;
         public bool CanStart => Phase == LobbyPhase.Waiting && Count >= 2 && AllReady;
         public bool AllReady => Count > 0 && members.Values.All(member => member.IsReady && !member.IsDisconnectedGrace);
         public LobbyMember[] Members => members.Values.OrderBy(member => member.SlotIndex).ToArray();
 
-        public void Open() { members.Clear(); Phase = LobbyPhase.Waiting; }
-        public void Close() { members.Clear(); Phase = LobbyPhase.Offline; }
+        public void Open(bool dedicated = false) { members.Clear(); leadership = dedicated ? new RoomLeadershipState() : null; Phase = LobbyPhase.Waiting; }
+        public void Close() { members.Clear(); leadership = null; Phase = LobbyPhase.Offline; }
         public bool TryJoin(int id, bool isHost)
         {
             if (Phase != LobbyPhase.Waiting || members.ContainsKey(id) || Count >= Capacity) return false;
             var slot = Enumerable.Range(0, Capacity).First(index => !members.Values.Any(member => member.SlotIndex == index));
             members.Add(id, new LobbyMember { ConnectionId = id, SlotIndex = slot, IsHost = isHost });
+            if (leadership != null) { leadership.Add(id); PromoteNextLeader(); }
             return true;
         }
-        public bool Remove(int id) => members.Remove(id);
+        public bool Remove(int id)
+        {
+            if (!members.Remove(id)) return false;
+            leadership?.Remove(id); PromoteNextLeader(); return true;
+        }
+        public void PromoteNextLeader()
+        {
+            if (leadership == null) return;
+            var leader = leadership.PromoteNextLeader();
+            foreach (var id in members.Keys.ToArray())
+            { var member = members[id]; member.IsHost = id == leader; members[id] = member; }
+        }
         public bool RemoveSession(string session)
         {
             if (string.IsNullOrEmpty(session)) return false;
             var member = members.Values.FirstOrDefault(m => m.PlayerSessionId == session);
-            return member.PlayerSessionId == session && members.Remove(member.ConnectionId);
+            return member.PlayerSessionId == session && Remove(member.ConnectionId);
         }
         public bool AssignSession(int id, string session)
         {
@@ -39,19 +54,22 @@ namespace SmallArena.Server.Sessions
         public bool Retain(int id)
         {
             if (!members.TryGetValue(id, out var member)) return false;
-            member.IsDisconnectedGrace = true; member.IsReady = false; members[id] = member; return true;
+            member.IsDisconnectedGrace = true; member.IsReady = false; members[id] = member;
+            leadership?.SetEligible(id, false); PromoteNextLeader(); return true;
         }
         public bool Rebind(string session, int newConnection)
         {
             var found = members.Values.FirstOrDefault(m => m.PlayerSessionId == session);
             if (string.IsNullOrEmpty(found.PlayerSessionId) || !found.IsDisconnectedGrace || members.ContainsKey(newConnection) && newConnection != found.ConnectionId) return false;
+            if (leadership != null && !leadership.Rebind(found.ConnectionId, newConnection)) return false;
             members.Remove(found.ConnectionId); found.ConnectionId = newConnection; found.IsReady = false;
-            members.Add(newConnection, found); return true;
+            members.Add(newConnection, found); PromoteNextLeader(); return true;
         }
         public void CommitBinding(string session)
         {
             foreach (var id in members.Keys.ToArray())
-            { var member = members[id]; if (member.PlayerSessionId == session) { member.IsDisconnectedGrace = false; members[id] = member; } }
+            { var member = members[id]; if (member.PlayerSessionId == session) { member.IsDisconnectedGrace = false; members[id] = member; leadership?.SetEligible(id, true); } }
+            PromoteNextLeader();
         }
         public bool SetReady(int id, bool ready)
         {
@@ -77,6 +95,13 @@ namespace SmallArena.Server.Sessions
             if (Phase != LobbyPhase.Loading) return false;
             Phase = LobbyPhase.Failed;
             return true;
+        }
+        public bool RecoverDedicatedStart()
+        {
+            if (leadership == null || Phase != LobbyPhase.Failed) return false;
+            foreach (var id in members.Keys.ToArray())
+            { var member = members[id]; member.IsReady = false; members[id] = member; }
+            Phase = LobbyPhase.Waiting; return true;
         }
         public bool ReturnToWaiting()
         {

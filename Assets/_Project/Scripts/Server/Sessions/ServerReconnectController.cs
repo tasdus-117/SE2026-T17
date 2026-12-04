@@ -68,7 +68,7 @@ namespace SmallArena.Server.Sessions
         private bool Retain(NetworkConnectionToClient connection)
         {
             var binding = Find(connection);
-            if (!NetworkServer.active || !connection.isAuthenticated || connection == NetworkServer.localConnection || binding == null || tracker == null || binding.Session.State == SessionConnectionState.Expired) return false;
+            if (!NetworkServer.active || manager.IsDedicatedDraining || !connection.isAuthenticated || connection == NetworkServer.localConnection || binding == null || tracker == null || binding.Session.State == SessionConnectionState.Expired) return false;
             var p = binding.Actor != null ? lifecycle?.Session?.ByParticipant(binding.ParticipantId) : null;
             var eligible = p != null && p.IsSpawned && lifecycle.Session.Phase != MatchLifecyclePhase.WaitingForPlayers
                 || binding.Session.State == SessionConnectionState.AwaitingBaselineAck && Now < binding.Session.GraceDeadline;
@@ -123,7 +123,7 @@ namespace SmallArena.Server.Sessions
         }
         private void Update()
         {
-            if (!NetworkServer.active || tracker == null) return;
+            if (!NetworkServer.active || manager.IsDedicatedDraining || tracker == null) return;
             var now = Now;
             foreach (var record in tracker.Due(now))
             {
@@ -202,10 +202,11 @@ namespace SmallArena.Server.Sessions
                     VelocityX = i.FlightVelocity.x, VelocityY = i.FlightVelocity.y, VelocityZ = i.FlightVelocity.z,
                     Ammunition = i.StoredAmmo, Durability = i.StoredDurability, NextAttackAt = i.StoredDeadline, StartedAt = i.FlightStarted }).ToArray(),
                 Room = lobby.Room.Members.Select(m => new BaselineRoomMember { PlayerSessionId = m.PlayerSessionId, ConnectionId = m.ConnectionId,
-                    Slot = m.SlotIndex, IsHost = m.IsHost, IsReady = m.IsReady, IsDisconnectedGrace = m.IsDisconnectedGrace }).ToArray() };
+                    Slot = m.SlotIndex, IsHost = !manager.IsDedicatedServer && m.IsHost, IsReady = m.IsReady, IsDisconnectedGrace = m.IsDisconnectedGrace }).ToArray() };
         }
         private void Acknowledge(NetworkConnectionToClient connection, MatchBaselineAckMessage ack)
         {
+            if (manager.IsDedicatedDraining) return;
             var binding = Find(connection);
             if (binding == null || !ReferenceEquals(connection.identity, binding.Actor) && lifecycle?.Session != null
                 || ack.PlayerSessionId != binding.Session.PlayerSessionId || ack.MatchSessionId != (lifecycle?.Session?.SessionId ?? lobby.SessionId)) return;
@@ -235,6 +236,11 @@ namespace SmallArena.Server.Sessions
                 if (binding.Actor != null && binding.Actor.connectionToClient == null && NetworkServer.active)
                     NetworkServer.Destroy(binding.Actor.gameObject);
             tracker?.Clear(); bindings.Clear();
+        }
+        public void ResetForIdle()
+        {
+            if (tracker?.ReservedCount > 0) throw new InvalidOperationException("Cannot reset retained or connected sessions.");
+            Close(); Open();
         }
         private void OnDisable()
         {
