@@ -5,6 +5,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEngine.SceneManagement;
 using UnityEngine;
 
 namespace SmallArena.Tools
@@ -25,6 +26,7 @@ namespace SmallArena.Tools
             public string Target;
             public string Result;
             public string Backend;
+            public string Subtarget;
             public int Errors;
             public int Warnings;
             public ulong Bytes;
@@ -33,14 +35,32 @@ namespace SmallArena.Tools
 
         public static void BuildWindowsStandalone()
         {
+            BuildStandalone(false);
+        }
+
+        public static void BuildLinuxDedicatedServer()
+        {
+            var previous = EditorUserBuildSettings.standaloneBuildSubtarget;
+            try
+            {
+                EditorUserBuildSettings.standaloneBuildSubtarget = StandaloneBuildSubtarget.Server;
+                BuildStandalone(true);
+            }
+            finally { EditorUserBuildSettings.standaloneBuildSubtarget = previous; }
+        }
+
+        private static void BuildStandalone(bool server)
+        {
+            var target = server ? BuildTarget.StandaloneLinux64 : BuildTarget.StandaloneWindows64;
+            var folder = server ? "LinuxDedicatedServer" : "WindowsStandalone";
             var root = Directory.GetParent(Application.dataPath).FullName;
             var builds = Path.GetFullPath(Path.Combine(root, "Builds"));
-            var output = Path.GetFullPath(Path.Combine(builds, "WindowsStandalone"));
+            var output = Path.GetFullPath(Path.Combine(builds, folder));
             if (!output.StartsWith(builds + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Build output must remain inside this project's Builds folder.");
-            var log = Path.Combine(root, "Logs/WindowsStandalone/build.log");
+            var log = Path.Combine(root, "Logs", folder, "build.log");
             Directory.CreateDirectory(Path.GetDirectoryName(log));
-            File.WriteAllText(log, $"Unity {Application.unityVersion}; StandaloneWindows64\n");
+            File.WriteAllText(log, $"Unity {Application.unityVersion}; {target}; server={server}\n");
             try
             {
                 var scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).ToArray();
@@ -53,11 +73,17 @@ namespace SmallArena.Tools
                         AssetDatabase.AssetPathToGUID(scene.path) != scene.guid.ToString())
                         throw new InvalidOperationException("Missing scene or mismatched build-settings GUID: " + scene.path);
                 }
-                if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64))
-                    throw new InvalidOperationException("Install Windows Build Support for this Unity Editor.");
-                var backend = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
+                if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, target))
+                    throw new InvalidOperationException("Install " + (server ? "Linux Dedicated Server (Mono)" : "Windows") + " Build Support for this Unity Editor.");
+                if (server)
+                {
+                    var support = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_mono");
+                    if (!Directory.Exists(support))
+                        throw new InvalidOperationException("Install Linux Dedicated Server Build Support (Mono) for " + Application.unityVersion + "; missing " + support);
+                }
+                var backend = PlayerSettings.GetScriptingBackend(server ? NamedBuildTarget.Server : NamedBuildTarget.Standalone);
                 if (backend != ScriptingImplementation.Mono2x)
-                    throw new InvalidOperationException("Windows cross-build requires the existing Mono backend; build settings will not be changed automatically.");
+                    throw new InvalidOperationException("This build requires Mono2x for its target; build settings will not be changed automatically.");
 
                 // Only the fixed generated output below this project's Builds folder is cleared.
                 if (Directory.Exists(output)) Directory.Delete(output, true);
@@ -65,8 +91,9 @@ namespace SmallArena.Tools
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = paths,
-                    target = BuildTarget.StandaloneWindows64,
-                    locationPathName = Path.Combine(output, "SmallArena.exe"),
+                    target = target,
+                    subtarget = (int)(server ? StandaloneBuildSubtarget.Server : StandaloneBuildSubtarget.Player),
+                    locationPathName = Path.Combine(output, server ? "SmallArenaServer.x86_64" : "SmallArena.exe"),
                     options = BuildOptions.StrictMode
                 });
                 if (report == null) throw new InvalidOperationException("BuildPipeline returned no BuildReport.");
@@ -77,6 +104,7 @@ namespace SmallArena.Tools
                     Target = summary.platform.ToString(),
                     Result = summary.result.ToString(),
                     Backend = backend.ToString(),
+                    Subtarget = server ? StandaloneBuildSubtarget.Server.ToString() : StandaloneBuildSubtarget.Player.ToString(),
                     Errors = summary.totalErrors,
                     Warnings = summary.totalWarnings,
                     Bytes = summary.totalSize,
@@ -88,8 +116,8 @@ namespace SmallArena.Tools
                 var result = $"{summary.result}; errors={summary.totalErrors}; warnings={summary.totalWarnings}; bytes={summary.totalSize}";
                 File.AppendAllText(log, result + "\n");
                 Debug.Log(result);
-                if (summary.result != BuildResult.Succeeded || summary.totalErrors != 0 || summary.totalSize == 0)
-                    throw new InvalidOperationException("Windows standalone build did not succeed. See " + log);
+                if (summary.platform != target || summary.result != BuildResult.Succeeded || summary.totalErrors != 0 || summary.totalSize == 0)
+                    throw new InvalidOperationException("Standalone build did not succeed. See " + log);
             }
             catch (Exception error)
             {
@@ -98,6 +126,23 @@ namespace SmallArena.Tools
                 if (Application.isBatchMode) EditorApplication.Exit(1);
                 throw;
             }
+        }
+    }
+
+    // Build-time scene copies only: never save these changes back to MainMenu.unity or its prefab.
+    public sealed class DedicatedServerSceneProcessor : IProcessSceneWithReport
+    {
+        public int callbackOrder => 0;
+        public void OnProcessScene(Scene scene, BuildReport report)
+        {
+            if (report == null || report.summary.platform != BuildTarget.StandaloneLinux64
+                || EditorUserBuildSettings.standaloneBuildSubtarget != StandaloneBuildSubtarget.Server || scene.name != "MainMenu") return;
+            var roots = scene.GetRootGameObjects();
+            var managers = roots.Where(root => root.GetComponent<SmallArena.Networking.ArenaNetworkManager>() != null).ToArray();
+            if (managers.Length != 1 || !managers[0].GetComponent<SmallArena.Networking.ArenaNetworkManager>().RoomEnabled)
+                throw new BuildFailedException("Dedicated entry scene requires exactly one production ArenaNetworkRoot.");
+            foreach (var root in roots)
+                if (root != managers[0]) UnityEngine.Object.DestroyImmediate(root);
         }
     }
 }

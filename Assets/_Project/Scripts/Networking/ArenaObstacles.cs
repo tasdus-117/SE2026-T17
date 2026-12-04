@@ -22,7 +22,9 @@ namespace SmallArena.Networking
         public const float FallHeight = -5f;
         public const float Clearance = 0.35f;
         [SerializeField] private BoxCollider floor = null;
+#if !UNITY_SERVER
         [SerializeField] private Material material = null;
+#endif
         [SerializeField] private GameObject[] reservedSpawns = new GameObject[0];
         private readonly SyncList<ArenaObstacle> networkLayout = new SyncList<ArenaObstacle>();
         [SyncVar] private int obstacleSeed;
@@ -141,14 +143,28 @@ namespace SmallArena.Networking
             { child.gameObject.SetActive(false); Destroy(child.gameObject); }
             foreach (var obstacle in Layout)
             {
+#if UNITY_SERVER
+                // Match Unity primitive collider defaults without constructing meshes or renderers.
+                var root = new GameObject();
+                switch (obstacle.Shape)
+                {
+                    case PrimitiveType.Cube: root.AddComponent<BoxCollider>(); break;
+                    case PrimitiveType.Sphere: root.AddComponent<SphereCollider>(); break;
+                    case PrimitiveType.Capsule: root.AddComponent<CapsuleCollider>(); break;
+                    default: throw new InvalidOperationException("Unsupported arena obstacle shape: " + obstacle.Shape);
+                }
+#else
                 var root = GameObject.CreatePrimitive(obstacle.Shape);
+#endif
                 root.name = "Obstacle_" + obstacle.Shape;
                 root.layer = LayerMask.NameToLayer("Environment");
                 root.transform.SetParent(transform, false);
                 root.transform.position = obstacle.Position;
                 root.transform.localScale = obstacle.Shape == PrimitiveType.Capsule
                     ? new Vector3(obstacle.Size.x, obstacle.Size.y / 2, obstacle.Size.z) : obstacle.Size;
+#if !UNITY_SERVER
                 root.GetComponent<Renderer>().sharedMaterial = material;
+#endif
             }
             Physics.SyncTransforms();
         }

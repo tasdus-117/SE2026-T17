@@ -88,6 +88,7 @@ namespace SmallArena.Networking
             if (SceneManager.GetActiveScene().name == "MainMenu") offlineScene = "";
             if (NetworkServer.active && NetworkClient.activeHost) StopHost();
             else if (NetworkClient.active) StopClient();
+            else if (NetworkServer.active) StopServer();
             offlineScene = returnScene;
         }
         public void LeaveMatch() => MatchSessionNavigation.ReturnToMainMenu();
@@ -273,10 +274,11 @@ namespace SmallArena.Networking
 
         public override void Start()
         {
-            var launch = ArenaLaunchOptions.Read(System.Environment.GetCommandLineArgs());
+            var launch = ArenaLaunchOptions.ReadProcessOptions();
             EnableRangedCombat = launch.RangedCombat;
             DiscoveryPort = launch.DiscoveryPort;
             assignedRoomCode = launch.RoomCode;
+            if (launch.DedicatedServer.Enabled) { StartDedicatedServer(launch.DedicatedServer); return; }
             if (launch.Role == ArenaNetworkRole.None) { base.Start(); return; }
             // Explicit client/host roles take precedence over the headless server default.
             networkAddress = launch.Address;
@@ -413,6 +415,7 @@ namespace SmallArena.Networking
 
         public override void OnStopServer()
         {
+            UnregisterDedicatedShutdown();
             processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
             pendingRoomAdmissions.Clear();
             StopDirectoryHosting();
