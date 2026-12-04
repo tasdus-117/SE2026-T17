@@ -48,8 +48,8 @@ namespace SmallArena.Client.Presentation
         private bool motionReady, grounded, landingArmed;
         private long observedLife;
         private string observedSession;
-        private GameObject gun, muzzleFlash;
-        private Material propMaterial;
+        private GameObject gun = null, muzzleFlash = null;
+        private Material propMaterial = null;
         private AttackExecutedEvent action;
         private double actionUntil, actionStarted;
         public bool GunVisible => gun != null && gun.activeSelf;
@@ -67,6 +67,14 @@ namespace SmallArena.Client.Presentation
         public bool WeaponVisible => stick != null && stick.activeSelf;
 
         private void Awake()
+        {
+#if !UNITY_SERVER
+            InitializeVisuals();
+#else
+            enabled = false;
+#endif
+        }
+        private void InitializeVisuals()
         {
             actor = transform.parent != null ? transform.parent : transform;
             health = actor.GetComponent<NetworkHealth>(); combat = actor.GetComponent<NetworkCombat>();
@@ -107,6 +115,12 @@ namespace SmallArena.Client.Presentation
             actionUntil = actionStarted + (value.IsThrow ? .5 : value.Weapon == WeaponMode.Ranged ? .26 : .4);
         }
         private void LateUpdate()
+        {
+#if !UNITY_SERVER
+            UpdateVisuals();
+#endif
+        }
+        private void UpdateVisuals()
         {
             var networked = health != null && health.IsLifecycleBound;
             var slot = networked ? health.SlotIndex : offlineSlot;

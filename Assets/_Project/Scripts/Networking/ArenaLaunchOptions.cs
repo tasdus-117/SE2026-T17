@@ -16,10 +16,12 @@ namespace SmallArena.Networking
         public ushort DiscoveryPort { get; private set; } = LanRoomDirectoryService.DefaultDiscoveryPort;
         public string RoomCode { get; private set; }
         public bool RangedCombat { get; private set; }
+        public DedicatedServerOptions DedicatedServer { get; private set; }
 
-        public static ArenaLaunchOptions Read(string[] arguments)
+        public static ArenaLaunchOptions Read(string[] arguments, Func<string, string> environment = null)
         {
             var result = new ArenaLaunchOptions();
+            result.DedicatedServer = DedicatedServerOptions.Read(arguments, environment);
             for (var index = 0; index < arguments.Length; index++)
             {
                 var argument = arguments[index];
@@ -55,15 +57,36 @@ namespace SmallArena.Networking
                     result.RoomCode = RoomCodeGenerator.Normalize(arguments[index]);
                 }
             }
+            if (result.DedicatedServer.Enabled)
+            {
+                if (result.Role != ArenaNetworkRole.None)
+                    throw new ArgumentException("--dedicated-server cannot be combined with legacy --arena-* roles.");
+                result.Role = ArenaNetworkRole.Server;
+                result.Port = result.DedicatedServer.Port;
+                result.RoomCode = result.DedicatedServer.RoomCode;
+            }
             return result;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void EnterBootstrap()
         {
-            var options = Read(Environment.GetCommandLineArgs());
+            var options = ReadProcessOptions();
+            if (options.DedicatedServer.Enabled) return; // Production MainMenu root survives the server's Arena_MVP load.
             if (options.Role != ArenaNetworkRole.None && SceneManager.GetActiveScene().name != "Bootstrap")
                 SceneManager.LoadSceneAsync("Bootstrap");
+        }
+
+        internal static ArenaLaunchOptions ReadProcessOptions()
+        {
+            var arguments = Environment.GetCommandLineArgs();
+#if UNITY_SERVER
+            var serverArguments = new string[arguments.Length + 1];
+            Array.Copy(arguments, serverArguments, arguments.Length);
+            serverArguments[arguments.Length] = "--dedicated-server";
+            arguments = serverArguments;
+#endif
+            return Read(arguments, Environment.GetEnvironmentVariable);
         }
     }
 }

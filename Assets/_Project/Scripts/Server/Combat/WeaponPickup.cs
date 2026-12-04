@@ -12,7 +12,9 @@ namespace SmallArena.Pickups
     {
         [SerializeField] private float interactionRadius = 1.5f;
         [SerializeField] private Collider pickupCollider;
+#if !UNITY_SERVER
         [SerializeField] private Renderer pickupRenderer;
+#endif
         [SerializeField] private CombatPickupKind kind = CombatPickupKind.DamageBuff;
         private bool isCollected;
         private CombatWeaponDrop? drop;
@@ -37,14 +39,18 @@ namespace SmallArena.Pickups
         private void BindComponents()
         {
             if (pickupCollider == null) pickupCollider = GetComponent<Collider>();
+#if !UNITY_SERVER
             if (pickupRenderer == null) pickupRenderer = GetComponent<Renderer>();
+#endif
         }
         public void ConfigureKind(CombatPickupKind value)
         {
             kind = value; drop = null; isCollected = false; IsBullet = IsFlying = false; velocity = Vector3.zero;
             BindComponents();
             if (pickupCollider != null) pickupCollider.enabled = true;
+#if !UNITY_SERVER
             if (pickupRenderer != null) pickupRenderer.enabled = true;
+#endif
         }
         public void ConfigureDropped(CombatWeaponDrop value) { ConfigureKind(value.Kind); drop = value; }
         public void ConfigureFlight(bool bullet, Vector3 initialVelocity)
@@ -67,7 +73,9 @@ namespace SmallArena.Pickups
             var accepted = drop.HasValue ? combatController.TryRecoverWeapon(drop.Value) : combatController.TryApplyPickup(kind);
             if (!accepted) { isCollected = false; return false; }
             if (pickupCollider != null) pickupCollider.enabled = false;
+#if !UNITY_SERVER
             if (pickupRenderer != null) pickupRenderer.enabled = false;
+#endif
             OnCollected?.Invoke(this); return true;
         }
         public static WeaponPickup Create(WeaponPickup template, Vector3 position, CombatPickupKind kind, Transform parent = null)
@@ -80,7 +88,12 @@ namespace SmallArena.Pickups
             }
             else
             {
+#if UNITY_SERVER
+                var item = new GameObject();
+                item.AddComponent<BoxCollider>();
+#else
                 var item = GameObject.CreatePrimitive(PrimitiveType.Cube);
+#endif
                 item.name = "Offline weapon"; item.layer = 9;
                 item.transform.position = position; item.transform.localScale = Vector3.one * .6f;
                 item.GetComponent<Collider>().isTrigger = true;

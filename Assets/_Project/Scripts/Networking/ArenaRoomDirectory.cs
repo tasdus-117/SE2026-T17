@@ -167,6 +167,7 @@ namespace SmallArena.Networking
         public override void Update()
         {
             base.Update();
+            if (ProcessDedicatedShutdown()) return;
             UpdateReconnectClient();
             if (roomDirectory == null) return;
             roomDirectory.Tick();
@@ -187,6 +188,8 @@ namespace SmallArena.Networking
         }
         public override void OnDestroy()
         {
+            ShutdownDedicatedServer();
+            UnregisterDedicatedShutdown();
             CancelRoomCodeJoin();
             roomDirectory?.Dispose(); roomDirectory = null;
             base.OnDestroy();

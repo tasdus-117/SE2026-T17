@@ -105,7 +105,9 @@ namespace SmallArena.Core
             if (playerInstance == null) missing.Add(nameof(playerInstance));
             if (botInstance == null) missing.Add(nameof(botInstance));
             if (pickupInstance == null) missing.Add(nameof(pickupInstance));
+#if !UNITY_SERVER
             if (sceneCamera == null) missing.Add(nameof(sceneCamera));
+#endif
             if (missing.Count > 0) return MatchReadinessResult.Fail("Missing required references: " + string.Join(", ", missing) + ".");
             if (playerInstance == botInstance || playerInstance == pickupInstance || botInstance == pickupInstance)
                 return MatchReadinessResult.Fail("Player, Bot and Pickup references must be distinct.");
@@ -117,8 +119,10 @@ namespace SmallArena.Core
                 var result = ValidateEntity(roles[index], layers[index]);
                 if (!result.IsReady) return result;
             }
+#if !UNITY_SERVER
             if (sceneCamera.gameObject.scene != gameObject.scene || !sceneCamera.isActiveAndEnabled)
                 return MatchReadinessResult.Fail("sceneCamera must be active and belong to this scene.");
+#endif
             return MatchReadinessResult.Success();
         }
 
