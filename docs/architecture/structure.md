@@ -1,5 +1,9 @@
 # Cấu trúc và trách nhiệm
 
+## Đặc tả M5 — chưa triển khai
+
+[M5 Dedicated Server, Go Room Directory và VPS/CD](m5-dedicated-server-cd.md) chốt hướng Method A: Linux Server một room/process, Room Owner Key + dynamic Lobby Leader, HTTPS directory và secure KCP, drain/rollback CD riêng. Baseline audit `64d1c655`; roadmap M5-01–05 là PLANNED, không thay runtime M4 hoặc workflow CI Phase1+2 hiện tại. Gameplay redesign/HUD polish và consumer release packaging ngoài scope M5.
+
 ## Trạng thái sau di trú
 
 Baseline main `1c9b641a285c05bfb1783f76d8ffb4c57d677289` (PR #60): M1–M3 và M4.1–M4.4 đã tích hợp, gồm LAN room directory/Hub, retained reconnect và finite-weapon combat offline/online. Xem [runtime PR #60](../testing/single-weapon-orbit.md), [M4 contracts](../protocol/tv1-m4-contracts.md) và [contract/runtime](../protocol/tv2-004-contracts.md). [Báo cáo di trú](main-migration-audit.md) giữ evidence nguồn/GUID/namespace lịch sử. Các tên ví dụ bên dưới chỉ định hướng kiến trúc. `PROJECT_CONTEXT.md` là context local bị ignore, không phải dependency của tài liệu bàn giao.
