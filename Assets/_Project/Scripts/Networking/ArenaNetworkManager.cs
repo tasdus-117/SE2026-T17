@@ -31,6 +31,7 @@ namespace SmallArena.Networking
         public event Action RoomChanged;
         public event Action ServerStarted;
         public event Action ServerStopped;
+        public event Action DedicatedRoomStartFailed;
         public event Action<NetworkConnectionToClient> ServerConnected;
         public event Action<NetworkConnectionToClient> ServerDisconnected;
         public event Action<string> ServerSceneLoaded;
@@ -67,6 +68,7 @@ namespace SmallArena.Networking
         }
         private void ConfigureRoom()
         {
+            clientOwnerClaim = null;
             voluntaryExit = leavingAcknowledged = clientWasBound = ReconnectFailed = false;
             clientCredential = default;
             dontDestroyOnLoad = true;
@@ -134,6 +136,7 @@ namespace SmallArena.Networking
         }
         public void AbortRoomStart(string reason)
         {
+            if (IsDedicatedServer) { DedicatedRoomStartFailed?.Invoke(); return; }
             MatchSessionNavigation.RecordNotice("Unable to start match: " + reason);
             EndClientArenaLoad(false);
             MatchSessionNavigation.ReturnToMainMenu();
@@ -172,6 +175,7 @@ namespace SmallArena.Networking
                 // A full-room peer is already unauthenticated; ignore its in-flight admission
                 // without preempting the separate rejection/ACK exchange.
                 NetworkServer.RegisterHandler<LobbyAdmissionRequest>(ReceiveRoomAdmission, false);
+                NetworkServer.RegisterHandler<DedicatedRoomAdmissionRequest>(ReceiveDedicatedAdmission, false);
                 NetworkServer.maxConnections = LobbyLimits.Capacity + 1;
                 NetworkServer.RegisterHandler<LobbyRejectionAcknowledged>((connection, _) =>
                 {
@@ -223,8 +227,15 @@ namespace SmallArena.Networking
                 return;
             }
             if (roomEnabled)
-                NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
+            {
+                if (clientOwnerClaim.HasValue)
+                {
+                    NetworkClient.Send(new DedicatedRoomAdmissionRequest { Claim = clientOwnerClaim.Value });
+                    clientOwnerClaim = null;
+                }
+                else NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
                     RoomCode = expectedDirectoryCode, RoomInstanceId = expectedDirectoryRoom });
+            }
             // Lobby messages do not need scene readiness. Wait until admission and the arena load
             // before Ready/AddPlayer; a rejected client must not send gameplay messages.
             if (roomEnabled && string.IsNullOrEmpty(onlineScene)) return;
@@ -252,6 +263,7 @@ namespace SmallArena.Networking
         }
         public override void OnStopClient()
         {
+            clientOwnerClaim = null;
             CancelRoomCodeJoin();
             expectedDirectoryRoom = expectedDirectoryCode = null;
             if (!IsReconnecting && !NetworkServer.active) { CurrentRoomCode = ""; clientCredential = default; clientWasBound = false; }
@@ -299,6 +311,7 @@ namespace SmallArena.Networking
 
         public override void OnServerConnect(NetworkConnectionToClient conn)
         {
+            if (IsDedicatedDraining) { conn.Disconnect(); return; }
             if (roomEnabled && ServerHasRetainedSlots?.Invoke() != true && NetworkServer.connections.Values.Count(connection => connection.isAuthenticated) > LobbyLimits.Capacity)
             {
                 RejectRoomConnection(conn, LobbyLimits.FullReason);
@@ -415,6 +428,8 @@ namespace SmallArena.Networking
 
         public override void OnStopServer()
         {
+            NotifyDedicatedServerClosing();
+            ownerClaims.Clear();
             UnregisterDedicatedShutdown();
             processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
             pendingRoomAdmissions.Clear();
@@ -424,6 +439,7 @@ namespace SmallArena.Networking
             releasedSpawns.Clear();
             ServerStopped?.Invoke();
             base.OnStopServer();
+            IsDedicatedServer = false;
         }
     }
 }

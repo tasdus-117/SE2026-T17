@@ -338,8 +338,9 @@ namespace SmallArena.Tests.PlayMode
     }
 
     /// <summary>Queued native Transport callbacks with real Mirror batches; no sockets or production test hooks.</summary>
-    public sealed class M1LoopbackTransport : Transport
+    public sealed class M1LoopbackTransport : Transport, PortTransport
     {
+        public ushort Port { get; set; } = 7777;
         public const int NativeClientId = 1;
         private readonly Queue<Action> pending = new Queue<Action>();
         private readonly Dictionary<int, HashSet<uint>> visible = new Dictionary<int, HashSet<uint>>();

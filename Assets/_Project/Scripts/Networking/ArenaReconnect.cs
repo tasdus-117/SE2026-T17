@@ -36,7 +36,12 @@ namespace SmallArena.Networking
 
         private void RegisterReconnectServerMessages()
         {
-            NetworkServer.RegisterHandler<ReconnectAttemptMessage>((conn, message) => ServerResumeRequested?.Invoke(conn, message.Value));
+            NetworkServer.RegisterHandler<ReconnectAttemptMessage>((conn, message) =>
+            {
+                if (IsDedicatedDraining)
+                { conn.Send(new ReconnectRejectedMessage { Reason = ReconnectRejectedReason.MatchEnded }); conn.Disconnect(); return; }
+                ServerResumeRequested?.Invoke(conn, message.Value);
+            });
             NetworkServer.RegisterHandler<ReconnectAckMessage>((conn, message) => ServerBaselineAcknowledged?.Invoke(conn, message.Value));
             NetworkServer.RegisterHandler<VoluntaryLeaveMessage>((conn, _) =>
             { closingPeers.Remove(conn); ServerVoluntaryLeave?.Invoke(conn); conn.Send(new VoluntaryLeaveAck()); });
@@ -88,7 +93,7 @@ namespace SmallArena.Networking
             var notifyServer = roomEnabled && HasReconnectCredentials;
             leavingAcknowledged = !notifyServer;
             voluntaryExit = true; IsReconnecting = ReconnectFailed = false; clientCredential = default;
-            if (roomEnabled && NetworkServer.active && (mode == NetworkManagerMode.Host || mode == NetworkManagerMode.ServerOnly))
+            if (roomEnabled && NetworkServer.active && mode == NetworkManagerMode.Host)
                 foreach (var peer in NetworkServer.connections.Values)
                     if (peer != NetworkServer.localConnection && peer.isAuthenticated)
                     { closingPeers.Add(peer); peer.Send(new HostedRoomClosedMessage()); }

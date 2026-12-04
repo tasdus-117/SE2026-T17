@@ -125,6 +125,8 @@ namespace SmallArena.Networking
         private void PublishDirectoryRoom()
         {
             if (string.IsNullOrEmpty(CurrentRoomCode) || roomDirectory?.IsAvailable != true) return;
+            if (IsDedicatedDraining || IsDedicatedServer && ServerOwnerClaimPending?.Invoke() == true)
+            { roomDirectory.RemoveRoom(RoomInstanceId); return; }
             var port = transport is PortTransport configured ? configured.Port : (ushort)7777;
             roomDirectory.PublishRoom(new RoomListingInfo(CurrentRoomCode, hostedRoomName, "Host", directoryPlayers,
                 directoryPhase, IsRoomPublic, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
