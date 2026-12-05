@@ -8,7 +8,8 @@ namespace SmallArena.Client.UI
     {
         private MultiplayerHubView view;
         private RoomBrowserState state;
-        private bool connecting;
+        private IRoomBrowserPort port;
+        private bool transportConnecting;
         public bool OnlineSelected { get; private set; }
         private void OnEnable()
         {
@@ -23,29 +24,35 @@ namespace SmallArena.Client.UI
         public void Bind(IRoomBrowserPort port)
         {
             state?.Dispose();
+            this.port = port;
+            OnlineSelected = port.DirectoryMode == RoomSessionMode.Online;
             view = GetComponent<MultiplayerHubView>();
             state = new RoomBrowserState(port); state.Changed += Render;
         }
-        public void Show() { if (OnlineSelected) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
+        public void Show() { if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
         public void SelectOnline()
         {
-            if (connecting) return;
-            state?.Hide(); OnlineSelected = true; view.ShowOnlineUnavailable();
+            if (transportConnecting) return;
+            state?.Hide();
+            if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
+            OnlineSelected = true; Show();
         }
         public void SelectLan()
         {
-            if (connecting) return;
-            OnlineSelected = false; view.SetMode(false); state?.Show(Time.unscaledTimeAsDouble);
+            if (transportConnecting) return;
+            state?.Hide();
+            if (port?.SelectDirectoryMode(RoomSessionMode.Lan) != true) return;
+            OnlineSelected = false; view.SetMode(false); Show();
         }
-        public void Hide() { connecting = false; state?.Hide(); if (view != null) view.SetVisible(false); }
+        public void Hide() { transportConnecting = false; state?.Hide(); if (view != null) view.SetVisible(false); }
         public void ReportConnectionState(bool connecting, string status)
-        { this.connecting = connecting; if (!OnlineSelected) state?.ReportConnectionState(connecting, status); }
+        { transportConnecting = connecting; if (!OnlineSelected || port?.OnlineConfigured == true) state?.ReportConnectionState(connecting, status); }
         private void Update() => state?.Tick(Time.unscaledTimeAsDouble);
-        private void Host() { if (!OnlineSelected) state?.Host(); }
-        private void JoinCode() { if (!OnlineSelected) state?.Join(view.RoomCodeInput.text); }
-        private void RefreshRooms() { if (!OnlineSelected) state?.Refresh(); }
+        private void Host() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(); }
+        private void JoinCode() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
+        private void RefreshRooms() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Refresh(); }
         private void NormalizeCode(string code) => view.RoomCodeInput.SetTextWithoutNotify(RoomCodeGenerator.Normalize(code));
-        private void Render() { if (OnlineSelected) return; view.SetMode(false); view.SetVisible(state.Visible); view.Render(state, code => state.Join(code)); }
+        private void Render() { if (OnlineSelected && port?.OnlineConfigured != true) return; view.SetMode(OnlineSelected); view.SetVisible(state.Visible); view.Render(state, code => state.Join(code)); }
         private void OnDisable()
         {
             if (view != null)

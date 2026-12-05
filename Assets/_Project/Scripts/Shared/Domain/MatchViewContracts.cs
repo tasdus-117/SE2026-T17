@@ -11,6 +11,13 @@ namespace SmallArena.Domain
 
     public interface IRoomBrowserPort
     {
+        RoomSessionMode DirectoryMode { get; }
+        RoomSessionMode ActiveSessionMode { get; }
+        bool OnlineConfigured { get; }
+        bool DirectoryBusy { get; }
+        bool DirectoryRefreshing { get; }
+        string DirectoryStatus { get; }
+        bool SelectDirectoryMode(RoomSessionMode mode);
         string CurrentRoomCode { get; }
         bool IsRoomPublic { get; }
         event Action RoomsDiscovered;

@@ -25,6 +25,7 @@ namespace SmallArena.Networking
             if (NetworkServer.active || NetworkClient.active) throw new InvalidOperationException("Stop the current session before starting a dedicated server.");
             if (!Application.CanStreamedLevelBeLoaded(arenaScenePath)) throw new InvalidOperationException("Arena_MVP must be enabled in build settings.");
             if (!(transport is PortTransport portTransport)) throw new InvalidOperationException("A port-based production transport is required.");
+            ConfigureDedicatedDirectory(options.Directory);
             ConfigureRoom();
             IsDedicatedServer = true;
             dedicatedDraining = false;
@@ -73,7 +74,7 @@ namespace SmallArena.Networking
             }
             if (!dedicatedDraining) return false;
             // Allow reliable close notices/voluntary ACKs to flush before disposing the UDP listener.
-            if (NetworkServer.connections.Count > 0 && Time.realtimeSinceStartupAsDouble < dedicatedDrainDeadline) return true;
+            if ((NetworkServer.connections.Count > 0 || DirectoryShutdownPending) && Time.realtimeSinceStartupAsDouble < dedicatedDrainDeadline) return true;
             ShutdownDedicatedServer();
             Application.Quit();
             return true;

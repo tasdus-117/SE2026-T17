@@ -60,6 +60,8 @@ namespace SmallArena.Networking
         {
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
             ConfigureRoom();
+            ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Lan;
+            expectedJoinEndpoint = null; lobbyAdmitted = false;
             expectedDirectoryRoom = expectedDirectoryCode = null;
             networkAddress = string.IsNullOrWhiteSpace(address) ? "localhost" : address.Trim();
             ConnectionStatus = "Connecting...";
@@ -69,6 +71,7 @@ namespace SmallArena.Networking
         private void ConfigureRoom()
         {
             clientOwnerClaim = null;
+            lobbyAdmitted = false;
             voluntaryExit = leavingAcknowledged = clientWasBound = ReconnectFailed = false;
             clientCredential = default;
             dontDestroyOnLoad = true;
@@ -189,6 +192,7 @@ namespace SmallArena.Networking
         }
         public override void OnStartClient()
         {
+            if (ActiveSessionMode == SmallArena.Domain.RoomSessionMode.Offline) ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Lan;
             RegisterReconnectClientMessages();
             rejectionReason = null;
             rejectionReason = null;
@@ -243,6 +247,7 @@ namespace SmallArena.Networking
         }
         public override void OnClientDisconnect()
         {
+            InvalidateFailedAdmission();
             if (HandleUnexpectedClientDisconnect() || ReconnectFailed)
             {
                 SuppressOfflineScene();
@@ -263,6 +268,8 @@ namespace SmallArena.Networking
         }
         public override void OnStopClient()
         {
+            InvalidateFailedAdmission();
+            if (!IsReconnecting) ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Offline;
             clientOwnerClaim = null;
             CancelRoomCodeJoin();
             expectedDirectoryRoom = expectedDirectoryCode = null;
@@ -287,6 +294,7 @@ namespace SmallArena.Networking
         public override void Start()
         {
             var launch = ArenaLaunchOptions.ReadProcessOptions();
+            if (directoryOptions == null) directoryOptions = launch.Directory;
             EnableRangedCombat = launch.RangedCombat;
             DiscoveryPort = launch.DiscoveryPort;
             assignedRoomCode = launch.RoomCode;
@@ -440,6 +448,7 @@ namespace SmallArena.Networking
             ServerStopped?.Invoke();
             base.OnStopServer();
             IsDedicatedServer = false;
+            ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Offline;
         }
     }
 }

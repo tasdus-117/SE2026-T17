@@ -23,6 +23,7 @@ namespace SmallArena.Networking
                 throw new InvalidOperationException("An idle client, resolved endpoint and owner proof are required.");
             if (!(transport is PortTransport port)) throw new InvalidOperationException("Port-based transport required.");
             ConfigureRoom();
+            expectedJoinEndpoint = endpoint; lobbyAdmitted = false; ActiveSessionMode = RoomSessionMode.Online;
             expectedDirectoryCode = endpoint.RoomCode; expectedDirectoryRoom = endpoint.RoomInstanceId;
             clientOwnerClaim = new RoomOwnerClaim { Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = endpoint.RoomInstanceId,
                 RequestId = Guid.NewGuid().ToString("N"), RoomOwnerKey = roomOwnerKey };

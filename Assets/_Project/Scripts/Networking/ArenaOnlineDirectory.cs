@@ -1,0 +1,98 @@
+using System;
+using Mirror;
+using SmallArena.Domain;
+
+namespace SmallArena.Networking
+{
+    public sealed partial class ArenaNetworkManager
+    {
+        private DirectoryConnectionOptions directoryOptions;
+        private DirectoryExchange directoryExchange;
+        private bool pendingDirectoryAction, lobbyAdmitted;
+        private RoomResolvedEndpoint expectedJoinEndpoint;
+        public Func<bool> ServerDirectoryIdle;
+        public Func<byte[], double, bool> ServerArmOwnerLease;
+        public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
+        public RoomSessionMode ActiveSessionMode { get; private set; } = RoomSessionMode.Offline;
+        public bool OnlineConfigured => !string.IsNullOrEmpty(directoryOptions?.Url);
+        public bool DirectoryBusy => pendingDirectoryAction || NetworkClient.active && !lobbyAdmitted
+            || roomDirectory is HttpRoomDirectoryService http && http.Busy;
+        public bool DirectoryRefreshing => roomDirectory is HttpRoomDirectoryService http && http.IsRefreshing;
+        public string DirectoryStatus => ConnectionStatus != "" ? ConnectionStatus : (roomDirectory as HttpRoomDirectoryService)?.Status ?? "";
+        private bool DirectoryShutdownPending => (roomDirectory as HttpRoomDirectoryService)?.ShutdownPending == true;
+
+        public void ConfigureOnlineDirectory(string url, DirectoryExchange exchange = null)
+        {
+            if (NetworkServer.active || NetworkClient.active) throw new InvalidOperationException("Configure before joining a session.");
+            directoryOptions = DirectoryConnectionOptions.Read(new[] { "--directory-url", url }); directoryExchange = exchange;
+        }
+        public bool SelectDirectoryMode(RoomSessionMode mode)
+        {
+            if (mode == RoomSessionMode.Offline || NetworkServer.active || NetworkClient.active) return false;
+            if (DirectoryMode == mode) return true;
+            CancelRoomCodeJoin();
+            if (roomDirectory is HttpRoomDirectoryService old) old.Changed -= DirectoryChanged;
+            roomDirectory?.Dispose(); roomDirectory = null;
+            DirectoryMode = mode; browserFingerprint = ""; ConnectionStatus = "";
+            if (mode == RoomSessionMode.Online && OnlineConfigured)
+            {
+                var http = new HttpRoomDirectoryService(directoryOptions.Url, exchange: directoryExchange);
+                http.Changed += DirectoryChanged; roomDirectory = http;
+            }
+            return true;
+        }
+        private void DirectoryChanged() { RoomChanged?.Invoke(); RoomsDiscovered?.Invoke(); }
+        private void DirectoryFailed(RoomJoinFailureReason failure)
+        { pendingDirectoryAction = false; ConnectionStatus = RoomBrowserState.FailureText(failure); DirectoryChanged(); }
+        private void AllocateOnlineRoom()
+        {
+            if (NetworkServer.active || NetworkClient.active || DirectoryBusy) return;
+            if (!(Directory() is HttpRoomDirectoryService http)) { DirectoryFailed(RoomJoinFailureReason.ServiceUnavailable); return; }
+            var attempt = ++joinAttempt; pendingDirectoryAction = true; ConnectionStatus = "Creating Online room...";
+            http.AllocateOnlineRoom((room, failure) =>
+            {
+                if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
+                if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure); return; }
+                try { JoinDedicatedRoom(room.Endpoint(), room.ownerKey); }
+                finally { room.ownerKey = null; }
+            });
+        }
+        private void ResolveOnlineRoom(string code, Action<RoomJoinFailureReason> completed)
+        {
+            if (NetworkClient.active || NetworkServer.active || DirectoryBusy) { completed(RoomJoinFailureReason.ServiceUnavailable); return; }
+            if (!(Directory() is HttpRoomDirectoryService http)) { completed(RoomJoinFailureReason.ServiceUnavailable); return; }
+            var attempt = ++joinAttempt; pendingDirectoryAction = true; ConnectionStatus = "Finding Online room...";
+            http.ResolveByCode(code, result =>
+            {
+                if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
+                if (!result.Success) { DirectoryFailed(result.FailureReason); completed(result.FailureReason); return; }
+                JoinResolvedRoom(result.Endpoint); completed(RoomJoinFailureReason.None);
+            });
+        }
+        private void JoinResolvedRoom(RoomResolvedEndpoint endpoint)
+        {
+            if (!(transport is PortTransport port)) throw new InvalidOperationException("Port-based transport required.");
+            ConfigureRoom(); expectedDirectoryRoom = endpoint.RoomInstanceId; expectedDirectoryCode = endpoint.RoomCode;
+            expectedJoinEndpoint = endpoint; lobbyAdmitted = false; ActiveSessionMode = DirectoryMode;
+            networkAddress = endpoint.Host; port.Port = endpoint.Port;
+            ConnectionStatus = "Connecting..."; StartClient(); RoomChanged?.Invoke();
+        }
+        private void InvalidateFailedAdmission()
+        {
+            if (!lobbyAdmitted && expectedJoinEndpoint != null && !IsReconnecting)
+            {
+                roomDirectory?.Invalidate(expectedJoinEndpoint); expectedJoinEndpoint = null;
+                RoomsDiscovered?.Invoke();
+            }
+        }
+        private void ConfigureDedicatedDirectory(DirectoryConnectionOptions options)
+        {
+            directoryOptions = options;
+            if (string.IsNullOrEmpty(options?.Url)) return;
+            DirectoryMode = RoomSessionMode.Online;
+            var reporter = new DedicatedRoomDirectoryReporter(options, () => ServerDirectoryIdle?.Invoke() == true,
+                () => ServerOwnerClaimPending?.Invoke() == true, (verifier, seconds) => ServerArmOwnerLease?.Invoke(verifier, seconds) == true);
+            SetRoomDirectoryService(new HttpRoomDirectoryService(options.Url, reporter: reporter));
+        }
+    }
+}

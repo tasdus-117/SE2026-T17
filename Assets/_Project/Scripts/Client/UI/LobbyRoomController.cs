@@ -128,12 +128,12 @@ namespace SmallArena.Client.UI
             ReleaseIdleManager();
             SceneNavigation.ShowMenuCursor();
             wasConnecting = NetworkClient.active && manager.CurrentRoom.Phase == LobbyPhase.Offline;
-            view.SetOnlineSession(hub != null && hub.OnlineSelected);
+            view.SetOnlineSession(manager.ActiveSessionMode == SmallArena.Domain.RoomSessionMode.Online);
             view.Render(manager.CurrentRoom, wasConnecting, manager.ConnectionStatus);
             if (hub != null)
             {
                 if (manager.CurrentRoom.Phase != LobbyPhase.Offline) hub.Hide();
-                else { hub.Show(); hub.ReportConnectionState(wasConnecting, manager.ConnectionStatus); }
+                else { hub.Show(); hub.ReportConnectionState(wasConnecting, manager.DirectoryStatus); }
             }
         }
     }

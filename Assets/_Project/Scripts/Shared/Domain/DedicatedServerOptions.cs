@@ -10,6 +10,7 @@ namespace SmallArena.Domain
         public int MaxPlayers { get; private set; } = 4;
         public string RoomName { get; private set; } = "Small Arena";
         public string RoomCode { get; private set; }
+        public DirectoryConnectionOptions Directory { get; private set; }
 
         public static DedicatedServerOptions Read(string[] arguments, Func<string, string> environment = null)
         {
@@ -19,6 +20,7 @@ namespace SmallArena.Domain
             result.Enabled = enabled == "1" || string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase);
             foreach (var argument in arguments) if (argument == "--dedicated-server") result.Enabled = true;
             if (!result.Enabled) return result; // Ordinary GUI/legacy CLI startup does not consume service configuration.
+            result.Directory = DirectoryConnectionOptions.Read(arguments, environment);
             string Value(string flag, string variable, string fallback)
             {
                 var value = environment?.Invoke(variable) ?? fallback;

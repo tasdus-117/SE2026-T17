@@ -31,6 +31,10 @@ namespace SmallArena.Tests.PlayMode
             yield return SceneManager.LoadSceneAsync("MainMenu");
             yield return null;
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.SetRoomDirectoryService(new SmallArena.Domain.InMemoryRoomDirectoryService());
+            // A mode switch may recreate the LAN adapter; even that fallback must not use the production discovery port.
+            using (var socket = new System.Net.Sockets.UdpClient(0))
+                manager.DiscoveryPort = (ushort)((System.Net.IPEndPoint)socket.Client.LocalEndPoint).Port;
             server = manager.GetComponent<ServerLobbyController>();
             view = Object.FindAnyObjectByType<LobbyRoomView>();
             manager.transport.enabled = false;

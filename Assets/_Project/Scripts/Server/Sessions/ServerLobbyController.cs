@@ -50,6 +50,13 @@ namespace SmallArena.Server.Sessions
             manager.RoomDirectoryIdentityChanged += Publish;
             manager.ServerCanSpawnPlayer = CanSpawn;
             manager.ServerOwnerClaimPending = () => OwnerClaimPending;
+            manager.ServerDirectoryIdle = () => CanResetDedicatedRoom && !usedDedicatedRoom && ownerKey == null
+                && room.Phase == LobbyPhase.Waiting && !NetworkServer.isLoadingScene && SceneManager.GetActiveScene().name == "MainMenu";
+            manager.ServerArmOwnerLease = (verifier, seconds) =>
+            {
+                try { ConfigureOwnerKey(verifier, seconds); return true; }
+                catch (System.InvalidOperationException) { return false; }
+            };
             manager.ServerCanResetDedicatedRoom = () => CanResetDedicatedRoom && GetComponent<ServerMatchLifecycleController>()?.Session == null;
             if (manager.RoomEnabled && GetComponent<ServerReconnectController>() == null) gameObject.AddComponent<ServerReconnectController>();
             reconnect = GetComponent<ServerReconnectController>();
@@ -67,6 +74,7 @@ namespace SmallArena.Server.Sessions
             manager.RoomDirectoryIdentityChanged -= Publish;
             manager.ServerCanSpawnPlayer = null;
             manager.ServerOwnerClaimPending = null; manager.ServerCanResetDedicatedRoom = null;
+            manager.ServerDirectoryIdle = null; manager.ServerArmOwnerLease = null;
             Close();
         }
         private bool CanSpawn() => !manager.RoomEnabled || room.Phase == LobbyPhase.Playing;
