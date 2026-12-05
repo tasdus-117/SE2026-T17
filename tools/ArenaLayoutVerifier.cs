@@ -85,6 +85,7 @@ internal static class ArenaLayoutVerifier
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/LayoutElement.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/ScrollRect.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Image.cs.meta",
+            "com.unity.ugui/Runtime/UGUI/UI/Core/RawImage.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Button.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Slider.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/GraphicRaycaster.cs.meta",
@@ -477,10 +478,14 @@ internal static class ArenaLayoutVerifier
             == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/UI/NetworkHealthHUD.cs.meta")));
         Check(Id(Field(hpBinding, "target")) == hpPresenter.Id && Id(Field(hpBinding, "objectReference")) == offlineSink.Id,
             "Offline HP and damage HUD must bind the same local actor as its fire and feedback.");
+        var modalFocusGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/UI/ModalFocus.cs.meta"));
+        var sceneModals = sceneBehaviours.Where(item => Text(Map(Field(item.Data, "m_Script")), "guid") == modalFocusGuid).ToArray();
+        Check(sceneModals.Length == 1 && Id(Field(sceneModals[0].Data, "m_GameObject")) == Id(Field(ui.Data, "victoryBanner")),
+            "The offline result modal must bind only the authored victory banner.");
         Check(sceneBehaviours.All(item => packageReferences.Contains(Text(Map(Field(item.Data, "m_Script")), "guid"))
             || Text(Map(Field(item.Data, "m_Script")), "guid") == startGuid || item.Id == scope.Id || item.Id == obstacles.Id || item.Id == layoutIdentity.Id
             || item.Id == manager.Id || item.Id == follow.Id || item.Id == occlusion.Id || item.Id == readiness.Id || item.Id == ui.Id
-            || item.Id == offlineLoot.Id || item.Id == offlineFire.Id || item.Id == offlineFeedback.Id), "Unexpected scene gameplay script.");
+            || item.Id == offlineLoot.Id || item.Id == offlineFire.Id || item.Id == offlineFeedback.Id || item.Id == sceneModals[0].Id), "Unexpected scene gameplay script.");
         var build = Read(System.IO.Path.Combine(root, "ProjectSettings/EditorBuildSettings.asset")).Only("EditorBuildSettings");
         var buildScenes = Sequence(Field(build.Data, "m_Scenes")).Select(Map).ToArray();
         Check(buildScenes.Length == 3 && Text(buildScenes[0], "path") == "Assets/_Project/Scenes/MainMenu.unity" && Number(buildScenes[0], "enabled") == 1, "MainMenu must be the enabled startup scene.");

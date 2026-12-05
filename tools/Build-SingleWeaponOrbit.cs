@@ -63,6 +63,7 @@ namespace SmallArena.Tools
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Arena scene save failed.");
             AssetDatabase.SaveAssets();
+            PocketArenaUIBuilder.Build();
             foreach (var path in new[] { ScenePath, "Assets/_Project/Prefabs/Combat/WeaponPickup.prefab",
                 "Assets/_Project/Prefabs/Network/NetworkLootItem.prefab", "Assets/_Project/Prefabs/Characters/Player.prefab",
                 "Assets/_Project/Prefabs/UI/NetworkHUD.prefab" })

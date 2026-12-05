@@ -5,6 +5,7 @@ using SmallArena.Domain;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 
 namespace SmallArena.Client.UI
 {
@@ -16,6 +17,9 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI statusText = null, emptyText = null;
         [SerializeField] private RectTransform roomList = null, characterPreviewSlot = null;
         [SerializeField] private GameObject rowTemplate = null;
+        [SerializeField] private Button lanButton = null, onlineButton = null;
+        [SerializeField] private TextMeshProUGUI modeText = null;
+        [SerializeField] private TextMeshProUGUI listTitle = null, actionHint = null;
         private readonly List<GameObject> rows = new List<GameObject>();
         private string fingerprint;
         public bool Visible => panel != null && panel.activeSelf;
@@ -23,15 +27,48 @@ namespace SmallArena.Client.UI
         public Button HostButton => hostButton;
         public Button JoinCodeButton => joinCodeButton;
         public Button RefreshButton => refreshButton;
+        public Button LanButton => lanButton;
+        public Button OnlineButton => onlineButton;
         public RectTransform CharacterPreviewSlot => characterPreviewSlot;
         public string StatusText => statusText.text;
         public int RowCount => rows.Count;
-        public void SetVisible(bool visible) => panel.SetActive(visible);
+        public void SetVisible(bool visible)
+        {
+            var opening = visible && !panel.activeSelf; panel.SetActive(visible);
+            if (opening && EventSystem.current != null) EventSystem.current.SetSelectedGameObject(hostButton.gameObject);
+        }
+        public void SetMode(bool online)
+        {
+            PocketArenaStyle.Button(lanButton, !online); PocketArenaStyle.Button(onlineButton, online);
+            if (lanButton != null) lanButton.GetComponentInChildren<TMP_Text>().text = online ? "LAN" : "LAN  /  Selected";
+            if (onlineButton != null) onlineButton.GetComponentInChildren<TMP_Text>().text = online ? "Online  /  Selected" : "Online";
+            if (modeText != null) modeText.text = online ? "Dedicated room service" : "Play on the same local network.";
+            if (actionHint != null) actionHint.text = online ? "Room service not connected." : "On the same local network.";
+            if (listTitle != null) listTitle.text = online ? "Online rooms" : "Public LAN rooms";
+            PocketArenaStyle.Button(hostButton, true);
+            hostButton.GetComponentInChildren<TMP_Text>().text = online ? "Create Room" : "Host Room";
+        }
+        public void ShowOnlineUnavailable()
+        {
+            SetVisible(true); SetMode(true);
+            if (lanButton != null) lanButton.interactable = true;
+            if (onlineButton != null) onlineButton.interactable = true;
+            statusText.text = "Online unavailable. Room service is not connected. Choose LAN to play on a local network.";
+            hostButton.interactable = joinCodeButton.interactable = refreshButton.interactable = roomCodeInput.interactable = false;
+            hostButton.GetComponentInChildren<TMP_Text>().color = PocketArenaStyle.Muted;
+            foreach (var row in rows) row.SetActive(false);
+            fingerprint = null; emptyText.gameObject.SetActive(true);
+            emptyText.text = "Online rooms unavailable\nChoose LAN to host or join a local match.";
+        }
         public void Render(RoomBrowserState state, Action<string> join)
         {
+            emptyText.text = "No public rooms found. Host a room or refresh.";
             statusText.text = state.Status;
             hostButton.interactable = joinCodeButton.interactable = roomCodeInput.interactable = !state.Busy;
             refreshButton.interactable = !state.Busy;
+            hostButton.GetComponentInChildren<TMP_Text>().color = state.Busy ? PocketArenaStyle.Muted : PocketArenaStyle.Ink;
+            if (lanButton != null) lanButton.interactable = !state.Busy;
+            if (onlineButton != null) onlineButton.interactable = !state.Busy;
             var signature = string.Join("|", state.Rooms.Select(r => r.RoomCode + ":" + r.RoomName + ":" + r.HostDisplayName + ":" + r.CurrentPlayers + ":" + r.Phase));
             if (signature != fingerprint)
             {
@@ -52,7 +89,10 @@ namespace SmallArena.Client.UI
             }
             for (var i = 0; i < rows.Count; i++) rows[i].GetComponentInChildren<Button>().interactable = !state.Busy && RoomBrowserState.CanJoin(state.Rooms[i]);
             emptyText.gameObject.SetActive(rows.Count == 0);
-            roomList.sizeDelta = new Vector2(roomList.sizeDelta.x, Mathf.Max(1, rows.Count * 96));
+            var layout = roomList.GetComponent<VerticalLayoutGroup>();
+            var height = rowTemplate.GetComponent<LayoutElement>().preferredHeight;
+            var contentHeight = rows.Count * height + Mathf.Max(0, rows.Count - 1) * layout.spacing + layout.padding.top + layout.padding.bottom;
+            roomList.sizeDelta = new Vector2(roomList.sizeDelta.x, Mathf.Max(1, contentHeight));
         }
     }
 }

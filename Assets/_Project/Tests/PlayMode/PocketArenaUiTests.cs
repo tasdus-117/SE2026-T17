@@ -1,0 +1,230 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using Mirror;
+using NUnit.Framework;
+using SmallArena.Client.UI;
+using SmallArena.Domain;
+using SmallArena.Networking;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace SmallArena.Tests.PlayMode
+{
+    public sealed class PocketArenaUiTests : LobbyTestFixture
+    {
+        [UnityTest]
+        public IEnumerator MenuPreview_UsesRealBeanMeshesWithoutGameplayOrPhysics()
+        {
+            var stage = GameObject.Find("MenuCharacterStage");
+            Assert.That(stage, Is.Not.Null, "Menu artwork must use the actual game character, not magnified UI knobs.");
+            var camera = stage.GetComponentInChildren<Camera>();
+            Assert.That(camera.targetTexture, Is.Not.Null);
+            Assert.That(camera.targetTexture.width, Is.GreaterThanOrEqualTo(1024));
+            Assert.That(stage.GetComponentsInChildren<MeshRenderer>().Length, Is.GreaterThan(4));
+            Assert.That(stage.GetComponentsInChildren<Collider>(), Is.Empty);
+            Assert.That(stage.GetComponentsInChildren<NetworkIdentity>(), Is.Empty);
+            Assert.That(stage.GetComponentsInChildren<SmallArena.Client.Presentation.BeanVisual>(), Is.Empty);
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            yield return null;
+        }
+        private sealed class Browser : IRoomBrowserPort
+        {
+            public string CurrentRoomCode => "ABC234";
+            public bool IsRoomPublic => true;
+            public event Action RoomsDiscovered;
+            public bool Browsing;
+            public int Creates, Joins, Cancels;
+            public Action<RoomJoinFailureReason> Pending;
+            public readonly List<RoomListingInfo> Rooms = new List<RoomListingInfo>();
+            public void SetBrowsing(bool value) => Browsing = value;
+            public void StartHostedRoom(string roomName = null, bool isPublic = true) => Creates++;
+            public bool TryJoinRoomByCode(string code, out RoomJoinFailureReason failure) { failure = RoomJoinFailureReason.RoomNotFound; return false; }
+            public void JoinRoomByCode(string code, Action<RoomJoinFailureReason> completed) { Joins++; Pending = completed; }
+            public void CancelRoomCodeJoin() => Cancels++;
+            public IReadOnlyList<RoomListingInfo> GetDiscoveredPublicRooms() => Rooms;
+            public void RefreshDiscoveredRooms() => RoomsDiscovered?.Invoke();
+        }
+        private static void SelectMode(MultiplayerHubController hub, string method)
+        {
+            var action = hub.GetType().GetMethod(method);
+            Assert.That(action, Is.Not.Null, "Hub must expose the mode action used by its serialized buttons.");
+            action.Invoke(hub, null);
+        }
+        [UnityTest]
+        public IEnumerator OnlineUnavailable_StopsLanPolling_AndCannotCreateOrJoin()
+        {
+            var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
+            var screen = hub.GetComponent<MultiplayerHubView>(); var port = new Browser();
+            hub.Bind(port); OpenPanel(); Assert.That(port.Browsing, Is.True);
+            SelectMode(hub, "SelectOnline");
+            hub.ReportConnectionState(false, "");
+            Assert.That(screen.Visible, Is.True);
+            Assert.That(screen.StatusText, Does.Contain("unavailable").IgnoreCase);
+            Assert.That(port.Browsing, Is.False);
+            screen.HostButton.onClick.Invoke(); screen.JoinCodeButton.onClick.Invoke();
+            Assert.That(port.Creates + port.Joins, Is.Zero);
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            SelectMode(hub, "SelectLan");
+            Assert.That(port.Browsing, Is.True);
+            Assert.That(screen.HostButton.interactable, Is.True);
+            yield return null;
+        }
+        [UnityTest]
+        public IEnumerator ModeSwitch_CancelsPendingJoin_AndLateCompletionCannotReopenLan()
+        {
+            var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
+            var screen = hub.GetComponent<MultiplayerHubView>(); var port = new Browser();
+            hub.Bind(port); OpenPanel(); screen.RoomCodeInput.text = "ABC234";
+            screen.JoinCodeButton.onClick.Invoke(); screen.JoinCodeButton.onClick.Invoke();
+            Assert.That(port.Joins, Is.EqualTo(1)); var callback = port.Pending;
+            Assert.That(screen.LanButton.interactable || screen.OnlineButton.interactable, Is.False, "Connection modes must not race an active operation.");
+            SelectMode(hub, "SelectOnline"); callback(RoomJoinFailureReason.None);
+            Assert.That(port.Cancels, Is.GreaterThan(0));
+            Assert.That(screen.StatusText, Does.Contain("unavailable").IgnoreCase);
+            view.BackButton.onClick.Invoke(); callback(RoomJoinFailureReason.RoomFull);
+            Assert.That(screen.Visible || port.Browsing, Is.False);
+            yield return null;
+        }
+        [UnityTest]
+        public IEnumerator LobbyExplainsStartGate_AndUsesLeaderForOnlineSession()
+        {
+            OpenPanel();
+            var snapshot = new LobbySnapshot { Phase = LobbyPhase.Waiting, LocalConnectionId = 4,
+                Members = new[] { new LobbyMember { ConnectionId = 4, SlotIndex = 0, IsHost = true } } };
+            view.Render(snapshot, false, "");
+            var reason = view.GetType().GetProperty("StartReason");
+            Assert.That(reason, Is.Not.Null);
+            Assert.That((string)reason.GetValue(view), Does.Contain("2 players"));
+            var setMode = view.GetType().GetMethod("SetOnlineSession"); Assert.That(setMode, Is.Not.Null);
+            setMode.Invoke(view, new object[] { true }); view.Render(snapshot, false, "");
+            Assert.That(view.SlotName(0), Does.Contain("Leader").And.Not.Contain("Host"));
+            snapshot.Members = snapshot.Members.Concat(new[] { new LobbyMember { ConnectionId = 8, SlotIndex = 1, IsReady = true } }).ToArray();
+            view.Render(snapshot, false, "");
+            Assert.That((string)reason.GetValue(view), Does.Contain("Ready"));
+            snapshot.Members[0].IsReady = true; snapshot.CanStart = false; view.Render(snapshot, false, "");
+            Assert.That(view.StartButton.interactable, Is.False, "Only server CanStart can enable Start.");
+            snapshot.CanStart = true; view.Render(snapshot, false, ""); Assert.That(view.StartButton.interactable, Is.True);
+            snapshot.LocalConnectionId = 8; view.Render(snapshot, false, ""); Assert.That(view.StartButton.gameObject.activeSelf, Is.False);
+            Assert.That((string)reason.GetValue(view), Does.Contain("Leader"));
+            yield return null;
+        }
+        [UnityTest]
+        public IEnumerator ErrorModal_BlocksBackgroundAndRestoresFocus()
+        {
+            OpenPanel(); EventSystem.current.SetSelectedGameObject(view.BackButton.gameObject);
+            view.ShowSessionError("Connection lost. Try again."); yield return null;
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(view.DismissErrorButton.gameObject));
+            Assert.That(view.BackButton.IsInteractable(), Is.False);
+            view.DismissError(); yield return null;
+            Assert.That(view.BackButton.IsInteractable(), Is.True);
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(view.BackButton.gameObject));
+        }
+        [UnityTest]
+        public IEnumerator EscapeFromHub_ReturnsFocusToSinglePlayer()
+        {
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            OpenPanel(); EventSystem.current.SetSelectedGameObject(view.BackButton.gameObject);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
+            yield return null; yield return null;
+            Assert.That(view.ConnectionVisible, Is.False);
+            Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("SinglePlayerButton"));
+            InputSystem.RemoveDevice(keyboard);
+        }
+        [UnityTest]
+        public IEnumerator OverlappingOverlays_KeepBackgroundBlockedUntilBothClose()
+        {
+            OpenPanel();
+            var loading = new GameObject("Loading test", typeof(RectTransform), typeof(Canvas));
+            var reconnect = new GameObject("Reconnect test", typeof(RectTransform), typeof(Canvas));
+            try
+            {
+                loading.AddComponent<ModalFocus>(); reconnect.AddComponent<ModalFocus>();
+                Assert.That(view.BackButton.IsInteractable(), Is.False);
+                loading.SetActive(false);
+                Assert.That(view.BackButton.IsInteractable(), Is.False, "A newer reconnect overlay must retain the UI lock.");
+                reconnect.SetActive(false);
+                Assert.That(view.BackButton.IsInteractable(), Is.True);
+            }
+            finally { Object.Destroy(loading); Object.Destroy(reconnect); }
+            yield return null;
+        }
+        [UnityTest]
+        public IEnumerator FourRoomRows_CanScrollTheLastJoinButtonIntoView()
+        {
+            var hub = Object.FindAnyObjectByType<MultiplayerHubController>(); var port = new Browser();
+            foreach (var code in new[] { "ABC234", "DEF567", "GHJ789", "KLM234" }) port.Rooms.Add(new RoomListingInfo(code, "Room", "Host", 1));
+            hub.Bind(port); OpenPanel(); yield return null;
+            var scroll = hub.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
+            Canvas.ForceUpdateCanvases();
+            Assert.That(scroll.content.rect.height, Is.GreaterThanOrEqualTo(528), "Four 132-unit rows must not be clipped by the old content size.");
+            scroll.verticalNormalizedPosition = 0; Canvas.ForceUpdateCanvases();
+            var last = scroll.content.GetComponentsInChildren<UnityEngine.UI.Button>().Last().GetComponent<RectTransform>();
+            var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(scroll.viewport, last);
+            Assert.That(bounds.min.y, Is.GreaterThanOrEqualTo(scroll.viewport.rect.yMin - 1));
+            Assert.That(bounds.max.y, Is.LessThanOrEqualTo(scroll.viewport.rect.yMax + 1));
+        }
+        [UnityTest]
+        public IEnumerator HigherPriorityReconnect_RemainsInteractiveInBothOpeningOrders()
+        {
+            OpenPanel();
+            foreach (var reconnectFirst in new[] { false, true })
+            {
+                var loading = new GameObject("Loading priority", typeof(RectTransform), typeof(Canvas)); loading.SetActive(false);
+                var reconnect = new GameObject("Reconnect priority", typeof(RectTransform), typeof(Canvas)); reconnect.SetActive(false);
+                loading.GetComponent<Canvas>().sortingOrder = 1000; reconnect.GetComponent<Canvas>().sortingOrder = 1100;
+                var retry = new GameObject("Retry", typeof(RectTransform), typeof(UnityEngine.UI.Button)); retry.transform.SetParent(reconnect.transform);
+                loading.AddComponent<ModalFocus>(); reconnect.AddComponent<ModalFocus>();
+                try
+                {
+                    if (reconnectFirst) { reconnect.SetActive(true); loading.SetActive(true); }
+                    else { loading.SetActive(true); reconnect.SetActive(true); }
+                    yield return null;
+                    Assert.That(retry.GetComponent<UnityEngine.UI.Button>().IsInteractable(), Is.True);
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(retry));
+                }
+                finally { Object.DestroyImmediate(loading); Object.DestroyImmediate(reconnect); }
+            }
+        }
+        [Test]
+        public void UiUpgrade_ToleratesIntermediateHudBeforeLifecycleAndScoreBuilders()
+        {
+            var builder = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetType("SmallArena.Tools.PocketArenaUIBuilder")).First(type => type != null);
+            var method = builder.GetMethod("Hud", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var root = new GameObject("Intermediate HUD", typeof(RectTransform));
+            var panel = new GameObject("LocalHealthPanel", typeof(RectTransform)); panel.transform.SetParent(root.transform);
+            try { Assert.DoesNotThrow(() => method.Invoke(null, new object[] { root.transform })); }
+            finally { Object.DestroyImmediate(root); }
+        }
+        [Test]
+        public void RepeatedLifecycleUpgrade_UsesBoundLabelsAndRemovesObsoleteNestedLabels()
+        {
+            var builder = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetType("SmallArena.Tools.PocketArenaUIBuilder")).First(type => type != null);
+            var method = builder.GetMethod("Hud", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var root = new GameObject("Repeated HUD", typeof(RectTransform)); root.SetActive(false);
+            try
+            {
+                var plate = new GameObject("ClockPlate", typeof(RectTransform), typeof(UnityEngine.UI.Image)); plate.transform.SetParent(root.transform);
+                foreach (var name in new[] { "MatchClock", "MatchPhase" })
+                    new GameObject(name, typeof(RectTransform), typeof(TMPro.TextMeshProUGUI)).transform.SetParent(plate.transform);
+                var clock = new GameObject("MatchClock", typeof(RectTransform), typeof(TMPro.TextMeshProUGUI)); clock.transform.SetParent(root.transform);
+                var phase = new GameObject("MatchPhase", typeof(RectTransform), typeof(TMPro.TextMeshProUGUI)); phase.transform.SetParent(root.transform);
+                var lifecycle = root.AddComponent<MatchLifecycleHudView>(); var data = new UnityEditor.SerializedObject(lifecycle);
+                data.FindProperty("clockText").objectReferenceValue = clock.GetComponent<TMPro.TextMeshProUGUI>();
+                data.FindProperty("phaseText").objectReferenceValue = phase.GetComponent<TMPro.TextMeshProUGUI>(); data.ApplyModifiedPropertiesWithoutUndo();
+                method.Invoke(null, new object[] { root.transform });
+                Assert.That(root.GetComponentsInChildren<Transform>(true).Count(t => t.name == "MatchClock"), Is.EqualTo(1));
+                Assert.That(root.GetComponentsInChildren<Transform>(true).Count(t => t.name == "MatchPhase"), Is.EqualTo(1));
+                Assert.That(clock.transform.parent, Is.EqualTo(plate.transform)); Assert.That(phase.transform.parent, Is.EqualTo(plate.transform));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+    }
+}
+#endif

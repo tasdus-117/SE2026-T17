@@ -104,6 +104,7 @@ namespace SmallArena.Tools
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Arena UI scene save failed.");
             AssetDatabase.SaveAssets();
+            PocketArenaUIBuilder.Build();
             Debug.Log("TASK 2.5: Overlay HUD, TMP resources, Victory banner and real offline readiness wired and saved.");
         }
 

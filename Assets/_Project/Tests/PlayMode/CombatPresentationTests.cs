@@ -43,6 +43,28 @@ namespace SmallArena.Tests.PlayMode
 
     public sealed class CombatPresentationTests
     {
+        [UnityTest] public IEnumerator PickupPrompt_RequiresNearbyGroundLoot_AndExplainsFullHands()
+        {
+            var actor = new GameObject("Prompt actor"); var source = actor.AddComponent<PresentationCombatSource>(); source.HasEquippedWeapon = false;
+            var loot = new GameObject("Prompt loot"); loot.layer = 9;
+            loot.AddComponent<BoxCollider>().isTrigger = true;
+            var pickup = loot.AddComponent<SmallArena.Pickups.WeaponPickup>(); pickup.ConfigureKind(CombatPickupKind.RangedWeapon);
+            var hud = new GameObject("Prompt HUD"); var presenter = hud.AddComponent<CombatFeedbackPresenter>();
+            presenter.ConfigureOffline(source, source);
+            try
+            {
+                var prompt = presenter.GetType().GetProperty("PickupText"); Assert.That(prompt, Is.Not.Null);
+                loot.transform.position = Vector3.right * 5; Physics.SyncTransforms(); yield return new WaitForSecondsRealtime(.15f);
+                Assert.That((string)prompt.GetValue(presenter), Is.Empty);
+                loot.transform.position = Vector3.right; Physics.SyncTransforms(); yield return new WaitForSecondsRealtime(.15f);
+                Assert.That((string)prompt.GetValue(presenter), Does.Contain("E").And.Contain("gun"));
+                source.HasEquippedWeapon = true; yield return new WaitForSecondsRealtime(.15f);
+                Assert.That((string)prompt.GetValue(presenter), Does.Contain("G").And.Contain("full"));
+                pickup.ConfigureFlight(true, Vector3.right); Physics.SyncTransforms(); yield return new WaitForSecondsRealtime(.15f);
+                Assert.That((string)prompt.GetValue(presenter), Is.Empty);
+            }
+            finally { Object.Destroy(hud); Object.Destroy(loot); Object.Destroy(actor); }
+        }
         [UnityTest] public IEnumerator OfflineAttackFacesCameraAimWhileStandingAndMoving()
         {
             var previousCapture = Time.captureDeltaTime; Time.captureDeltaTime = 1f / 60f;

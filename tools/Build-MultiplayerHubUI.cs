@@ -89,6 +89,7 @@ namespace SmallArena.Tools
             canvas.SetActive(true);
             if(!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("Cannot save Multiplayer Hub scene.");
             AssetDatabase.SaveAssets();
+            PocketArenaUIBuilder.Build();
             // Unity writes trailing spaces for empty YAML values; keep regenerated assets diff-clean.
             var lines = Array.ConvertAll(File.ReadAllLines(scene.path), line => line.TrimEnd(' ', '\t'));
             File.WriteAllText(scene.path, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
