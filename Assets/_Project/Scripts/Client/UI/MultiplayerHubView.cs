@@ -43,7 +43,7 @@ namespace SmallArena.Client.UI
             if (lanButton != null) lanButton.GetComponentInChildren<TMP_Text>().text = online ? "LAN" : "LAN  /  Selected";
             if (onlineButton != null) onlineButton.GetComponentInChildren<TMP_Text>().text = online ? "Online  /  Selected" : "Online";
             if (modeText != null) modeText.text = online ? "Dedicated room service" : "Play on the same local network.";
-            if (actionHint != null) actionHint.text = online ? "Room service not connected." : "On the same local network.";
+            if (actionHint != null) actionHint.text = online ? "Create or join a dedicated room." : "On the same local network.";
             if (listTitle != null) listTitle.text = online ? "Online rooms" : "Public LAN rooms";
             PocketArenaStyle.Button(hostButton, true);
             hostButton.GetComponentInChildren<TMP_Text>().text = online ? "Create Room" : "Host Room";

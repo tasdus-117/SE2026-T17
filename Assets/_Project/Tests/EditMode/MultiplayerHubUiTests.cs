@@ -9,6 +9,13 @@ namespace SmallArena.Tests.EditMode
     {
         private sealed class Browser : IRoomBrowserPort
         {
+            public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
+            public RoomSessionMode ActiveSessionMode => RoomSessionMode.Offline;
+            public bool OnlineConfigured => false;
+            public bool DirectoryBusy => false;
+            public string DirectoryStatus => "";
+            public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
+
             public string CurrentRoomCode => "ABC234";
             public bool IsRoomPublic => true;
             public event Action RoomsDiscovered;

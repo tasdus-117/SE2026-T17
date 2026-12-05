@@ -48,7 +48,7 @@ namespace SmallArena.Client.UI
             countdownText.text = $"Returning to lobby in {Math.Ceiling(state.PostMatchRemaining)}s...";
             var manager = NetworkManager.singleton as ArenaNetworkManager;
             returnButton.gameObject.SetActive(manager != null && (manager.CurrentRoom.Members ?? Array.Empty<LobbyMember>())
-                .Any(m => m.ConnectionId == manager.CurrentRoom.LocalConnectionId && m.IsHost));
+                .Any(m => m.ConnectionId == manager.CurrentRoom.LocalConnectionId && m.IsLeader && !m.IsDisconnectedGrace));
         }
     }
 }

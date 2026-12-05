@@ -39,6 +39,7 @@ namespace SmallArena.Networking
         }
         private IRoomDirectoryService Directory()
         {
+            if (DirectoryMode == RoomSessionMode.Online) return roomDirectory;
             if (roomDirectory == null)
             {
                 try { roomDirectory = new LanRoomDirectoryService(DiscoveryPort); }
@@ -48,6 +49,7 @@ namespace SmallArena.Networking
         }
         public void StartHostedRoom(string roomName = null, bool isPublic = true)
         {
+            if (DirectoryMode == RoomSessionMode.Online) { AllocateOnlineRoom(); return; }
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
             var name = roomName ?? "Small Arena";
             _ = new RoomListingInfo("AAAAAA", name, "Host", 0);
@@ -55,6 +57,7 @@ namespace SmallArena.Networking
             CancelRoomCodeJoin();
             hostedRoomName = name; IsRoomPublic = isPublic;
             ConfigureRoom(); ConnectionStatus = "Creating room...";
+            ActiveSessionMode = RoomSessionMode.Lan;
             try
             {
                 StartHost();
@@ -78,9 +81,7 @@ namespace SmallArena.Networking
             failureReason = result?.FailureReason ?? RoomJoinFailureReason.DirectoryUnavailable;
             if (result?.Success != true) return false;
             if (!(transport is PortTransport port)) { failureReason = RoomJoinFailureReason.DirectoryUnavailable; return false; }
-            ConfigureRoom(); expectedDirectoryRoom = result.Endpoint.RoomInstanceId; expectedDirectoryCode = result.Endpoint.RoomCode;
-            networkAddress = result.Endpoint.Host; port.Port = result.Endpoint.Port;
-            ConnectionStatus = "Connecting..."; StartClient(); RoomChanged?.Invoke();
+            JoinResolvedRoom(result.Endpoint);
             return true;
         }
         public IReadOnlyList<RoomListingInfo> GetDiscoveredPublicRooms()
@@ -88,18 +89,24 @@ namespace SmallArena.Networking
         public void JoinRoomByCode(string roomCode, Action<RoomJoinFailureReason> completed)
         {
             if (completed == null) throw new ArgumentNullException(nameof(completed));
+            if (DirectoryMode == RoomSessionMode.Online) { ResolveOnlineRoom(roomCode, completed); return; }
             var attempt = ++joinAttempt;
+            pendingDirectoryAction = true;
             StartCoroutine(ResolveAndJoin(roomCode, completed, attempt));
         }
-        public void CancelRoomCodeJoin() => joinAttempt++;
+        public void CancelRoomCodeJoin()
+        {
+            joinAttempt++; pendingDirectoryAction = false;
+            if (roomDirectory is HttpRoomDirectoryService http) http.CancelPending();
+        }
         private System.Collections.IEnumerator ResolveAndJoin(string code, Action<RoomJoinFailureReason> completed, int attempt)
         {
             var deadline = Time.realtimeSinceStartupAsDouble + 2;
             while (attempt == joinAttempt)
             {
-                if (TryJoinRoomByCode(code, out var failure)) { completed(RoomJoinFailureReason.None); yield break; }
+                if (TryJoinRoomByCode(code, out var failure)) { pendingDirectoryAction = false; completed(RoomJoinFailureReason.None); yield break; }
                 if (failure != RoomJoinFailureReason.RoomNotFound || Time.realtimeSinceStartupAsDouble >= deadline)
-                { completed(failure); yield break; }
+                { pendingDirectoryAction = false; completed(failure); yield break; }
                 Directory()?.Refresh(); yield return null;
             }
         }
@@ -125,7 +132,7 @@ namespace SmallArena.Networking
         private void PublishDirectoryRoom()
         {
             if (string.IsNullOrEmpty(CurrentRoomCode) || roomDirectory?.IsAvailable != true) return;
-            if (IsDedicatedDraining || IsDedicatedServer && ServerOwnerClaimPending?.Invoke() == true)
+            if (IsDedicatedDraining || IsDedicatedServer && ServerOwnerClaimPending?.Invoke() == true && !(roomDirectory is HttpRoomDirectoryService))
             { roomDirectory.RemoveRoom(RoomInstanceId); return; }
             var port = transport is PortTransport configured ? configured.Port : (ushort)7777;
             roomDirectory.PublishRoom(new RoomListingInfo(CurrentRoomCode, hostedRoomName, "Host", directoryPlayers,
@@ -142,6 +149,7 @@ namespace SmallArena.Networking
                 StopClient(); return false;
             }
             CurrentRoomCode = snapshot.RoomCode ?? ""; IsRoomPublic = snapshot.IsPublic;
+            lobbyAdmitted = true;
             return true;
         }
         private void StopDirectoryHosting()
@@ -169,10 +177,10 @@ namespace SmallArena.Networking
         public override void Update()
         {
             base.Update();
+            roomDirectory?.Tick();
             if (ProcessDedicatedShutdown()) return;
             UpdateReconnectClient();
             if (roomDirectory == null) return;
-            roomDirectory.Tick();
             if (NetworkServer.active && roomDirectory is LanRoomDirectoryService lan && lan.HostedClaimLost)
             {
                 roomDirectory.RemoveRoom(RoomInstanceId);

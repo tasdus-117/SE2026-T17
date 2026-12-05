@@ -28,7 +28,8 @@ namespace SmallArena.Domain
     }
 
     public enum RoomDirectoryPhase { Lobby, InMatch }
-    public enum RoomJoinFailureReason { None, InvalidCodeFormat, RoomNotFound, RoomFull, MatchAlreadyInProgress, DirectoryUnavailable }
+    public enum RoomJoinFailureReason { None, InvalidCodeFormat, RoomNotFound, RoomFull, MatchAlreadyInProgress, DirectoryUnavailable, NoCapacity, ServiceUnavailable, Unauthorized, ProtocolMismatch }
+    public enum RoomSessionMode { Offline, Lan, Online }
 
     public sealed class RoomListingInfo
     {
@@ -98,6 +99,7 @@ namespace SmallArena.Domain
         RoomJoinResolution ResolveRoomCode(string rawCode);
         void Refresh();
         void Tick();
+        void Invalidate(RoomResolvedEndpoint endpoint);
     }
 
     /// <summary>Receipt-time TTL and per-instance revision gate; UTC is display metadata only.</summary>
@@ -142,6 +144,13 @@ namespace SmallArena.Domain
             if (revision <= entry.Revision) return false;
             entry.Listing = null; entry.Revision = revision; entry.Expires = Now() + ttl;
             return true;
+        }
+        public bool Invalidate(RoomResolvedEndpoint endpoint)
+        {
+            if (endpoint == null || !entries.TryGetValue(endpoint.RoomInstanceId, out var entry) || entry.Endpoint == null
+                || entry.Endpoint.Host != endpoint.Host || entry.Endpoint.Port != endpoint.Port || entry.Endpoint.RoomCode != endpoint.RoomCode) return false;
+            // Keep the revision fence locally; never forge a remote host's withdrawal.
+            entry.Listing = null; return true;
         }
         public IReadOnlyList<RoomListingInfo> GetPublicRooms()
         {

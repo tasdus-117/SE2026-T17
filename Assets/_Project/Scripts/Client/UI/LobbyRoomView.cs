@@ -133,8 +133,8 @@ namespace SmallArena.Client.UI
             var local = members.FirstOrDefault(member => member.ConnectionId == snapshot.LocalConnectionId);
             readyLabel.text = local.IsReady ? "Not Ready" : "Ready";
             readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && members.Any(m => m.ConnectionId == snapshot.LocalConnectionId) && !local.IsDisconnectedGrace;
-            startButton.gameObject.SetActive(local.IsHost);
-            startButton.interactable = local.IsHost && snapshot.CanStart;
+            startButton.gameObject.SetActive(local.IsLeader);
+            startButton.interactable = local.IsLeader && !local.IsDisconnectedGrace && snapshot.CanStart;
             leaveButton.interactable = snapshot.Phase == LobbyPhase.Waiting;
             var leaderName = onlineSession ? "Leader" : "Host";
             StartReason = snapshot.Phase == LobbyPhase.Loading ? "Starting match..."

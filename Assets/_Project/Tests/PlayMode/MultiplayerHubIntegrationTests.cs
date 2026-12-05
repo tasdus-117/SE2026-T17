@@ -21,6 +21,13 @@ namespace SmallArena.Tests.PlayMode
     {
         private sealed class Browser : IRoomBrowserPort
         {
+            public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
+            public RoomSessionMode ActiveSessionMode => RoomSessionMode.Offline;
+            public bool OnlineConfigured => false;
+            public bool DirectoryBusy => false;
+            public string DirectoryStatus => "";
+            public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
+
             public string CurrentRoomCode => "ABC234";
             public bool IsRoomPublic => true;
             public event Action RoomsDiscovered;
@@ -111,6 +118,7 @@ namespace SmallArena.Tests.PlayMode
             manager.transport=manager.GetComponents<Transport>().Single(t=>t!=transport);
             manager.transport.enabled=true; Transport.active=manager.transport;
             manager.DiscoveryPort=FreePort(); ((PortTransport)manager.transport).Port=FreePort();
+            manager.SetRoomDirectoryService(new LanRoomDirectoryService(manager.DiscoveryPort));
             manager.StartServer();
             var peer=new Observer(999999); NetworkServer.connections.Add(peer.connectionId,peer); manager.OnServerConnect(peer);
             RoomAdmissionTestMessages.Send(manager.transport,peer.connectionId);

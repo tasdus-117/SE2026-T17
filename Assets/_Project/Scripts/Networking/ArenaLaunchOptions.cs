@@ -17,10 +17,12 @@ namespace SmallArena.Networking
         public string RoomCode { get; private set; }
         public bool RangedCombat { get; private set; }
         public DedicatedServerOptions DedicatedServer { get; private set; }
+        public DirectoryConnectionOptions Directory { get; private set; }
 
         public static ArenaLaunchOptions Read(string[] arguments, Func<string, string> environment = null)
         {
             var result = new ArenaLaunchOptions();
+            result.Directory = DirectoryConnectionOptions.Read(arguments, environment);
             result.DedicatedServer = DedicatedServerOptions.Read(arguments, environment);
             for (var index = 0; index < arguments.Length; index++)
             {

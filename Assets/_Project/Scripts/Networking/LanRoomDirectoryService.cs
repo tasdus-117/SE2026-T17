@@ -76,6 +76,7 @@ namespace SmallArena.Networking
             if (!IsAvailable || now() < nextQuery) return;
             nextQuery = now() + 1; Send(Encode(1));
         }
+        public void Invalidate(RoomResolvedEndpoint location) => cache.Invalidate(location);
         public void Tick()
         {
             if (!IsAvailable) return;
