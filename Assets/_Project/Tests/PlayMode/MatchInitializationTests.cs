@@ -139,6 +139,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(player.transform.position.x, Is.GreaterThan(before.x + .1f));
             Keys(); yield return null;
             // Movement changes facing; a fresh J now attacks along the horizontal camera aim.
+            yield return new WaitForSeconds(1.05f);
             camera.tag = "MainCamera";
             var aim = bot.transform.position - player.transform.position; aim.y = 0;
             camera.transform.rotation = Quaternion.LookRotation(aim);
@@ -395,7 +396,12 @@ namespace SmallArena.Tests.PlayMode
             manager.OnMatchStateChanged += state =>
             {
                 notifications.Add(state);
-                if (state == MatchState.Playing) health.TakeDamage(10);
+                if (state == MatchState.Playing)
+                {
+                    // This fixture exercises reentrant terminal notification, after protection expiry.
+                    health.BeginSpawnProtection(Time.timeAsDouble - 1);
+                    health.TakeDamage(10);
+                }
             };
             Assert.That(manager.TryStartMatch(), Is.True);
             Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));

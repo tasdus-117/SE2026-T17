@@ -9,33 +9,60 @@ namespace SmallArena.Client.Presentation
         public static Material Material() => new Material(Shader.Find("Universal Render Pipeline/Lit"));
         public static GameObject Build(Transform parent, Material material, CombatPickupKind kind, bool bullet = false)
         {
-            var root = new GameObject(bullet ? "Projectile" : kind == CombatPickupKind.RangedWeapon ? "Bean gun" : kind == CombatPickupKind.Ammo ? "Ammo pack" : "Buff club");
+            var root = new GameObject(bullet ? "Projectile" : kind == CombatPickupKind.RangedWeapon ? "Bean gun" : kind == CombatPickupKind.Ammo ? "Ammo pack" : kind == CombatPickupKind.Broom ? "Broom" : "Slipper");
             root.transform.SetParent(parent, false);
             if (bullet) Part(root.transform, material, new Color(1, .8f, .1f), Vector3.zero, new Vector3(.08f, .08f, .25f), PrimitiveType.Sphere);
             else if (kind == CombatPickupKind.RangedWeapon)
             {
-                Part(root.transform, material, new Color(.12f, .18f, .26f), new Vector3(0, .04f, .15f), new Vector3(.20f, .20f, .48f));
-                Part(root.transform, material, Color.cyan, new Vector3(0, .06f, .43f), new Vector3(.13f, .13f, .24f));
-                Part(root.transform, material, new Color(.18f, .25f, .32f), new Vector3(0, -.13f, .03f), new Vector3(.13f, .25f, .16f));
-                Part(root.transform, material, Color.yellow, new Vector3(0, .17f, .20f), new Vector3(.06f, .05f, .10f));
+                Named(root.transform, material, "FishBody", new Color(1, .59f, .16f), new Vector3(0, 0, .24f), new Vector3(.38f, .43f, .74f), PrimitiveType.Sphere);
+                Named(root.transform, material, "Grip", new Color(.12f, .62f, .63f), new Vector3(0, -.23f, .10f), new Vector3(.14f, .29f, .17f), PrimitiveType.Capsule);
+                Named(root.transform, material, "Tail", new Color(.09f, .75f, .73f), new Vector3(0, 0, -.25f), new Vector3(.52f, .34f, .12f), PrimitiveType.Sphere);
+                Named(root.transform, material, "DorsalFin", new Color(.09f, .75f, .73f), new Vector3(0, .24f, .13f), new Vector3(.07f, .20f, .38f), PrimitiveType.Sphere);
+                for (var sign = -1; sign <= 1; sign += 2)
+                {
+                    Named(root.transform, material, "Eye" + sign, Color.white, new Vector3(sign * .17f, .12f, .41f), new Vector3(.14f, .21f, .20f), PrimitiveType.Sphere);
+                    Named(root.transform, material, "Pupil" + sign, new Color(.12f,.12f,.20f), new Vector3(sign * .23f, .13f, .45f), Vector3.one * .07f, PrimitiveType.Sphere);
+                    Named(root.transform, material, "Fin" + sign, new Color(.09f, .75f, .73f), new Vector3(sign * .19f, -.04f, .10f), new Vector3(.13f, .26f, .22f), PrimitiveType.Sphere);
+                }
+                var mouth = new GameObject("Mouth"); mouth.transform.SetParent(root.transform, false); mouth.transform.localPosition = Vector3.forward * .65f;
+                for (var i = 0; i < 16; i++)
+                {
+                    var a = i * Mathf.PI * 2 / 16;
+                    Part(mouth.transform, material, new Color(1,.76f,.31f), new Vector3(Mathf.Cos(a)*.14f, Mathf.Sin(a)*.14f, 0), Vector3.one * .075f, PrimitiveType.Sphere);
+                }
+                Named(mouth.transform, material, "Opening", new Color(.18f,.12f,.23f), Vector3.back * .025f, new Vector3(.23f,.23f,.025f), PrimitiveType.Sphere);
             }
             else if (kind == CombatPickupKind.Ammo)
             {
                 Part(root.transform, material, new Color(.12f, .45f, .22f), new Vector3(0, -.12f, 0), new Vector3(.48f, .18f, .24f));
                 for (var i = 0; i < 3; i++) Part(root.transform, material, new Color(1, .75f, .12f), new Vector3((i - 1) * .14f, .06f, 0), new Vector3(.11f, .30f, .11f), PrimitiveType.Capsule);
             }
+            else if (kind == CombatPickupKind.Broom)
+            {
+                Named(root.transform, material, "Handle", new Color(.57f,.31f,.17f), new Vector3(0,0,.44f), new Vector3(.085f,.085f,1.15f), PrimitiveType.Cube);
+                var bristles = new GameObject("Bristles"); bristles.transform.SetParent(root.transform,false); bristles.transform.localPosition=Vector3.forward * .98f;
+                Named(bristles.transform,material,"Binding",new Color(.94f,.30f,.36f),Vector3.zero,new Vector3(.34f,.14f,.14f));
+                for(var i=0;i<9;i++)
+                    Named(bristles.transform,material,"Straw"+i,new Color(1,.72f+i%2*.10f,.27f),new Vector3((i-4)*.065f,0,.18f),new Vector3(.058f,.11f,.42f),PrimitiveType.Capsule).transform.localRotation=Quaternion.Euler(90,(i-4)*-4,0);
+            }
             else
             {
-                Part(root.transform, material, new Color(.45f, .23f, .1f), new Vector3(0, 0, .15f), new Vector3(.10f, .10f, .48f));
-                Part(root.transform, material, new Color(1, .7f, .10f), new Vector3(0, 0, .48f), new Vector3(.26f, .26f, .40f), PrimitiveType.Capsule);
+                Named(root.transform,material,"Sole",new Color(.08f,.68f,.72f),new Vector3(0,0,.30f),new Vector3(.34f,.11f,.70f),PrimitiveType.Sphere);
+                Named(root.transform,material,"Footbed",new Color(1,.72f,.32f),new Vector3(0,.045f,.30f),new Vector3(.30f,.065f,.64f),PrimitiveType.Sphere);
+                Named(root.transform,material,"StrapLeft",new Color(.96f,.26f,.33f),new Vector3(-.075f,.11f,.39f),new Vector3(.06f,.10f,.28f)).transform.localRotation=Quaternion.Euler(-15,-35,0);
+                Named(root.transform,material,"StrapRight",new Color(.96f,.26f,.33f),new Vector3(.075f,.11f,.39f),new Vector3(.06f,.10f,.28f)).transform.localRotation=Quaternion.Euler(-15,35,0);
+                Named(root.transform,material,"ToePost",new Color(.96f,.26f,.33f),new Vector3(0,.10f,.50f),new Vector3(.06f,.14f,.06f),PrimitiveType.Sphere);
             }
             return root;
         }
+        public static GameObject Named(Transform parent, Material material, string name, Color color, Vector3 position, Vector3 scale, PrimitiveType shape = PrimitiveType.Cube)
+        { var part = Part(parent, material, color, position, scale, shape); part.name = name; return part; }
         public static GameObject Part(Transform parent, Material material, Color color, Vector3 position, Vector3 scale, PrimitiveType shape = PrimitiveType.Cube)
         {
             var part = GameObject.CreatePrimitive(shape); part.layer = 2; part.transform.SetParent(parent, false);
             part.transform.localPosition = position; part.transform.localScale = scale;
-            var collider = part.GetComponent<Collider>(); collider.enabled = false; Object.Destroy(collider);
+            var collider = part.GetComponent<Collider>(); collider.enabled = false;
+            if (Application.isPlaying) Object.Destroy(collider); else Object.DestroyImmediate(collider);
             part.GetComponent<Renderer>().sharedMaterial = material;
             var properties = new MaterialPropertyBlock(); properties.SetColor("_BaseColor", color); properties.SetColor("_Color", color);
             part.GetComponent<Renderer>().SetPropertyBlock(properties); return part;

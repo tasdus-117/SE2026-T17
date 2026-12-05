@@ -18,6 +18,7 @@ namespace SmallArena.Tests.PlayMode
     public sealed class PresentationCombatSource : MonoBehaviour, ICombatPresentationSource, IHealthSource, ICombatLootPresentationSource
     {
         public WeaponMode EquippedWeapon { get; set; } = WeaponMode.Ranged;
+        public WeaponKind EquippedKind { get; set; } = WeaponKind.FishGun;
         public bool HasEquippedWeapon { get; set; } = true;
         public int RemainingUses { get; set; } = 12;
         public int MaximumUses => HasEquippedWeapon ? 12 : 0;
@@ -37,12 +38,104 @@ namespace SmallArena.Tests.PlayMode
         public float VelocityY => 0;
         public float VelocityZ => 0;
         public double FlightStarted => 0;
-        public void Attack() => AttackExecuted?.Invoke(new AttackExecutedEvent { Weapon = EquippedWeapon, ServerTime = Mirror.NetworkTime.time });
+        public void Attack() => AttackExecuted?.Invoke(new AttackExecutedEvent { Weapon = EquippedWeapon, Kind = EquippedKind, ServerTime = Time.timeAsDouble });
         public void Hit() => ImpactConfirmed?.Invoke(new AttackExecutedEvent { Weapon = EquippedWeapon, Outcome = HitOutcome.Normal, Damage = 1 });
     }
 
     public sealed class CombatPresentationTests
     {
+        [UnityTest] public IEnumerator ExpressiveMeleeReachesContactPoseAtAuthoritativeWindupBoundary()
+        {
+            var actor=new GameObject("Contact pose actor");var source=actor.AddComponent<PresentationCombatSource>();
+            var model=Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"),actor.transform);
+            try
+            {
+                yield return null;var visual=model.GetComponent<BeanVisual>();
+                var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+                foreach(var kind in new[]{WeaponKind.Slipper,WeaponKind.Broom})
+                {
+                    source.EquippedKind=kind;source.EquippedWeapon=WeaponMode.Melee;source.Attack();
+                    typeof(BeanVisual).GetField("actionStarted",flags).SetValue(visual,Time.timeAsDouble-WeaponProfile.Windup(kind));
+                    typeof(BeanVisual).GetMethod("AnimateWeapon",flags).Invoke(visual,new object[]{kind});
+                    Assert.That(Quaternion.Angle(model.transform.Find("WeaponSocket").rotation,actor.transform.rotation),Is.LessThan(2),kind+" must reach contact when damage resolves.");
+                }
+            }
+            finally { Object.Destroy(actor); }
+        }
+        [UnityTest] public IEnumerator ExpressiveFishMouthRestPoseMatchesAuthoritativeMuzzle()
+        {
+            var actor=new GameObject("Fish muzzle actor");actor.AddComponent<PresentationCombatSource>();
+            var model=Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"),actor.transform);
+            try
+            {
+                for(var i=0;i<20;i++)yield return null;
+                var mouth=model.transform.Find("WeaponSocket/Bean gun/Mouth");
+                Assert.That(Vector3.Distance(mouth.position,new Vector3(-.42f,.25f,.65f)),Is.LessThan(.025f));
+                Assert.That(actor.transform.position,Is.EqualTo(Vector3.zero));
+            }
+            finally { Object.Destroy(actor); }
+        }
+        [UnityTest] public IEnumerator ExpressiveWeaponsHaveRecognizableSharedGeometry()
+        {
+            var root = new GameObject("Props"); var material = CombatModels.Material();
+            try
+            {
+                var slipper = CombatModels.Build(root.transform, material, CombatPickupKind.DamageBuff);
+                var broom = CombatModels.Build(root.transform, material, CombatPickupKind.Broom);
+                var fish = CombatModels.Build(root.transform, material, CombatPickupKind.RangedWeapon);
+                Assert.That(slipper.transform.Find("Sole"), Is.Not.Null);
+                Assert.That(slipper.transform.Find("StrapLeft"), Is.Not.Null);
+                Assert.That(broom.transform.Find("Handle"), Is.Not.Null);
+                Assert.That(broom.transform.Find("Bristles"), Is.Not.Null);
+                Assert.That(fish.transform.Find("Mouth"), Is.Not.Null);
+                Assert.That(fish.transform.Find("Tail"), Is.Not.Null);
+                yield return null;
+                Assert.That(root.GetComponentsInChildren<Collider>(), Is.Empty);
+            }
+            finally { Object.Destroy(root); Object.Destroy(material); }
+        }
+        [UnityTest] public IEnumerator ExpressiveDeathOverridesHurtAndDisableRestoresFace()
+        {
+            var actor = new GameObject("Expression actor"); var hp = actor.AddComponent<SmallArena.Server.Combat.Health>();
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            try
+            {
+                yield return null; var eyes = model.transform.Find("Face/Eye0"); var normalScale = eyes.localScale;
+                hp.TakeDamage(1); yield return null;
+                Assert.That(eyes.localScale.y, Is.LessThan(normalScale.y * .4f));
+                hp.TakeDamage(20); yield return null;
+                Assert.That(model.transform.Find("Face/DeathEyes").gameObject.activeSelf, Is.True);
+                Assert.That(model.transform.Find("Face/Tongue").gameObject.activeSelf, Is.True);
+                Assert.That(eyes.gameObject.activeSelf, Is.False);
+                yield return new WaitForSeconds(.3f);
+                Assert.That(eyes.gameObject.activeSelf, Is.False, "Idle blinking must not replace death.");
+                model.GetComponent<BeanVisual>().enabled = false;
+                Assert.That(eyes.gameObject.activeSelf, Is.True);
+                Assert.That(eyes.localScale, Is.EqualTo(normalScale));
+                Assert.That(model.transform.Find("Face/Tongue").gameObject.activeSelf, Is.False);
+            }
+            finally { Object.Destroy(actor); }
+        }
+        [UnityTest] public IEnumerator ExpressiveAngelMovesOnlyVisualAndProtectionExpiresWithoutExtension()
+        {
+            var actor = new GameObject("Angel actor"); actor.transform.position = new Vector3(1000, 1, 1000);
+            var hp = actor.AddComponent<SmallArena.Server.Combat.Health>();
+            var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            try
+            {
+                yield return null; var origin = actor.transform.position;
+                hp.BeginSpawnProtection(Time.timeAsDouble); var deadline = hp.ProtectionUntil;
+                Assert.That(hp.TakeDamage(1), Is.False); yield return null;
+                Assert.That(model.transform.localPosition.y, Is.GreaterThan(.3f));
+                Assert.That(model.transform.Find("Angel").gameObject.activeSelf, Is.True);
+                yield return new WaitForSeconds(1.05f);
+                Assert.That(hp.ProtectionUntil, Is.EqualTo(deadline));
+                Assert.That(hp.TakeDamage(1), Is.True);
+                Assert.That(model.transform.Find("Angel").gameObject.activeSelf, Is.False);
+                Assert.That(actor.transform.position, Is.EqualTo(origin));
+            }
+            finally { Object.Destroy(actor); }
+        }
         [UnityTest] public IEnumerator PickupPrompt_RequiresNearbyGroundLoot_AndExplainsFullHands()
         {
             var actor = new GameObject("Prompt actor"); var source = actor.AddComponent<PresentationCombatSource>(); source.HasEquippedWeapon = false;
@@ -97,7 +190,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(visual.WeaponVisible, Is.False);
                 source.RemainingUses = 0; yield return null;
                 Assert.That(visual.GunVisible, Is.True, "An empty gun remains equipped until G discards it.");
-                source.EquippedWeapon = WeaponMode.Melee; source.RemainingUses = 12; yield return null;
+                source.EquippedWeapon = WeaponMode.Melee; source.EquippedKind = WeaponKind.Slipper; source.RemainingUses = 12; yield return null;
                 Assert.That(visual.GunVisible, Is.False); Assert.That(visual.WeaponVisible, Is.True);
                 source.RemainingUses = 0; source.HasEquippedWeapon = false; yield return null;
                 Assert.That(visual.WeaponVisible, Is.False);

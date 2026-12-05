@@ -77,7 +77,7 @@ namespace SmallArena.Server.Combat
         {
             if (!f.DamagePending) return;
             f.DamagePending = false;
-            owner.ConfirmFlight(f.Action, point, target, blocked);
+            owner.ConfirmFlight(f.Action, point, target, blocked, f.Velocity);
         }
         private void Impact(Flight f, CombatPhysicsContact trace)
         {

@@ -27,6 +27,17 @@ namespace SmallArena.Tests.PlayMode
     // AC-001/011 and TC-017/018/029: real offline startup, observable defeat and terminal match behavior.
     public sealed class VictoryFlowTests : InputTestFixture
     {
+        [UnityTest] public IEnumerator ExpressiveDisablingMatchOwnerClearsBotImpulseAndCannotReplayIt()
+        {
+            yield return LoadArena();var motor=health.GetComponent<OfflineHitMovement>();motor.enabled=true;
+            health.ApplyCombatImpulse(Vector3.forward);yield return new WaitForFixedUpdate();
+            manager.enabled=false;var position=health.transform.position;
+            for(var i=0;i<12;i++)yield return new WaitForFixedUpdate();
+            Assert.That(Vector3.Distance(health.transform.position,position),Is.LessThan(.001f));
+            manager.enabled=true;
+            for(var i=0;i<12;i++)yield return new WaitForFixedUpdate();
+            Assert.That(Vector3.Distance(health.transform.position,position),Is.LessThan(.001f));
+        }
         private Scene arena;
         private Keyboard keyboard;
         private GameObject player;
@@ -65,6 +76,9 @@ namespace SmallArena.Tests.PlayMode
             hpText = texts.Single(item => item.name == "BotHpText");
             damageText = texts.Single(item => item.name == "DamageText");
             banner = texts.Single(item => item.name == "VictoryText").transform.parent.gameObject;
+            // Terminal/HUD fixtures use a stationary target; displacement has dedicated collision tests.
+            health.GetComponent<OfflineHitMovement>().enabled = false;
+            yield return new WaitForSeconds(1.05f);
         }
 
         [UnityTearDown]

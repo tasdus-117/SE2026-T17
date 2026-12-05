@@ -1,0 +1,114 @@
+{
+  "playmode": {
+    "local_receipt": "TestResults/expressive-playmode-final.xml",
+    "sha256": "2052c5f3a716a93fb4ff26b80f0534b06b65cfaafca7a395f5bca8601b43d6a3",
+    "counts": {
+      "result": "Skipped:Ignored",
+      "total": "585",
+      "passed": "583",
+      "failed": "0",
+      "inconclusive": "0",
+      "skipped": "2",
+      "duration": "443.9500434"
+    }
+  },
+  "editmode": {
+    "local_receipt": "TestResults/expressive-editmode-final.xml",
+    "sha256": "7c8b32a54e4a67f696a7b6d3f2718a195a767ad1a34c3a37e432e50e9e016cb7",
+    "counts": {
+      "result": "Passed",
+      "total": "401",
+      "passed": "401",
+      "failed": "0",
+      "inconclusive": "0",
+      "skipped": "0",
+      "duration": "0.4363426"
+    }
+  },
+  "domain": {
+    "passed": 377,
+    "failed": 0
+  },
+  "layout": {
+    "AssertionsPassed": 7709,
+    "UnityYamlFilesParsed": 21,
+    "Scene": "Assets/_Project/Scenes/Arena_MVP.unity",
+    "LinkedEntityInstances": 5,
+    "FloorMetres": "16 x 16",
+    "OpenEdges": true,
+    "GameManagerWiredToPrefabRootsAndCamera": true,
+    "OfflineAutoStart": true,
+    "FullReadinessProviderAssigned": true,
+    "HudWired": true,
+    "Spawns": {
+      "Player": [
+        0,
+        1,
+        -4
+      ],
+      "Bot": [
+        0,
+        1,
+        4
+      ],
+      "WeaponPickup": [
+        -3,
+        0.3,
+        0
+      ]
+    },
+    "VerificationMode": "Saved-file references and geometry only; Unity import and native physics require licensed PlayMode execution."
+  },
+  "gates": {
+    "scaffold": {
+      "local_receipt": "TestResults/expressive-scaffold-final.log",
+      "sha256": "77a7e5d7a8ea05884d0cb8b270827ff3b38dc2a0716952fed69de081c18bf99a"
+    },
+    "input": {
+      "local_receipt": "TestResults/expressive-input-final.log",
+      "sha256": "f4e3073df32f6ad6531d65974d48f942c34a06210854cdbbd24940ff0aee6afd"
+    },
+    "config": {
+      "local_receipt": "TestResults/expressive-config-final.log",
+      "sha256": "b542d04ab5063ca600865d6d66ecd3e89bc73e6c218e1bfcc0e250782475189a"
+    },
+    "compile": {
+      "local_receipt": "TestResults/expressive-compile-final.log",
+      "sha256": "781f0c75400a496a5f88a4550b69d8c6a9f2574c33a5f88085a54ff0ca8a1644"
+    },
+    "server": {
+      "local_receipt": "TestResults/expressive-server-final.log",
+      "sha256": "6b048fcdd11a64a8872bf4aa45357baa1cafc3f7b92c133c40ce27edee6332ea"
+    },
+    "quality": {
+      "local_receipt": "TestResults/expressive-quality-final.log",
+      "sha256": "4f28cf503458225ff130e732b62647105c77b9edcc27f9f3896bc7e2f643e7b7"
+    },
+    "production-build": {
+      "local_receipt": "TestResults/expressive-production-build-final.log",
+      "sha256": "c1c01e5e29d19ec717878ddbfca845034ff4e64b4aa6a19d91f1fa3bb0eef8af"
+    }
+  },
+  "production_build": {
+    "UnityVersion": "6000.6.8f1",
+    "Target": "StandaloneWindows64",
+    "Result": "Succeeded",
+    "Backend": "Mono2x",
+    "Subtarget": "Player",
+    "Errors": 0,
+    "Warnings": 0,
+    "Bytes": 114307278,
+    "Scenes": [
+      "Assets/_Project/Scenes/MainMenu.unity",
+      "Assets/_Project/Scenes/Bootstrap.unity",
+      "Assets/_Project/Scenes/Arena_MVP.unity"
+    ]
+  },
+  "limits": [
+    "No multi-machine LAN execution",
+    "No Linux build/runtime; Linux build support absent",
+    "No rendered reconnect/disconnect capture; native in-engine reconnect cases executed",
+    "Scripted QA rather than human playtesting",
+    "Video source sampled up to 10 fps; game render FPS measured separately"
+  ]
+}

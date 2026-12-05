@@ -28,6 +28,144 @@ namespace SmallArena.Tests.PlayMode
     public struct BallisticsFixtureFence : NetworkMessage { public int Value; }
     public sealed class NetworkCombatBallisticsTests : LobbyTestFixture
     {
+        [UnityTest] public IEnumerator ExpressiveReconnectKeepsActiveProtectionAndPendingBroomWithoutExtendingEither()
+        {
+            yield return Live(respawn:.05,protection:1);Arrange();
+            var life=target.LifeId;Assert.That(target.TakeDamage(10),Is.True);
+            yield return Until(()=>target.LifeId>life);Arrange();Place(target,shooter.transform.position+Vector3.forward*1.2f);
+            var deadline=target.ProtectionUntil;
+            Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.Broom),Is.True);
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
+            var combat=shooter.GetComponent<NetworkCombat>();yield return Until(()=>combat.PendingAttack.Sequence!=0);
+            var attack=combat.PendingAttack;var oldScale=Time.timeScale;Time.timeScale=0;
+            try
+            {
+                transport.DisconnectVirtual(2);yield return Until(()=>!NetworkServer.connections.ContainsKey(2));
+                transport.ConnectResumeVirtual(5);yield return Until(()=>NetworkServer.connections.ContainsKey(5));
+                transport.SendFromVirtual(5,new ReconnectAttemptMessage { Value=new ReconnectAttemptRequest {
+                    Version=ReconnectProtocol.Version,RoomCode=credential.RoomCode,RoomInstanceId=credential.RoomInstanceId,
+                    PlayerSessionId=credential.PlayerSessionId,ReconnectToken=credential.ReconnectToken,RequestId=Guid.NewGuid().ToString("N") }});
+                transport.SendFromVirtual(5,new ReadyMessage());yield return Until(()=>baseline!=null);
+                var victim=baseline.Participants.Single(p=>p.PlayerSessionId==credential.PlayerSessionId);
+                var attacker=baseline.Participants.Single(p=>p.NetId==shooter.netId);
+                Assert.That(victim.ProtectionUntil,Is.EqualTo(deadline));Assert.That(deadline,Is.GreaterThan(NetworkTime.time));
+                Assert.That(attacker.WeaponKind,Is.EqualTo(WeaponKind.Broom));
+                Assert.That(attacker.PendingAttack.Sequence,Is.EqualTo(attack.Sequence));
+                Assert.That(attacker.PendingAttack.ContactAt,Is.EqualTo(attack.ContactAt));
+                Assert.That(attacker.PendingAttack.Kind,Is.EqualTo(WeaponKind.Broom));
+                Assert.That(target.CanAct,Is.False);
+                transport.SendFromVirtual(5,new ReconnectAckMessage { Value=new MatchBaselineAckMessage {
+                    PlayerSessionId=baseline.PlayerSessionId,SnapshotId=baseline.SnapshotId,MatchSessionId=baseline.MatchSessionId,
+                    StateRevision=baseline.StateRevision,BindingGeneration=baseline.BindingGeneration }});
+                yield return Until(()=>target.CanAct);Assert.That(target.ProtectionUntil,Is.EqualTo(deadline));
+            }
+            finally { Time.timeScale=oldScale; }
+            yield return Until(()=>combat.PendingAttack.Sequence==0);
+            Assert.That(target.CurrentHealth,Is.EqualTo(10));
+            yield return Until(()=>!target.IsSpawnProtected);Assert.That(target.ProtectionUntil,Is.EqualTo(deadline));
+        }
+        [UnityTest] public IEnumerator ExpressiveDisableCancelsPendingContactInsteadOfReplayingOnEnable()
+        {
+            yield return Live(); Arrange(); Place(target,shooter.transform.position+Vector3.forward);
+            Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.Broom),Is.True);
+            var combat=shooter.GetComponent<NetworkCombat>();
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
+            yield return Until(()=>shooter.Durability==11);
+            combat.enabled=false; yield return new WaitForSeconds(.25f);
+            Assert.That(target.CurrentHealth,Is.EqualTo(10));
+            yield return new WaitForSeconds(1);
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1); yield return null; yield return null;
+            Assert.That(shooter.Durability,Is.EqualTo(11),"New requests while disabled cannot spend resources or queue contact.");
+            combat.enabled=true; yield return new WaitForSeconds(.25f);
+            Assert.That(target.CurrentHealth,Is.EqualTo(10),"Disabled contact must not run late after re-enable.");
+        }
+        [UnityTest] public IEnumerator ExpressiveAcceptedBroomKeepsCapturedHeadingWhenThrowAimChanges()
+        {
+            yield return Live(); Arrange(); Place(target,shooter.transform.position+Vector3.forward*1.2f);
+            Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.Broom),Is.True);
+            var combat=shooter.GetComponent<NetworkCombat>();
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
+            yield return Until(()=>shooter.Durability==11);
+            combat.RequestFacing(Vector3.right);combat.RequestThrow();yield return null;yield return null;
+            var socket=shooter.GetComponentInChildren<BeanVisual>().transform.Find("WeaponSocket");
+            Assert.That(Vector3.Dot(socket.forward,Vector3.forward),Is.GreaterThan(.6f));
+            yield return Until(()=>target.CurrentHealth==8);
+            Assert.That(shooter.Durability,Is.EqualTo(11));
+        }
+        [UnityTest] public IEnumerator ExpressiveLastBroomCompletesPoseBeforeShowingRecoveredFish()
+        {
+            yield return Live(); Arrange();Place(target,shooter.transform.position+Vector3.forward*1.2f);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.Broom,0,1,0)),Is.True);
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
+            yield return Until(()=>!shooter.HasEquippedWeapon);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon,7,0)),Is.True);
+            yield return Until(()=>target.CurrentHealth==8);yield return new WaitForSeconds(.15f);
+            var visual=shooter.GetComponentInChildren<BeanVisual>();
+            Assert.That(visual.transform.Find("WeaponSocket/Broom").gameObject.activeSelf,Is.True);
+            Assert.That(visual.GunVisible,Is.False);
+            yield return Until(()=>!visual.CombatPoseActive);yield return null;
+            Assert.That(visual.GunVisible,Is.True);Assert.That(shooter.Ammunition,Is.EqualTo(7));
+        }
+        [UnityTest] public IEnumerator ExpressiveProtectedMeleeCannotDamageOrKnockBack() => ProtectedImpact(0);
+        [UnityTest] public IEnumerator ExpressiveProtectedProjectileCannotDamageOrKnockBack() => ProtectedImpact(1);
+        [UnityTest] public IEnumerator ExpressiveProtectedThrowCannotDamageOrKnockBack() => ProtectedImpact(2);
+        private IEnumerator ProtectedImpact(int type)
+        {
+            yield return Live(.05,30,1); Arrange();
+            var kind=type==1?CombatPickupKind.RangedWeapon:CombatPickupKind.Broom;
+            Assert.That(shooter.ApplyCombatPickup(kind),Is.True);
+            var life=target.LifeId; Assert.That(target.TakeDamage(10),Is.True);
+            yield return Until(()=>target.LifeId>life);
+            Arrange(); Place(target,shooter.transform.position+Vector3.forward*1.2f);
+            var position=target.transform.position;var deadline=target.ProtectionUntil;
+            Assert.That(target.IsSpawnProtected,Is.True);
+            if(type==2)shooter.GetComponent<NetworkCombat>().RequestThrow();
+            else shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
+            yield return Until(()=>confirmed.HasValue);
+            Assert.That(confirmed.Value.Damage,Is.Zero); Assert.That(target.CurrentHealth,Is.EqualTo(10));
+            Assert.That(target.transform.position.z,Is.EqualTo(position.z).Within(.005f));
+            Assert.That(target.ProtectionUntil,Is.EqualTo(deadline));
+            yield return Until(()=>!target.IsSpawnProtected);
+            Assert.That(target.CanBeDamaged,Is.True); Assert.That(target.TakeDamageFrom(shooter,1),Is.True);
+            Assert.That(target.CurrentHealth,Is.EqualTo(9));
+        }
+        [UnityTest] public IEnumerator ExpressiveSlipperContactWaitsForWindupAndLastUseKeepsProfile()
+        {
+            yield return Live(); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+            yield return Until(() => shooter.Durability == 0);
+            Assert.That(target.CurrentHealth, Is.EqualTo(10), "Acceptance consumes the last use, but contact waits for wind-up.");
+            yield return Until(() => confirmed.HasValue);
+            Assert.That(target.CurrentHealth, Is.EqualTo(8));
+            Assert.That(confirmed.Value.Kind, Is.EqualTo(WeaponKind.Slipper));
+            Assert.That(shooter.HasEquippedWeapon, Is.False);
+        }
+        [UnityTest] public IEnumerator ExpressiveBroomHitsBeyondSlipperReachWithCapturedLastUse()
+        {
+            yield return Live(); Arrange(); Place(target, shooter.transform.position + Vector3.forward * 2.1f);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.Broom, 0, 1, 0)), Is.True);
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+            yield return Until(() => shooter.Durability == 0);
+            Assert.That(target.CurrentHealth, Is.EqualTo(10));
+            yield return Until(() => confirmed.HasValue);
+            Assert.That(target.CurrentHealth, Is.EqualTo(8));
+            Assert.That(confirmed.Value.Kind, Is.EqualTo(WeaponKind.Broom));
+        }
+        [UnityTest] public IEnumerator ExpressiveAcceptedShotPushesBackwardAndRejectedShotAddsNoRecoil()
+        {
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
+            var start = shooter.transform.position;
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, -1);
+            yield return Until(() => shooter.Ammunition == 11);
+            yield return new WaitForSeconds(.15f);
+            Assert.That(shooter.transform.position.z - start.z, Is.InRange(.015f, .06f));
+            var after = shooter.transform.position;
+            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, -1);
+            yield return new WaitForSeconds(.15f);
+            Assert.That(shooter.Ammunition, Is.EqualTo(11));
+            Assert.That(shooter.transform.position.z, Is.EqualTo(after.z).Within(.005f));
+        }
         [UnityTest] public IEnumerator SweptOriginInsideWallAndTargetAlwaysStopsAtObstacle()
         {
             var actor = GameObject.CreatePrimitive(PrimitiveType.Capsule); actor.layer = 8;
@@ -58,12 +196,12 @@ namespace SmallArena.Tests.PlayMode
             if (id == 2 && type == NetworkMessages.GetId<SessionCredentialMessage>()) credential = reader.Read<SessionCredentialMessage>().Value;
             if (id == 5 && type == NetworkMessages.GetId<ReconnectBaselineMessage>()) baseline = reader.Read<ReconnectBaselineMessage>().Value;
         }
-        private IEnumerator Live(double respawn = 3, double lootDelay = 30)
+        private IEnumerator Live(double respawn = 3, double lootDelay = 30, double protection = .01)
         {
             confirmed = null; baseline = null; credential = default; covers.Clear(); transport.MessageToVirtual += Observe;
             yield return Host(); lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
-                countdownDurationSeconds: .1, spawnProtectionSeconds: .01, respawnDelaySeconds: respawn, matchDurationSeconds: 60, enableRangedWeapons: true, weaponRespawnDelaySeconds: lootDelay),
+                countdownDurationSeconds: .1, spawnProtectionSeconds: protection, respawnDelaySeconds: respawn, matchDurationSeconds: 60, enableRangedWeapons: true, weaponRespawnDelaySeconds: lootDelay),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             Connect(2); yield return Until(() => server.Room.Count == 2 && credential.ReconnectToken != null);
             ReadyRemote(2, true); view.ReadyButton.onClick.Invoke(); yield return Until(() => view.StartButton.interactable);
@@ -158,8 +296,11 @@ namespace SmallArena.Tests.PlayMode
             var expectedDamage = buffed && !elimination ? 2 : 1;
             var expectedOutcome = elimination ? HitOutcome.Elimination : buffed ? HitOutcome.Buffed : HitOutcome.Normal;
             var observed = new List<AttackExecutedEvent>();
+            var impacts = new List<AttackExecutedEvent>();
             Action<AttackExecutedEvent> observer = hit => { if (hit.ShooterNetId == shooter.netId) observed.Add(hit); };
+            Action<AttackExecutedEvent> impactObserver = hit => { if (hit.ShooterNetId == shooter.netId) impacts.Add(hit); };
             NetworkCombat.AttackObserved += observer;
+            NetworkCombat.ImpactObserved += impactObserver;
             try
             {
                 shooter.GetComponent<NetworkPlayer>().RequestAttack(Vector3.forward);
@@ -173,11 +314,13 @@ namespace SmallArena.Tests.PlayMode
                 var feedback = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
                 yield return Until(() => feedback.LastHit == expectedOutcome && feedback.MarkerVisible);
                 Assert.That(observed.Count, Is.EqualTo(1), "Host must publish only one action despite multiple target colliders.");
-                Assert.That(observed[0].TargetNetId, Is.EqualTo(target.netId));
-                Assert.That(observed[0].Damage, Is.EqualTo(expectedDamage));
-                Assert.That(observed[0].Outcome, Is.EqualTo(expectedOutcome));
+                if (buffed) Assert.That(impacts.Count, Is.EqualTo(1), "Delayed contact must publish exactly one impact on a listen host.");
+                var resolved = buffed ? impacts[0] : observed[0];
+                Assert.That(resolved.TargetNetId, Is.EqualTo(target.netId));
+                Assert.That(resolved.Damage, Is.EqualTo(expectedDamage));
+                Assert.That(resolved.Outcome, Is.EqualTo(expectedOutcome));
             }
-            finally { NetworkCombat.AttackObserved -= observer; }
+            finally { NetworkCombat.AttackObserved -= observer; NetworkCombat.ImpactObserved -= impactObserver; }
         }
         [UnityTest] public IEnumerator LegacyMeleeHitPublishesTargetDamageAndHostMarker() => LegacyMeleeFeedback(false, false);
         [UnityTest] public IEnumerator LegacyBuffedMeleePublishesActualDamageOncePerTarget() => LegacyMeleeFeedback(true, false);
@@ -417,7 +560,9 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => confirmed.HasValue);
             Assert.That(target.CurrentHealth, Is.EqualTo(8)); Assert.That(confirmed.Value.Damage, Is.EqualTo(2));
             Assert.That(shooter.Durability, Is.Zero); Assert.That(shooter.HasEquippedWeapon, Is.False);
-            yield return null; Assert.That(shooter.GetComponentInChildren<BeanVisual>().WeaponVisible, Is.False);
+            yield return Until(() => !shooter.GetComponentInChildren<BeanVisual>().CombatPoseActive);
+            yield return null;
+            Assert.That(shooter.GetComponentInChildren<BeanVisual>().WeaponVisible, Is.False);
             shooter.GetComponent<NetworkCombat>().RequestThrow(); yield return null;
             Assert.That(Dropped(), Is.Null);
         }
@@ -460,7 +605,7 @@ namespace SmallArena.Tests.PlayMode
                 RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId,
                 ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
-            Assert.That(baseline.Version, Is.EqualTo(5));
+            Assert.That(baseline.Version, Is.EqualTo(ReconnectProtocol.Version));
             Assert.That(baseline.BindingGeneration, Is.GreaterThan(generation));
             Assert.That(target.LifeId, Is.EqualTo(life));
             Assert.That(target.CanAct, Is.False, "Rebind must remain input-locked before the exact ACK.");
@@ -514,6 +659,8 @@ namespace SmallArena.Tests.PlayMode
                 yield return ResumeGuestDuringFlight(flight);
                 var row = baseline.Participants.Single(p => p.PlayerSessionId == credential.PlayerSessionId);
                 Assert.That(row.CurrentHp, Is.EqualTo(1)); Assert.That(row.Durability, Is.EqualTo(5));
+                Assert.That(row.WeaponKind, Is.EqualTo(WeaponKind.Slipper));
+                Assert.That(row.ProtectionUntil, Is.EqualTo(target.ProtectionUntil));
                 Assert.That(row.NextShotAt, Is.EqualTo(deadline));
                 Assert.That(shooter.BindingGeneration, Is.EqualTo(generation), "Only the target rebinds; the flight's attacker remains valid.");
                 Time.timeScale = previousScale;

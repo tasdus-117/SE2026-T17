@@ -1,0 +1,133 @@
+{
+  "result": {
+    "result": "PASSED",
+    "checks": [
+      "Slipper slap and hurt at 60 FPS",
+      "X eyes and tongue then angel respawn and protection",
+      "Slipper throw and retained durability recovery",
+      "Broom broad sweep and throw",
+      "Fish mouth shot and backward recoil",
+      "Remote owner recovers fish and shoots back",
+      "High frame rate movement and fish firing",
+      "Offline slipper hit and flinch",
+      "Offline broom sweep and throw",
+      "Offline fish firing recoil and high FPS walk",
+      "Offline death expression and Replay restoration"
+    ]
+  },
+  "capture": "RGB from rendered game, up to 10 fps; timestamp-resampled H264 at 15 fps",
+  "clips": {
+    "host": {
+      "file": "expressive-host.mp4",
+      "sha256": "5d96af0113734269d4088c051afc9e7de3206808ef109a9729430e0a0532d770",
+      "frames": 295,
+      "encoded_fps": 15.0,
+      "seconds": 19.667,
+      "source_frames": 181,
+      "phases": [
+        {
+          "seconds": 0.0,
+          "label": "Slipper slap and hurt at 60 FPS"
+        },
+        {
+          "seconds": 4.061,
+          "label": "X eyes and tongue then angel respawn and protection"
+        },
+        {
+          "seconds": 7.795,
+          "label": "Slipper throw and retained durability recovery"
+        },
+        {
+          "seconds": 9.194,
+          "label": "Broom broad sweep and throw"
+        },
+        {
+          "seconds": 12.711,
+          "label": "Fish mouth shot and backward recoil"
+        },
+        {
+          "seconds": 14.58,
+          "label": "Remote owner recovers fish and shoots back"
+        },
+        {
+          "seconds": 16.496,
+          "label": "High frame rate movement and fish firing"
+        }
+      ],
+      "measured_render_fps_median_normal": 60.01,
+      "measured_render_fps_median_high": 231.75
+    },
+    "join": {
+      "file": "expressive-join.mp4",
+      "sha256": "223fafb65d08cb1493fe0c03dc90dc926c45400df99b80e15660e5f0672c645a",
+      "frames": 321,
+      "encoded_fps": 15.0,
+      "seconds": 21.4,
+      "source_frames": 197,
+      "phases": [
+        {
+          "seconds": 0.0,
+          "label": "Slipper slap and hurt at 60 FPS"
+        },
+        {
+          "seconds": 4.082,
+          "label": "X eyes and tongue then angel respawn and protection"
+        },
+        {
+          "seconds": 7.831,
+          "label": "Slipper throw and retained durability recovery"
+        },
+        {
+          "seconds": 9.249,
+          "label": "Broom broad sweep and throw"
+        },
+        {
+          "seconds": 12.704,
+          "label": "Fish mouth shot and backward recoil"
+        },
+        {
+          "seconds": 14.566,
+          "label": "Remote owner recovers fish and shoots back"
+        },
+        {
+          "seconds": 16.565,
+          "label": "High frame rate movement and fish firing"
+        }
+      ],
+      "measured_render_fps_median_normal": 59.99,
+      "measured_render_fps_median_high": 231.52
+    },
+    "offline": {
+      "file": "expressive-offline.mp4",
+      "sha256": "83aa7102620b24e7f2cf09c3ea0f1d4b7e896dc45a4e9afb6c4c3de75d86da7f",
+      "frames": 221,
+      "encoded_fps": 15.0,
+      "seconds": 14.733,
+      "source_frames": 142,
+      "phases": [
+        {
+          "seconds": 0.0,
+          "label": "Offline angel entrance"
+        },
+        {
+          "seconds": 1.206,
+          "label": "Offline slipper hit and flinch"
+        },
+        {
+          "seconds": 2.179,
+          "label": "Offline broom sweep and throw"
+        },
+        {
+          "seconds": 4.558,
+          "label": "Offline fish firing recoil and high FPS walk"
+        },
+        {
+          "seconds": 12.209,
+          "label": "Offline death expression and Replay restoration"
+        }
+      ],
+      "measured_render_fps_median_normal": 59.93,
+      "measured_render_fps_median_high": 233.71
+    }
+  }
+}

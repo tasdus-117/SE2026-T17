@@ -45,6 +45,7 @@ namespace SmallArena.Tests.PlayMode
             pickup = pickupObject.GetComponent<WeaponPickup>();
             bot = Spawn("Bot", player.transform.position + Vector3.forward * 1.2f);
             botHealth = bot.GetComponent<Health>();
+            bot.GetComponent<OfflineHitMovement>().enabled = false;
             Assert.That(combat.CurrentDamage, Is.EqualTo(1));
             Physics.SyncTransforms();
         }
@@ -280,7 +281,8 @@ namespace SmallArena.Tests.PlayMode
             AssertCollected();
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(10));
             SetKeys(Key.J);
-            yield return null;
+            yield return null;yield return WaitForMeleeContact(10);
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Collected slipper attack must be accepted.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(8));
         }
 
@@ -298,7 +300,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(combat.CanPunch, Is.False);
             for (var frame = 0; frame < 64; frame++) yield return null;
             SetKeys(Key.J);
-            yield return null;
+            yield return null;yield return WaitForMeleeContact(9);
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Cooldown must expire before the equipped attack.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(7));
         }
 
@@ -306,8 +309,9 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator SameFrameEAndJ_UsesBuffForThatPunch()
         {
             SetKeys(Key.E, Key.J);
-            yield return null;
+            yield return null;yield return WaitForMeleeContact(10);
             AssertCollected();
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Same-frame pickup precedes accepted attack.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(8));
         }
 
@@ -352,6 +356,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(combat.CurrentDamage, Is.EqualTo(2));
             Assert.That(pickupObject.GetComponent<Collider>().enabled, Is.False);
             Assert.That(pickupObject.GetComponent<Renderer>().enabled, Is.False);
+        }
+
+        private IEnumerator WaitForMeleeContact(int previous)
+        {
+            var deadline=Time.timeAsDouble+.3;
+            while(botHealth.CurrentHealth==previous && Time.timeAsDouble<deadline)yield return new WaitForFixedUpdate();
         }
 
         private static GameObject Spawn(string name, Vector3 position)

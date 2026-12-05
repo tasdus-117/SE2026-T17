@@ -6,7 +6,7 @@ namespace SmallArena.Server.Combat
 {
     /// <summary>Entity hit points and terminal death notification; independent of input and combat detection.</summary>
     [DisallowMultipleComponent]
-    public sealed class Health : MonoBehaviour, IHealthSource
+    public sealed class Health : MonoBehaviour, IHealthSource, SmallArena.Protocol.ICombatMotionSource
     {
         [SerializeField] private int maxHealth = 10;
         [SerializeField] private int currentHealth = 10;
@@ -14,6 +14,14 @@ namespace SmallArena.Server.Combat
         public int MaxHealth => maxHealth;
         public int CurrentHealth => currentHealth;
         public bool IsDead => currentHealth <= 0;
+        public double ProtectionUntil { get; private set; }
+        public event Action<float, float, bool> ImpulseAccepted;
+        public void BeginSpawnProtection(double now) { if (!IsDead) ProtectionUntil = now + 1; }
+        public void ApplyCombatImpulse(Vector3 direction, bool recoil = false)
+        {
+            if (IsDead || !recoil && Time.timeAsDouble < ProtectionUntil) return;
+            ImpulseAccepted?.Invoke(direction.x, direction.z, recoil);
+        }
 
         public event Action<int, int> OnHealthChanged;
         public event Action OnDeath;
@@ -30,7 +38,7 @@ namespace SmallArena.Server.Combat
 
         public bool TakeDamage(int amount)
         {
-            if (IsDead || amount <= 0) return false;
+            if (IsDead || amount <= 0 || Time.timeAsDouble < ProtectionUntil) return false;
 
             currentHealth = Mathf.Max(0, currentHealth - amount);
             var died = currentHealth == 0;

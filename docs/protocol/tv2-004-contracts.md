@@ -1,5 +1,10 @@
 # TV2-004: input, shot, result and presentation contracts
 
+Current expressive-combat extension: [protocol 6](protocol.md) adds distinct slipper,
+broom and fish-gun identity and scheduled equipped-melee contact. The approved
+slipper/broom tuning supersedes historical equipped-club timing/range below;
+unarmed M3 defaults and existing ownership/life/binding/ACK gates are retained.
+
 ## Integrated FR-203 contract — 28-Nov-2026
 
 Integration base `89f2674` includes movement revocation #13 and the live contract

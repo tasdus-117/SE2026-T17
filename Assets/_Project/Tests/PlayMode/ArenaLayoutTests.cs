@@ -258,13 +258,15 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [Test]
-        public void Bot_HasSolidStaticCapsuleCollider()
+        public void Bot_HasOneSolidCollisionAwareCapsuleAndImpulseMotor()
         {
             var bot = Entity("Bot");
-            var collider = bot.GetComponent<CapsuleCollider>();
+            var collider = bot.GetComponent<CharacterController>();
             Assert.That(collider, Is.Not.Null);
             Assert.That(collider.enabled && !collider.isTrigger, Is.True);
             Assert.That(bot.GetComponentsInChildren<Rigidbody>(), Is.Empty);
+            Assert.That(bot.GetComponents<Collider>().Length, Is.EqualTo(1));
+            Assert.That(bot.GetComponent<SmallArena.Server.Combat.OfflineHitMovement>(), Is.Not.Null);
             Near(collider.height, 2);
             Near(collider.radius, 0.5f);
         }
@@ -304,6 +306,7 @@ namespace SmallArena.Tests.PlayMode
             }
             if (name == "Bot")
             {
+                allowed.Add(typeof(SmallArena.Server.Combat.OfflineHitMovement));
                 allowed.Add(typeof(SmallArena.Server.Combat.Health));
                 allowed.Add(typeof(SmallArena.Client.UI.OfflineHealthPresenter));
                 allowed.AddRange(new[] { typeof(RectTransform), typeof(Canvas), typeof(CanvasRenderer),

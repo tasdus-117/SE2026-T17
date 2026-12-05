@@ -6,6 +6,78 @@ namespace SmallArena.Tests.EditMode
 {
     public sealed class CombatBallisticsDomainTests
     {
+        [Test] public void IrregularElapsedFramesNeverCountRecoilTwice()
+        {
+            var impulse=new CombatImpulse(); impulse.Push(1,0,.1,true);
+            double displacement=0;
+            displacement+=impulse.Step(.1,.1).X;
+            displacement+=impulse.Step(.116,.016).X;
+            displacement+=impulse.Step(.196,.08).X;
+            displacement+=impulse.Step(.216,.02).X;
+            Assert.That(displacement,Is.EqualTo(.0375).Within(1e-10));
+            Assert.That(impulse.Step(.216,.02).X,Is.Zero,"A repeated sample cannot integrate an interval twice.");
+        }
+        [Test] public void RespawnProtectionExpiresAtExactBoundaryAndReconnectNeverExtendsIt()
+        {
+            var match = new MatchSessionRuntime("protection", new GameplayConfiguration(maxHealth:10,countdownDurationSeconds:0,spawnProtectionSeconds:1,respawnDelaySeconds:.1));
+            match.AddParticipant("A",1,0,0); match.AddParticipant("B",2,1,0); match.LockRoster(0);
+            match.BindSpawn(1,0); match.BindSpawn(2,0); match.Tick(0);
+            var b=match.ByParticipant("B");
+            Assert.That(match.TryDamage("B",b.LifeId,10,.999999),Is.False);
+            Assert.That(match.TryDamage("B",b.LifeId,10,1),Is.True);
+            Assert.That(match.TryRespawn("B",b.LifeId,1.1,true),Is.True);
+            var deadline=b.Character.ProtectionUntilSeconds;
+            Assert.That(deadline,Is.EqualTo(2.1).Within(1e-10));
+            match.AssignPlayerSession(2,"B-session",1); match.RetainConnection(2,1.2); match.RebindConnection("B",3,2,1.2); match.CommitBinding("B",2,1.2);
+            Assert.That(b.Character.ProtectionUntilSeconds,Is.EqualTo(deadline));
+            Assert.That(match.TryDamage("B",b.LifeId,1,deadline-.000001),Is.False);
+            Assert.That(match.TryDamage("B",b.LifeId,1,deadline),Is.True);
+            Assert.That(match.TryDamage("B",b.LifeId,1,deadline+.000001),Is.True);
+            Assert.That(b.Character.Health,Is.EqualTo(8));
+        }
+        [TestCase(30)] [TestCase(60)] [TestCase(240)]
+        public void ImpulseIntegrationIsBoundedAndIndependentOfRate(int rate)
+        {
+            var impulse = new CombatImpulse(); impulse.Push(3, 4, 0, false);
+            double x = 0, z = 0;
+            for (var i = 0; i < rate; i++) { var p = impulse.Step((double)(i+1) / rate, 1d / rate); x += p.X; z += p.Z; }
+            Assert.That(x, Is.EqualTo(.216).Within(1e-9)); Assert.That(z, Is.EqualTo(.288).Within(1e-9));
+            impulse.Push(0, -1, 1, true);
+            Assert.That(impulse.Step(1.1, .1).Z, Is.EqualTo(-.0375).Within(1e-9));
+            impulse.Clear(); Assert.That(impulse.Step(1, .1).Z, Is.Zero);
+        }
+        [Test] public void InvalidImpulseAndZeroDirectionCannotCreateDisplacement()
+        {
+            var impulse = new CombatImpulse(); impulse.Push(double.NaN, 1, 0, false); impulse.Push(0, 0, 0, false);
+            Assert.That(impulse.Step(0, 1).X, Is.Zero); Assert.That(impulse.Step(0, 1).Z, Is.Zero);
+            impulse.Push(0, 1, 0, false); impulse.Push(-1, 0, .01, false);
+            var p = impulse.Step(.19, .18); Assert.That(p.X, Is.EqualTo(-.36).Within(1e-9)); Assert.That(p.Z, Is.Zero);
+        }
+        [Test] public void SlipperUsesApprovedFastCooldown()
+        {
+            var match = Match(); var p = match.ByParticipant("A");
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1), Is.True);
+            Assert.That(match.TryAttack("A", p.LifeId, 1), Is.True);
+            Assert.That(p.Character.NextShotAtSeconds, Is.EqualTo(1.45).Within(1e-10));
+            Assert.That(match.TryAttack("A", p.LifeId, 1.44999), Is.False);
+            Assert.That(match.TryAttack("A", p.LifeId, 1.45), Is.True);
+        }
+        [Test] public void BroomIsObtainableMeleeAndTransfersFiniteResourcesAndDeadline()
+        {
+            var match = Match(false); var a = match.ByParticipant("A");
+            var broom = (CombatPickupKind)3;
+            Assert.That(match.TryCombatPickup("A", broom, 1), Is.True);
+            Assert.That(a.Character.Loadout.Mode, Is.EqualTo(WeaponMode.Melee));
+            Assert.That(match.TryAttack("A", a.LifeId, 1), Is.True);
+            Assert.That(a.Character.NextShotAtSeconds, Is.EqualTo(1.95).Within(1e-10));
+            Assert.That(match.TryThrowWeapon("A", a.LifeId, 2, out var drop), Is.True);
+            Assert.That(drop.Kind, Is.EqualTo(broom)); Assert.That(drop.Durability, Is.EqualTo(11));
+            Assert.That(match.TryRecoverWeapon("B", drop, 2), Is.True);
+            var b = match.ByParticipant("B");
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(11));
+            Assert.That(match.TryAttack("B", b.LifeId, 2.99999), Is.False);
+            Assert.That(match.TryAttack("B", b.LifeId, 3), Is.True);
+        }
         [TestCase(CombatPickupKind.DamageBuff, CombatPickupKind.RangedWeapon)]
         [TestCase(CombatPickupKind.RangedWeapon, CombatPickupKind.DamageBuff)]
         [TestCase(CombatPickupKind.RangedWeapon, CombatPickupKind.RangedWeapon)]
@@ -26,7 +98,7 @@ namespace SmallArena.Tests.EditMode
             {
                 Assert.That(p.Character.Loadout.DamageBonus, Is.EqualTo(1));
                 Assert.That(match.TryAttack("A", p.LifeId, i), Is.True);
-                Assert.That(match.TryAttack("A", p.LifeId, i + .5), Is.False);
+                Assert.That(match.TryAttack("A", p.LifeId, i + .44999), Is.False);
             }
             Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
             Assert.That(match.TryThrowWeapon("A", p.LifeId, 13, out _), Is.False);
@@ -72,6 +144,9 @@ namespace SmallArena.Tests.EditMode
             Assert.That(match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1), Is.True);
             Assert.That(match.ByParticipant("A").Character.Loadout.DamageBonus + melee.Damage, Is.EqualTo(2));
             Assert.That(WeaponProfile.Ranged.Range, Is.EqualTo(30)); Assert.That(WeaponProfile.Ranged.ProjectileSpeed, Is.EqualTo(24));
+            Assert.That(WeaponProfile.Slipper.Range, Is.EqualTo(1.35));
+            Assert.That(WeaponProfile.Broom.Range, Is.EqualTo(2.4));
+            Assert.That(CombatLoadout.Empty.Pickup(CombatPickupKind.Broom, false).Kind, Is.EqualTo(WeaponKind.Broom));
         }
         [Test] public void AtomicAmmoCooldownAndRejectedSwitchPreserveOneDeadline()
         {

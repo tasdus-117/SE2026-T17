@@ -58,9 +58,12 @@ namespace SmallArena.Core
 
         private void SetGameplayAllowed(bool allowed)
         {
-            if (playerInstance == null) return;
-            foreach (var component in playerInstance.GetComponents<MonoBehaviour>())
-                if (component is IMatchGameplayParticipant participant) participant.SetGameplayAllowed(allowed);
+            if (playerInstance != null)
+                foreach (var component in playerInstance.GetComponents<MonoBehaviour>())
+                    if (component is IMatchGameplayParticipant participant) participant.SetGameplayAllowed(allowed);
+            if (botInstance != null)
+                foreach (var component in botInstance.GetComponents<MonoBehaviour>())
+                    if (component is IMatchGameplayParticipant participant) participant.SetGameplayAllowed(allowed);
         }
 
         private void BindBotDeath()
@@ -214,6 +217,11 @@ namespace SmallArena.Core
 
         private void ForwardState(MatchState state)
         {
+            if (state == MatchState.Playing)
+            {
+                observedBotHealth?.BeginSpawnProtection(Time.timeAsDouble);
+                observedPlayerHealth?.BeginSpawnProtection(Time.timeAsDouble);
+            }
             SetGameplayAllowed(state == MatchState.Playing && isActiveAndEnabled);
             // Stop local actions before publishing terminal state to any observers.
             if ((state == MatchState.Victory || state == MatchState.Defeat) && playerInstance != null)

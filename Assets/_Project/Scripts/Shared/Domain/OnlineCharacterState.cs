@@ -93,7 +93,7 @@ namespace SmallArena.Domain
             next = this;
             if (expectedLifeId != LifeId || !Loadout.HasAmmunition || !CanFire(serverTimeSeconds)) return false;
             next = new OnlineCharacterState(Match, ParticipantId, LifeId, LifeState, ConnectionState, Health,
-                Score, Deaths, OnlineMatch.AddDuration(serverTimeSeconds, Loadout.Mode == WeaponMode.Ranged ? WeaponProfile.Ranged.Cooldown : Match.Configuration.ShotCooldownSeconds),
+                Score, Deaths, OnlineMatch.AddDuration(serverTimeSeconds, Loadout.HasWeapon ? Loadout.Profile.Cooldown : Match.Configuration.ShotCooldownSeconds),
                 ProtectionUntilSeconds, RespawnAtSeconds, Loadout.Consume());
             return true;
         }

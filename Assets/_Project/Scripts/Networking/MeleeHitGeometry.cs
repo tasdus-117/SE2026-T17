@@ -41,11 +41,11 @@ namespace SmallArena.Networking
             return center + actor.rotation * offset;
         }
 
-        public static bool InReach(Vector3 origin, Vector3 forward, Vector3 targetCenter)
+        public static bool InReach(Vector3 origin, Vector3 forward, Vector3 targetCenter, float reach = Reach)
         {
             var delta = targetCenter - origin;
             delta.y = 0;
-            if (delta.sqrMagnitude > (Reach + 0.001f) * (Reach + 0.001f)) return false;
+            if (delta.sqrMagnitude > (reach + 0.001f) * (reach + 0.001f)) return false;
             return delta.sqrMagnitude < 0.000001f
                 || Vector3.Dot(forward, delta.normalized) >= Mathf.Cos(HalfAngle * Mathf.Deg2Rad);
         }

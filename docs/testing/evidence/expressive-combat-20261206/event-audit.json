@@ -1,0 +1,14 @@
+{
+  "host": {
+    "accepted_actions": 15,
+    "impact_events": 15,
+    "max_duplicate_count": 1,
+    "protected_slipper_damage": 0
+  },
+  "join": {
+    "accepted_actions": 15,
+    "impact_events": 15,
+    "max_duplicate_count": 1,
+    "protected_slipper_damage": 0
+  }
+}

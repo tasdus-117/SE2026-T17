@@ -128,10 +128,10 @@ internal static class ArenaLayoutVerifier
                 "Gameplay objects must stay the root and the Player's explicit muzzle anchor.");
             Check(prefab.Records.Values.All(item => allowedTypes.Contains(item.Type)), "Non-structural component in " + name);
             var expectedTypes = new HashSet<string> { "GameObject", "Transform", "MeshFilter", "MeshRenderer" };
-            expectedTypes.Add(name == "Player" ? "CharacterController" : name == "Bot" ? "CapsuleCollider" : "BoxCollider");
+            expectedTypes.Add(name == "Player" || name == "Bot" ? "CharacterController" : "BoxCollider");
             if (name == "WeaponPickup") expectedTypes.Add("Rigidbody");
             expectedTypes.Add("MonoBehaviour");
-            var expectedCount = expectedTypes.Count + (name == "Player" ? 19 : 2) + 2;
+            var expectedCount = expectedTypes.Count + (name == "Player" ? 19 : name == "Bot" ? 3 : 2) + 2;
             expectedTypes.Add("PrefabInstance");
             Check(prefab.Records.Count == expectedCount && expectedTypes.SetEquals(prefab.Records.Values.Select(item => item.Type)), "Unexpected/duplicate prefab component.");
             var owner = prefab.Named(name);
@@ -232,9 +232,11 @@ internal static class ArenaLayoutVerifier
         Check(Regex.IsMatch(weaponRules, @"ClubDurability\s*=\s*12") && Regex.IsMatch(weaponRules, @"DamageBonus\s*=>\s*Durability\s*>\s*0\s*\?\s*1\s*:\s*0"), "Only a finite equipped club may add one damage.");
         Near(Number(combat.Data, "hitSphereRadius"), 1.2);
         Check(Vector(combat.Data, "hitSphereOffset") == new Vector3(0, 0.25f, 0.5f), "Unexpected punch sphere offset.");
-        Check(!bot.OfType("Rigidbody").Any(), "Bot collider must be static.");
-        var botCollider = bot.Only("CapsuleCollider");
-        Check(Number(botCollider.Data, "m_IsTrigger") == 0 && Number(botCollider.Data, "m_Enabled") == 1, "Bot collider must be solid.");
+        Check(!bot.OfType("Rigidbody").Any() && !bot.OfType("CapsuleCollider").Any(), "Bot must have no Rigidbody or duplicate capsule.");
+        var botCollider = bot.Only("CharacterController");
+        var botMotorGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Server/Combat/OfflineHitMovement.cs.meta"));
+        Check(bot.OfType("MonoBehaviour").Count(item => Text(Map(Field(item.Data, "m_Script")), "guid") == botMotorGuid) == 1, "Bot impulse motor missing.");
+        Check(Number(botCollider.Data, "m_Enabled") == 1, "Bot movement capsule must be enabled and solid.");
         Near(Number(botCollider.Data, "m_Height"), 2); Near(Number(botCollider.Data, "m_Radius"), 0.5);
         var pickup = prefabs["WeaponPickup"];
         var pickupGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Server/Combat/WeaponPickup.cs.meta"));

@@ -7,6 +7,7 @@ namespace SmallArena.Client.Presentation
     [DisallowMultipleComponent]
     public sealed class NetworkLootPresentation : MonoBehaviour
     {
+#if !UNITY_SERVER
         private ICombatLootPresentationSource item;
         private NetworkLootItem networkItem;
         private GameObject model;
@@ -45,7 +46,10 @@ namespace SmallArena.Client.Presentation
             var now = networkItem != null ? Mirror.NetworkTime.time : Time.timeAsDouble;
             var velocity = new Vector3(item.VelocityX, item.VelocityY, item.VelocityZ);
             if (item.IsFlying && velocity.sqrMagnitude > .001f)
-                model.transform.rotation = Quaternion.LookRotation(velocity) * (item.IsBullet ? Quaternion.identity : Quaternion.Euler((float)(now - item.FlightStarted) * 450, 0, 0));
+                model.transform.rotation = Quaternion.LookRotation(velocity) * (item.IsBullet ? Quaternion.identity
+                    : item.Kind == SmallArena.Domain.CombatPickupKind.Broom ? Quaternion.Euler(0, 0, (float)(now-item.FlightStarted)*300)
+                    : item.Kind == SmallArena.Domain.CombatPickupKind.RangedWeapon ? Quaternion.Euler((float)(now-item.FlightStarted)*260, 0, 15)
+                    : Quaternion.Euler((float)(now-item.FlightStarted)*540, 0, 0));
             else model.transform.localRotation = Quaternion.Euler(0, (float)now * 45, 0);
         }
         private void OnDestroy()
@@ -56,5 +60,6 @@ namespace SmallArena.Client.Presentation
             if (model != null) Destroy(model);
             if (material != null) Destroy(material);
         }
+#endif
     }
 }

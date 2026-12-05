@@ -254,6 +254,9 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => source.Current.IsWeaponBuffed && source.Current.WeaponDamage == 2);
             for (var n = 0; n < 5; n++)
             {
+                yield return Until(() => ownerServer.GetComponent<NetworkCombat>().CooldownRemaining <= 0);
+                otherServer.GetComponent<NetworkTransformReliable>().ServerTeleport(ownerServer.transform.position + Vector3.right * 1.1f, Quaternion.identity);
+                Physics.SyncTransforms();
                 var hp = other.CurrentHealth; sink.SubmitAim(1, 0);
                 yield return Until(() => other.CurrentHealth < hp); if (n < 4) yield return new WaitForSeconds(.12f);
             }

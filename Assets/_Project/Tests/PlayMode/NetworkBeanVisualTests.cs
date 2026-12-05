@@ -149,10 +149,15 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(ownerServer.GetComponent<NetworkHealth>().TakeDamage(10), Is.True);
             yield return Until(() => !mine.WeaponVisible && owner.IsDead);
             yield return null;
-            Assert.That(mine.transform.localScale, Is.EqualTo(Vector3.one), "Death clears squash/history.");
+            Assert.That(mine.transform.localScale.y, Is.InRange(.84f, 1f), "Death uses its bounded comic squash, not the previous gait.");
+            Assert.That(mine.transform.Find("Face/DeathEyes").gameObject.activeSelf, Is.True);
+            Assert.That(mine.transform.Find("Face/Tongue").gameObject.activeSelf, Is.True);
             yield return Until(() => owner.LifeId > life && owner.CanAct);
             Assert.That(mine.DisplayedSlot, Is.EqualTo(2)); Assert.That(mine.WeaponVisible, Is.False);
-            Assert.That(mine.transform.localScale.y, Is.GreaterThan(.97f), "Respawn must not create a landing impact.");
+            Assert.That(mine.transform.localScale.y, Is.InRange(.84f, 1.08f), "Respawn uses a bounded landing recovery.");
+            yield return null;
+            Assert.That(mine.transform.Find("Face/Tongue").gameObject.activeSelf, Is.False);
+            Assert.That(mine.transform.Find("Face/Eye0").gameObject.activeSelf, Is.True);
             Assert.That(cream.GetColor("_BaseColor"), Is.EqualTo(original));
             Assert.That(theirs.DisplayedSlot, Is.EqualTo(3));
         }

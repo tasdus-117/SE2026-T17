@@ -25,6 +25,7 @@ namespace SmallArena.Server.Combat
         private LootRespawnTracker tracker;
         private readonly System.Random random = new System.Random();
         private bool requested;
+        private bool nextMeleeBroom;
         private readonly List<NetworkLootItem> combatItems = new List<NetworkLootItem>(2);
         private int combatItemsSpawned;
         private double nextCombatPlacement;
@@ -77,6 +78,8 @@ namespace SmallArena.Server.Combat
             nextPlacement = now + .5;
             if (!TrySelectPosition(random.Next(), out var position)) return;
             var item = Instantiate(spawner.LootPrefab, position, Quaternion.identity);
+            item.GetComponent<NetworkLootItem>().ConfigureKind(nextMeleeBroom ? CombatPickupKind.Broom : CombatPickupKind.DamageBuff);
+            nextMeleeBroom = !nextMeleeBroom;
             NetworkServer.Spawn(item); mapItem = item.GetComponent<NetworkLootItem>();
             mapItem.SetServerClaim(Claim);
             if (tracker.IsReady) tracker.ConfirmSpawn();
@@ -87,14 +90,15 @@ namespace SmallArena.Server.Combat
             nextCombatPlacement = now + .5;
             combatItems.RemoveAll(item => item == null);
             // Two initial types ensure each match exposes both weapons; renewals are random.
-            if (combatItemsSpawned >= 2 && (current.Phase != MatchLifecyclePhase.InProgress || now < nextCombatRenewal)) return;
+            if (combatItemsSpawned >= 3 && (current.Phase != MatchLifecyclePhase.InProgress || now < nextCombatRenewal)) return;
             var count = 0;
             foreach (var identity in NetworkServer.spawned.Values)
                 if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected) count++;
             if (count >= 4 || !TrySelectPosition(random.Next(), out var spot)) return;
             var extra = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
             extra.ConfigureKind(combatItemsSpawned == 0 ? CombatPickupKind.DamageBuff : combatItemsSpawned == 1
-                ? CombatPickupKind.RangedWeapon : random.Next(2) == 0 ? CombatPickupKind.DamageBuff : CombatPickupKind.RangedWeapon);
+                ? CombatPickupKind.RangedWeapon : combatItemsSpawned == 2 ? CombatPickupKind.Broom
+                : random.Next(3) == 0 ? CombatPickupKind.Broom : random.Next(2) == 0 ? CombatPickupKind.DamageBuff : CombatPickupKind.RangedWeapon);
             NetworkServer.Spawn(extra.gameObject); combatItems.Add(extra); combatItemsSpawned++;
             nextCombatRenewal = now + current.Configuration.WeaponRespawnDelaySeconds;
         }
@@ -152,7 +156,7 @@ namespace SmallArena.Server.Combat
         private void Close()
         {
             Cancel(); tracker = null; session = null; requested = false; nextPlacement = respawnNotBefore = 0;
-            combatItemsSpawned = 0; nextCombatPlacement = nextCombatRenewal = 0;
+            combatItemsSpawned = 0; nextCombatPlacement = nextCombatRenewal = 0; nextMeleeBroom = false;
             LastCandidates = Array.Empty<Vector3>();
             LastPlayers = Array.Empty<Vector3>();
         }
