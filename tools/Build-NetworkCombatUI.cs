@@ -52,6 +52,7 @@ namespace SmallArena.Tools
             Bind(hud, "matchMenu", Object.FindAnyObjectByType<InGameMenuController>());
             EditorSceneManager.SaveScene(scene);
             AssetDatabase.SaveAssets();
+            PocketArenaUIBuilder.Build();
             Debug.Log("Network health HUD/overhead prefabs, player reference and arena instance saved.");
         }
         private static GameObject CanvasRoot(string name, bool world)

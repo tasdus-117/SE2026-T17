@@ -13,6 +13,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI clockText = null;
         [SerializeField] private TextMeshProUGUI phaseText = null;
         [SerializeField] private TextMeshProUGUI respawnText = null;
+        [SerializeField] private GameObject clockPanel = null;
         private NetworkMatchController state;
         public NetworkMatchController State => state;
         public string ClockText => clockText.text;
@@ -25,6 +26,7 @@ namespace SmallArena.Client.UI
                     if (identity != null && identity.TryGetComponent<NetworkMatchController>(out var found)) { state = found; break; }
             var health = NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<NetworkHealth>() : null;
             var visible = state != null && health != null && health.IsLifecycleBound;
+            if (clockPanel != null) clockPanel.SetActive(visible);
             clockText.gameObject.SetActive(visible); phaseText.gameObject.SetActive(visible); respawnText.gameObject.SetActive(visible);
             if (!visible) return;
             var seconds = (int)Math.Ceiling(state.DisplayClock);

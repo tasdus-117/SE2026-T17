@@ -3,6 +3,9 @@ using Mirror;
 using SmallArena.Networking;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
@@ -58,6 +61,7 @@ namespace SmallArena.Client.UI
         }
         private void Update()
         {
+            HandleMenuKeys();
             ReleaseIdleManager();
             // A startup failure can return to the already active MainMenu without reloading it.
             if (!MatchSessionNavigation.IsReturning)
@@ -68,6 +72,30 @@ namespace SmallArena.Client.UI
             // Mirror finishes its connection-state change after the disconnect callback returns.
             // Refresh once when that transition completes, not every frame.
             if (visible && manager != null && wasConnecting != (NetworkClient.active && manager.CurrentRoom.Phase == LobbyPhase.Offline)) Refresh();
+        }
+        private void HandleMenuKeys()
+        {
+            var keyboard = Keyboard.current;
+            if (keyboard == null) return;
+            if (view.ErrorVisible)
+            {
+                if (keyboard.escapeKey.wasPressedThisFrame) view.DismissError();
+                return;
+            }
+            if (visible && keyboard.escapeKey.wasPressedThisFrame)
+            {
+                if (view.RoomVisible) { if (view.LeaveButton.IsInteractable()) Leave(); }
+                else Back();
+                return;
+            }
+            if (!keyboard.tabKey.wasPressedThisFrame || EventSystem.current == null) return;
+            var controls = GetComponentsInChildren<Selectable>().Where(control => control.IsActive() && control.IsInteractable()).ToArray();
+            if (controls.Length == 0) return;
+            var current = EventSystem.current.currentSelectedGameObject;
+            var index = System.Array.FindIndex(controls, control => control.gameObject == current);
+            var step = keyboard.shiftKey.isPressed ? -1 : 1;
+            if (index < 0) index = step > 0 ? -1 : 0;
+            EventSystem.current.SetSelectedGameObject(controls[(index + step + controls.Length) % controls.Length].gameObject);
         }
         public void ShowConnectionPanel()
         {
@@ -100,6 +128,7 @@ namespace SmallArena.Client.UI
             ReleaseIdleManager();
             SceneNavigation.ShowMenuCursor();
             wasConnecting = NetworkClient.active && manager.CurrentRoom.Phase == LobbyPhase.Offline;
+            view.SetOnlineSession(hub != null && hub.OnlineSelected);
             view.Render(manager.CurrentRoom, wasConnecting, manager.ConnectionStatus);
             if (hub != null)
             {

@@ -33,16 +33,18 @@ namespace SmallArena.Client.UI
             var root = canvas.GetComponent<Canvas>();
             root.renderMode = RenderMode.ScreenSpaceOverlay;
             root.sortingOrder = 1000;
+            PocketArenaStyle.Scale(canvas.GetComponent<CanvasScaler>());
             var panel = new GameObject("Loading", typeof(RectTransform), typeof(Image));
             panel.transform.SetParent(canvas.transform, false);
             var rect = panel.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
-            panel.GetComponent<Image>().color = new Color(0.03f, 0.05f, 0.09f, 0.96f);
+            panel.GetComponent<Image>().color = PocketArenaStyle.Background;
             var label = new GameObject("Status", typeof(RectTransform), typeof(TextMeshProUGUI));
             label.transform.SetParent(panel.transform, false);
             var text = label.GetComponent<TextMeshProUGUI>();
             text.text = "Loading arena...";
-            text.fontSize = 30; text.alignment = TextAlignmentOptions.Center;
-            var labelRect = label.GetComponent<RectTransform>(); labelRect.sizeDelta = new Vector2(600, 100);
+            text.fontSize = 48; text.color = PocketArenaStyle.Text; text.raycastTarget = false; text.alignment = TextAlignmentOptions.Center;
+            var labelRect = label.GetComponent<RectTransform>(); labelRect.sizeDelta = new Vector2(1000, 150);
+            canvas.AddComponent<ModalFocus>();
         }
         private void Hide()
         {

@@ -27,6 +27,12 @@ namespace SmallArena.Client.UI
         private Material material;
         private GameObject canvas;
         private TMP_Text marker, weaponLabel, cooldown;
+        private TMP_Text pickupPrompt;
+        private GameObject pickupPlate;
+        private Transform observedActor;
+        private readonly Collider[] nearbyLoot = new Collider[32];
+        private double nextPickupQuery;
+        public string PickupText => pickupPrompt != null ? pickupPrompt.text : "";
         private Image injury, remaining;
         private Sprite usageSprite;
         private GameObject usageBar;
@@ -69,6 +75,7 @@ namespace SmallArena.Client.UI
             if (health != null) health.OnLifecycleChanged -= Clear;
             if (combat != null) { combat.AttackExecuted -= Attack; combat.ImpactConfirmed -= Confirmed; }
             health = nextNetworkHealth; combat = next; healthSource = nextHealth;
+            observedActor = next is Component component ? component.transform : null;
             networkCombat = health != null ? health.GetComponent<NetworkCombat>() : null;
             if (healthSource != null) { previousHp = healthSource.CurrentHealth; healthSource.OnHealthChanged += HpChanged; }
             if (health != null) health.OnLifecycleChanged += Clear;
@@ -80,6 +87,9 @@ namespace SmallArena.Client.UI
             markerUntil = injuryUntil = 0; LastHit = null; lastUses = lastMaximum = lastTenth = -1; lastMode = (WeaponMode)255;
             if (marker != null) marker.enabled = false;
             if (injury != null) injury.enabled = false;
+            if (pickupPrompt != null) pickupPrompt.text = "";
+            if (pickupPlate != null) pickupPlate.SetActive(false);
+            nextPickupQuery = 0;
             foreach (var effect in effects)
                 if (effect != null) { effect.Until = 0; effect.Line.enabled = false; effect.Impact.SetActive(false); }
         }
@@ -133,6 +143,11 @@ namespace SmallArena.Client.UI
             canvas.SetActive(allowed);
             if (!allowed) { Clear(); return; }
             var now = Time.unscaledTimeAsDouble;
+            if (now >= nextPickupQuery)
+            {
+                nextPickupQuery = now + .1;
+                UpdatePickupPrompt();
+            }
             marker.enabled = now < markerUntil; injury.enabled = now < injuryUntil;
             if (lastMode != combat.EquippedWeapon || lastUses != combat.RemainingUses
                 || lastMaximum != combat.MaximumUses || lastEquipped != combat.HasEquippedWeapon)
@@ -150,6 +165,28 @@ namespace SmallArena.Client.UI
             foreach (var effect in effects)
                 if (effect.Until <= now) { effect.Line.enabled = false; effect.Impact.SetActive(false); }
         }
+        private void UpdatePickupPrompt()
+        {
+            pickupPrompt.text = "";
+            pickupPlate.SetActive(false);
+            if (observedActor == null) return;
+            var radius = NetworkLootItem.InteractionRadius;
+            var count = Physics.OverlapSphereNonAlloc(observedActor.position, radius, nearbyLoot, 1 << 9, QueryTriggerInteraction.Collide);
+            ICombatLootPresentationSource nearest = null; var best = radius * radius;
+            for (var i = 0; i < count; i++)
+            {
+                var collider = nearbyLoot[i]; nearbyLoot[i] = null;
+                var item = collider.GetComponentInParent<ICombatLootPresentationSource>();
+                if (item == null || item.IsBullet || item.IsFlying || item.IsCollected || item is NetworkLootItem replica && !replica.isClient) continue;
+                var component = item as Component; if (component == null) continue;
+                var distance = (component.transform.position - observedActor.position).sqrMagnitude;
+                if (distance <= best) { nearest = item; best = distance; }
+            }
+            if (nearest == null) return;
+            pickupPlate.SetActive(true);
+            pickupPrompt.text = combat.HasEquippedWeapon ? "Hands full  |  G: throw first"
+                : nearest.Kind == CombatPickupKind.RangedWeapon ? "E: pick up gun" : "E: pick up club";
+        }
         private TMP_Text Label(string name, Vector2 anchor, Vector2 offset, Vector2 size)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)); go.transform.SetParent(canvas.transform, false);
@@ -163,22 +200,36 @@ namespace SmallArena.Client.UI
             canvasRect.anchorMin = Vector2.zero; canvasRect.anchorMax = Vector2.one;
             canvasRect.offsetMin = canvasRect.offsetMax = Vector2.zero;
             var root = canvas.GetComponent<Canvas>(); root.renderMode = RenderMode.ScreenSpaceOverlay; root.sortingOrder = 20;
+            pickupPlate = new GameObject("Pickup prompt panel", typeof(RectTransform), typeof(Image)); pickupPlate.transform.SetParent(canvas.transform, false);
+            var pickupRect = pickupPlate.GetComponent<RectTransform>(); pickupRect.anchorMin = pickupRect.anchorMax = pickupRect.pivot = new Vector2(.5f, 0);
+            pickupRect.anchoredPosition = new Vector2(0, 56); pickupRect.sizeDelta = new Vector2(700, 58);
+            pickupPlate.GetComponent<Image>().color = PocketArenaStyle.Surface; pickupPlate.GetComponent<Image>().raycastTarget = false;
+            pickupPlate.GetComponent<Image>().sprite = PocketArenaStyle.Rounded; pickupPlate.GetComponent<Image>().type = Image.Type.Sliced;
+            pickupPrompt = Label("Nearby pickup", new Vector2(.5f, 0), new Vector2(0, 56), new Vector2(700, 58));
+            pickupPrompt.fontSize = 28; pickupPrompt.alignment = TextAlignmentOptions.Center; pickupPrompt.color = PocketArenaStyle.Text;
+            var loadout = new GameObject("Loadout panel", typeof(RectTransform), typeof(Image)); loadout.transform.SetParent(canvas.transform, false);
+            var loadoutRect = loadout.GetComponent<RectTransform>(); loadoutRect.anchorMin = loadoutRect.anchorMax = loadoutRect.pivot = Vector2.right;
+            loadoutRect.anchoredPosition = new Vector2(-48, 48); loadoutRect.sizeDelta = new Vector2(560, 168);
+            loadout.GetComponent<Image>().color = PocketArenaStyle.Surface; loadout.GetComponent<Image>().raycastTarget = false;
+            loadout.GetComponent<Image>().sprite = PocketArenaStyle.Rounded; loadout.GetComponent<Image>().type = Image.Type.Sliced;
             marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(110, 50)); marker.alignment = TextAlignmentOptions.Center;
             var crosshair = Label("Crosshair", new Vector2(.5f, .5f), Vector2.zero, new Vector2(30, 30));
             crosshair.SetText("+"); crosshair.alignment = TextAlignmentOptions.Center;
-            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-25, 70), new Vector2(600, 40));
-            cooldown = Label("Cooldown", Vector2.right, new Vector2(-25, 25), new Vector2(360, 40));
+            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-72, 110), new Vector2(510, 60));
+            weaponLabel.fontSize = 32; weaponLabel.alignment = TextAlignmentOptions.MidlineRight; weaponLabel.color = PocketArenaStyle.Text;
+            cooldown = Label("Cooldown", Vector2.right, new Vector2(-72, 62), new Vector2(510, 40));
+            cooldown.fontSize = 26; cooldown.alignment = TextAlignmentOptions.MidlineRight; cooldown.color = PocketArenaStyle.Muted;
             usageBar = new GameObject("Weapon uses", typeof(RectTransform), typeof(Image)); usageBar.transform.SetParent(canvas.transform, false);
             var barRect = usageBar.GetComponent<RectTransform>(); barRect.anchorMin = barRect.anchorMax = barRect.pivot = Vector2.right;
-            barRect.anchoredPosition = new Vector2(-25, 115); barRect.sizeDelta = new Vector2(360, 12);
-            var background = usageBar.GetComponent<Image>(); background.color = new Color(.08f, .12f, .18f, .8f); background.raycastTarget = false;
+            barRect.anchoredPosition = new Vector2(-72, 192); barRect.sizeDelta = new Vector2(510, 12);
+            var background = usageBar.GetComponent<Image>(); background.color = PocketArenaStyle.Raised; background.raycastTarget = false;
             var fill = new GameObject("Remaining", typeof(RectTransform), typeof(Image)); fill.transform.SetParent(usageBar.transform, false);
             var fillRect = fill.GetComponent<RectTransform>(); fillRect.anchorMin = Vector2.zero; fillRect.anchorMax = Vector2.one;
             fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
             remaining = fill.GetComponent<Image>(); remaining.type = Image.Type.Filled; remaining.fillMethod = Image.FillMethod.Horizontal;
             usageSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(.5f, .5f));
             remaining.sprite = usageSprite;
-            remaining.color = new Color(.2f, .85f, .8f); remaining.raycastTarget = false;
+            remaining.color = PocketArenaStyle.Accent; remaining.raycastTarget = false;
             var flash = new GameObject("Damage taken", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(canvas.transform, false);
             var rect = flash.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
             injury = flash.GetComponent<Image>(); injury.color = new Color(1, 0, 0, .15f); injury.raycastTarget = false;
