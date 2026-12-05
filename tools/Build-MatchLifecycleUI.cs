@@ -45,6 +45,7 @@ namespace SmallArena.Tools
             }
             PrefabUtility.SaveAsPrefabAsset(hud, hudPath); PrefabUtility.UnloadPrefabContents(hud);
             AssetDatabase.SaveAssets();
+            PocketArenaUIBuilder.Build();
             foreach (var path in new[] { statePath, statePath + ".meta", rootPath, hudPath })
                 System.IO.File.WriteAllLines(path, Array.ConvertAll(System.IO.File.ReadAllLines(path), line => line.TrimEnd()));
             Debug.Log("M3.1 lifecycle state, server root and HUD prefabs saved; scenes preserved.");

@@ -3,6 +3,7 @@ using SmallArena.Networking;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 
 namespace SmallArena.Client.UI
 {
@@ -31,6 +32,10 @@ namespace SmallArena.Client.UI
         [SerializeField] private Button copyCodeButton = null;
         private string roomCode = "";
         private float copiedUntil;
+        private bool onlineSession;
+        [SerializeField] private TextMeshProUGUI startReasonText = null;
+        public string StartReason { get; private set; } = "";
+        public void SetOnlineSession(bool online) => onlineSession = online;
         public string DisplayedRoomCode => roomCode;
         public Button CopyCodeButton => copyCodeButton;
         private void OnEnable() { if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode); }
@@ -55,13 +60,19 @@ namespace SmallArena.Client.UI
         public void ShowError(string reason)
         {
             if (errorText != null) errorText.text = "Cannot join: " + reason;
-            if (errorPanel != null) errorPanel.SetActive(true);
+            OpenError();
         }
         public void DismissError() { if (errorPanel != null) errorPanel.SetActive(false); }
         public void ShowSessionError(string message)
         {
             if (errorText != null) errorText.text = message;
-            if (errorPanel != null) errorPanel.SetActive(true);
+            OpenError();
+        }
+        private void OpenError()
+        {
+            if (errorPanel == null) return;
+            if (errorPanel.GetComponent<ModalFocus>() == null) errorPanel.AddComponent<ModalFocus>();
+            errorPanel.SetActive(true);
         }
         public TMP_InputField Address => address;
         public Button HostButton => hostButton;
@@ -80,12 +91,15 @@ namespace SmallArena.Client.UI
             connectionPanel.SetActive(false);
             roomPanel.SetActive(false);
             GetComponent<MultiplayerHubController>()?.Hide();
+            var play = menuCard.GetComponentsInChildren<Button>().FirstOrDefault(button => button.name == "SinglePlayerButton");
+            if (EventSystem.current != null && play != null) EventSystem.current.SetSelectedGameObject(play.gameObject);
         }
         public void Render(LobbySnapshot snapshot, bool connecting, string status)
         {
             var inRoom = snapshot.Phase != LobbyPhase.Offline;
             menuCard.SetActive(false);
             connectionPanel.SetActive(!inRoom && GetComponent<MultiplayerHubView>() == null);
+            var enteredRoom = inRoom && !roomPanel.activeSelf;
             roomPanel.SetActive(inRoom);
             hostButton.interactable = joinButton.interactable = !connecting;
             address.interactable = !connecting;
@@ -107,22 +121,31 @@ namespace SmallArena.Client.UI
                 var member = members.FirstOrDefault(item => item.SlotIndex == index);
                 if (index < slotNames.Length && slotNames[index] != null)
                     slotNames[index].text = occupied
-                        ? $"{index + 1}. Player {member.ConnectionId + 1}{(member.IsHost ? " (Host)" : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
+                        ? $"{index + 1}. Player {member.ConnectionId + 1}{(member.IsLeader ? (onlineSession ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
                         : $"{index + 1}. Empty slot";
                 if (index < slotStatuses.Length && slotStatuses[index] != null)
                 {
                     slotStatuses[index].text = !occupied ? "Waiting..." : member.IsDisconnectedGrace ? "Reconnecting..." : member.IsReady ? "READY" : "Not Ready";
-                    slotStatuses[index].color = !occupied ? Color.gray : member.IsReady
-                        ? new Color(0.3f, 0.9f, 0.45f) : new Color(1f, 0.6f, 0.25f);
+                    slotStatuses[index].color = !occupied ? PocketArenaStyle.Muted : member.IsReady
+                        ? PocketArenaStyle.Health : PocketArenaStyle.Text;
                 }
             }
             var local = members.FirstOrDefault(member => member.ConnectionId == snapshot.LocalConnectionId);
             readyLabel.text = local.IsReady ? "Not Ready" : "Ready";
-            readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && !local.IsDisconnectedGrace;
+            readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && members.Any(m => m.ConnectionId == snapshot.LocalConnectionId) && !local.IsDisconnectedGrace;
             startButton.gameObject.SetActive(local.IsHost);
             startButton.interactable = local.IsHost && snapshot.CanStart;
             leaveButton.interactable = snapshot.Phase == LobbyPhase.Waiting;
+            var leaderName = onlineSession ? "Leader" : "Host";
+            StartReason = snapshot.Phase == LobbyPhase.Loading ? "Starting match..."
+                : !local.IsLeader ? "Waiting for the " + leaderName + " to start."
+                : members.Length < 2 ? "Need at least 2 players to start."
+                : members.Any(m => !m.IsReady || m.IsDisconnectedGrace) ? "Waiting for all players to be Ready."
+                : !snapshot.CanStart ? "Waiting for the server."
+                : "All players Ready. Start the match.";
+            if (startReasonText != null) startReasonText.text = StartReason;
             if (snapshot.Phase == LobbyPhase.Loading) membersText.text += "\n\nStarting match...";
+            if (enteredRoom && EventSystem.current != null) EventSystem.current.SetSelectedGameObject(readyButton.gameObject);
         }
     }
 }

@@ -51,6 +51,7 @@ namespace SmallArena.Tools
             config.ApplyModifiedPropertiesWithoutUndo();
             PrefabUtility.SaveAsPrefabAsset(root, rootPath); PrefabUtility.UnloadPrefabContents(root);
             AssetDatabase.SaveAssets();
+            PocketArenaUIBuilder.Build();
             foreach (var file in new[] { path, rootPath })
                 System.IO.File.WriteAllLines(file, Array.ConvertAll(System.IO.File.ReadAllLines(file), line => line.TrimEnd()));
             Debug.Log("M3.2 scoreboard, feed and competitive result HUD saved; scenes preserved.");

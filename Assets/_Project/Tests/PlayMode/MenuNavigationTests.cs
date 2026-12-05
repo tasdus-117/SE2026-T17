@@ -62,7 +62,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator MainMenu_HasFourConfiguredButtons_AndInputSystemMouseSupport()
+        public IEnumerator MainMenu_HasThreePlayableActions_AndInputSystemMouseSupport()
         {
             yield return LoadMainMenu();
             var canvas = Object.FindAnyObjectByType<MainMenuController>().GetComponent<Canvas>();
@@ -72,10 +72,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(canvas.renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
             Assert.That(canvas.GetComponent<CanvasScaler>().referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
             Assert.That(canvas.GetComponent<GraphicRaycaster>().enabled, Is.True);
-            Assert.That(canvas.GetComponentsInChildren<Button>().Length, Is.EqualTo(4));
+            Assert.That(canvas.GetComponentsInChildren<Button>().Select(button => button.name),
+                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "ExitButton" }));
             Assert.That(ButtonNamed("SinglePlayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("MultiplayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("TutorialButton").interactable, Is.False);
+            Assert.That(ButtonNamed("TutorialButton").gameObject.activeInHierarchy, Is.False, "Unimplemented actions stay out of player navigation.");
             Assert.That(ButtonNamed("ExitButton").interactable, Is.True);
             Assert.That(ButtonNamed("ExitButton").onClick.GetPersistentMethodName(0), Is.EqualTo("OnExitClicked"));
             Assert.That(EventSystem.current.currentInputModule, Is.TypeOf<InputSystemUIInputModule>());
@@ -90,6 +92,9 @@ namespace SmallArena.Tests.PlayMode
             ButtonNamed("SinglePlayerButton").onClick.Invoke();
             yield return WaitForScene("Arena_MVP");
             AssertFreshMatch();
+            Assert.That(Object.FindObjectsByType<TMPro.TextMeshProUGUI>()
+                .Count(text => text.gameObject.activeInHierarchy && text.text != null && text.text.StartsWith("Damage:")), Is.EqualTo(1),
+                "Show player damage once; the bot HP panel must not duplicate the player's damage stat.");
         }
 
         [UnityTest]
