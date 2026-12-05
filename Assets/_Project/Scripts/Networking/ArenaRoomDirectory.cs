@@ -21,13 +21,10 @@ namespace SmallArena.Networking
         private RoomDirectoryPhase directoryPhase;
         private int directoryPlayers;
         private string browserFingerprint = "";
-        private double nextBrowserPoll;
         private int joinAttempt;
-        private bool browsing;
 
         public void SetBrowsing(bool active)
         {
-            browsing = active;
             if (!active) CancelRoomCodeJoin();
         }
 
@@ -149,7 +146,7 @@ namespace SmallArena.Networking
                 StopClient(); return false;
             }
             CurrentRoomCode = snapshot.RoomCode ?? ""; IsRoomPublic = snapshot.IsPublic;
-            lobbyAdmitted = true;
+            lobbyAdmitted = true; pendingDirectoryAction = false;
             return true;
         }
         private void StopDirectoryHosting()
@@ -189,8 +186,6 @@ namespace SmallArena.Networking
                 // Lobby snapshots must carry the new code even if roster/readiness did not change.
                 RoomDirectoryIdentityChanged?.Invoke();
             }
-            if (browsing && Time.realtimeSinceStartupAsDouble >= nextBrowserPoll)
-            { nextBrowserPoll = Time.realtimeSinceStartupAsDouble + 5; roomDirectory.Refresh(); }
             var rooms = roomDirectory.GetPublicRooms();
             var fingerprint = string.Join("|", rooms.Select(r => r.RoomCode + ":" + r.CurrentPlayers + ":" + r.Phase + ":" + r.RoomName + ":" + r.HostDisplayName));
             if (fingerprint != browserFingerprint)

@@ -22,6 +22,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI listTitle = null, actionHint = null;
         private readonly List<GameObject> rows = new List<GameObject>();
         private string fingerprint;
+        private bool? displayedOnline;
         public bool Visible => panel != null && panel.activeSelf;
         public TMP_InputField RoomCodeInput => roomCodeInput;
         public Button HostButton => hostButton;
@@ -39,6 +40,8 @@ namespace SmallArena.Client.UI
         }
         public void SetMode(bool online)
         {
+            if (displayedOnline == online) return;
+            displayedOnline = online;
             PocketArenaStyle.Button(lanButton, !online); PocketArenaStyle.Button(onlineButton, online);
             if (lanButton != null) lanButton.GetComponentInChildren<TMP_Text>().text = online ? "LAN" : "LAN  /  Selected";
             if (onlineButton != null) onlineButton.GetComponentInChildren<TMP_Text>().text = online ? "Online  /  Selected" : "Online";
@@ -63,7 +66,7 @@ namespace SmallArena.Client.UI
         public void Render(RoomBrowserState state, Action<string> join)
         {
             emptyText.text = "No public rooms found. Host a room or refresh.";
-            statusText.text = state.Status;
+            statusText.text = state.Status + (state.IsRefreshing ? (state.Status.Length == 0 ? "" : "\n") + "Refreshing rooms..." : "");
             hostButton.interactable = joinCodeButton.interactable = roomCodeInput.interactable = !state.Busy;
             refreshButton.interactable = !state.Busy;
             hostButton.GetComponentInChildren<TMP_Text>().color = state.Busy ? PocketArenaStyle.Muted : PocketArenaStyle.Ink;

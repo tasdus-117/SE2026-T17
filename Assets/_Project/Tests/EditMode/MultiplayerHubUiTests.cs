@@ -12,7 +12,8 @@ namespace SmallArena.Tests.EditMode
             public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
             public RoomSessionMode ActiveSessionMode => RoomSessionMode.Offline;
             public bool OnlineConfigured => false;
-            public bool DirectoryBusy => false;
+            public bool DirectoryBusy { get; set; }
+            public bool DirectoryRefreshing { get; set; }
             public string DirectoryStatus => "";
             public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
 
@@ -107,6 +108,28 @@ namespace SmallArena.Tests.EditMode
             {
                 state.Show(0); state.Host(); state.Host(); Assert.That(browser.Hosts, Is.EqualTo(1));
                 state.ReportConnectionState(false,"Room directory unavailable."); Assert.That(state.Busy, Is.False);
+            }
+        }
+        [Test] public void BackgroundRefreshDoesNotLockActions_ButPendingActionSurvivesDisconnectedReports()
+        {
+            var browser = new Browser { DirectoryRefreshing = true };
+            using (var state = new RoomBrowserState(browser))
+            {
+                state.Show(0);
+                foreach (var time in new[] { 2.0, 4.0, 6.0 })
+                {
+                    state.Tick(time); state.ReportConnectionState(false, "Directory unavailable.");
+                    Assert.That(state.IsRefreshing, Is.True); Assert.That(state.Busy, Is.False);
+                    Assert.That(state.Status, Is.EqualTo("Directory unavailable."));
+                }
+                Assert.That(browser.Refreshes, Is.EqualTo(4));
+                state.Host(); browser.DirectoryBusy = true;
+                state.ReportConnectionState(false, ""); state.Host();
+                Assert.That(state.Busy, Is.True); Assert.That(browser.Hosts, Is.EqualTo(1));
+                browser.DirectoryBusy = false;
+                state.ReportConnectionState(false, "No dedicated rooms available.");
+                Assert.That(state.Busy, Is.False); Assert.That(state.IsRefreshing, Is.True);
+                state.Hide(); Assert.That(state.Busy, Is.False);
             }
         }
     }

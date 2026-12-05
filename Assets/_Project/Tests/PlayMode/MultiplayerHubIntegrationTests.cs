@@ -25,6 +25,7 @@ namespace SmallArena.Tests.PlayMode
             public RoomSessionMode ActiveSessionMode => RoomSessionMode.Offline;
             public bool OnlineConfigured => false;
             public bool DirectoryBusy => false;
+            public bool DirectoryRefreshing => false;
             public string DirectoryStatus => "";
             public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
 

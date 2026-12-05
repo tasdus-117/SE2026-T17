@@ -15,7 +15,9 @@ namespace SmallArena.Networking
         public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
         public RoomSessionMode ActiveSessionMode { get; private set; } = RoomSessionMode.Offline;
         public bool OnlineConfigured => !string.IsNullOrEmpty(directoryOptions?.Url);
-        public bool DirectoryBusy => pendingDirectoryAction || roomDirectory is HttpRoomDirectoryService http && http.Busy;
+        public bool DirectoryBusy => pendingDirectoryAction || NetworkClient.active && !lobbyAdmitted
+            || roomDirectory is HttpRoomDirectoryService http && http.Busy;
+        public bool DirectoryRefreshing => roomDirectory is HttpRoomDirectoryService http && http.IsRefreshing;
         public string DirectoryStatus => ConnectionStatus != "" ? ConnectionStatus : (roomDirectory as HttpRoomDirectoryService)?.Status ?? "";
         private bool DirectoryShutdownPending => (roomDirectory as HttpRoomDirectoryService)?.ShutdownPending == true;
 
@@ -50,7 +52,6 @@ namespace SmallArena.Networking
             http.AllocateOnlineRoom((room, failure) =>
             {
                 if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
-                pendingDirectoryAction = false;
                 if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure); return; }
                 try { JoinDedicatedRoom(room.Endpoint(), room.ownerKey); }
                 finally { room.ownerKey = null; }
@@ -58,12 +59,12 @@ namespace SmallArena.Networking
         }
         private void ResolveOnlineRoom(string code, Action<RoomJoinFailureReason> completed)
         {
+            if (NetworkClient.active || NetworkServer.active || DirectoryBusy) { completed(RoomJoinFailureReason.ServiceUnavailable); return; }
             if (!(Directory() is HttpRoomDirectoryService http)) { completed(RoomJoinFailureReason.ServiceUnavailable); return; }
             var attempt = ++joinAttempt; pendingDirectoryAction = true; ConnectionStatus = "Finding Online room...";
             http.ResolveByCode(code, result =>
             {
                 if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
-                pendingDirectoryAction = false;
                 if (!result.Success) { DirectoryFailed(result.FailureReason); completed(result.FailureReason); return; }
                 JoinResolvedRoom(result.Endpoint); completed(RoomJoinFailureReason.None);
             });

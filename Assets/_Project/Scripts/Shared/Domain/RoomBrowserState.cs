@@ -13,6 +13,7 @@ namespace SmallArena.Domain
         public bool Visible { get; private set; }
         private bool actionBusy;
         public bool Busy => actionBusy || port.DirectoryBusy;
+        public bool IsRefreshing => port.DirectoryRefreshing;
         public string Status { get; private set; } = "";
         public IReadOnlyList<RoomListingInfo> Rooms { get; private set; } = Array.Empty<RoomListingInfo>();
         public event Action Changed;

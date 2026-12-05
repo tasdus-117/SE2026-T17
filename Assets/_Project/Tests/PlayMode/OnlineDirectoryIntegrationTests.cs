@@ -59,19 +59,69 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ConfiguredOnline_ListsRoomsAndBusySurvivesNativeDisconnectedStatus()
+        public IEnumerator ConfiguredOnline_ListsRoomsWithoutLockingActionsDuringRefresh()
         {
             var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
             hub.SelectOnline(); var screen = hub.GetComponent<MultiplayerHubView>();
-            Assert.That(manager.DirectoryBusy, Is.True);
+            Assert.That(manager.DirectoryRefreshing, Is.True);
+            Assert.That(manager.DirectoryBusy, Is.False);
             hub.ReportConnectionState(false, "");
-            Assert.That(screen.HostButton.interactable, Is.False);
+            Assert.That(screen.HostButton.interactable && screen.JoinCodeButton.interactable, Is.True);
+            Assert.That(screen.StatusText, Does.Contain("Refreshing rooms"));
             exchange.Replies.Last()(200, "{\"rooms\":[" + Room(Guid.NewGuid().ToString("N")) + "]}");
             Assert.That(screen.RowCount, Is.EqualTo(1));
             Assert.That(screen.HostButton.interactable, Is.True);
             Assert.That(NetworkServer.active || NetworkClient.active, Is.False);
             yield return null;
+        }
+        [UnityTest]
+        public IEnumerator SlowFailingPolls_NeverLockOrRelabelCreate_AllocationLocksUntilTerminalError()
+        {
+            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            var label = screen.HostButton.GetComponentInChildren<TMPro.TMP_Text>();
+            var originalLabel = label.text; var originalColor = label.color;
+            var slowUntil = Time.realtimeSinceStartupAsDouble + 2.2;
+            while (Time.realtimeSinceStartupAsDouble < slowUntil)
+            {
+                hub.ReportConnectionState(false, "");
+                Assert.That(screen.HostButton.interactable && screen.JoinCodeButton.interactable, Is.True);
+                Assert.That(label.text, Is.EqualTo(originalLabel)); Assert.That(label.color, Is.EqualTo(originalColor));
+                yield return null;
+            }
+            Assert.That(exchange.Paths.Count(path => path == "GET /v1/rooms"), Is.EqualTo(1), "Never overlap list requests.");
+            exchange.Replies[0](503, "{\"code\":\"service_unavailable\"}");
+            for (var poll = 2; poll <= 3; poll++)
+            {
+                yield return Until(() => exchange.Paths.Count(path => path == "GET /v1/rooms") == poll);
+                Assert.That(screen.StatusText, Does.Contain("unavailable").And.Contain("Refreshing rooms"));
+                for (var frame = 0; frame < 3; frame++)
+                {
+                    Assert.That(screen.HostButton.interactable && screen.JoinCodeButton.interactable, Is.True);
+                    Assert.That(label.text, Is.EqualTo(originalLabel)); Assert.That(label.color, Is.EqualTo(originalColor));
+                    yield return null;
+                }
+                if (poll == 2) exchange.Replies.Last()(503, "{\"code\":\"service_unavailable\"}");
+            }
+            var backgroundReply = exchange.Replies.Last();
+            screen.HostButton.onClick.Invoke(); screen.HostButton.onClick.Invoke();
+            Assert.That(exchange.Paths.Count(path => path == "POST /v1/rooms/allocate"), Is.EqualTo(1));
+            var allocationReply = exchange.Replies.Last();
+            for (var frame = 0; frame < 3; frame++)
+            {
+                hub.ReportConnectionState(false, "");
+                Assert.That(screen.HostButton.interactable || screen.JoinCodeButton.interactable, Is.False);
+                yield return null;
+            }
+            allocationReply(503, "{\"code\":\"no_available_rooms\"}");
+            Assert.That(screen.HostButton.interactable && screen.JoinCodeButton.interactable, Is.True);
+            Assert.That(manager.DirectoryRefreshing, Is.True);
+            Assert.That(screen.StatusText, Does.Contain("No dedicated rooms available"));
+            backgroundReply(503, "{\"code\":\"service_unavailable\"}");
+            Assert.That(screen.StatusText, Does.Contain("No dedicated rooms available"));
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False, "No fallback host/client on allocation failure.");
         }
         [UnityTest]
         public IEnumerator CancelledAllocate_IgnoresLateOwnerCredential_AndNeverStartsHostOrClient()
@@ -97,8 +147,10 @@ namespace SmallArena.Tests.PlayMode
             var result = RoomJoinFailureReason.None;
             manager.JoinRoomByCode("abc234", failure => result = failure);
             Assert.That(exchange.Paths.Last(), Is.EqualTo("GET /v1/rooms/code/ABC234"));
+            Assert.That(manager.DirectoryBusy, Is.True);
             exchange.Replies.Last()(401, "{\"code\":\"unauthorized\"}");
             Assert.That(result, Is.EqualTo(RoomJoinFailureReason.Unauthorized));
+            Assert.That(manager.DirectoryBusy, Is.False);
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
             yield return null;
         }
@@ -140,6 +192,8 @@ namespace SmallArena.Tests.PlayMode
             exchange.Replies.Last()(200, Room(epoch, key: key));
             Assert.That(NetworkClient.active, Is.True);
             Assert.That(NetworkServer.active, Is.False, "Allocate must call StartClient, never StartHost.");
+            hub.ReportConnectionState(false, "");
+            Assert.That(manager.DirectoryBusy, Is.True, "Keep the action locked through Mirror connection/admission.");
             NetworkServer.OnConnectedEvent += connection => connection.isAuthenticated = true;
             NetworkServer.Listen(4);
             NetworkServer.RegisterHandler<DedicatedRoomAdmissionRequest>((connection, request) =>

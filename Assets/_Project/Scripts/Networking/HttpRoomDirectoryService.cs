@@ -15,13 +15,13 @@ namespace SmallArena.Networking
         private long revision;
         private int generation;
         private bool disposed, listPending, actionPending;
-        private double nextRefresh;
         public event Action Changed;
         public bool IsAvailable => !disposed && LastFailure == RoomJoinFailureReason.None;
-        public bool Busy => listPending || actionPending;
+        public bool Busy => actionPending;
+        public bool IsRefreshing => listPending;
         public bool ShutdownPending => reporter?.ShutdownPending == true;
         public RoomJoinFailureReason LastFailure { get; private set; }
-        public string Status => Busy ? "Contacting room service..." : RoomBrowserState.FailureText(LastFailure);
+        public string Status => RoomBrowserState.FailureText(LastFailure);
         public HttpRoomDirectoryService(string url, Func<double> clock = null, DirectoryExchange exchange = null, DedicatedRoomDirectoryReporter reporter = null)
         {
             now = clock ?? (() => Time.realtimeSinceStartupAsDouble); cache = new RoomDirectory(now, 15);
@@ -41,8 +41,8 @@ namespace SmallArena.Networking
         }
         public void Refresh()
         {
-            if (disposed || reporter != null || listPending || now() < nextRefresh) return;
-            nextRefresh = now() + 2; listPending = true; var epoch = generation; Changed?.Invoke();
+            if (disposed || reporter != null || listPending) return;
+            listPending = true; var epoch = generation; Changed?.Invoke();
             http.Send("GET", "/v1/rooms", null, (status, text) =>
             {
                 if (disposed || epoch != generation) return;
@@ -102,7 +102,7 @@ namespace SmallArena.Networking
         }
         public void CancelPending()
         {
-            generation++; http.Dispose(); listPending = actionPending = false; nextRefresh = 0;
+            generation++; http.Dispose(); listPending = actionPending = false;
         }
         public void Dispose() { if (disposed) return; disposed = true; generation++; http.Dispose(); reporter?.Dispose(); }
     }
