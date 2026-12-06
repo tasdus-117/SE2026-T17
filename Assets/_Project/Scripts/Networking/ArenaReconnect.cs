@@ -227,6 +227,15 @@ namespace SmallArena.Networking
                 foreach (var row in match.Scores)
                     if (row.ParticipantId == participant.ParticipantId && row.LifeId >= participant.LifeId) { rowFound = true; break; }
                 if (!rowFound) return BaselineWaiting("participant state");
+                if (participant.NetId != 0 && NetworkClient.spawned.TryGetValue(participant.NetId, out var actor))
+                {
+                    var replica = actor.GetComponent<NetworkHealth>();
+                    if (replica == null || replica.LifeId < participant.LifeId) return BaselineWaiting("life state");
+                    if (replica.LifeId == participant.LifeId && replica.ProtectionUntil < participant.ProtectionUntil)
+                        return BaselineWaiting("spawn protection");
+                    if (match.StateRevision == snapshot.StateRevision && replica.LifeId == participant.LifeId
+                        && replica.WeaponKind != participant.WeaponKind) return BaselineWaiting("weapon identity");
+                }
             }
             // A newer authoritative revision may already include a pickup/death. Never roll it back to this snapshot.
             if (match.StateRevision == snapshot.StateRevision)

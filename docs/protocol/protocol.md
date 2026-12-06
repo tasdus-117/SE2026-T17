@@ -1,5 +1,34 @@
 # Khung tài liệu giao thức
 
+## Expressive combat — approved extension, protocol 6
+
+The expressive-combat implementation extends the existing weapon and reconnect
+contracts. `WeaponMode` numeric values remain unchanged. `WeaponKind` is explicit:
+Unarmed=0, Slipper=1, FishGun=2, Broom=3. Existing serialized DamageBuff pickup=0
+intentionally presents/equips the slipper; RangedWeapon=1 remains ranged;
+Ammo=2 remains unsupported; Broom pickup=3 is appended.
+
+ReconnectProtocol.Version is 6 (previously 5). Rebuild matching client/server
+binaries: the participant baseline now includes exact weapon kind and a pending
+melee action; attack/impact events include kind and absolute contact time. Mirror
+spawn state replicates the same state and NetworkHealth's protection deadline.
+Existing version rejection and baseline ACK barriers remain mandatory.
+
+Equipped melee reserves resources/cooldown at acceptance, captures its profile,
+and resolves once at server contact time: slipper 0.08 s, broom 0.20 s. Unarmed
+contact remains immediate. The last durability use resolves with its captured
+weapon even though the loadout becomes empty. Impact confirmation is distinct
+from acceptance. Stale life/binding/session and terminal-phase contact is canceled.
+Protection uses the existing half-open interval ending at ProtectionUntil; it
+rejects damage and knockback from melee, projectiles and throws. Reconnect never
+adds time. Impulses are computed by authority and integrated through the existing
+collision-aware movement; clients provide no force, muzzle origin or damage.
+
+This approved extension changes equipped-melee tuning only. Unarmed M3 defaults,
+HP, damage/resource counts, throw physics, room capacity and phase/input gates
+remain as specified by the existing contracts. See the approved
+[design](../superpowers/specs/2026-12-05-expressive-combat-design.md) for tuning.
+
 Hợp đồng logic cần được mô tả dù Mirror phụ trách serialization và truyền mạng.
 
 | Thông điệp dự kiến | Hướng | Ý nghĩa | Kiểm tra chính |

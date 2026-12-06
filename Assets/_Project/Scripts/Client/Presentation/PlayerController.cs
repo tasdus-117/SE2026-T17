@@ -24,24 +24,30 @@ namespace SmallArena.Client
         private NetworkIdentity netIdentity;
         private NetworkMovement networkMovement;
         private ICombatPresentationSource combatPresentation;
+        private ICombatMotionSource motionSource;
+        private readonly CombatImpulse impulse = new CombatImpulse();
+        private void AcceptImpulse(float x, float z, bool recoil)
+        { if (netIdentity == null) impulse.Push(x, z, Time.timeAsDouble, recoil); }
 
         public bool IsMovementReady => isActiveAndEnabled && characterController != null
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;
 
         public void EndMatch() => enabled = false;
-        public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) verticalVelocity = 0; }
+        public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) { verticalVelocity = 0; impulse.Clear(); } }
 
         private void Reset() => BindComponents();
 
         private void Awake() => BindComponents();
 
-        private void OnEnable() => verticalVelocity = 0f;
+        private void OnEnable() { verticalVelocity = 0f; impulse.Clear(); if (motionSource != null) motionSource.ImpulseAccepted += AcceptImpulse; }
+        private void OnDisable() { if (motionSource != null) motionSource.ImpulseAccepted -= AcceptImpulse; impulse.Clear(); }
 
         private void BindComponents()
         {
             netIdentity = GetComponent<NetworkIdentity>();
             networkMovement = GetComponent<NetworkMovement>();
             combatPresentation = GetComponent<ICombatPresentationSource>();
+            motionSource = GetComponent<ICombatMotionSource>();
             if (characterController == null) characterController = GetComponent<CharacterController>();
             if (inputHandler == null) inputHandler = GetComponent<PlayerInputHandler>();
         }
@@ -72,6 +78,8 @@ namespace SmallArena.Client
 
             verticalVelocity += gravity * Time.deltaTime;
             var motion = (moveDir + Vector3.up * verticalVelocity) * Time.deltaTime;
+            var push = impulse.Step(Time.timeAsDouble, Time.deltaTime);
+            motion += new Vector3((float)push.X, 0, (float)push.Z);
             var collisions = characterController.Move(motion);
             if ((collisions & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
                 verticalVelocity = 0f;

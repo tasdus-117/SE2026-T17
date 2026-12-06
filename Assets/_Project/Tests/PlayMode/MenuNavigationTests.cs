@@ -133,6 +133,7 @@ namespace SmallArena.Tests.PlayMode
             var combat = Object.FindAnyObjectByType<CombatController>();
             var pickup = Object.FindAnyObjectByType<WeaponPickup>();
             Assert.That(pickup.TryCollect(combat, pickup.transform.position), Is.True);
+            yield return new WaitForSeconds(1.05f); // Wait for spawn protection before testing death/replay.
             GameObject.Find("Bot").GetComponent<Health>().TakeDamage(10);
             var ui = Object.FindAnyObjectByType<MatchUI>();
             for (var cycle = 0; cycle < 3; cycle++) { ui.enabled = false; ui.enabled = true; }
@@ -159,6 +160,7 @@ namespace SmallArena.Tests.PlayMode
             ButtonNamed("SinglePlayerButton").onClick.Invoke();
             yield return WaitForScene("Arena_MVP");
             var previousManager = Object.FindAnyObjectByType<GameManager>();
+            yield return new WaitForSeconds(1.05f);
             GameObject.Find("Bot").GetComponent<Health>().TakeDamage(10);
             Assert.That(previousManager.CurrentState, Is.EqualTo(MatchState.Victory));
             ButtonNamed("ExitToMenuButton").onClick.Invoke();
@@ -225,6 +227,7 @@ namespace SmallArena.Tests.PlayMode
             var playerHud = Object.FindAnyObjectByType<NetworkHealthHUD>();
             Assert.That(playerHud.IsVisible, Is.True, "Singleplayer must show the same local-player HP bar as multiplayer.");
             Assert.That(playerHud.HealthView.HealthBar.value, Is.EqualTo(10));
+            yield return new WaitForSeconds(1.05f);
             combat.GetComponent<Health>().TakeDamage(1); yield return null;
             Assert.That(playerHud.HealthView.HealthBar.value, Is.EqualTo(9));
             void Collect(WeaponPickup item)
@@ -235,7 +238,7 @@ namespace SmallArena.Tests.PlayMode
             }
             var club = WeaponPickup.ActivePickups.First(item => item.gameObject.scene == combat.gameObject.scene && item.Kind == CombatPickupKind.DamageBuff);
             Collect(club); yield return null;
-            Assert.That(visual.WeaponVisible, Is.True); Assert.That(hud.WeaponText, Does.Contain("CLUB").And.Contain("12/12"));
+            Assert.That(visual.WeaponVisible, Is.True); Assert.That(hud.WeaponText, Does.Contain("SLIPPER").And.Contain("12/12"));
             combat.SubmitAim(0, -1); Assert.That(combat.RemainingUses, Is.EqualTo(11));
             yield return new WaitForSeconds(1.05f); Assert.That(combat.TryThrow(0, -1), Is.True);
             var gun = WeaponPickup.ActivePickups.First(item => item.gameObject.scene == combat.gameObject.scene && item.Kind == CombatPickupKind.RangedWeapon && !item.IsBullet);

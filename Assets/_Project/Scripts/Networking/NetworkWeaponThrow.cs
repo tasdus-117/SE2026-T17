@@ -22,7 +22,7 @@ namespace SmallArena.Networking
         private ulong localFacingSequence, localThrowSequence, executionSequence;
         private CombatWeaponDrop? pendingDrop;
         public Vector3 MuzzlePosition => transform.position + ShotMuzzleOffset + Vector3.Cross(Vector3.up, facingDirection) * -.42f + facingDirection * .65f;
-        private bool CanRequest => isLocalPlayer && isClient && NetworkClient.ready && health != null && health.CanAct
+        private bool CanRequest => isActiveAndEnabled && isLocalPlayer && isClient && NetworkClient.ready && health != null && health.CanAct
             && (!(NetworkManager.singleton is ArenaNetworkManager manager) || manager.ClientBaselineReady);
         public void RequestFacing(Vector3 direction)
         {
@@ -38,7 +38,7 @@ namespace SmallArena.Networking
         }
         private bool ValidOwner(NetworkConnectionToClient sender) => sender != null && sender.isAuthenticated && sender == connectionToClient
             && sender.identity == netIdentity && NetworkServer.connections.TryGetValue(sender.connectionId, out var current) && ReferenceEquals(current, sender);
-        private bool ValidAction(ShotIntent intent, NetworkConnectionToClient sender, ShotRequestGate gate) => ValidOwner(sender)
+        private bool ValidAction(ShotIntent intent, NetworkConnectionToClient sender, ShotRequestGate gate) => isActiveAndEnabled && ValidOwner(sender)
             && health.IsLifecycleBound && health.CanAct && health.AcceptsBinding(intent.BindingGeneration)
             && gate.Process(health.LifeId, intent.LifeId, intent.Sequence, intent.Timestamp, NetworkTime.localTime,
                 health.BindingGeneration, intent.BindingGeneration, health.IsBindingReady) == ShotRejection.None;
@@ -51,12 +51,13 @@ namespace SmallArena.Networking
         {
             if (!ValidAction(intent, sender, throwGate) || ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return;
             var weapon = health.WeaponMode;
+            var kind = health.WeaponKind;
             var drop = health.ThrowCombatWeapon(); if (!drop.HasValue) return;
             attackPoseUntil = NetworkTime.time + .5;
             pendingDrop = drop;
             var origin = MuzzlePosition;
             LastExecution = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
-                Weapon = weapon, IsThrow = true, Outcome = HitOutcome.Missed, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
+                Weapon = weapon, Kind = kind, IsThrow = true, Outcome = HitOutcome.Missed, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
                 ImpactX = origin.x + facingDirection.x * 10, ImpactY = origin.y, ImpactZ = origin.z + facingDirection.z * 10 };
             PublishExecution(sender, intent.Sequence, intent.BindingGeneration);
         }

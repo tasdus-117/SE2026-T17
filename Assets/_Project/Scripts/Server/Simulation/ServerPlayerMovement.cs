@@ -29,6 +29,8 @@ namespace SmallArena.Server.Simulation
         private uint lastSequence;
         private uint lastJumpSequence;
         private double lastInputTime;
+        private readonly SmallArena.Domain.CombatImpulse impulse = new SmallArena.Domain.CombatImpulse();
+        private void AcceptImpulse(float x, float z, bool recoil) => impulse.Push(x, z, NetworkTime.localTime, recoil);
 
         public uint SimulationTick { get; private set; }
         public uint LastAcceptedSequence => lastSequence;
@@ -52,6 +54,8 @@ namespace SmallArena.Server.Simulation
             lastSequence = lastJumpSequence = SimulationTick = 0;
             character.enabled = true;
             bridge.ServerInputReceived += ReceiveInput;
+            health.ImpulseAccepted += AcceptImpulse;
+            health.OnLifecycleChanged += impulse.Clear;
         }
 
         public override void OnStartClient()
@@ -63,6 +67,8 @@ namespace SmallArena.Server.Simulation
         public override void OnStopServer()
         {
             bridge.ServerInputReceived -= ReceiveInput;
+            health.ImpulseAccepted -= AcceptImpulse;
+            health.OnLifecycleChanged -= impulse.Clear;
             ClearIntent();
         }
 
@@ -74,6 +80,7 @@ namespace SmallArena.Server.Simulation
             verticalVelocity = 0f;
             pendingJump = hasInput = false;
             lastInputTime = 0d;
+            impulse.Clear();
             // Temporary revocation must not reopen either replay watermark.
         }
         public void ClearRuntimeInput()
@@ -145,7 +152,8 @@ namespace SmallArena.Server.Simulation
             }
             var speed = (float)(health?.MovementSpeed ?? MoveSpeed);
             var velocity = new Vector3(direction.x * speed, verticalVelocity, direction.y * speed);
-            var collisions = character.Move(velocity * Time.fixedDeltaTime);
+            var push = impulse.Step(serverTime, Time.fixedDeltaTime);
+            var collisions = character.Move(velocity * Time.fixedDeltaTime + new Vector3((float)push.X, 0, (float)push.Z));
             if ((collisions & CollisionFlags.Above) != 0 && verticalVelocity > 0f) verticalVelocity = 0f;
             SimulationTick = unchecked(SimulationTick + 1);
         }

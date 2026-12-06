@@ -14,6 +14,7 @@ namespace SmallArena.Server.Combat
         [SerializeField] private WeaponPickup initialPickup;
         private CombatController combat;
         private bool allowed, ended, initialGunPlaced;
+        private bool initialBroomPlaced;
         private double nextPlacement, nextRenewal;
         private readonly List<WeaponPickup> spawned = new List<WeaponPickup>(4);
         private readonly List<Vector3> players = new List<Vector3>(4);
@@ -60,7 +61,7 @@ namespace SmallArena.Server.Combat
                     spawned.RemoveAt(i);
                 }
             var now = Time.timeAsDouble;
-            if (now < nextPlacement || initialGunPlaced && now < nextRenewal) return;
+            if (now < nextPlacement || initialGunPlaced && initialBroomPlaced && now < nextRenewal) return;
             nextPlacement = now + .5;
             if (ActivePickupCount >= 4) return;
             players.Clear(); pickups.Clear();
@@ -71,17 +72,18 @@ namespace SmallArena.Server.Combat
                 if (item != null && item.gameObject.scene == gameObject.scene && !item.IsCollected && !item.IsBullet)
                     pickups.Add(item.transform.position);
             if (!LootSpawnPlacement.TrySelect(arenaFloor, players, pickups, random.Next(), out var position, out _)) return;
-            var kind = !initialGunPlaced || random.Next(2) == 1 ? CombatPickupKind.RangedWeapon : CombatPickupKind.DamageBuff;
+            var kind = !initialGunPlaced ? CombatPickupKind.RangedWeapon : !initialBroomPlaced ? CombatPickupKind.Broom
+                : new[] { CombatPickupKind.DamageBuff, CombatPickupKind.Broom, CombatPickupKind.RangedWeapon }[random.Next(3)];
             var created = WeaponPickup.Create(initialPickup, position, kind, arenaFloor.transform);
             spawned.Add(created);
             if (!initialGunPlaced) initialGunPlaced = true;
-            else nextRenewal = now + 30;
+            else { initialBroomPlaced = true; nextRenewal = now + 30; }
         }
         private void Clear()
         {
             foreach (var item in spawned)
                 if (item != null) { item.gameObject.SetActive(false); Destroy(item.gameObject); }
-            spawned.Clear(); initialGunPlaced = false;
+            spawned.Clear(); initialGunPlaced = initialBroomPlaced = false;
         }
         private void OnDisable() { allowed = false; Clear(); }
     }

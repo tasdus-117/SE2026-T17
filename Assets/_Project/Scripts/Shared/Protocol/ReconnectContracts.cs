@@ -2,7 +2,7 @@ using SmallArena.Domain;
 
 namespace SmallArena.Protocol
 {
-    public static class ReconnectProtocol { public const int Version = 5; public const int MaximumSnapshotBytes = 256 * 1024; }
+    public static class ReconnectProtocol { public const int Version = 6; public const int MaximumSnapshotBytes = 256 * 1024; }
     public struct SessionCredentialAssignedMessage
     {
         public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, Host;
@@ -27,6 +27,8 @@ namespace SmallArena.Protocol
         public long LifeId, DamageDealt;
         public bool IsAlive, IsDisconnectedGrace, OwnsRangedWeapon;
         public WeaponMode Weapon;
+        public WeaponKind WeaponKind;
+        public AttackExecutedEvent PendingAttack;
         public int Ammunition, DamageBonus, Durability;
         public uint NetId;
         public float X, Y, Z, RotationY;

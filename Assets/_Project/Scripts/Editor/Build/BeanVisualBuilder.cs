@@ -41,6 +41,7 @@ namespace SmallArena.Tools
             AttachPickup("Assets/_Project/Prefabs/Combat/WeaponPickup.prefab", stick);
             AttachPickup("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab", stick);
             EnsurePreview(bean, stick);
+            ExpressiveCombatBuilder.Build();
             AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
             Debug.Log("Bean visuals authored; gameplay roots and rules preserved.");
         }

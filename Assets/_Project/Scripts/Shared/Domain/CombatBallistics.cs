@@ -3,13 +3,25 @@ using System;
 namespace SmallArena.Domain
 {
     public enum WeaponMode : byte { Melee, Ranged }
-    public enum CombatPickupKind : byte { DamageBuff, RangedWeapon, Ammo }
+    public enum WeaponKind : byte { Unarmed = 0, Slipper = 1, FishGun = 2, Broom = 3 }
+    public enum CombatPickupKind : byte { DamageBuff = 0, RangedWeapon = 1, Ammo = 2, Broom = 3 }
     public enum HitOutcome : byte { Missed, Normal, Buffed, Elimination, BlockedByObstacle }
 
     public sealed class WeaponProfile
     {
         public static readonly WeaponProfile Melee = new WeaponProfile(WeaponMode.Melee, 1, 1, 1.8, 0);
         public static readonly WeaponProfile Ranged = new WeaponProfile(WeaponMode.Ranged, 1, 1, 30, 12);
+        public static readonly WeaponProfile Slipper = new WeaponProfile(WeaponMode.Melee, 2, .45, 1.35, 0);
+        public static readonly WeaponProfile Broom = new WeaponProfile(WeaponMode.Melee, 2, .95, 2.4, 0);
+        public static WeaponProfile For(WeaponKind kind) => kind == WeaponKind.Slipper ? Slipper
+            : kind == WeaponKind.Broom ? Broom : kind == WeaponKind.FishGun ? Ranged : Melee;
+        public static double Windup(WeaponKind kind) => kind == WeaponKind.Slipper ? .08 : kind == WeaponKind.Broom ? .20 : 0;
+        public static double PoseSeconds(WeaponKind kind) => kind == WeaponKind.FishGun ? .26 : kind == WeaponKind.Unarmed ? .4 : For(kind).Cooldown;
+        public static bool IsMeleePickup(CombatPickupKind kind) => kind == CombatPickupKind.DamageBuff || kind == CombatPickupKind.Broom;
+        public static WeaponKind KindOf(CombatPickupKind kind) => kind == CombatPickupKind.DamageBuff ? WeaponKind.Slipper
+            : kind == CombatPickupKind.Broom ? WeaponKind.Broom : kind == CombatPickupKind.RangedWeapon ? WeaponKind.FishGun : WeaponKind.Unarmed;
+        public static CombatPickupKind PickupOf(WeaponKind kind) => kind == WeaponKind.Broom ? CombatPickupKind.Broom
+            : kind == WeaponKind.FishGun ? CombatPickupKind.RangedWeapon : CombatPickupKind.DamageBuff;
         public WeaponProfile(WeaponMode mode, int damage, double cooldown, double range, int magazine)
         {
             if (!Enum.IsDefined(typeof(WeaponMode), mode) || damage <= 0 || !Ballistics.Finite(cooldown) || cooldown <= 0
@@ -29,8 +41,10 @@ namespace SmallArena.Domain
     {
         public const int ClubDurability = 12;
         public static readonly CombatLoadout Empty = new CombatLoadout(WeaponMode.Melee, false, 0, 0);
-        private CombatLoadout(WeaponMode mode, bool ownsRanged, int ammo, int durability)
-        { Mode = mode; OwnsRanged = ownsRanged; Ammo = ammo; Durability = durability; }
+        private CombatLoadout(WeaponMode mode, bool ownsRanged, int ammo, int durability, WeaponKind kind = WeaponKind.Unarmed)
+        { Mode = mode; OwnsRanged = ownsRanged; Ammo = ammo; Durability = durability; Kind = kind; }
+        public WeaponKind Kind { get; }
+        public WeaponProfile Profile => WeaponProfile.For(Kind);
         public WeaponMode Mode { get; }
         public bool OwnsRanged { get; }
         public int Ammo { get; }
@@ -41,36 +55,71 @@ namespace SmallArena.Domain
         public int DamageBonus => Durability > 0 ? 1 : 0;
         public bool HasAmmunition => Mode == WeaponMode.Melee || OwnsRanged && Ammo > 0;
         public CombatLoadout WithoutBuff() => Durability > 0 ? Empty : this;
-        public CombatLoadout Consume() => OwnsRanged && Ammo > 0 ? new CombatLoadout(Mode, true, Ammo - 1, 0)
-            : Durability > 1 ? new CombatLoadout(WeaponMode.Melee, false, 0, Durability - 1) : Durability == 1 ? Empty : this;
+        public CombatLoadout Consume() => OwnsRanged && Ammo > 0 ? new CombatLoadout(Mode, true, Ammo - 1, 0, Kind)
+            : Durability > 1 ? new CombatLoadout(WeaponMode.Melee, false, 0, Durability - 1, Kind) : Durability == 1 ? Empty : this;
         // Legacy requests remain rejected at the domain boundary; there is no reserve slot.
         public CombatLoadout Toggle() => this;
         public CombatLoadout DropEquipped() => HasWeapon ? Empty : this;
         public CombatLoadout Recover(CombatWeaponDrop drop, bool rangedEnabled)
         {
             if (HasWeapon || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return this;
-            if (drop.Kind == CombatPickupKind.DamageBuff && drop.Durability > 0 && drop.Durability <= ClubDurability && drop.Ammo == 0)
-                return new CombatLoadout(WeaponMode.Melee, false, 0, drop.Durability);
+            if (WeaponProfile.IsMeleePickup(drop.Kind) && drop.Durability > 0 && drop.Durability <= ClubDurability && drop.Ammo == 0)
+                return new CombatLoadout(WeaponMode.Melee, false, 0, drop.Durability, WeaponProfile.KindOf(drop.Kind));
             return rangedEnabled && drop.Kind == CombatPickupKind.RangedWeapon && drop.Durability == 0
                 && drop.Ammo >= 0 && drop.Ammo <= WeaponProfile.Ranged.Magazine
-                ? new CombatLoadout(WeaponMode.Ranged, true, drop.Ammo, 0) : this;
+                ? new CombatLoadout(WeaponMode.Ranged, true, drop.Ammo, 0, WeaponKind.FishGun) : this;
         }
         public CombatLoadout Pickup(CombatPickupKind kind, bool rangedEnabled)
         {
             if (HasWeapon) return this;
             switch (kind)
             {
-                case CombatPickupKind.DamageBuff: return new CombatLoadout(WeaponMode.Melee, false, 0, ClubDurability);
-                case CombatPickupKind.RangedWeapon: return rangedEnabled ? new CombatLoadout(WeaponMode.Ranged, true, WeaponProfile.Ranged.Magazine, 0) : this;
+                case CombatPickupKind.DamageBuff:
+                case CombatPickupKind.Broom: return new CombatLoadout(WeaponMode.Melee, false, 0, ClubDurability, WeaponProfile.KindOf(kind));
+                case CombatPickupKind.RangedWeapon: return rangedEnabled ? new CombatLoadout(WeaponMode.Ranged, true, WeaponProfile.Ranged.Magazine, 0, WeaponKind.FishGun) : this;
                 default: return this;
             }
+        }
+    }
+
+    /// <summary>Two bounded horizontal impulses. Analytic integration is independent of render rate.</summary>
+    public sealed class CombatImpulse
+    {
+        private double hurtX, hurtZ, hurtAt, recoilX, recoilZ, recoilAt;
+        private double hurtThrough, recoilThrough;
+        public void Clear() { hurtX = hurtZ = recoilX = recoilZ = hurtAt = recoilAt = hurtThrough = recoilThrough = 0; }
+        public void Push(double x, double z, double now, bool recoil)
+        {
+            if (!Ballistics.Finite(x) || !Ballistics.Finite(z) || !Ballistics.Finite(now)) return;
+            var scale = Math.Max(Math.Abs(x), Math.Abs(z)); if (scale < 1e-8) return;
+            x /= scale; z /= scale; var length = Math.Sqrt(x * x + z * z);
+            var speed = recoil ? .75 : 4; x = x / length * speed; z = z / length * speed;
+            if (recoil) { recoilX = x; recoilZ = z; recoilAt = recoilThrough = now; }
+            else { hurtX = x; hurtZ = z; hurtAt = hurtThrough = now; recoilX = recoilZ = 0; }
+        }
+        private static double Area(double now, double dt, double started, ref double through, double duration)
+        {
+            if (now <= started || now <= through) return 0;
+            var a = Math.Max(started, Math.Max(through, now - dt));
+            var b = Math.Min(now, started + duration);
+            through = now;
+            return b <= a ? 0 : (b - a) * (1 - (a + b - 2 * started) / (2 * duration));
+        }
+        public BallisticPoint Step(double now, double dt)
+        {
+            if (!Ballistics.Finite(now) || !Ballistics.Finite(dt) || dt <= 0) return default;
+            var h = Area(now, dt, hurtAt, ref hurtThrough, .18); var r = Area(now, dt, recoilAt, ref recoilThrough, .10);
+            var x = hurtX * h + recoilX * r; var z = hurtZ * h + recoilZ * r;
+            var length = Math.Sqrt(x * x + z * z); var cap = 4 * dt;
+            if (length > cap) { x *= cap / length; z *= cap / length; }
+            return new BallisticPoint(x, 0, z);
         }
     }
 
     public readonly struct CombatWeaponDrop
     {
         public CombatWeaponDrop(CombatPickupKind kind, int ammo, double nextAttackAt)
-            : this(kind, ammo, kind == CombatPickupKind.DamageBuff ? CombatLoadout.ClubDurability : 0, nextAttackAt) { }
+            : this(kind, ammo, WeaponProfile.IsMeleePickup(kind) ? CombatLoadout.ClubDurability : 0, nextAttackAt) { }
         public CombatWeaponDrop(CombatPickupKind kind, int ammo, int durability, double nextAttackAt)
         { Kind = kind; Ammo = ammo; Durability = durability; NextAttackAt = nextAttackAt; }
         public CombatPickupKind Kind { get; }

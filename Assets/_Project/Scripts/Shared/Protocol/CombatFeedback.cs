@@ -9,6 +9,8 @@ namespace SmallArena.Protocol
         public long LifeId, TargetLifeId;
         public ulong Sequence;
         public WeaponMode Weapon;
+        public WeaponKind Kind;
+        public double ContactAt;
         public HitOutcome Outcome;
         public int Damage;
         public bool IsThrow;

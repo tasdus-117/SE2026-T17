@@ -1,5 +1,10 @@
 # M4.0 — Room Directory/Code và Retained-Session Reconnect
 
+Current expressive-combat extension: reconnect version **6**, explicit weapon
+kind/pending-contact state, and the original absolute protection deadline. Matching
+rebuilt binaries are required. See [current protocol](protocol.md); the historical
+M4 proposal below does not override this approved equipped-melee change.
+
 > **DRAFT — đề xuất kỹ thuật để TV1/TV2/TV3 review, chưa được ký duyệt hoặc triển khai.** Tài liệu được viết trên `main` **`5fb5df93003ee72deece21c6d7e215e2615bc569`**, nhánh `feat/tv1-m4-contracts`, ngày 28/11/2026. Các tên DTO/interface/message mới bên dưới là hợp đồng đề xuất, không phải API C# đã tồn tại. Không dùng tài liệu này để đánh dấu M4 hoặc nghiệm thu M3 đã hoàn thành.
 
 ## 1. Phạm vi và đối chiếu M3

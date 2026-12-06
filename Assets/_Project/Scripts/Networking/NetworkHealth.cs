@@ -9,7 +9,7 @@ namespace SmallArena.Networking
 
     /// <summary>Server-owned hit points; clients observe SyncVar hooks only.</summary>
     [DisallowMultipleComponent]
-    public sealed class NetworkHealth : NetworkBehaviour, IHealthSource
+    public sealed class NetworkHealth : NetworkBehaviour, IHealthSource, SmallArena.Protocol.ICombatMotionSource
     {
         [SyncVar, SerializeField] private int maxHealth = 10;
         [SyncVar(hook = nameof(HealthChanged)), SerializeField] private int currentHealth = 10;
@@ -26,6 +26,18 @@ namespace SmallArena.Networking
         [SyncVar] private double attackCooldown = 1;
         [SyncVar] private double shotRange = 1.8;
         [SyncVar] private WeaponMode weaponMode;
+        [SyncVar] private WeaponKind weaponKind;
+        [SyncVar] private double protectionUntil;
+        public WeaponKind WeaponKind => weaponKind;
+        public double ProtectionUntil => protectionUntil;
+        public bool IsSpawnProtected => !IsDead && NetworkTime.time < protectionUntil;
+        public event Action<float, float, bool> ImpulseAccepted;
+        [Server] public void ApplyCombatImpulse(Vector3 direction, bool recoil = false)
+        {
+            if (!isServer || IsDead || !CanAct && !IsRetainedBody) return;
+            if (!recoil && IsSpawnProtected) return;
+            ImpulseAccepted?.Invoke(direction.x, direction.z, recoil);
+        }
         [SyncVar] private int ammunition;
         [SyncVar] private bool ownsRanged;
         [SyncVar] private int damageBonus;
@@ -159,11 +171,13 @@ namespace SmallArena.Networking
             slotIndex = participant.SlotIndex; remainingLives = participant.RemainingLives;
             maxHealth = configuration.MaxHealth; currentHealth = participant.Character.Health;
             weaponMode = participant.Character.Loadout.Mode; ammunition = participant.Character.Loadout.Ammo;
+            weaponKind = participant.Character.Loadout.Kind;
+            protectionUntil = participant.Character.ProtectionUntilSeconds;
             ownsRanged = participant.Character.Loadout.OwnsRanged; damageBonus = participant.Character.Loadout.DamageBonus;
             durability = participant.Character.Loadout.Durability;
             baseDamage = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Damage : configuration.ShotDamage;
-            attackCooldown = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Cooldown : configuration.ShotCooldownSeconds;
-            shotRange = weaponMode == WeaponMode.Ranged ? WeaponProfile.Ranged.Range : configuration.ShotRangeMetres;
+            attackCooldown = participant.Character.Loadout.HasWeapon ? participant.Character.Loadout.Profile.Cooldown : configuration.ShotCooldownSeconds;
+            shotRange = participant.Character.Loadout.HasWeapon ? participant.Character.Loadout.Profile.Range : configuration.ShotRangeMetres;
             if (runtimeCombat == null) runtimeCombat = GetComponent<NetworkCombat>();
             runtimeCombat?.PublishDamage(baseDamage + damageBonus);
             runtimeCombat?.PublishRuntimeDeadline(participant.Character.NextShotAtSeconds);

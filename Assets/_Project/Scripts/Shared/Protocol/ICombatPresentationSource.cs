@@ -7,6 +7,7 @@ namespace SmallArena.Protocol
     public interface ICombatPresentationSource
     {
         WeaponMode EquippedWeapon { get; }
+        WeaponKind EquippedKind { get; }
         bool HasEquippedWeapon { get; }
         int RemainingUses { get; }
         int MaximumUses { get; }
@@ -27,5 +28,11 @@ namespace SmallArena.Protocol
         float VelocityY { get; }
         float VelocityZ { get; }
         double FlightStarted { get; }
+    }
+
+    public interface ICombatMotionSource
+    {
+        double ProtectionUntil { get; }
+        event Action<float, float, bool> ImpulseAccepted;
     }
 }

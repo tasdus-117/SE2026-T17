@@ -24,6 +24,7 @@ namespace SmallArena.Client.UI
         private int nextEffect, lastUses = -1, lastMaximum = -1, lastTenth = -1, previousHp;
         private bool lastEquipped;
         private WeaponMode lastMode = (WeaponMode)255;
+        private WeaponKind lastKind = (WeaponKind)255;
         private Material material;
         private GameObject canvas;
         private TMP_Text marker, weaponLabel, cooldown;
@@ -107,7 +108,7 @@ namespace SmallArena.Client.UI
             if (!Allowed) return;
             if (health != null && (hit.SessionId != health.SessionId || hit.LifeId != health.LifeId
                 || hit.BindingGeneration != health.BindingGeneration)) return;
-            if (hit.IsThrow || hit.Weapon == WeaponMode.Ranged) ShowEffect(hit, true);
+            if (hit.IsThrow || hit.Weapon == WeaponMode.Ranged || hit.ContactAt > 0) ShowEffect(hit, true);
             LastHit = hit.Outcome;
             if (hit.Outcome == HitOutcome.Missed || hit.Outcome == HitOutcome.BlockedByObstacle) return;
             markerUntil = Time.unscaledTimeAsDouble + .3;
@@ -117,7 +118,7 @@ namespace SmallArena.Client.UI
         }
         private void Attack(AttackExecutedEvent hit)
         {
-            if (hit.IsThrow || hit.Weapon == WeaponMode.Ranged) return;
+            if (hit.IsThrow || hit.Weapon == WeaponMode.Ranged || hit.ContactAt > 0) return;
             ShowEffect(hit, false);
         }
         private void OtherAttack(AttackExecutedEvent hit)
@@ -149,16 +150,18 @@ namespace SmallArena.Client.UI
                 UpdatePickupPrompt();
             }
             marker.enabled = now < markerUntil; injury.enabled = now < injuryUntil;
-            if (lastMode != combat.EquippedWeapon || lastUses != combat.RemainingUses
+            if (lastMode != combat.EquippedWeapon || lastKind != combat.EquippedKind || lastUses != combat.RemainingUses
                 || lastMaximum != combat.MaximumUses || lastEquipped != combat.HasEquippedWeapon)
             {
                 lastMode = combat.EquippedWeapon; lastUses = combat.RemainingUses;
+                lastKind = combat.EquippedKind;
                 lastMaximum = combat.MaximumUses; lastEquipped = combat.HasEquippedWeapon;
                 usageBar.SetActive(lastEquipped);
                 remaining.fillAmount = lastMaximum > 0 ? Mathf.Clamp01((float)lastUses / lastMaximum) : 0;
                 if (!lastEquipped) weaponLabel.SetText("UNARMED | E: pick up");
-                else if (lastMode == WeaponMode.Ranged) weaponLabel.SetText("GUN | {0}/{1} | G: drop", (float)lastUses, lastMaximum);
-                else weaponLabel.SetText("CLUB | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
+                else if (lastMode == WeaponMode.Ranged) weaponLabel.SetText("FISH GUN | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
+                else if (lastKind == WeaponKind.Broom) weaponLabel.SetText("BROOM | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
+                else weaponLabel.SetText("SLIPPER | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
             }
             var tenth = Mathf.CeilToInt((float)combat.CooldownRemaining * 10);
             if (lastTenth != tenth) { lastTenth = tenth; cooldown.SetText("Cooldown: {0:1}s", tenth / 10f); }
@@ -185,7 +188,7 @@ namespace SmallArena.Client.UI
             if (nearest == null) return;
             pickupPlate.SetActive(true);
             pickupPrompt.text = combat.HasEquippedWeapon ? "Hands full  |  G: throw first"
-                : nearest.Kind == CombatPickupKind.RangedWeapon ? "E: pick up gun" : "E: pick up club";
+                : nearest.Kind == CombatPickupKind.RangedWeapon ? "E: pick up fish gun" : nearest.Kind == CombatPickupKind.Broom ? "E: pick up broom" : "E: pick up slipper";
         }
         private TMP_Text Label(string name, Vector2 anchor, Vector2 offset, Vector2 size)
         {

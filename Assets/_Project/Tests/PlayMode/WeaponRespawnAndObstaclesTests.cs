@@ -128,7 +128,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False);
             while (NetworkTime.localTime - brokenAt < .3) { Assert.That(loot.MapItem == null, Is.True); yield return null; }
             yield return Until(() => loot.MapItem != null); AssertPlacement();
-            Assert.That(loot.MapItem.Kind, Is.EqualTo(CombatPickupKind.DamageBuff));
+            Assert.That(loot.MapItem.Kind, Is.EqualTo(CombatPickupKind.Broom), "Melee-only lease renewals alternate weapon identity.");
             Place(guest, loot.MapItem.transform.position + Vector3.up * .74f);
             Assert.That(loot.MapItem.TryCollectServer(guest.GetComponent<NetworkPlayer>()), Is.True);
             Assert.That(guest.Durability, Is.EqualTo(12));

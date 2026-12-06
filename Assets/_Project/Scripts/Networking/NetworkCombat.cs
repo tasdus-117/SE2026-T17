@@ -18,16 +18,24 @@ namespace SmallArena.Networking
         public bool CanReceiveWeapon => isServer && health != null && health.CanAct && !health.HasEquippedWeapon
             && (health.IsLifecycleBound || attackDamage == health.BaseDamage);
         public WeaponMode EquippedWeapon => health != null ? health.WeaponMode : WeaponMode.Melee;
+        public WeaponKind EquippedKind => health != null ? health.WeaponKind : WeaponKind.Unarmed;
+        [SyncVar] private AttackExecutedEvent pendingAttack = default;
+        public AttackExecutedEvent PendingAttack => pendingAttack;
         public bool HasEquippedWeapon => health != null && health.HasEquippedWeapon;
         public int RemainingUses => health != null ? health.RemainingWeaponUses : 0;
         public int MaximumUses => HasEquippedWeapon ? EquippedWeapon == WeaponMode.Ranged ? WeaponProfile.Ranged.Magazine : CombatLoadout.ClubDurability : 0;
-        public bool CanPresentCombat => health != null && health.CanAct;
+        public bool CanPresentCombat => this != null && isActiveAndEnabled && health != null && health.CanAct;
         public bool AttackPoseActive => NetworkTime.time < attackPoseUntil;
         public event Action<AttackExecutedEvent> AttackExecuted;
         public event Action<AttackExecutedEvent> ImpactConfirmed;
         private double attackPoseUntil;
         private int executingDamage;
         private WeaponMode executingWeapon;
+        private WeaponKind executingKind;
+        private float executingRange;
+        private int pendingDamage;
+        private float pendingRange;
+        private bool pendingLegacy;
         public event Action<int> OnDamageChanged;
         private static readonly Vector3 Offset = MeleeHitGeometry.Offset;
         private const float Radius = MeleeHitGeometry.Radius;
@@ -37,7 +45,17 @@ namespace SmallArena.Networking
         private NetworkHealth health;
         private readonly HashSet<NetworkHealth> damaged = new HashSet<NetworkHealth>();
         private void Awake() => health = GetComponent<NetworkHealth>();
-        public override void OnStartServer() { nextAttackTime = 0; attackDamage = UnarmedDamage; }
+        public override void OnStartServer()
+        {
+            nextAttackTime = 0; attackDamage = UnarmedDamage;
+            health.OnLifecycleChanged += InvalidatePending;
+        }
+        private void InvalidatePending()
+        {
+            if (pendingAttack.Sequence != 0 && (!health.CanAct || health.SessionId != pendingAttack.SessionId
+                || health.LifeId != pendingAttack.LifeId || !health.AcceptsBinding(pendingAttack.BindingGeneration)))
+                pendingAttack = default;
+        }
         public override void OnStartClient() => OnDamageChanged?.Invoke(attackDamage);
         [Server]
         internal void GrantWeapon() { if (CanReceiveWeapon) { if (health.IsLifecycleBound) health.ApplyCombatPickup(CombatPickupKind.DamageBuff); else attackDamage = health.BaseDamage + 1; } }
@@ -53,18 +71,22 @@ namespace SmallArena.Networking
         [Server] public void PublishRuntimeDeadline(double deadline) { if (isServer) nextAttackTime = deadline; }
         private bool TryBeginAttack()
         {
+            if (!isServer || !isActiveAndEnabled) return false;
             // Runtime publication can break the last club and clear its bonus before hit resolution.
             var damage = attackDamage; var weapon = health.WeaponMode;
+            var kind = health.WeaponKind; var range = (float)health.ShotRangeMetres;
             if (health.IsLifecycleBound)
             {
                 if (!health.TryBeginRuntimeAttack()) return false;
-                executingDamage = damage; executingWeapon = weapon; attackPoseUntil = NetworkTime.time + .4;
+                executingDamage = damage; executingWeapon = weapon; executingKind = kind; executingRange = range;
+                attackPoseUntil = NetworkTime.time + WeaponProfile.PoseSeconds(kind);
                 return true;
             }
             var now = NetworkTime.localTime;
             if (now < nextAttackTime) return false;
             nextAttackTime = now + health.AttackCooldownSeconds;
-            executingDamage = damage; executingWeapon = weapon; attackPoseUntil = NetworkTime.time + .4;
+            executingDamage = damage; executingWeapon = weapon; executingKind = kind; executingRange = range;
+            attackPoseUntil = NetworkTime.time + WeaponProfile.PoseSeconds(kind);
             return true;
         }
         private void DamageChanged(int previous, int current) => OnDamageChanged?.Invoke(current);
@@ -75,6 +97,7 @@ namespace SmallArena.Networking
         {
             LastExecution = default;
             outcome = ShotOutcome.Rejected;
+            if (!isActiveAndEnabled) return ShotRejection.NotPlaying;
             if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return ShotRejection.InvalidAim;
             if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, aimDistance, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
@@ -83,7 +106,15 @@ namespace SmallArena.Networking
             var origin = transform.position + ShotMuzzleOffset;
             facingDirection = new Vector3(dx, 0, dz);
             transform.rotation = Quaternion.LookRotation(facingDirection);
-            var hit = CombatRaycastTrace.Trace(transform, origin, facingDirection, (float)health.ShotRangeMetres);
+            if (WeaponProfile.Windup(executingKind) > 0)
+            {
+                LastExecution = ResolveExecution(origin, origin + facingDirection * executingRange, null, ShotOutcome.Missed, 0);
+                var scheduled = LastExecution; scheduled.ContactAt = NetworkTime.time + WeaponProfile.Windup(executingKind);
+                LastExecution = scheduled; pendingDamage = executingDamage; pendingRange = executingRange;
+                pendingLegacy = false;
+                outcome = ShotOutcome.None; return ShotRejection.None;
+            }
+            var hit = CombatRaycastTrace.Trace(transform, origin, facingDirection, executingRange);
             var target = hit.Collider != null ? hit.Collider.GetComponentInParent<NetworkHealth>() : null;
             var validTarget = target != null && target != health && target.isServer && target.IsLifecycleBound
                 && target.SessionId == health.SessionId && target.LifeId > 0 && target.CanBeDamaged;
@@ -101,9 +132,18 @@ namespace SmallArena.Networking
                 foreach (var connection in NetworkServer.connections.Values)
                     if (connection.isAuthenticated && connection.identity == null) return;
             // This arena keeps world +Z facing. Requests cannot extend range or rotate the hitbox.
-            if (!isServer || !health.CanAct || health.WeaponMode != WeaponMode.Melee
+            if (!isServer || !isActiveAndEnabled || !health.CanAct || health.WeaponMode != WeaponMode.Melee
                 || !CombatAim.IsLegacyMeleeDirection(aimDirection.x, aimDirection.y, aimDirection.z)
                 || !TryBeginAttack()) return;
+            if (WeaponProfile.Windup(executingKind) > 0)
+            {
+                facingDirection = Vector3.forward;
+                var origin = transform.position + ShotMuzzleOffset;
+                LastExecution = ResolveExecution(origin, origin + Vector3.forward * executingRange, null, ShotOutcome.Missed, 0);
+                var scheduled = LastExecution; scheduled.ContactAt = NetworkTime.time + WeaponProfile.Windup(executingKind);
+                LastExecution = scheduled; pendingDamage = executingDamage; pendingRange = executingRange; pendingLegacy = true;
+                PublishExecution(connectionToClient, 0, health.BindingGeneration); return;
+            }
             var center = MeleeHitGeometry.Center(transform, Offset);
             LastExecution = ResolveExecution(transform.position + ShotMuzzleOffset, center, null, ShotOutcome.Missed, executingDamage);
             var hits = Physics.OverlapSphere(center, MeleeHitGeometry.CandidateRadius(Radius), (1 << 7) | (1 << 8), QueryTriggerInteraction.Ignore);
@@ -122,5 +162,52 @@ namespace SmallArena.Networking
             facingDirection = Vector3.forward;
             PublishExecution(connectionToClient, 0, health.BindingGeneration);
         }
+
+        private void FixedUpdate()
+        {
+            if (!isServer || pendingAttack.Sequence == 0) return;
+            var value = pendingAttack;
+            if (health == null || !health.CanAct || health.SessionId != value.SessionId || health.LifeId != value.LifeId
+                || !health.AcceptsBinding(value.BindingGeneration)) { pendingAttack = default; return; }
+            if (NetworkTime.time < value.ContactAt) return;
+            pendingAttack = default;
+            var origin = transform.position + ShotMuzzleOffset;
+            var direction = new Vector3(value.ImpactX - value.OriginX, 0, value.ImpactZ - value.OriginZ).normalized;
+            if (pendingLegacy)
+            {
+                var center = origin + direction * Offset.z;
+                var radius = Radius * pendingRange / MeleeHitGeometry.Reach;
+                var hits = Physics.OverlapSphere(center, MeleeHitGeometry.CandidateRadius(radius), (1 << 7) | (1 << 8), QueryTriggerInteraction.Ignore);
+                damaged.Clear(); var result = value; result.Damage = 0;
+                foreach (var collider in hits)
+                {
+                    if (!health.CanAct) break;
+                    var victim = collider.GetComponentInParent<NetworkHealth>();
+                    if (victim == null || victim == health || !victim.isServer || !victim.CanBeDamaged || !damaged.Add(victim)
+                        || !MeleeHitGeometry.InReach(transform.position, direction, collider.bounds.center, pendingRange)
+                        || !MeleeHitGeometry.TouchesSphere(collider, center, radius)
+                        || Physics.Linecast(origin, collider.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
+                    var push = victim.transform.position - transform.position; push.y = 0;
+                    if (push.sqrMagnitude < .000001f) push = direction;
+                    var hitResult = ResolveExecution(origin, collider.bounds.center, victim, ShotOutcome.Hit, pendingDamage, push);
+                    if (hitResult.Damage > 0) result = hitResult;
+                }
+                result.Sequence = value.Sequence; result.BindingGeneration = value.BindingGeneration; result.Kind = value.Kind;
+                result.ServerTime = NetworkTime.time; result.ContactAt = value.ContactAt;
+                RpcImpact(result);
+                if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
+                return;
+            }
+            var hit = CombatRaycastTrace.Trace(transform, origin, direction, pendingRange);
+            var target = hit.Collider != null ? hit.Collider.GetComponentInParent<NetworkHealth>() : null;
+            value.OriginX = origin.x; value.OriginY = origin.y; value.OriginZ = origin.z;
+            value.Damage = pendingDamage;
+            var impulseDirection = target != null ? target.transform.position - transform.position : direction;
+            impulseDirection.y = 0;
+            if (impulseDirection.sqrMagnitude < .000001f) impulseDirection = direction;
+            PublishImpact(value, hit.Point, target, hit.Contact && target == null, impulseDirection);
+        }
+        public override void OnStopServer() { health.OnLifecycleChanged -= InvalidatePending; pendingAttack = default; attackPoseUntil = 0; }
+        private void OnDisable() { if (isServer) pendingAttack = default; attackPoseUntil = 0; }
     }
 }

@@ -19,7 +19,7 @@ namespace SmallArena.Networking
         public bool CanReceivePickup(CombatPickupKind kind)
         {
             if (!isServer || health == null || !health.CanAct) return false;
-            if (kind == CombatPickupKind.DamageBuff) return CanReceiveWeapon;
+            if (WeaponProfile.IsMeleePickup(kind)) return CanReceiveWeapon;
             return health.IsLifecycleBound && health.RangedWeaponsEnabled && !health.HasEquippedWeapon
                 && kind == CombatPickupKind.RangedWeapon;
         }
@@ -45,10 +45,10 @@ namespace SmallArena.Networking
             LastExecution = ResolveExecution(origin, origin + direction * (float)health.ShotRangeMetres, null, ShotOutcome.Missed, 0);
             outcome = ShotOutcome.None; return ShotRejection.None;
         }
-        private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage)
+        private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage, Vector3 incoming = default)
         {
             var result = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
-                Weapon = executingWeapon, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
+                Weapon = executingWeapon, Kind = executingKind, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
                 ImpactX = impact.x, ImpactY = impact.y, ImpactZ = impact.z,
                 Outcome = outcome == ShotOutcome.Blocked ? HitOutcome.BlockedByObstacle : HitOutcome.Missed };
             if (outcome != ShotOutcome.Hit || target == null) return result;
@@ -56,6 +56,12 @@ namespace SmallArena.Networking
             if (!target.TakeDamageFrom(health, damage)) return result;
             result.TargetNetId = target.netId; result.TargetLifeId = targetLife; result.Damage = hp - target.CurrentHealth;
             result.Outcome = target.CurrentHealth == 0 ? HitOutcome.Elimination : damage > health.BaseDamage ? HitOutcome.Buffed : HitOutcome.Normal;
+            if (!target.IsDead && result.Damage > 0)
+            {
+                var direction = incoming.sqrMagnitude > .000001f ? incoming : target.transform.position - transform.position;
+                if (Vector3.ProjectOnPlane(direction, Vector3.up).sqrMagnitude < .000001f) direction = facingDirection;
+                target.ApplyCombatImpulse(direction);
+            }
             return result;
         }
         private static ShotOutcome ToShotOutcome(HitOutcome value) => value == HitOutcome.BlockedByObstacle ? ShotOutcome.Blocked
@@ -66,16 +72,24 @@ namespace SmallArena.Networking
             // Capture damage before a throw removes its buff, or a later weapon switch changes it.
             value.Damage = value.IsThrow ? 1 : value.Weapon == WeaponMode.Ranged ? executingDamage : value.Damage;
             LastExecution = value;
-            if (value.IsThrow || value.Weapon == WeaponMode.Ranged) { ServerLaunch(value, pendingDrop); pendingDrop = null; }
+            if (value.ContactAt > value.ServerTime) pendingAttack = value;
+            if (value.IsThrow || value.Weapon == WeaponMode.Ranged)
+            {
+                ServerLaunch(value, pendingDrop); pendingDrop = null;
+                if (!value.IsThrow) health.ApplyCombatImpulse(new Vector3(value.OriginX-value.ImpactX, 0, value.OriginZ-value.ImpactZ), true);
+            }
             RpcAttackExecuted(value);
-            if (!value.IsThrow && value.Weapon == WeaponMode.Melee && sender != null) TargetHitConfirmed(sender, new HitConfirmedMessage { Attack = value });
+            if (!value.IsThrow && value.Weapon == WeaponMode.Melee && value.ContactAt <= value.ServerTime && sender != null)
+                TargetHitConfirmed(sender, new HitConfirmedMessage { Attack = value });
         }
-        [Server] public void PublishImpact(AttackExecutedEvent launch, Vector3 point, NetworkHealth target, bool blocked)
+        [Server] public void PublishImpact(AttackExecutedEvent launch, Vector3 point, NetworkHealth target, bool blocked, Vector3 incoming = default)
         {
             var result = ResolveExecution(new Vector3(launch.OriginX, launch.OriginY, launch.OriginZ), point, target,
-                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage);
+                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage, incoming);
             result.Sequence = launch.Sequence; result.BindingGeneration = launch.BindingGeneration; result.IsThrow = launch.IsThrow;
             result.Weapon = launch.Weapon; result.ServerTime = NetworkTime.time;
+            result.Kind = launch.Kind;
+            result.ContactAt = launch.ContactAt;
             RpcImpact(result);
             if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
         }

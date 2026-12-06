@@ -50,7 +50,7 @@ namespace SmallArena.Server.Combat
                 if (identity.TryGetComponent<NetworkHealth>(out var target) && target.SessionId == action.SessionId) flight.Lives[target.netId] = target.LifeId;
             flights.Add(flight);
             NetworkServer.Spawn(item.gameObject);
-            if (drop?.Kind == CombatPickupKind.DamageBuff) loot.TransferToThrow(attacker, item);
+            if (drop.HasValue && WeaponProfile.IsMeleePickup(drop.Value.Kind)) loot.TransferToThrow(attacker, item);
             if (muzzleCheck.Contact) Impact(flight, muzzleCheck);
         }
         public void Tick(float dt)
@@ -84,7 +84,7 @@ namespace SmallArena.Server.Combat
         {
             if (!f.DamagePending) return;
             f.DamagePending = false;
-            if (CurrentAttacker(f)) f.Attacker.GetComponent<NetworkCombat>().PublishImpact(f.Action, point, target, blocked);
+            if (CurrentAttacker(f)) f.Attacker.GetComponent<NetworkCombat>().PublishImpact(f.Action, point, target, blocked, f.Velocity);
         }
         private void Impact(Flight f, BallisticTraceResult trace)
         {

@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using SmallArena.Client;
@@ -22,6 +23,57 @@ namespace SmallArena.Tests.PlayMode
     // AC-008/009/010/011: local press-edge melee and observable, terminal health.
     public sealed class CombatTests : InputTestFixture
     {
+        [UnityTest] public IEnumerator ExpressiveProjectileAndThrowDamageDoNotRequireImpactObservers()
+        {
+            yield return null;Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon),Is.True);
+            combat.SubmitAim(0,1);Assert.That(combat.RemainingUses,Is.EqualTo(11));
+            yield return WaitForHealthChange(health);Assert.That(health.CurrentHealth,Is.EqualTo(9));
+            yield return new WaitForSeconds(1.02f);
+            Assert.That(combat.TryThrow(0,1),Is.True);
+            var deadline=Time.timeAsDouble+1;
+            while(health.CurrentHealth==9 && Time.timeAsDouble<deadline)yield return new WaitForFixedUpdate();
+            Assert.That(health.CurrentHealth,Is.EqualTo(8));Assert.That(combat.HasEquippedWeapon,Is.False);
+        }
+        [UnityTest] public IEnumerator ExpressiveOfflineProtectionRejectsDamageWithoutAddingAnAttackOrThrowLock()
+        {
+            yield return null;var ownHealth=player.GetComponent<Health>();
+            ownHealth.BeginSpawnProtection(Time.timeAsDouble);
+            Assert.That(ownHealth.TakeDamage(1),Is.False);
+            combat.SubmitAim(0,1);
+            Assert.That(health.CurrentHealth,Is.EqualTo(9),"Offline protection must not add an outgoing input lock.");
+            yield return new WaitForSeconds(1.02f);
+            Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon),Is.True);
+            ownHealth.BeginSpawnProtection(Time.timeAsDouble);
+            Assert.That(combat.TryThrow(0,-1),Is.True);
+        }
+        [UnityTest] public IEnumerator ExpressiveImmediateHitPublishesResolvedActionBeforeImpact()
+        {
+            yield return null;var events=new List<string>();SmallArena.Protocol.AttackExecutedEvent accepted=default;
+            combat.AttackExecuted+=e=>{events.Add("attack");accepted=e;};
+            combat.ImpactConfirmed+=e=>events.Add("impact");
+            combat.SubmitAim(0,1);
+            Assert.That(events,Is.EqualTo(new[]{"attack","impact"}));
+            Assert.That(accepted.Outcome,Is.EqualTo(HitOutcome.Normal));Assert.That(accepted.Damage,Is.EqualTo(1));
+            Assert.That(accepted.ImpactZ-accepted.OriginZ,Is.LessThan(1.2f));
+        }
+        [UnityTest] public IEnumerator ExpressiveOfflineHitDisplacesBotAndStopsAtWall()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000,-.1f,1000); floor.transform.localScale = new Vector3(10,.2f,10);
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube); wall.layer = 6;
+            wall.transform.position = bot.transform.position + Vector3.forward * .70f; wall.transform.localScale = new Vector3(3,3,.2f);
+            try
+            {
+                bot.GetComponent<OfflineHitMovement>().enabled = true;
+                bot.GetComponent<OfflineHitMovement>().SetGameplayAllowed(true);
+                Physics.SyncTransforms(); var start = bot.transform.position;
+                combat.SubmitAim(0,1); Assert.That(health.CurrentHealth, Is.EqualTo(9));
+                for(var i=0;i<20;i++)yield return new WaitForFixedUpdate();
+                Assert.That(bot.transform.position.z-start.z,Is.GreaterThan(.02f));
+                Assert.That(bot.transform.position.z-start.z,Is.LessThan(.20f),"The actual collider must stop at the wall.");
+            }
+            finally { Object.Destroy(floor); Object.Destroy(wall); }
+        }
         private Keyboard keyboard;
         private GameObject player;
         private GameObject bot;
@@ -44,6 +96,7 @@ namespace SmallArena.Tests.PlayMode
             bot = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Characters/Bot.prefab"),
                 player.transform.position + Vector3.forward * 1.2f, Quaternion.identity);
             health = bot.GetComponent<Health>();
+            if (bot.TryGetComponent<OfflineHitMovement>(out var motor)) motor.enabled = false;
             Assert.That(combat, Is.Not.Null);
             Assert.That(health.CurrentHealth, Is.EqualTo(10));
             Physics.SyncTransforms();
@@ -235,6 +288,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(health.CurrentHealth, Is.EqualTo(7));
             SetKeys(Key.J);
             yield return null;
+            yield return WaitForMeleeContact(health,7);
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Equipped keyboard attack must be accepted before contact.");
             Assert.That(health.CurrentHealth, Is.EqualTo(5));
         }
 
@@ -260,6 +315,9 @@ namespace SmallArena.Tests.PlayMode
         {
             Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
             combat.SubmitAim(0, 1);
+            Assert.That(combat.RemainingUses,Is.Zero,"The last use must be accepted before contact.");
+            Assert.That(health.CurrentHealth, Is.EqualTo(10), "Last-use slipper must wait for contact.");
+            yield return WaitForMeleeContact(health,10);
             Assert.That(health.CurrentHealth, Is.EqualTo(8));
             Assert.That(combat.HasEquippedWeapon, Is.False);
             combat.SubmitAim(0, 1);
@@ -429,6 +487,12 @@ namespace SmallArena.Tests.PlayMode
             var deadline = Time.timeAsDouble + 1;
             while (target.CurrentHealth == 10 && Time.timeAsDouble < deadline)
                 yield return new WaitForFixedUpdate();
+        }
+
+        private static IEnumerator WaitForMeleeContact(Health target,int previous)
+        {
+            var deadline=Time.timeAsDouble+.3;
+            while(target.CurrentHealth==previous && Time.timeAsDouble<deadline)yield return new WaitForFixedUpdate();
         }
 
         private void SetKeys(params Key[] keys)
