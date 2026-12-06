@@ -1,5 +1,16 @@
 # Four-player acceptance oracle — post-PR60 / PREP-03
 
+> **06-Dec-2026 applicability notice (TV2-006):** PREP-03's literals below predate
+> expressive combat #68. Current reconnect is **v6**, equipped melee is slipper or
+> broom with scheduled contact, and ranged is the fish gun. Do not use the old
+> initial two-kind pool, immediate club timing, v5 labels or runner's old assertions
+> as post-#68 acceptance. Refresh the runner and independent expectations together
+> under [#24](https://github.com/tasdus-117/SE2026-T17/issues/24) (TV2 expectations,
+> TV1 harness, TV3 visible outcomes), then rebuild matching binaries for #27/#26.
+> [Expressive tuning](expressive-combat.md) and the [FR-204 contact matrix](tv2-006-results.md)
+> govern the affected cases. The dated oracle and historical evidence below are
+> preserved; this notice does not certify a new four-player run.
+
 **Bản cập nhật để TV1/TV2/TV3 review, chưa human sign-off #24/#27.** Runtime M4 sau PR60, base cập nhật PREP-03 là `9149ab61f40265046e5d97b238e0de1b15a0e783` (PR62/PREP-02). Không ghi nhận một lượt nghiệm thu mới trong thay đổi tooling này. Oracle M3 ngày25/11/2026 được giữ nguyên trong phần Historical bên dưới, không dùng làm luật ranged hiện hành.
 
 ## 1. Identity, topology và scope

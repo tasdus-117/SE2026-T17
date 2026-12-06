@@ -354,6 +354,124 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(shooter.GetComponent<NetworkShotIntentAdapter>().Outcome, Is.EqualTo(ShotOutcome.None), "An in-flight shot is not a miss.");
             yield return Until(() => target.CurrentHealth == 9 && confirmed.HasValue);
         }
+        [UnityTest] public IEnumerator FR204_ChestCoverBlocksLaunchThenClearShotSucceeds() => MuzzleCover(false);
+        [UnityTest] public IEnumerator FR204_MuzzleOverlapBlocksLaunchThenClearShotSucceeds() => MuzzleCover(true);
+        private IEnumerator MuzzleCover(bool atMuzzle)
+        {
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon);
+            yield return Until(() => shooter.GetComponent<NetworkShotIntentAdapter>().CanSubmit);
+            var scale = Time.timeScale; GameObject wall = null;
+            try
+            {
+                Time.timeScale = 0;
+                Place(shooter, new Vector3(0, 5, -3));
+                var combat = shooter.GetComponent<NetworkCombat>(); combat.RequestFacing(Vector3.forward);
+                var muzzle = combat.MuzzlePosition;
+                Place(target, new Vector3(muzzle.x, 5, muzzle.z + 4));
+                wall = GameObject.CreatePrimitive(PrimitiveType.Cube); wall.layer = 6;
+                wall.transform.position = atMuzzle ? muzzle : shooter.transform.position + NetworkCombat.ShotMuzzleOffset;
+                wall.transform.localScale = Vector3.one * .1f; Physics.SyncTransforms();
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => confirmed.HasValue);
+                Assert.That(confirmed.Value.Outcome, Is.EqualTo(HitOutcome.BlockedByObstacle));
+                Assert.That(target.CurrentHealth, Is.EqualTo(10)); Assert.That(shooter.Ammunition, Is.EqualTo(11));
+                var ledger = lifecycle.Session.ByParticipant(shooter.ParticipantId);
+                Assert.That(ledger.DamageDealt, Is.Zero); Assert.That(ledger.Kills, Is.Zero);
+                Assert.That(combat.CooldownRemaining, Is.GreaterThan(0));
+                Object.Destroy(wall); yield return null;
+                yield return Until(() => combat.CooldownRemaining == 0);
+                confirmed = null;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 10);
+                Assert.That(target.CurrentHealth, Is.EqualTo(10)); Assert.That(confirmed.HasValue, Is.False);
+                var simulation = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
+                    .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
+                simulation.Tick(.2f);
+                yield return Until(() => confirmed.HasValue);
+                Assert.That(target.CurrentHealth, Is.EqualTo(9)); Assert.That(ledger.DamageDealt, Is.EqualTo(1));
+            }
+            finally { Time.timeScale = scale; if (wall != null) Object.Destroy(wall); }
+        }
+
+        [UnityTest] public IEnumerator FR204_InsideRangeFixedStep() => MeasuredRange(-.01f, .02f);
+        [UnityTest] public IEnumerator FR204_ExactRangeFixedStep() => MeasuredRange(0, .02f);
+        [UnityTest] public IEnumerator FR204_OutsideRangeFixedStep() => MeasuredRange(.01f, .02f);
+        [UnityTest] public IEnumerator FR204_InsideRangeClampedStep() => MeasuredRange(-.01f, .07f);
+        [UnityTest] public IEnumerator FR204_ExactRangeClampedStep() => MeasuredRange(0, .07f);
+        [UnityTest] public IEnumerator FR204_OutsideRangeClampedStep() => MeasuredRange(.01f, .07f);
+        [UnityTest] public IEnumerator FR204_ElapsedClockCannotSkipFinalRangeSweep() => MeasuredRange(-.01f, .07f, true);
+
+        private IEnumerator MeasuredRange(float beyondRange, float dt, bool delayFinalStep = false)
+        {
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon);
+            yield return Until(() => shooter.GetComponent<NetworkShotIntentAdapter>().CanSubmit);
+            var scale = Time.timeScale;
+            var combat = shooter.GetComponent<NetworkCombat>();
+            var confirmations = 0; var impacts = 0;
+            Action<HitConfirmedMessage> onConfirm = _ => confirmations++;
+            Action<AttackExecutedEvent> onImpact = value => { if (value.ShooterNetId == shooter.netId) impacts++; };
+            combat.HitConfirmed += onConfirm; NetworkCombat.ImpactObserved += onImpact;
+            try
+            {
+                // Freeze automatic FixedUpdate only. Mirror still handles the ordinary owner command
+                // and feedback; advance the actual round-owned simulator with measured intervals.
+                Time.timeScale = 0;
+                Place(shooter, new Vector3(0, 5, -15));
+                combat.RequestFacing(Vector3.forward);
+                var origin = combat.MuzzlePosition;
+                const float radius = .04f;
+                var range = (float)WeaponProfile.Ranged.Range;
+                Place(target, new Vector3(origin.x, 5, origin.z + range + radius + .5f + beyondRange));
+                foreach (var collider in target.GetComponentsInChildren<Collider>()) collider.enabled = false;
+                // Box front is range + radius + offset from muzzle. Two identical colliders
+                // must still produce a single authoritative HP/ledger/feedback effect.
+                for (var index = 0; index < 2; index++)
+                {
+                    var box = target.gameObject.AddComponent<BoxCollider>();
+                    box.center = new Vector3(0, origin.y - target.transform.position.y, 0);
+                    box.size = Vector3.one;
+                }
+                Physics.SyncTransforms();
+                var contactDistance = target.GetComponent<BoxCollider>().bounds.min.z - radius - origin.z;
+                Assert.That(contactDistance, Is.EqualTo(range + beyondRange).Within(.00001f));
+                Assert.That(Vector3.Distance(origin, target.transform.position), Is.GreaterThan(range),
+                    "Target centre is outside range even for the inside-contact case.");
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 11);
+                Assert.That(combat.LastExecution.OriginX, Is.EqualTo(origin.x));
+                Assert.That(combat.LastExecution.OriginZ, Is.EqualTo(origin.z));
+                Assert.That(target.CurrentHealth, Is.EqualTo(10));
+                Assert.That(confirmations, Is.Zero); Assert.That(impacts, Is.Zero);
+                Assert.That(combat.CooldownRemaining, Is.GreaterThan(0));
+                var ledger = lifecycle.Session.ByParticipant(shooter.ParticipantId);
+                Assert.That(ledger.DamageDealt, Is.Zero);
+                var simulation = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
+                    .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
+                var steps = Mathf.CeilToInt(range / ((float)WeaponProfile.Ranged.ProjectileSpeed * dt));
+                for (var index = 0; index < steps - 1; index++) simulation.Tick(dt);
+                Assert.That(target.CurrentHealth, Is.EqualTo(10), "Contact belongs to the final range step.");
+                if (delayFinalStep) yield return new WaitForSecondsRealtime(1.3f);
+                simulation.Tick(dt);
+                yield return Until(() => confirmations == 1 && impacts == 1);
+                var hit = beyondRange <= 0;
+                Assert.That(target.CurrentHealth, Is.EqualTo(hit ? 9 : 10));
+                Assert.That(ledger.DamageDealt, Is.EqualTo(hit ? 1 : 0));
+                Assert.That(ledger.Kills, Is.Zero);
+                Assert.That(confirmed.Value.Outcome, Is.EqualTo(hit ? HitOutcome.Normal : HitOutcome.Missed));
+                Assert.That(confirmed.Value.ImpactZ - origin.z, Is.EqualTo(Mathf.Min(contactDistance, range)).Within(.0001f));
+                for (var index = 0; index < 3; index++) { simulation.Tick(dt); yield return null; }
+                Assert.That(confirmations, Is.EqualTo(1)); Assert.That(impacts, Is.EqualTo(1));
+                Assert.That(shooter.Ammunition, Is.EqualTo(11));
+                Assert.That(ledger.DamageDealt, Is.EqualTo(hit ? 1 : 0));
+                Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>()?.IsBullet == true), Is.False);
+            }
+            finally
+            {
+                Time.timeScale = scale;
+                combat.HitConfirmed -= onConfirm; NetworkCombat.ImpactObserved -= onImpact;
+            }
+        }
+
         [UnityTest] public IEnumerator ProductionPrefabEnablesRangedWithoutCommandLine()
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab");
