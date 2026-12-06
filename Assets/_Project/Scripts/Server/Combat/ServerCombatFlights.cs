@@ -62,20 +62,23 @@ namespace SmallArena.Server.Combat
                 if (lifecycle.Session == null || lifecycle.Session.SessionId != f.Action.SessionId || lifecycle.Session.Phase != MatchLifecyclePhase.InProgress
                     || !lifecycle.Session.Match.IsGameplayActive(NetworkTime.localTime)) { Remove(i); continue; }
                 if (!CurrentAttacker(f)) f.DamagePending = false;
-                if (NetworkTime.time >= f.Expires || f.Item.transform.position.y < -10
+                // Bullet lifetime is its simulated travel budget. A wall-clock deadline can
+                // expire before the final fixed step (30 / 24 is not a multiple of .02),
+                // skipping valid endpoint contact during ordinary or delayed physics ticks.
+                if (!f.Item.IsBullet && NetworkTime.time >= f.Expires || f.Item.transform.position.y < -10
                     || f.Item.IsFlying && !f.Item.IsBullet && NetworkTime.time >= f.FlightExpires)
                 { if (f.Item.IsBullet) Confirm(f, null, f.Item.transform.position, false); Remove(i); continue; }
                 if (!f.Item.IsFlying) continue;
                 var from = f.Item.transform.position;
                 var gravity = f.Item.IsBullet ? Vector3.zero : Vector3.down * 18;
                 var step = f.Velocity * dt + gravity * (.5f * dt * dt);
-                if (f.Item.IsBullet) step = Vector3.ClampMagnitude(step, Mathf.Max(0, 30 - f.Distance));
+                if (f.Item.IsBullet) step = Vector3.ClampMagnitude(step, Mathf.Max(0, (float)WeaponProfile.Ranged.Range - f.Distance));
                 var trace = ServerBallisticsResolver.Trace(f.Attacker, from, step.normalized, step.magnitude,
                     f.Item.IsBullet ? .04f : .12f, f.DamagePending);
                 f.Velocity += gravity * dt; f.Distance += step.magnitude;
                 if (trace.Contact) Impact(f, trace);
                 else f.Item.PublishFlight(from + step, f.Velocity, true);
-                if (f.Item != null && f.Item.IsBullet && f.Distance >= 30) { Confirm(f, null, from + step, false); Remove(i); }
+                if (f.Item != null && f.Item.IsBullet && f.Distance >= (float)WeaponProfile.Ranged.Range) { Confirm(f, null, from + step, false); Remove(i); }
             }
         }
         private static bool CurrentAttacker(Flight f) => f.Attacker != null && f.Attacker.CanAct && f.Attacker.SessionId == f.Action.SessionId
