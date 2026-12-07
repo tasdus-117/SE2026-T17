@@ -5,6 +5,27 @@ broom and fish-gun identity and scheduled equipped-melee contact. The approved
 slipper/broom tuning supersedes historical equipped-club timing/range below;
 unarmed M3 defaults and existing ownership/life/binding/ACK gates are retained.
 
+## FR-204 production projectile contract — 06-Dec-2026
+
+The fish gun uses `NetworkShotIntentAdapter.CmdSubmitShot` →
+`NetworkCombat.PerformRanged/PublishExecution` → round-owned `ServerCombatFlights`,
+not the historical `PerformShot` raycast seam below. The server derives the muzzle
+from its actor pose, chest offset and facing; accepted aim distance only determines
+direction. The chest-to-muzzle sweep rejects intervening cover or muzzle overlap.
+Range is **30 m of projectile-centre travel from that muzzle**, speed 24 m/s,
+sweep radius 0.04 m. First swept contact at 30 m is included; target-centre distance
+and aim distance are not the range comparator. The final physics step is clamped
+to the remaining distance and swept before miss confirmation/removal. Bullet expiry
+uses simulated distance, so wall-clock age cannot discard that final sweep. Round,
+session, life and binding invalidation still prevent unauthorized damage; throws
+keep their existing wall-clock expiry.
+
+Acceptance spends one round and the shared cooldown; HP/score and correlated
+impact confirmation wait for contact (or terminal miss/cover). One flight can
+confirm and damage only once. See the [FR/AC/TC-204 matrix and fresh receipts](../testing/tv2-006-results.md).
+Legacy raycast criteria/tests below remain historical traceability, not an
+alternative production ranged pipeline. Reconnect remains protocol **6**.
+
 ## Integrated FR-203 contract — 28-Nov-2026
 
 Integration base `89f2674` includes movement revocation #13 and the live contract
