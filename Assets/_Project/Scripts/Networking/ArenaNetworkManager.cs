@@ -252,15 +252,22 @@ namespace SmallArena.Networking
         }
         public override void OnClientDisconnect()
         {
+            var allowSceneNavigation = !string.IsNullOrEmpty(offlineScene);
             var admitted = lobbyAdmitted;
             var normalPostMatchClose = !voluntaryExit && admitted
                 && !SmallArena.Domain.RoomDisconnectPolicy.ShowConnectionLost(true, clientMatchPhase);
             InvalidateFailedAdmission();
+            // Caller-owned teardown must not start reconnect; existing retries/failures keep their state.
+            if (!allowSceneNavigation && !IsReconnecting && !ReconnectFailed)
+            { clientCredential = default; clientWasBound = false; }
             if (normalPostMatchClose)
             {
                 PrepareVoluntaryExit();
-                MatchSessionNavigation.ClearNotice();
-                MatchSessionNavigation.ReturnToRoomBrowser();
+                if (allowSceneNavigation)
+                {
+                    MatchSessionNavigation.ClearNotice();
+                    MatchSessionNavigation.ReturnToRoomBrowser();
+                }
             }
             if (HandleUnexpectedClientDisconnect() || ReconnectFailed)
             {
@@ -268,14 +275,14 @@ namespace SmallArena.Networking
                 base.OnClientDisconnect(); return;
             }
             var wasLoading = clientArenaLoading;
-            if (!MatchSessionNavigation.IsReturning && !voluntaryExit
+            if (allowSceneNavigation && !MatchSessionNavigation.IsReturning && !voluntaryExit
                 && (admitted || wasLoading || IsArena(networkSceneName)))
             {
                 MatchSessionNavigation.RecordNotice(wasLoading ? "Disconnected while entering the arena." : "Connection lost. Disconnected from room or match.");
                 if (admitted) MatchSessionNavigation.ReturnToRoomBrowser();
             }
             EndClientArenaLoad(false);
-            if (!string.IsNullOrEmpty(offlineScene) && (wasLoading || SceneManager.GetActiveScene().name == "Arena_MVP" || IsArena(networkSceneName)))
+            if (allowSceneNavigation && (wasLoading || SceneManager.GetActiveScene().name == "Arena_MVP" || IsArena(networkSceneName)))
                 MatchSessionNavigation.ReturnToMainMenu();
             if (roomEnabled && !string.IsNullOrEmpty(rejectionReason))
                 ConnectionStatus = "Cannot join: " + rejectionReason;

@@ -49,17 +49,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator HostReturnAfterRealMatchEnd_SendsPostMatchClosure()
         {
-            yield return Host(); Connect(2); yield return Until(() => server.Room.Count == 2);
-            var lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
-            lifecycle.Configure(new GameplayConfiguration(countdownDurationSeconds: .05, matchDurationSeconds: .5,
-                postMatchDurationSeconds: 30),
-                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
-            ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
-            yield return Until(() => view.StartButton.interactable);
-            manager.RequestRoomStart();
-            yield return Until(() => NetworkClient.localPlayer != null);
-            transport.SendFromVirtual(2, new ReadyMessage()); transport.SendFromVirtual(2, new AddPlayerMessage());
-            yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.Ended);
+            yield return EndHostMatch();
             var closed = false;
             transport.MessageToVirtual += (_, kind, reader) =>
             {
@@ -74,6 +64,57 @@ namespace SmallArena.Tests.PlayMode
             manager = (ArenaNetworkManager)NetworkManager.singleton;
         }
 
+        private IEnumerator EndHostMatch()
+        {
+            yield return Host(); Connect(2); yield return Until(() => server.Room.Count == 2);
+            var lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
+            lifecycle.Configure(new GameplayConfiguration(countdownDurationSeconds: .05, matchDurationSeconds: .5,
+                postMatchDurationSeconds: 30),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
+            ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
+            yield return Until(() => view.StartButton.interactable);
+            manager.RequestRoomStart();
+            yield return Until(() => NetworkClient.localPlayer != null);
+            transport.SendFromVirtual(2, new ReadyMessage()); transport.SendFromVirtual(2, new AddPlayerMessage());
+            yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.Ended);
+        }
+
+        [UnityTest] public IEnumerator CallerOwnedStopHost_Waiting_DoesNotNavigate()
+        { yield return Host(); yield return StopWithoutNavigation(true); }
+        [UnityTest] public IEnumerator CallerOwnedStopHost_Ended_DoesNotNavigate()
+        { yield return EndHostMatch(); yield return StopWithoutNavigation(true); }
+        [UnityTest] public IEnumerator CallerOwnedStopClient_Waiting_DoesNotNavigate()
+            => GuestDisconnect(MatchLifecyclePhase.WaitingForPlayers, false, true);
+        [UnityTest] public IEnumerator CallerOwnedStopClient_Ended_DoesNotNavigate()
+            => GuestDisconnect(MatchLifecyclePhase.Ended, false, true);
+
+        private IEnumerator StopWithoutNavigation(bool host)
+        {
+            var originalScene = SceneManager.GetActiveScene();
+            var reloads = 0;
+            UnityEngine.Events.UnityAction<Scene, LoadSceneMode> loaded = (scene, _) => { if (scene.name == "MainMenu") reloads++; };
+            SceneManager.sceneLoaded += loaded;
+            try
+            {
+                manager.offlineScene = "";
+                if (host) manager.StopHost(); else manager.StopClient();
+                transport.Pump();
+                for (var frame = 0; frame < 45; frame++)
+                {
+                    Assert.That(MatchSessionNavigation.IsReturning, Is.False, "Caller owns teardown, not navigation.");
+                    Assert.That(Object.FindObjectsByType<MatchSessionNavigation>(FindObjectsInactive.Include), Is.Empty);
+                    yield return null;
+                }
+                Assert.That(reloads, Is.Zero);
+                Assert.That(SceneManager.GetActiveScene().handle, Is.EqualTo(originalScene.handle));
+                Assert.That(manager != null, Is.True);
+                Assert.That(NetworkClient.active || manager.IsReconnecting || manager.ReconnectFailed || manager.HasReconnectCredentials, Is.False);
+                Assert.That(manager.CurrentRoom.Phase, Is.EqualTo(LobbyPhase.Offline));
+                Assert.That(MatchSessionNavigation.TakeNotice(), Is.Null.Or.Empty);
+            }
+            finally { SceneManager.sceneLoaded -= loaded; }
+        }
+
         [UnityTest] public IEnumerator GuestExplicitPostMatchNotice_ReturnsToHubWithoutModal()
             => GuestDisconnect(MatchLifecyclePhase.WaitingForPlayers, true);
         [UnityTest] public IEnumerator GuestEndedSocketLoss_AfterReplicaDestruction_ReturnsToHubWithoutModal()
@@ -85,7 +126,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator GuestInProgressSocketLoss_ShowsNotice()
             => GuestDisconnect(MatchLifecyclePhase.InProgress, false);
 
-        private IEnumerator GuestDisconnect(MatchLifecyclePhase phase, bool explicitClosure)
+        private IEnumerator GuestDisconnect(MatchLifecyclePhase phase, bool explicitClosure, bool callerOwned = false)
         {
             manager.onlineScene = ""; manager.autoCreatePlayer = false;
             Object.DontDestroyOnLoad(manager.gameObject);
@@ -111,6 +152,12 @@ namespace SmallArena.Tests.PlayMode
                 yield return Until(() => NetworkClient.spawned.Values.Any(i => i.GetComponent<NetworkMatchController>()?.Phase == phase));
                 NetworkServer.Destroy(state);
                 yield return Until(() => !NetworkClient.spawned.Values.Any(i => i.GetComponent<NetworkMatchController>() != null));
+            }
+            if (callerOwned)
+            {
+                yield return StopWithoutNavigation(false);
+                NetworkServer.Shutdown();
+                yield break;
             }
             if (explicitClosure)
             {
