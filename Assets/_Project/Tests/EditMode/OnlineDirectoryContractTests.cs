@@ -26,6 +26,26 @@ namespace SmallArena.Tests.EditMode
             Assert.That(RoomBrowserState.FailureText(expected), Is.Not.Empty);
         }
         [Test]
+        public void PackagedClientUrl_IsFallbackOnly_AndUsesExistingValidation()
+        {
+            DirectoryConnectionOptions Read(string[] args, Func<string, string> env, string fallback)
+                => DirectoryConnectionOptions.Read(args, env, fallback);
+            Assert.That(Read(Array.Empty<string>(), null, "https://release.example.com/").Url, Is.EqualTo("https://release.example.com"));
+            Assert.That(Read(Array.Empty<string>(), key => key == "SMALLARENA_DIRECTORY_URL" ? "https://env.example.com" : null, "https://release.example.com").Url, Is.EqualTo("https://env.example.com"));
+            Assert.That(Read(new[] { "--directory-url", "http://127.0.0.1:8080" }, key => key == "SMALLARENA_DIRECTORY_URL" ? "https://env.example.com" : null, "https://release.example.com").Url, Is.EqualTo("http://127.0.0.1:8080"));
+            Assert.That(Read(Array.Empty<string>(), key => key == "SMALLARENA_DIRECTORY_URL" ? "" : null, "https://release.example.com").Url, Is.Empty, "Explicit empty environment disables packaged Online.");
+        }
+
+        [TestCase("/")]
+        [TestCase("////")]
+        public void SlashOnlyOverride_IsRejectedBeforeFallbackSelection(string value)
+        {
+            Assert.Throws<ArgumentException>(() => DirectoryConnectionOptions.Read(new[] { "--directory-url", value }, defaultUrl: "https://release.example.com"));
+            Assert.Throws<ArgumentException>(() => DirectoryConnectionOptions.Read(Array.Empty<string>(),
+                key => key == "SMALLARENA_DIRECTORY_URL" ? value : null, "https://release.example.com"));
+        }
+
+        [Test]
         public void LocalInvalidation_PreservesOtherEndpointsAndNewEpochs_WithoutForgingWithdrawal()
         {
             var cache = new RoomDirectory(() => 0);

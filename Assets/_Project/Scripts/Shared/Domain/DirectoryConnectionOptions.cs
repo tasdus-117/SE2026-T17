@@ -7,7 +7,7 @@ namespace SmallArena.Domain
         public string Url { get; private set; }
         public string Token { get; private set; }
         public string PublicHost { get; private set; }
-        public static DirectoryConnectionOptions Read(string[] arguments, Func<string, string> environment = null)
+        public static DirectoryConnectionOptions Read(string[] arguments, Func<string, string> environment = null, string defaultUrl = "")
         {
             string Value(string flag, string variable, string fallback = "")
             {
@@ -20,12 +20,13 @@ namespace SmallArena.Domain
                 }
                 return value;
             }
-            var result = new DirectoryConnectionOptions { Url = Value("--directory-url", "SMALLARENA_DIRECTORY_URL").TrimEnd('/'),
+            var result = new DirectoryConnectionOptions { Url = Value("--directory-url", "SMALLARENA_DIRECTORY_URL", defaultUrl),
                 Token = Value("--directory-token", "SMALLARENA_DIRECTORY_TOKEN"), PublicHost = Value("--public-host", "SMALLARENA_PUBLIC_HOST", "127.0.0.1") };
             if (result.Url != "" && (!Uri.TryCreate(result.Url, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo)
                 || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) || uri.AbsolutePath != "/"
                 || uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)))
                 throw new ArgumentException("Directory URL must use HTTPS (HTTP is allowed only on loopback).");
+            result.Url = result.Url.TrimEnd('/');
             if (result.Token.Length > 512 || result.Token.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0) throw new ArgumentException("Invalid directory credential.");
             if (Uri.CheckHostName(result.PublicHost) == UriHostNameType.Unknown) throw new ArgumentException("Invalid public host.");
             return result;

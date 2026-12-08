@@ -15,6 +15,7 @@ namespace SmallArena.Tests.EditMode
             public bool DirectoryBusy { get; set; }
             public bool DirectoryRefreshing { get; set; }
             public string DirectoryStatus => "";
+            public string DirectoryListStatus => "";
             public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
 
             public string CurrentRoomCode => "ABC234";
@@ -100,6 +101,20 @@ namespace SmallArena.Tests.EditMode
             var changed=0; state.Changed+=()=>changed++;
             state.Dispose(); browser.RefreshDiscoveredRooms(); Assert.That(changed, Is.Zero);
             Assert.That(browser.Cancels, Is.GreaterThan(0)); Assert.That(browser.Browsing, Is.False);
+        }
+        [Test] public void RepeatedTerminalFailureStillExplainsSecondAttempt()
+        {
+            var browser = new Browser();
+            using (var state = new RoomBrowserState(browser))
+            {
+                state.Show(0);
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    state.Host(); state.ReportConnectionState(false, "Room directory unavailable. Try again.");
+                    Assert.That(state.Busy, Is.False);
+                    Assert.That(state.Status, Does.Contain("unavailable"));
+                }
+            }
         }
         [Test] public void HostIsExplicitPublicAndCannotBeDoubleClicked()
         {

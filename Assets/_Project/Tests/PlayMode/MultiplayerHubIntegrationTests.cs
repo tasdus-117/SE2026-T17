@@ -27,6 +27,7 @@ namespace SmallArena.Tests.PlayMode
             public bool DirectoryBusy => false;
             public bool DirectoryRefreshing => false;
             public string DirectoryStatus => "";
+            public string DirectoryListStatus => "";
             public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
 
             public string CurrentRoomCode => "ABC234";
@@ -111,6 +112,23 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(view.CopyCodeButton.GetComponentInChildren<TextMeshProUGUI>().text,Is.EqualTo("Copy Code"));
             }
             finally { GUIUtility.systemCopyBuffer=before; }
+        }
+        [UnityTest] public IEnumerator JoinFocus_SurvivesBackgroundRosterChange_AndFallsBackWhenRoomDisappears()
+        {
+            var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
+            var screen = hub.GetComponent<MultiplayerHubView>(); var browser = new Browser();
+            browser.Rooms.Add(new RoomListingInfo("ABC234", "A", "Host", 1));
+            browser.Rooms.Add(new RoomListingInfo("DEF567", "B", "Host", 1));
+            hub.Bind(browser); OpenPanel();
+            Button JoinA() => screen.GetComponentsInChildren<Transform>(true).Single(t => t.name == "Room_ABC234" && t.gameObject.activeInHierarchy).GetComponentInChildren<Button>();
+            UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(JoinA().gameObject);
+            browser.Rooms[1] = new RoomListingInfo("DEF567", "B", "Host", 2);
+            browser.RefreshDiscoveredRooms();
+            var selected = UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject;
+            Assert.That(selected, Is.EqualTo(JoinA().gameObject), $"Updating another room must preserve the keyboard join target. Expected id={JoinA().gameObject.GetEntityId()}, active={JoinA().IsActive()}, interactable={JoinA().IsInteractable()}; actual id={selected?.GetEntityId()}, active={selected?.activeInHierarchy}, parent={selected?.transform.parent.name}");
+            browser.Rooms.RemoveAt(0); browser.RefreshDiscoveredRooms();
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(screen.HostButton.gameObject));
+            yield return null;
         }
         [UnityTest] public IEnumerator NativeClientJoinsFromHubCodeOnlyAndDisplaysSameRoomCode()
         {

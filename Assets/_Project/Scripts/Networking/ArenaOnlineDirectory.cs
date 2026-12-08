@@ -18,7 +18,8 @@ namespace SmallArena.Networking
         public bool DirectoryBusy => pendingDirectoryAction || NetworkClient.active && !lobbyAdmitted
             || roomDirectory is HttpRoomDirectoryService http && http.Busy;
         public bool DirectoryRefreshing => roomDirectory is HttpRoomDirectoryService http && http.IsRefreshing;
-        public string DirectoryStatus => ConnectionStatus != "" ? ConnectionStatus : (roomDirectory as HttpRoomDirectoryService)?.Status ?? "";
+        public string DirectoryStatus => ConnectionStatus;
+        public string DirectoryListStatus => (roomDirectory as HttpRoomDirectoryService)?.ListStatus ?? "";
         private bool DirectoryShutdownPending => (roomDirectory as HttpRoomDirectoryService)?.ShutdownPending == true;
 
         public void ConfigureOnlineDirectory(string url, DirectoryExchange exchange = null)

@@ -10,6 +10,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private GameObject pausePanel = null;
         [SerializeField] private GameObject resultPanel = null;
         [SerializeField] private TextMeshProUGUI resultHeader = null;
+        [SerializeField] private TextMeshProUGUI pauseHint = null;
         [SerializeField] private Button resumeButton = null;
         [SerializeField] private Button leaveButton = null;
         [SerializeField] private Button resultReturnButton = null;
@@ -20,6 +21,10 @@ namespace SmallArena.Client.UI
         public Button LeaveButton => leaveButton;
         public Button ResultReturnButton => resultReturnButton;
 
+        public void SetSessionContext(SmallArena.Domain.RoomSessionMode mode, bool lanHost)
+        {
+            if (pauseHint != null) pauseHint.text = "Gameplay input paused. The match keeps running.\n" + SessionUiText.LeaveHint(mode, lanHost, true);
+        }
         public void ShowPause(bool show) => pausePanel.SetActive(show);
         public void ShowResult(bool winner)
             => ShowResult(winner ? "VICTORY" : "DEFEAT");

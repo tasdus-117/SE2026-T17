@@ -53,6 +53,30 @@ namespace SmallArena.Tools
                 File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
             Debug.Log("Pocket Arena UI upgrade saved; gameplay objects and network bindings retained.");
         }
+        // Narrow, repeatable update for the Online Hub/lobby follow-up; do not rebuild unrelated arena art.
+        public static void UpgradeOnlineLobby()
+        {
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/MainMenu.unity");
+            OnlineLobby(Object.FindAnyObjectByType<LobbyRoomView>());
+            EditorSceneManager.SaveScene(scene);
+            const string path = "Assets/_Project/Prefabs/UI/InGameMenu.prefab";
+            var root = PrefabUtility.LoadPrefabContents(path);
+            OnlineMenu(root.GetComponent<InGameMenuView>());
+            PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
+            foreach (var asset in new[] { "Assets/_Project/Scenes/MainMenu.unity", path })
+                File.WriteAllText(asset, string.Join("\n", File.ReadAllLines(asset).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
+        private static void OnlineLobby(LobbyRoomView view)
+        {
+            var panel = Field<GameObject>(view, "roomPanel").transform;
+            Bind(view, "leadershipNoticeText", Label(panel, "LeadershipNotice", "", 84, 238, 1752, 52, 28));
+            Bind(view, "leaveHintText", Label(panel, "LeaveHint", "", 84, 980, 1752, 64, 26));
+        }
+        private static void OnlineMenu(InGameMenuView view)
+        {
+            var pause = Field<GameObject>(view, "pausePanel").transform;
+            Bind(view, "pauseHint", Label(pause, "PauseHint", "Gameplay input paused. The match keeps running.", 510, 380, 900, 150, 28));
+        }
         private static Transform Find(Transform root, string name) => root == null ? null : root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
         private static T Field<T>(Object owner, string name) where T : Object => new SerializedObject(owner).FindProperty(name).objectReferenceValue as T;
         private static void Bind(Object owner, string name, Object value)
@@ -277,6 +301,7 @@ namespace SmallArena.Tools
             ButtonAt(view.ReadyButton, 84, 880, 390, 84, true);
             ButtonAt(view.StartButton, 510, 880, 390, 84);
             ButtonAt(view.LeaveButton, 1446, 880, 390, 84);
+            OnlineLobby(view);
         }
         private static void HudPrefab()
         {
@@ -358,6 +383,7 @@ namespace SmallArena.Tools
             TextAt(pause, "PauseHeader", 510, 270, 900, 100, 64, "Match menu");
             foreach (var text in pause.GetComponentsInChildren<TMP_Text>(true))
                 if (text.text.Contains("keeps running")) { Rect(text.transform, 510, 390, 900, 100); text.fontSize = 30; }
+            OnlineMenu(view);
             ButtonAt(view.ResumeButton, 510, 550, 900, 84, true);
             ButtonAt(view.LeaveButton, 510, 665, 900, 84);
             var result = Field<GameObject>(view, "resultPanel").transform;

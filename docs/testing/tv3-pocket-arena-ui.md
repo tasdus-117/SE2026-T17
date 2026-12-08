@@ -1,5 +1,7 @@
 # TV3 Pocket Arena UI — implementation and evidence ledger
 
+> Current-state note (08/12/2026): this ledger describes the pre-M5-03 branch. Production HTTP allocate/list/resolve is now integrated. See [the current TV3 Online Hub handoff](tv3-online-hub.md) for client configuration, lobby UX and fresh verification; historical evidence/blockers below are retained unchanged.
+
 Status: INCOMPLETE acceptance. Implementation and automated verification completed;
 post-change visual/physical-input acceptance is blocked by stopped Computer Use.
 User approved direction A on05/12/2026.

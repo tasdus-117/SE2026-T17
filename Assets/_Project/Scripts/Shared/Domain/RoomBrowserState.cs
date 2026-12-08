@@ -12,8 +12,10 @@ namespace SmallArena.Domain
         private double nextRefresh;
         public bool Visible { get; private set; }
         private bool actionBusy;
+        private string reportedStatus = "";
         public bool Busy => actionBusy || port.DirectoryBusy;
         public bool IsRefreshing => port.DirectoryRefreshing;
+        public string ListStatus => port.DirectoryListStatus;
         public string Status { get; private set; } = "";
         public IReadOnlyList<RoomListingInfo> Rooms { get; private set; } = Array.Empty<RoomListingInfo>();
         public event Action Changed;
@@ -47,7 +49,6 @@ namespace SmallArena.Domain
         {
             if (!Visible) return;
             Rooms = port.GetDiscoveredPublicRooms().Where(r => r.IsPublic).OrderBy(r => r.RoomCode, StringComparer.Ordinal).Take(64).ToArray();
-            if (!string.IsNullOrEmpty(port.DirectoryStatus)) Status = port.DirectoryStatus;
             Changed?.Invoke();
         }
         public static bool CanJoin(RoomListingInfo room) => room != null && room.Phase == RoomDirectoryPhase.Lobby && room.CurrentPlayers < room.MaxPlayers;
@@ -57,13 +58,13 @@ namespace SmallArena.Domain
             {
                 case RoomJoinFailureReason.InvalidCodeFormat: return "Enter a valid 6-character room code (no 0, O, 1, I).";
                 case RoomJoinFailureReason.RoomNotFound: return "Room not found. Refresh the list or check the code.";
-                case RoomJoinFailureReason.RoomFull: return "Cannot join: Room is full (4/4)";
-                case RoomJoinFailureReason.MatchAlreadyInProgress: return "The match is already in progress.";
-                case RoomJoinFailureReason.DirectoryUnavailable: return "Room directory unavailable. Please try again.";
-                case RoomJoinFailureReason.NoCapacity: return "No dedicated rooms available. Please try again later.";
-                case RoomJoinFailureReason.ServiceUnavailable: return "Online room service unavailable. Please try again.";
-                case RoomJoinFailureReason.Unauthorized: return "Room service authorization failed.";
-                case RoomJoinFailureReason.ProtocolMismatch: return "Room service and game versions are incompatible.";
+                case RoomJoinFailureReason.RoomFull: return "Cannot join: Room is full (4/4). Refresh to find another room.";
+                case RoomJoinFailureReason.MatchAlreadyInProgress: return "The match is already in progress. Choose another room or wait for the lobby.";
+                case RoomJoinFailureReason.DirectoryUnavailable: return "Room directory unavailable. Check your connection and try again.";
+                case RoomJoinFailureReason.NoCapacity: return "No dedicated rooms available. Try Create Room again later or join an existing room.";
+                case RoomJoinFailureReason.ServiceUnavailable: return "Online room service unavailable or timed out. Check your connection and try again.";
+                case RoomJoinFailureReason.Unauthorized: return "Room service access denied. Choose LAN or contact the game provider.";
+                case RoomJoinFailureReason.ProtocolMismatch: return "Room service and game versions are incompatible. Update the game or choose LAN.";
                 default: return "";
             }
         }
@@ -73,7 +74,7 @@ namespace SmallArena.Domain
             var code = RoomCodeGenerator.Normalize(rawCode);
             if (!RoomCodeGenerator.IsValid(code))
             { Status = FailureText(RoomJoinFailureReason.InvalidCodeFormat); Changed?.Invoke(); return; }
-            actionBusy = true; Status = "Finding room..."; var attempt = ++generation; Changed?.Invoke();
+            reportedStatus = ""; actionBusy = true; Status = "Finding room..."; var attempt = ++generation; Changed?.Invoke();
             port.JoinRoomByCode(code, result =>
             {
                 if (!Visible || attempt != generation) return;
@@ -84,14 +85,16 @@ namespace SmallArena.Domain
         public void Host()
         {
             if (!Visible || Busy) return;
-            actionBusy = true; Status = "Creating room..."; Changed?.Invoke();
+            reportedStatus = ""; actionBusy = true; Status = "Creating room..."; Changed?.Invoke();
             port.StartHostedRoom(isPublic: true);
         }
         public void ReportConnectionState(bool connecting, string status)
         {
             if (!Visible) return;
             actionBusy = connecting || port.DirectoryBusy;
-            if (!string.IsNullOrEmpty(status)) Status = status;
+            // Directory events also report an unchanged connection status. Do not replay it over a newer field error.
+            if (!string.IsNullOrEmpty(status) && status != reportedStatus) Status = status;
+            reportedStatus = status ?? "";
             Changed?.Invoke();
         }
         public void Dispose() { Hide(); port.RoomsDiscovered -= ReadRooms; }

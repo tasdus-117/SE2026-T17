@@ -20,6 +20,7 @@ namespace SmallArena.Client.UI
             view.RoomCodeInput.onValueChanged.AddListener(NormalizeCode);
             if (view.LanButton != null) view.LanButton.onClick.AddListener(SelectLan);
             if (view.OnlineButton != null) view.OnlineButton.onClick.AddListener(SelectOnline);
+            if (state == null && port != null) Bind(port);
         }
         public void Bind(IRoomBrowserPort port)
         {
