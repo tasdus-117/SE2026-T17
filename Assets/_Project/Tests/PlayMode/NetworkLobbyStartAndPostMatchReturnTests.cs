@@ -1,0 +1,135 @@
+#if UNITY_EDITOR
+using System.Collections;
+using System.Linq;
+using Mirror;
+using NUnit.Framework;
+using SmallArena.Client.UI;
+using SmallArena.Domain;
+using SmallArena.Networking;
+using SmallArena.Server.Sessions;
+using TMPro;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace SmallArena.Tests.PlayMode
+{
+    public sealed class NetworkLobbyStartAndPostMatchReturnTests : LobbyTestFixture
+    {
+        [UnityTest]
+        public IEnumerator ReadyPalette_FollowsServerReadinessLeaderAndMemberCount()
+        {
+            yield return Host();
+            var waiting = view.StartButton.colors;
+            Assert.That(view.StartButton.interactable, Is.False);
+            Connect(2); yield return Until(() => server.Room.Count == 2);
+            ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
+            yield return Until(() => view.StartButton.interactable);
+            var ready = view.StartButton.colors;
+            Assert.That(ready.normalColor, Is.EqualTo(PocketArenaStyle.Accent));
+            Assert.That(ready.normalColor, Is.Not.EqualTo(waiting.normalColor));
+            Assert.That(ready.highlightedColor, Is.Not.EqualTo(waiting.highlightedColor));
+            Assert.That(ready.pressedColor, Is.Not.EqualTo(waiting.pressedColor));
+            Assert.That(ready.selectedColor, Is.Not.EqualTo(waiting.selectedColor));
+            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PocketArenaStyle.Ink));
+            var guest = manager.CurrentRoom; guest.LocalConnectionId = 2;
+            view.Render(guest, false, "");
+            Assert.That(view.StartButton.gameObject.activeSelf || view.StartButton.interactable, Is.False);
+            Assert.That(view.StartButton.colors.normalColor, Is.EqualTo(waiting.normalColor));
+            view.Render(manager.CurrentRoom, false, "");
+            transport.DisconnectVirtual(2);
+            yield return Until(() => manager.CurrentRoom.Members.Length == 1);
+            Assert.That(view.StartButton.interactable, Is.False);
+            Assert.That(view.StartButton.colors.normalColor, Is.EqualTo(waiting.normalColor));
+            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PocketArenaStyle.Text));
+        }
+
+        [UnityTest]
+        public IEnumerator HostReturnAfterRealMatchEnd_SendsPostMatchClosure()
+        {
+            yield return Host(); Connect(2); yield return Until(() => server.Room.Count == 2);
+            var lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
+            lifecycle.Configure(new GameplayConfiguration(countdownDurationSeconds: .05, matchDurationSeconds: .5,
+                postMatchDurationSeconds: 30),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
+            ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
+            yield return Until(() => view.StartButton.interactable);
+            manager.RequestRoomStart();
+            yield return Until(() => NetworkClient.localPlayer != null);
+            transport.SendFromVirtual(2, new ReadyMessage()); transport.SendFromVirtual(2, new AddPlayerMessage());
+            yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.Ended);
+            var closed = false;
+            transport.MessageToVirtual += (_, kind, reader) =>
+            {
+                if (kind == NetworkMessages.GetId<HostedRoomClosedMessage>()) closed = reader.Read<HostedRoomClosedMessage>().MatchEnded;
+            };
+            // Same public navigation boundary as the result panel's Return to Menu button.
+            manager.LeaveMatch();
+            yield return Until(() => closed);
+            yield return Until(() => !MatchSessionNavigation.IsReturning);
+            Assert.That(NetworkServer.active || NetworkClient.active, Is.False);
+            Assert.That(Object.FindAnyObjectByType<LobbyRoomView>().ErrorVisible, Is.False);
+            manager = (ArenaNetworkManager)NetworkManager.singleton;
+        }
+
+        [UnityTest] public IEnumerator GuestExplicitPostMatchNotice_ReturnsToHubWithoutModal()
+            => GuestDisconnect(MatchLifecyclePhase.WaitingForPlayers, true);
+        [UnityTest] public IEnumerator GuestEndedSocketLoss_AfterReplicaDestruction_ReturnsToHubWithoutModal()
+            => GuestDisconnect(MatchLifecyclePhase.Ended, false);
+        [UnityTest] public IEnumerator GuestLobbySocketLoss_ShowsNotice()
+            => GuestDisconnect(MatchLifecyclePhase.WaitingForPlayers, false);
+        [UnityTest] public IEnumerator GuestCountdownSocketLoss_ShowsNotice()
+            => GuestDisconnect(MatchLifecyclePhase.Countdown, false);
+        [UnityTest] public IEnumerator GuestInProgressSocketLoss_ShowsNotice()
+            => GuestDisconnect(MatchLifecyclePhase.InProgress, false);
+
+        private IEnumerator GuestDisconnect(MatchLifecyclePhase phase, bool explicitClosure)
+        {
+            manager.onlineScene = ""; manager.autoCreatePlayer = false;
+            Object.DontDestroyOnLoad(manager.gameObject);
+            manager.StartServer(); manager.StartClient();
+            yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
+            Assert.That(NetworkClient.activeHost, Is.False);
+            if (phase != MatchLifecyclePhase.WaitingForPlayers)
+            {
+                // Publish through real Mirror SyncVars, then remove the replica before disconnect.
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab");
+                if (!NetworkClient.prefabs.ContainsKey(prefab.GetComponent<NetworkIdentity>().assetId)) NetworkClient.RegisterPrefab(prefab);
+                NetworkClient.Ready();
+                yield return Until(() => NetworkServer.connections[1].isReady);
+                var state = Object.Instantiate(prefab); NetworkServer.Spawn(state);
+                var session = new MatchSessionRuntime("disconnect-policy", new GameplayConfiguration(
+                    countdownDurationSeconds: 1, matchDurationSeconds: 1));
+                session.AddParticipant("one", 1, 0, 0); session.AddParticipant("two", 2, 1, 0);
+                session.LockRoster(0); session.BindSpawn(1, 0); session.BindSpawn(2, 0); session.Tick(0);
+                if (phase != MatchLifecyclePhase.Countdown) session.Tick(1);
+                if (phase == MatchLifecyclePhase.Ended) session.Tick(2);
+                Assert.That(session.Phase, Is.EqualTo(phase));
+                state.GetComponent<NetworkMatchController>().Publish(session, 2);
+                yield return Until(() => NetworkClient.spawned.Values.Any(i => i.GetComponent<NetworkMatchController>()?.Phase == phase));
+                NetworkServer.Destroy(state);
+                yield return Until(() => !NetworkClient.spawned.Values.Any(i => i.GetComponent<NetworkMatchController>() != null));
+            }
+            if (explicitClosure)
+            {
+                NetworkServer.connections[1].Send(new HostedRoomClosedMessage { MatchEnded = true });
+                yield return Until(() => MatchSessionNavigation.IsReturning);
+            }
+            // Stop only the fixture server: the native client must observe the transport callback itself.
+            transport.ClientDisconnect(); transport.Pump(); NetworkServer.Shutdown();
+            yield return Until(() => !MatchSessionNavigation.IsReturning && SceneManager.GetActiveScene().name == "MainMenu"
+                && Object.FindAnyObjectByType<LobbyRoomView>() != null);
+            yield return null;
+            var returned = Object.FindAnyObjectByType<LobbyRoomView>();
+            var expectedNotice = !explicitClosure && phase != MatchLifecyclePhase.Ended;
+            Assert.That(returned.ErrorVisible, Is.EqualTo(expectedNotice));
+            Assert.That(returned.GetComponent<MultiplayerHubView>().Visible, Is.True);
+            Assert.That(Object.FindObjectsByType<ReconnectOverlay>().Any(o => o.IsVisible), Is.False);
+            if (expectedNotice) Assert.That(returned.ErrorMessage, Does.Contain("Connection lost"));
+            manager = (ArenaNetworkManager)NetworkManager.singleton;
+        }
+    }
+}
+#endif

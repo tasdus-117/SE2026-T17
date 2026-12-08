@@ -16,6 +16,8 @@ namespace SmallArena.Networking
         [SerializeField] private bool roomEnabled = false;
         [SerializeField] private string arenaScenePath = "Assets/_Project/Scenes/Arena_MVP.unity";
         private bool clientArenaLoading;
+        private SmallArena.Domain.MatchLifecyclePhase clientMatchPhase;
+        internal void ObserveClientMatchPhase(SmallArena.Domain.MatchLifecyclePhase phase) => clientMatchPhase = phase;
         private bool interactiveLanHosting = true, explicitLanPort;
         private System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object> processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
         public event Action ClientArenaLoadStarted;
@@ -73,6 +75,7 @@ namespace SmallArena.Networking
         {
             clientOwnerClaim = null;
             lobbyAdmitted = false;
+            clientMatchPhase = SmallArena.Domain.MatchLifecyclePhase.WaitingForPlayers;
             voluntaryExit = leavingAcknowledged = clientWasBound = ReconnectFailed = false;
             clientCredential = default;
             dontDestroyOnLoad = true;
@@ -205,6 +208,7 @@ namespace SmallArena.Networking
                 {
                     if (!AcceptDirectorySnapshot(snapshot)) return;
                     CurrentRoom = snapshot;
+                    if (snapshot.Phase == LobbyPhase.Waiting) clientMatchPhase = SmallArena.Domain.MatchLifecyclePhase.WaitingForPlayers;
                     ConnectionStatus = "";
                     RoomChanged?.Invoke();
                 });
@@ -248,15 +252,28 @@ namespace SmallArena.Networking
         }
         public override void OnClientDisconnect()
         {
+            var admitted = lobbyAdmitted;
+            var normalPostMatchClose = !voluntaryExit && admitted
+                && !SmallArena.Domain.RoomDisconnectPolicy.ShowConnectionLost(true, clientMatchPhase);
             InvalidateFailedAdmission();
+            if (normalPostMatchClose)
+            {
+                PrepareVoluntaryExit();
+                MatchSessionNavigation.ClearNotice();
+                MatchSessionNavigation.ReturnToRoomBrowser();
+            }
             if (HandleUnexpectedClientDisconnect() || ReconnectFailed)
             {
                 SuppressOfflineScene();
                 base.OnClientDisconnect(); return;
             }
             var wasLoading = clientArenaLoading;
-            if (!MatchSessionNavigation.IsReturning && (wasLoading || IsArena(networkSceneName)))
-                MatchSessionNavigation.RecordNotice(wasLoading ? "Disconnected while entering the arena." : "Disconnected from match.");
+            if (!MatchSessionNavigation.IsReturning && !voluntaryExit
+                && (admitted || wasLoading || IsArena(networkSceneName)))
+            {
+                MatchSessionNavigation.RecordNotice(wasLoading ? "Disconnected while entering the arena." : "Connection lost. Disconnected from room or match.");
+                if (admitted) MatchSessionNavigation.ReturnToRoomBrowser();
+            }
             EndClientArenaLoad(false);
             if (!string.IsNullOrEmpty(offlineScene) && (wasLoading || SceneManager.GetActiveScene().name == "Arena_MVP" || IsArena(networkSceneName)))
                 MatchSessionNavigation.ReturnToMainMenu();
