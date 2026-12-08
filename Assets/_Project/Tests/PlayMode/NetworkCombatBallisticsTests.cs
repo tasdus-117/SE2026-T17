@@ -28,6 +28,142 @@ namespace SmallArena.Tests.PlayMode
     public struct BallisticsFixtureFence : NetworkMessage { public int Value; }
     public sealed class NetworkCombatBallisticsTests : LobbyTestFixture
     {
+        [UnityTest] public IEnumerator FR205_AimedMeleeCannotHitReplacementLifeAfterProtection() => DelayedMeleeReplacement(false);
+        [UnityTest] public IEnumerator FR205_TwoAcceptedBulletsAgainstOneLifeApplyOnlyOneLethalEffect()
+        {
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
+            Assert.That(target.TakeDamage(9), Is.True);
+            var combat = shooter.GetComponent<NetworkCombat>(); var hits = new List<AttackExecutedEvent>();
+            var deaths = 0; Action death = () => deaths++;
+            Action<HitConfirmedMessage> observe = message => hits.Add(message.Attack);
+            target.OnDeath += death; combat.HitConfirmed += observe; var scale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 0;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 11 && combat.CooldownRemaining == 0);
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 10);
+                Assert.That(target.CurrentHealth, Is.EqualTo(1));
+                Assert.That(hits.Count, Is.Zero, "Two accepted rounds do not imply two committed impacts.");
+                var simulation = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
+                    .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
+                for (var step = 0; step < 5; step++) simulation.Tick(.3f);
+                yield return Until(() => hits.Count == 2);
+                var attacker = lifecycle.Session.ByParticipant(shooter.ParticipantId);
+                var victim = lifecycle.Session.ByParticipant(target.ParticipantId);
+                Assert.That(target.CurrentHealth, Is.Zero); Assert.That(target.LifeId, Is.EqualTo(1));
+                Assert.That(attacker.DamageDealt, Is.EqualTo(1)); Assert.That(attacker.Kills, Is.EqualTo(1));
+                Assert.That(victim.Deaths, Is.EqualTo(1)); Assert.That(deaths, Is.EqualTo(1));
+                Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.EqualTo(1));
+                Assert.That(hits.Sum(hit => hit.Damage), Is.EqualTo(1));
+                Assert.That(hits.Count(hit => hit.Outcome == HitOutcome.Elimination), Is.EqualTo(1));
+                Assert.That(hits.Select(hit => hit.Sequence).Distinct().Count(), Is.EqualTo(2));
+                simulation.Tick(.3f); simulation.Tick(.3f);
+                Assert.That(hits.Count, Is.EqualTo(2)); Assert.That(attacker.DamageDealt, Is.EqualTo(1));
+                Assert.That(deaths, Is.EqualTo(1)); Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.EqualTo(1));
+            }
+            finally { Time.timeScale = scale; target.OnDeath -= death; combat.HitConfirmed -= observe; }
+        }
+        [UnityTest] public IEnumerator FR205_LegacyMeleeCannotHitReplacementLifeAfterProtection() => DelayedMeleeReplacement(true);
+        [UnityTest] public IEnumerator FR205_PendingMeleeStillHitsRetainedSameLifeAfterRebind()
+        {
+            yield return Live(); Arrange(); Place(target, shooter.transform.position + Vector3.forward * 1.2f);
+            Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.Broom), Is.True);
+            var combat = shooter.GetComponent<NetworkCombat>(); var scale = Time.timeScale;
+            var life = target.LifeId; var generation = target.BindingGeneration;
+            try
+            {
+                Time.timeScale = 0;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => combat.PendingAttack.Sequence != 0);
+                var action = combat.PendingAttack;
+                transport.DisconnectVirtual(2); yield return Until(() => !NetworkServer.connections.ContainsKey(2));
+                transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
+                transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest {
+                    Version = ReconnectProtocol.Version, RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId,
+                    PlayerSessionId = credential.PlayerSessionId, ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
+                transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
+                transport.SendFromVirtual(5, new ReconnectAckMessage { Value = new MatchBaselineAckMessage {
+                    PlayerSessionId = baseline.PlayerSessionId, SnapshotId = baseline.SnapshotId, MatchSessionId = baseline.MatchSessionId,
+                    StateRevision = baseline.StateRevision, BindingGeneration = baseline.BindingGeneration } });
+                yield return Until(() => target.CanAct && NetworkTime.time >= action.ContactAt);
+                Assert.That(target.LifeId, Is.EqualTo(life)); Assert.That(target.BindingGeneration, Is.GreaterThan(generation));
+                typeof(NetworkCombat).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(combat, null);
+                Assert.That(target.CurrentHealth, Is.EqualTo(8));
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.EqualTo(2));
+                Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.Zero);
+            }
+            finally { Time.timeScale = scale; }
+        }
+        [UnityTest] public IEnumerator FR205_BulletFromOldAttackerLifeCannotDamageAfterRespawn()
+        {
+            yield return Live(.05, protection: .05); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
+            var scale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 0;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 11);
+                var life = shooter.LifeId; Assert.That(shooter.TakeDamage(10), Is.True);
+                yield return Until(() => shooter.LifeId == life + 1 && shooter.CanBeDamaged); Arrange();
+                var simulation = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
+                    .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
+                simulation.Tick(.3f);
+                Assert.That(target.CurrentHealth, Is.EqualTo(10));
+                var attacker = lifecycle.Session.ByParticipant(shooter.ParticipantId);
+                Assert.That(attacker.DamageDealt, Is.Zero); Assert.That(attacker.Kills, Is.Zero);
+                yield return Until(() => shooter.GetComponent<NetworkCombat>().CooldownRemaining == 0);
+                Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.RangedWeapon), Is.True);
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 11);
+                simulation.Tick(.3f);
+                Assert.That(target.CurrentHealth, Is.EqualTo(9)); Assert.That(attacker.DamageDealt, Is.EqualTo(1));
+            }
+            finally { Time.timeScale = scale; }
+        }
+        private IEnumerator DelayedMeleeReplacement(bool legacy)
+        {
+            yield return Live(respawn: .05, protection: .05); Arrange();
+            Place(target, shooter.transform.position + Vector3.forward * 1.2f);
+            Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.Broom), Is.True);
+            var combat = shooter.GetComponent<NetworkCombat>();
+            var scale = Time.timeScale;
+            try
+            {
+                // Hold only automatic contact. The owner Command, lifecycle Update and
+                // server clock keep running; no damage/identity gate is replaced.
+                Time.timeScale = 0;
+                if (legacy) shooter.GetComponent<NetworkPlayer>().RequestAttack(Vector3.forward);
+                else shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => combat.PendingAttack.Sequence != 0);
+                var action = combat.PendingAttack; var oldLife = target.LifeId;
+                Assert.That(shooter.Durability, Is.EqualTo(11));
+                Assert.That(target.TakeDamage(10), Is.True);
+                yield return Until(() => target.LifeId == oldLife + 1 && target.CanBeDamaged);
+                Assert.That(target.IsSpawnProtected, Is.False);
+                Place(target, shooter.transform.position + Vector3.forward * 1.2f);
+                yield return Until(() => NetworkTime.time >= action.ContactAt);
+                typeof(NetworkCombat).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(combat, null);
+                Assert.That(combat.PendingAttack.Sequence, Is.Zero);
+                Assert.That(target.CurrentHealth, Is.EqualTo(10), "Old accepted contact must not damage a replacement life after protection.");
+                Assert.That(target.LifeId, Is.EqualTo(oldLife + 1));
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.Zero);
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).Kills, Is.Zero);
+                Assert.That(lifecycle.Session.ByParticipant(target.ParticipantId).Deaths, Is.EqualTo(1));
+                Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.EqualTo(1));
+                yield return Until(() => combat.CooldownRemaining == 0);
+                confirmed = null;
+                if (legacy) shooter.GetComponent<NetworkPlayer>().RequestAttack(Vector3.forward);
+                else shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => combat.PendingAttack.Sequence != 0 && NetworkTime.time >= combat.PendingAttack.ContactAt);
+                typeof(NetworkCombat).GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(combat, null);
+                Assert.That(target.CurrentHealth, Is.EqualTo(8), "A fresh accepted contact still damages the new life.");
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.EqualTo(2));
+            }
+            finally { Time.timeScale = scale; }
+        }
+
         [UnityTest] public IEnumerator ExpressiveReconnectKeepsActiveProtectionAndPendingBroomWithoutExtendingEither()
         {
             yield return Live(respawn:.05,protection:1);Arrange();
@@ -653,11 +789,30 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator BulletNeverDamagesReplacementLife()
         {
-            yield return Live(.01); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
-            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1); yield return Until(() => shooter.Ammunition == 11);
-            var oldLife = target.LifeId; target.TakeDamage(10);
-            yield return Until(() => target.LifeId > oldLife); Place(target, new Vector3(0, 1.05f, 3));
-            yield return new WaitForSeconds(.4f); Assert.That(target.CurrentHealth, Is.EqualTo(10));
+            yield return Live(.05, protection: .05); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
+            var scale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 0;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 11);
+                var oldLife = target.LifeId; Assert.That(target.TakeDamage(10), Is.True);
+                yield return Until(() => target.LifeId == oldLife + 1 && target.CanBeDamaged);
+                Assert.That(target.IsSpawnProtected, Is.False); Arrange();
+                var simulation = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
+                    .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
+                simulation.Tick(.3f);
+                Assert.That(target.CurrentHealth, Is.EqualTo(10));
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.Zero);
+                yield return Until(() => shooter.GetComponent<NetworkCombat>().CooldownRemaining == 0);
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => shooter.Ammunition == 10);
+                simulation.Tick(.3f);
+                Assert.That(target.CurrentHealth, Is.EqualTo(9));
+                Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.EqualTo(1));
+                Assert.That(lifecycle.Session.ByParticipant(target.ParticipantId).Deaths, Is.EqualTo(1));
+            }
+            finally { Time.timeScale = scale; }
         }
         [UnityTest] public IEnumerator VoidDropIsRemovedAndRoundTeardownDestroysFlights()
         {

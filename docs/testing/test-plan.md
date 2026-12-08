@@ -29,4 +29,8 @@ Thử input vượt phạm vi, NaN/Infinity, spam lệnh, phát lại yêu cầu
 
 ## Vị trí kết quả
 
+FR-205 / AC-205 / TC-205: xem [TV2-007: HP authoritative và death một lần mỗi life](tv2-007-results.md)
+cho ma trận literal, delayed melee/flight identity, actual damage, lethal re-entry,
+respawn và bằng chứng local theo source/build. Không suy nghiệm thu team từ suite native.
+
 Lưu kết quả chạy vào `TestResults/` hoặc `reports/` và đính kèm CI artifact khi có CI thật. Chỉ commit bản tổng hợp có giá trị vào docs/testing. Mỗi test cần điều kiện ban đầu, thao tác, kết quả mong đợi và bằng chứng thực tế.
