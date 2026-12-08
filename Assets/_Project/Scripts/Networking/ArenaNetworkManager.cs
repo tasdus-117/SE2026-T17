@@ -16,6 +16,7 @@ namespace SmallArena.Networking
         [SerializeField] private bool roomEnabled = false;
         [SerializeField] private string arenaScenePath = "Assets/_Project/Scenes/Arena_MVP.unity";
         private bool clientArenaLoading;
+        private bool interactiveLanHosting = true, explicitLanPort;
         private System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object> processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
         public event Action ClientArenaLoadStarted;
         public event Action ClientArenaLoadFinished;
@@ -298,11 +299,13 @@ namespace SmallArena.Networking
             EnableRangedCombat = launch.RangedCombat;
             DiscoveryPort = launch.DiscoveryPort;
             assignedRoomCode = launch.RoomCode;
+            interactiveLanHosting = launch.Role == ArenaNetworkRole.None;
+            explicitLanPort = launch.HasExplicitPort;
             if (launch.DedicatedServer.Enabled) { StartDedicatedServer(launch.DedicatedServer); return; }
+            if (launch.Port != 0 && transport is PortTransport configuredPort) configuredPort.Port = launch.Port;
             if (launch.Role == ArenaNetworkRole.None) { base.Start(); return; }
             // Explicit client/host roles take precedence over the headless server default.
             networkAddress = launch.Address;
-            if (launch.Port != 0 && transport is PortTransport portTransport) portTransport.Port = launch.Port;
             if (launch.Role == ArenaNetworkRole.Server) StartServer();
             else if (launch.Role == ArenaNetworkRole.Client) StartClient();
             else StartHost();
@@ -316,6 +319,23 @@ namespace SmallArena.Networking
 
         [ContextMenu("TV1/Start Server (Play Mode)")]
         private void StartInspectorServer() { if (Application.isPlaying && mode == NetworkManagerMode.Offline) StartServer(); }
+
+        private void RollbackLanHostStartup()
+        {
+            var previousOfflineScene = offlineScene;
+            offlineScene = ""; // Failed startup must not schedule a menu scene load between attempts.
+            try
+            {
+                StopHost();
+                NetworkClient.Shutdown();
+                NetworkServer.Shutdown();
+                transport.ServerStop();
+                // shortcut: Mirror 96 skips StopServer when bind fails before active=true; replace when it exposes a startup-abort API.
+                typeof(NetworkManager).GetProperty(nameof(mode)).SetValue(this, NetworkManagerMode.Offline);
+                ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Offline;
+            }
+            finally { offlineScene = previousOfflineScene; }
+        }
 
         public override void OnServerConnect(NetworkConnectionToClient conn)
         {

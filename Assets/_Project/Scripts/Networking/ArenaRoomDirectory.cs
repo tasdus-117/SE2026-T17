@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Sockets;
 using Mirror;
 using SmallArena.Domain;
 using UnityEngine;
@@ -53,18 +54,33 @@ namespace SmallArena.Networking
             if (Directory()?.IsAvailable != true) { RoomChanged?.Invoke(); return; }
             CancelRoomCodeJoin();
             hostedRoomName = name; IsRoomPublic = isPublic;
-            ConfigureRoom(); ConnectionStatus = "Creating room...";
-            ActiveSessionMode = RoomSessionMode.Lan;
-            try
+            if (!(transport is PortTransport portTransport))
+            { ConnectionStatus = "Cannot host LAN room: a port-based transport is required."; RoomChanged?.Invoke(); return; }
+            var fallback = LanHostPortFallback.IsEnabled(portTransport.Port, interactiveLanHosting, explicitLanPort);
+            var attempt = 0;
+            foreach (var port in LanHostPortFallback.Candidates(portTransport.Port, fallback))
             {
-                StartHost();
-                if (roomDirectory?.IsAvailable != true)
-                { StopHost(); ConnectionStatus = "Room directory unavailable."; }
-            }
-            catch (InvalidOperationException)
-            {
-                if (NetworkServer.active) StopHost();
-                ConnectionStatus = "Unable to register room.";
+                ConfigureRoom(); ConnectionStatus = "Creating room...";
+                ActiveSessionMode = RoomSessionMode.Lan; portTransport.Port = port;
+                try
+                {
+                    StartHost();
+                    if (roomDirectory?.IsAvailable != true)
+                    { RollbackLanHostStartup(); ConnectionStatus = "Room directory unavailable."; }
+                    break;
+                }
+                catch (SocketException error)
+                {
+                    RollbackLanHostStartup();
+                    if (LanHostPortFallback.ShouldRetry(error.SocketErrorCode, fallback, attempt++)) continue;
+                    ConnectionStatus = fallback && error.SocketErrorCode == SocketError.AddressAlreadyInUse
+                        ? LanHostPortFallback.ExhaustedError : $"Cannot host LAN room on UDP {port}: {error.SocketErrorCode}.";
+                    break;
+                }
+                catch (InvalidOperationException)
+                {
+                    RollbackLanHostStartup(); ConnectionStatus = "Unable to register room."; break;
+                }
             }
             RoomChanged?.Invoke();
         }

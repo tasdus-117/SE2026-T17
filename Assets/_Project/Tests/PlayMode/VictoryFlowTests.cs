@@ -10,6 +10,7 @@ using SmallArena.Client.UI;
 using SmallArena.Core;
 using SmallArena.Domain;
 using SmallArena.Input;
+using SmallArena.Networking;
 using SmallArena.Pickups;
 using SmallArena.Player;
 using SmallArena.Server.Combat;
@@ -116,19 +117,38 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator TenFreshPunches_ReachVictoryOnce_AndShowBannerImmediately()
         {
             yield return LoadArena();
-            MovePlayerTo(health.transform.position - Vector3.forward * 1.2f);
+            var input = player.GetComponent<PlayerInputHandler>();
+            Assert.That(input.TryReadAim(out var aimX, out var aimZ), Is.True);
+            var aim = new Vector3(aimX, 0, aimZ).normalized;
+            MovePlayerTo(health.transform.position - aim * 1.2f);
+            var corridor = new Bounds((player.transform.position + health.transform.position) * .5f,
+                new Vector3(3, 3, 3));
+            // Random cover has its own occlusion tests; this fixture tests keyboard attacks and terminal HUD state.
+            foreach (var cover in arena.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ArenaObstacles>())
+                .SelectMany(obstacles => obstacles.GetComponentsInChildren<Collider>()))
+                if (cover.gameObject.layer == 6 && cover.bounds.Intersects(corridor)) cover.enabled = false;
+            Physics.SyncTransforms();
             var victories = 0;
             var deaths = 0;
             manager.OnMatchStateChanged += state => { if (state == MatchState.Victory) victories++; };
             health.OnDeath += () => deaths++;
             for (var punch = 1; punch <= 10; punch++)
             {
+                for (var frame = 0; frame < 180 && !combat.CanPunch; frame++) yield return null;
+                Assert.That(combat.CanPunch, Is.True, $"Punch {punch}: state={manager.CurrentState}, cooldown={combat.CooldownRemaining:F3}");
+                Assert.That(input.TryReadAim(out aimX, out aimZ), Is.True);
+                var contact = CombatRaycastTrace.Trace(player.transform, player.transform.position + Vector3.up * .25f,
+                    new Vector3(aimX, 0, aimZ), 1.8f);
+                Assert.That(contact.Collider != null && contact.Collider.GetComponentInParent<Health>() == health,
+                    Is.True, $"Punch {punch}: attacker={player.transform.position}, target={health.transform.position}, "
+                    + $"aim=({aimX}, {aimZ}), contact={contact.Collider}, distance={contact.Distance}");
                 SetKeys(Key.J);
-                yield return null;
-                Assert.That(health.CurrentHealth, Is.EqualTo(10 - punch));
+                for (var frame = 0; frame < 120 && health.CurrentHealth == 11 - punch; frame++) yield return null;
+                Assert.That(health.CurrentHealth, Is.EqualTo(10 - punch),
+                    $"Punch {punch}: state={manager.CurrentState}, cooldown={combat.CooldownRemaining:F3}, aim=({aimX}, {aimZ})");
                 Assert.That(hpText.text, Is.EqualTo($"Bot HP: {10 - punch} / 10"));
                 SetKeys();
-                for (var frame = 0; frame < 64; frame++) yield return null;
+                yield return null;
             }
             Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));
             Assert.That(banner.activeInHierarchy, Is.True);

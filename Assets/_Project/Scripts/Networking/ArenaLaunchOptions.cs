@@ -14,6 +14,7 @@ namespace SmallArena.Networking
         public ArenaNetworkRole Role { get; private set; }
         public string Address { get; private set; } = "localhost";
         public ushort Port { get; private set; }
+        public bool HasExplicitPort { get; private set; }
         public ushort DiscoveryPort { get; private set; } = LanRoomDirectoryService.DefaultDiscoveryPort;
         public string RoomCode { get; private set; }
         public bool RangedCombat { get; private set; }
@@ -42,10 +43,10 @@ namespace SmallArena.Networking
                     if (++index >= arguments.Length || string.IsNullOrWhiteSpace(arguments[index])) throw new ArgumentException("--arena-address requires a host address.");
                     result.Address = arguments[index];
                 }
-                else if (argument == "--arena-port")
+                else if (argument == "--arena-port" || argument == "--port")
                 {
-                    if (++index >= arguments.Length || !ushort.TryParse(arguments[index], out var port) || port == 0) throw new ArgumentException("--arena-port requires a port between 1 and 65535.");
-                    result.Port = port;
+                    if (++index >= arguments.Length || !ushort.TryParse(arguments[index], out var port) || port == 0) throw new ArgumentException(argument + " requires a port between 1 and 65535.");
+                    result.Port = port; result.HasExplicitPort = true;
                 }
                 else if (argument == "--arena-discovery-port")
                 {

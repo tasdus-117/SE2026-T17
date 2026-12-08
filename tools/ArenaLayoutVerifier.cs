@@ -84,6 +84,8 @@ internal static class ArenaLayoutVerifier
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/VerticalLayoutGroup.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/LayoutElement.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/ScrollRect.cs.meta",
+            "com.unity.ugui/Runtime/UGUI/UI/Core/Scrollbar.cs.meta",
+            "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/ContentSizeFitter.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Image.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/RawImage.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Button.cs.meta",
@@ -494,6 +496,29 @@ internal static class ArenaLayoutVerifier
         Check(Text(buildScenes[1], "path") == "Assets/_Project/Scenes/Bootstrap.unity" && Number(buildScenes[1], "enabled") == 1, "Bootstrap must be enabled at index 1.");
         Check(Text(buildScenes[2], "path") == "Assets/_Project/Scenes/Arena_MVP.unity" && Number(buildScenes[2], "enabled") == 1, "Arena must be enabled at index 2.");
         Check(Text(buildScenes[2], "guid") == ReadGuid(scenePath + ".meta") && Text(buildScenes[0], "guid") == ReadGuid(mainMenuPath + ".meta"), "Build scene GUID mismatch.");
+        Record UiScript(Record owner, string path)
+        {
+            var guid = ReadGuid(System.IO.Path.Combine(packageRoot, "com.unity.ugui/Runtime/UGUI/UI/Core/" + path + ".cs.meta"));
+            return mainMenu.OfType("MonoBehaviour").Single(item => Id(Field(item.Data, "m_GameObject")) == owner.Id && Text(Map(Field(item.Data, "m_Script")), "guid") == guid);
+        }
+        var roomList = mainMenu.Named("RoomList");
+        var roomContent = mainMenu.Component(roomList, "RectTransform");
+        var roomScrollOwner = mainMenu.Named("RoomListViewport");
+        var roomScroll = UiScript(roomScrollOwner, "ScrollRect");
+        Check(Number(UiScript(roomScrollOwner, "Image").Data, "m_RaycastTarget") == 1, "Room list background must receive wheel/drag input.");
+        var roomViewport = mainMenu.Records[Id(Field(roomScroll.Data, "m_Viewport"))];
+        var viewportOwner = mainMenu.Records[Id(Field(roomViewport.Data, "m_GameObject"))];
+        Check(Id(Field(roomScroll.Data, "m_Content")) == roomContent.Id && Id(Field(roomContent.Data, "m_Father")) == roomViewport.Id, "Room content must be inside the ScrollRect viewport.");
+        Check(Id(Field(roomViewport.Data, "m_Father")) == mainMenu.Component(roomScrollOwner, "RectTransform").Id, "Room viewport must be a child of the scroll container.");
+        Check(Number(UiScript(viewportOwner, "RectMask2D").Data, "m_Enabled") == 1, "Room viewport must clip overflowing rows.");
+        var roomLayout = UiScript(roomList, "Layout/VerticalLayoutGroup");
+        Check(Number(roomLayout.Data, "m_ChildControlHeight") == 1 && Number(roomLayout.Data, "m_ChildControlWidth") == 1 && Number(roomLayout.Data, "m_ChildForceExpandHeight") == 0, "Room rows must have controlled, non-expanding heights.");
+        Check(Number(UiScript(roomList, "Layout/ContentSizeFitter").Data, "m_VerticalFit") == 2, "Room content must fit its preferred height.");
+        var roomBar = mainMenu.Records[Id(Field(roomScroll.Data, "m_VerticalScrollbar"))];
+        Check(Text(Map(Field(roomBar.Data, "m_Script")), "guid") == ReadGuid(System.IO.Path.Combine(packageRoot, "com.unity.ugui/Runtime/UGUI/UI/Core/Scrollbar.cs.meta")), "Room ScrollRect must reference a Scrollbar.");
+        Check(Number(roomBar.Data, "m_Direction") == 2 && Number(roomBar.Data, "m_Interactable") == 1 && Id(Field(roomBar.Data, "m_HandleRect")) != 0, "Room scrollbar requires an interactive BottomToTop handle.");
+        Check(Number(roomScroll.Data, "m_Horizontal") == 0 && Number(roomScroll.Data, "m_Vertical") == 1 && Number(roomScroll.Data, "m_ScrollSensitivity") >= 20, "Room scrolling must be vertical with usable wheel sensitivity.");
+        Check(Number(UiScript(mainMenu.Named("RoomRowTemplate"), "Layout/LayoutElement").Data, "m_MinHeight") >= 90, "Room rows must not collapse to fit the viewport.");
         var menuControllerGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/UI/MainMenuController.cs.meta"));
         var menuController = mainMenu.OfType("MonoBehaviour").Single(item => Text(Map(Field(item.Data, "m_Script")), "guid") == menuControllerGuid);
         var menuCanvasObject = mainMenu.Named("MainMenuCanvas");
