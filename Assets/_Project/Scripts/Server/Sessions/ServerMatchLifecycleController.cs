@@ -170,7 +170,12 @@ namespace SmallArena.Server.Sessions
                     // Keep the participant dead throughout the discontinuous pose commit. Only then
                     // publish the new life and allow the next authoritative physics step.
                     if (Session.TryRespawn(p.ParticipantId, p.LifeId, now, true))
-                    { controller.enabled = true; Physics.SyncTransforms(); }
+                    {
+                        // Retry throttling belongs to the pending life. A successful spawn
+                        // must not delay a later life's first eligible attempt.
+                        nextSpawnAttempt.Remove(p.ConnectionId);
+                        controller.enabled = true; Physics.SyncTransforms();
+                    }
                 }
             }
             Publish();
