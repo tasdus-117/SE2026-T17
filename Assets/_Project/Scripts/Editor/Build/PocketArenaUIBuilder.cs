@@ -254,8 +254,48 @@ namespace SmallArena.Tools
             var row = Find(panel, "RoomRowTemplate"); row.GetComponent<LayoutElement>().preferredHeight = 132;
             Rect(row, 0, 0, 1160, 132); TextAt(row, "Details", 24, 8, 870, 116, 30);
             ButtonAt(row.GetComponentInChildren<Button>(true), 930, 26, 200, 78);
+            ConfigureRoomList(view);
             ButtonAt(lobby.BackButton, 84, 957, 240, 78);
             TextAt(panel, "HubStatus", 645, 945, 1191, 100, 28);
+        }
+        public static void ConfigureRoomList(MultiplayerHubView view)
+        {
+            var content = Field<RectTransform>(view, "roomList");
+            var scroll = content.GetComponentInParent<ScrollRect>(true);
+            var root = scroll.transform;
+            root.GetComponent<Image>().raycastTarget = true;
+            var oldMask = root.GetComponent<RectMask2D>(); if (oldMask != null) Object.DestroyImmediate(oldMask);
+            var viewport = Panel(root, "Viewport", 0, 0, 1, 1, Color.clear);
+            ((RectTransform)viewport).pivot = new Vector2(.5f, .5f);
+            Stretch(viewport); ((RectTransform)viewport).offsetMax = new Vector2(-32, 0);
+            viewport.GetComponent<Image>().raycastTarget = true;
+            if (viewport.GetComponent<RectMask2D>() == null) viewport.gameObject.AddComponent<RectMask2D>();
+            content.SetParent(viewport, false);
+            content.anchorMin = new Vector2(0, 1); content.anchorMax = Vector2.one; content.pivot = new Vector2(.5f, 1);
+            content.anchoredPosition = Vector2.zero; content.sizeDelta = Vector2.zero;
+            var layout = content.GetComponent<VerticalLayoutGroup>();
+            layout.childControlHeight = layout.childControlWidth = layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            var fitter = content.GetComponent<ContentSizeFitter>() ?? content.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained; fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var row = Field<GameObject>(view, "rowTemplate").GetComponent<LayoutElement>();
+            row.minHeight = row.preferredHeight; row.flexibleHeight = 0;
+            Field<TextMeshProUGUI>(view, "emptyText").transform.SetParent(viewport, false);
+            var track = Panel(root, "RoomListScrollbar", 0, 0, 24, 1, PocketArenaStyle.Raised);
+            var trackRect = (RectTransform)track; trackRect.anchorMin = new Vector2(1, 0); trackRect.anchorMax = Vector2.one;
+            trackRect.pivot = new Vector2(.5f, .5f); trackRect.anchoredPosition = new Vector2(-12, 0); trackRect.sizeDelta = new Vector2(24, -8);
+            track.GetComponent<Image>().raycastTarget = true;
+            var area = track.Find("SlidingArea");
+            if (area == null) { area = new GameObject("SlidingArea", typeof(RectTransform)).transform; area.SetParent(track, false); }
+            Stretch(area); ((RectTransform)area).offsetMin = new Vector2(2, 2); ((RectTransform)area).offsetMax = new Vector2(-2, -2);
+            var handle = Panel(area, "Handle", 0, 0, 1, 1, PocketArenaStyle.Accent);
+            ((RectTransform)handle).pivot = new Vector2(.5f, .5f); Stretch(handle);
+            handle.GetComponent<Image>().raycastTarget = true;
+            var bar = track.GetComponent<Scrollbar>() ?? track.gameObject.AddComponent<Scrollbar>();
+            bar.handleRect = (RectTransform)handle; bar.targetGraphic = handle.GetComponent<Image>(); bar.direction = Scrollbar.Direction.BottomToTop;
+            scroll.viewport = (RectTransform)viewport; scroll.verticalScrollbar = bar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            scroll.horizontal = false; scroll.vertical = true; scroll.movementType = ScrollRect.MovementType.Clamped; scroll.scrollSensitivity = 40;
         }
         private static void Lobby(LobbyRoomView view)
         {

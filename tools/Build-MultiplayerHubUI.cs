@@ -80,6 +80,7 @@ namespace SmallArena.Tools
             var view=canvas.AddComponent<MultiplayerHubView>();
             Bind(view,"panel",hub.gameObject); Bind(view,"roomCodeInput",input); Bind(view,"hostButton",host); Bind(view,"joinCodeButton",join); Bind(view,"refreshButton",refresh);
             Bind(view,"statusText",status); Bind(view,"emptyText",empty); Bind(view,"roomList",content); Bind(view,"characterPreviewSlot",preview); Bind(view,"rowTemplate",row.gameObject);
+            PocketArenaUIBuilder.ConfigureRoomList(view);
             canvas.AddComponent<MultiplayerHubController>();
             var errorPanel = serialized.FindProperty("errorPanel").objectReferenceValue as GameObject;
             if (errorPanel != null) errorPanel.transform.SetAsLastSibling();
