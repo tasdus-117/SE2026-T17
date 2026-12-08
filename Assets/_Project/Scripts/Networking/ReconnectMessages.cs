@@ -10,7 +10,7 @@ namespace SmallArena.Networking
     public struct ReconnectAckMessage : NetworkMessage { public MatchBaselineAckMessage Value; }
     public struct ReconnectCommitMessage : NetworkMessage { public MatchBaselineAckMessage Value; }
     public struct ReconnectRejectedMessage : NetworkMessage { public ReconnectRejectedReason Reason; }
-    public struct HostedRoomClosedMessage : NetworkMessage { }
+    public struct HostedRoomClosedMessage : NetworkMessage { public bool MatchEnded; }
     public struct VoluntaryLeaveMessage : NetworkMessage { }
     public struct VoluntaryLeaveAck : NetworkMessage { }
 }

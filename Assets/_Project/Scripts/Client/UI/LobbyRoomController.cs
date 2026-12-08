@@ -17,6 +17,7 @@ namespace SmallArena.Client.UI
         private MultiplayerHubController hub;
         private bool visible;
         private bool wasConnecting;
+        private bool openBrowserOnStart;
 
         private void OnEnable()
         {
@@ -38,8 +39,11 @@ namespace SmallArena.Client.UI
             ReconnectOverlay.Observe(manager);
             var notice = MatchSessionNavigation.TakeNotice();
             if (!string.IsNullOrEmpty(notice)) view.ShowSessionError(notice);
+            openBrowserOnStart = MatchSessionNavigation.TakeRoomBrowserRequest();
             if (NetworkClient.isConnected && manager != null) ShowConnectionPanel();
         }
+        // All sibling views must finish Awake before the returning Hub renders its scroll hierarchy.
+        private void Start() { if (openBrowserOnStart) ShowConnectionPanel(); }
         private void OnDisable()
         {
             view.HostButton.onClick.RemoveListener(Host);
