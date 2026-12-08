@@ -20,7 +20,17 @@ namespace SmallArena.Client.UI
         [SerializeField] private Button lanButton = null, onlineButton = null;
         [SerializeField] private TextMeshProUGUI modeText = null;
         [SerializeField] private TextMeshProUGUI listTitle = null, actionHint = null;
-        private readonly List<GameObject> rows = new List<GameObject>();
+        private sealed class RoomRow
+        {
+            public GameObject Root;
+            public TextMeshProUGUI Label;
+            public Button Button;
+            public string Code;
+        }
+        private readonly List<RoomRow> rows = new List<RoomRow>();
+        private ScrollRect roomScroll;
+        private Action<string> joinRoom;
+        private int activeRows;
         private string fingerprint;
         private bool? displayedOnline;
         public bool Visible => panel != null && panel.activeSelf;
@@ -32,7 +42,8 @@ namespace SmallArena.Client.UI
         public Button OnlineButton => onlineButton;
         public RectTransform CharacterPreviewSlot => characterPreviewSlot;
         public string StatusText => statusText.text;
-        public int RowCount => rows.Count;
+        public int RowCount => activeRows;
+        private void Awake() => roomScroll = roomList.GetComponentInParent<ScrollRect>(true);
         public void SetVisible(bool visible)
         {
             var opening = visible && !panel.activeSelf; panel.SetActive(visible);
@@ -59,12 +70,14 @@ namespace SmallArena.Client.UI
             statusText.text = "Online unavailable. Room service is not connected. Choose LAN to play on a local network.";
             hostButton.interactable = joinCodeButton.interactable = refreshButton.interactable = roomCodeInput.interactable = false;
             hostButton.GetComponentInChildren<TMP_Text>().color = PocketArenaStyle.Muted;
-            foreach (var row in rows) row.SetActive(false);
+            foreach (var row in rows) row.Root.SetActive(false);
+            activeRows = 0;
             fingerprint = null; emptyText.gameObject.SetActive(true);
             emptyText.text = "Online rooms unavailable\nChoose LAN to host or join a local match.";
         }
         public void Render(RoomBrowserState state, Action<string> join)
         {
+            joinRoom = join;
             emptyText.text = "No public rooms found. Host a room or refresh.";
             statusText.text = state.Status + (state.IsRefreshing ? (state.Status.Length == 0 ? "" : "\n") + "Refreshing rooms..." : "");
             hostButton.interactable = joinCodeButton.interactable = roomCodeInput.interactable = !state.Busy;
@@ -76,26 +89,33 @@ namespace SmallArena.Client.UI
             if (signature != fingerprint)
             {
                 fingerprint = signature;
-                foreach (var row in rows) { row.SetActive(false); Destroy(row); }
-                rows.Clear();
-                foreach (var room in state.Rooms)
+                var offset = roomList.anchoredPosition.y;
+                while (rows.Count < state.Rooms.Count)
                 {
-                    var row = Instantiate(rowTemplate, roomList);
-                    row.name = "Room_" + room.RoomCode;
-                    var label = row.transform.Find("Details").GetComponent<TextMeshProUGUI>();
-                    label.richText = false;
-                    label.text = $"{room.RoomName} / {room.HostDisplayName}\n{room.RoomCode}   {room.CurrentPlayers}/{room.MaxPlayers}   {(room.Phase == RoomDirectoryPhase.Lobby ? "Waiting" : "In-Game")}";
-                    var button = row.GetComponentInChildren<Button>(true);
-                    var code = room.RoomCode; button.onClick.AddListener(() => join(code));
-                    row.SetActive(true); rows.Add(row);
+                    var instance = Instantiate(rowTemplate, roomList);
+                    var row = new RoomRow { Root = instance, Label = instance.transform.Find("Details").GetComponent<TextMeshProUGUI>(), Button = instance.GetComponentInChildren<Button>(true) };
+                    row.Label.richText = false;
+                    row.Button.onClick.AddListener(() => joinRoom?.Invoke(row.Code));
+                    rows.Add(row);
                 }
+                activeRows = state.Rooms.Count;
+                for (var i = 0; i < rows.Count; i++)
+                {
+                    var row = rows[i]; var active = i < activeRows;
+                    row.Root.SetActive(active);
+                    if (!active) { row.Root.name = "PooledRoomRow"; continue; }
+                    var room = state.Rooms[i]; row.Code = room.RoomCode; row.Root.name = "Room_" + room.RoomCode;
+                    row.Label.text = $"{room.RoomName} / {room.HostDisplayName}\n{room.RoomCode}   {room.CurrentPlayers}/{room.MaxPlayers}   {(room.Phase == RoomDirectoryPhase.Lobby ? "Waiting" : "In-Game")}";
+                }
+                LayoutRebuilder.ForceRebuildLayoutImmediate(roomList);
+                var overflow = Mathf.Max(0, roomList.rect.height - roomScroll.viewport.rect.height);
+                var clamped = Mathf.Clamp(offset, 0, overflow);
+                if (!Mathf.Approximately(clamped, offset)) roomScroll.StopMovement();
+                // Keep the visible pixel offset as counts change; only clamp when the list becomes shorter.
+                roomScroll.verticalNormalizedPosition = overflow > 0 ? 1 - clamped / overflow : 1;
             }
-            for (var i = 0; i < rows.Count; i++) rows[i].GetComponentInChildren<Button>().interactable = !state.Busy && RoomBrowserState.CanJoin(state.Rooms[i]);
-            emptyText.gameObject.SetActive(rows.Count == 0);
-            var layout = roomList.GetComponent<VerticalLayoutGroup>();
-            var height = rowTemplate.GetComponent<LayoutElement>().preferredHeight;
-            var contentHeight = rows.Count * height + Mathf.Max(0, rows.Count - 1) * layout.spacing + layout.padding.top + layout.padding.bottom;
-            roomList.sizeDelta = new Vector2(roomList.sizeDelta.x, Mathf.Max(1, contentHeight));
+            for (var i = 0; i < activeRows; i++) rows[i].Button.interactable = !state.Busy && RoomBrowserState.CanJoin(state.Rooms[i]);
+            emptyText.gameObject.SetActive(activeRows == 0);
         }
     }
 }
