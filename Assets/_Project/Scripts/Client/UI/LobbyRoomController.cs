@@ -37,6 +37,7 @@ namespace SmallArena.Client.UI
             if (manager != null) { manager.RoomChanged += Refresh; manager.RoomRejected += Rejected; }
             ArenaLoadingOverlay.Observe(manager);
             ReconnectOverlay.Observe(manager);
+            if (hub != null && manager != null) hub.BindAccount(ClientAccountRuntime.Ensure(manager));
             var notice = MatchSessionNavigation.TakeNotice();
             if (!string.IsNullOrEmpty(notice)) view.ShowSessionError(notice);
             openBrowserOnStart = MatchSessionNavigation.TakeRoomBrowserRequest();
@@ -79,6 +80,7 @@ namespace SmallArena.Client.UI
         }
         private void HandleMenuKeys()
         {
+            if (ClientAccountRuntime.Instance != null && ClientAccountRuntime.Instance.GateVisible) return;
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
             if (view.ErrorVisible)

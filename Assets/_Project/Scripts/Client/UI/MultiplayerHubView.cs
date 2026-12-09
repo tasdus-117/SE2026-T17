@@ -66,6 +66,13 @@ namespace SmallArena.Client.UI
             PocketArenaStyle.Button(hostButton, true);
             hostButton.GetComponentInChildren<TMP_Text>().text = online ? "Create Room" : "Host Room";
         }
+        public void ShowOnlineSignInRequired()
+        {
+            ShowOnlineUnavailable();
+            statusText.text = "Sign in for Online rooms. Guest can use Offline, LAN and Direct Connect.";
+            emptyText.text = "Online rooms require an account. Use Sign In above or choose LAN.";
+            DirectConnect?.Render(false, statusText.text);
+        }
         public void ShowOnlineUnavailable()
         {
             SetVisible(true); SetMode(true);

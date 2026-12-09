@@ -63,7 +63,7 @@ namespace SmallArena.Domain
                 case RoomJoinFailureReason.DirectoryUnavailable: return "Room directory unavailable. Check your connection and try again.";
                 case RoomJoinFailureReason.NoCapacity: return "No dedicated rooms available. Try Create Room again later or join an existing room.";
                 case RoomJoinFailureReason.ServiceUnavailable: return "Online room service unavailable or timed out. Check your connection and try again.";
-                case RoomJoinFailureReason.Unauthorized: return "Room service access denied. Choose LAN or contact the game provider.";
+                case RoomJoinFailureReason.Unauthorized: return "Sign in to create or join Online rooms. Offline, LAN and Direct Connect remain available.";
                 case RoomJoinFailureReason.ProtocolMismatch: return "Room service and game versions are incompatible. Update the game or choose LAN.";
                 default: return "";
             }
@@ -79,7 +79,7 @@ namespace SmallArena.Domain
             {
                 if (!Visible || attempt != generation) return;
                 actionBusy = result == RoomJoinFailureReason.None;
-                Status = Busy ? "Connecting..." : FailureText(result); Changed?.Invoke();
+                Status = Busy ? "Connecting..." : !string.IsNullOrEmpty(port.DirectoryStatus) ? port.DirectoryStatus : FailureText(result); Changed?.Invoke();
             });
         }
         public void Host()

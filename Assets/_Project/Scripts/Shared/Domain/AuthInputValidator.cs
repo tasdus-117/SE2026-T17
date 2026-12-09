@@ -1,0 +1,47 @@
+using System.Globalization;
+
+namespace SmallArena.Domain
+{
+    public static class AuthInputValidator
+    {
+        public static string Validate(string username, string displayName, string password, bool register)
+        {
+            if (!ValidUsername(username)) return "Username must have 3-20 letters, digits or underscores.";
+            var length = ScalarCount(password, false);
+            if (length < 15 || length > 128) return "Use a passphrase of 15-128 characters.";
+            if (register)
+            {
+                length = ScalarCount(displayName?.Trim(), true);
+                if (length < 2 || length > 20) return "Display name must have 2-20 printable characters.";
+            }
+            return "";
+        }
+        public static bool IsValidProfile(string userId, string username, string displayName)
+        {
+            if (userId == null || userId.Length != 43 || !ValidUsername(username) || displayName == null || displayName != displayName.Trim()) return false;
+            foreach (var c in userId) if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')) return false;
+            var count = ScalarCount(displayName, true); return count >= 2 && count <= 20;
+        }
+        private static bool ValidUsername(string value)
+        {
+            if (value == null || value.Length < 3 || value.Length > 20) return false;
+            foreach (var c in value) if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_')) return false;
+            return true;
+        }
+        private static int ScalarCount(string value, bool printable)
+        {
+            if (value == null) return -1;
+            var count = 0;
+            for (var i = 0; i < value.Length; i++, count++)
+            {
+                if (char.IsSurrogate(value[i]) && (!char.IsHighSurrogate(value[i]) || i + 1 == value.Length || !char.IsLowSurrogate(value[i + 1]))) return -1;
+                var category = CharUnicodeInfo.GetUnicodeCategory(value, i);
+                if (printable && (category == UnicodeCategory.Control || category == UnicodeCategory.Format || category == UnicodeCategory.Surrogate
+                    || category == UnicodeCategory.OtherNotAssigned || category == UnicodeCategory.PrivateUse || category == UnicodeCategory.LineSeparator
+                    || category == UnicodeCategory.ParagraphSeparator || category == UnicodeCategory.SpaceSeparator && value[i] != ' ')) return -1;
+                if (char.IsHighSurrogate(value[i])) i++;
+            }
+            return count;
+        }
+    }
+}

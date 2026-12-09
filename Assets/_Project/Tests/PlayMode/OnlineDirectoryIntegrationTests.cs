@@ -27,14 +27,27 @@ namespace SmallArena.Tests.PlayMode
             public Action Send(string method, string path, string body, Action<long, string> reply)
             { Paths.Add(method + " " + path); Replies.Add(reply); return () => Aborts++; }
         }
+        // These fixtures isolate browser/poll/cancellation policy. Auth HTTP behavior is covered by ClientAuthSessionTests.
+        private void ConfigureOnlineTestDirectory(Exchange exchange)
+        {
+            manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>().OnlineAuthorized = () => true;
+            manager.ClientOnlineError = () => "";
+            manager.ClientAllocateRoom = done => exchange.Send("POST", "/v1/rooms/allocate", "{\"protocolVersion\":5}", (status, text) =>
+            {
+                if (status == 200) done(JsonUtility.FromJson<DirectoryRoomDto>(text), RoomJoinFailureReason.None);
+                else done(null, DirectoryFailure.Map(status, JsonUtility.FromJson<DirectoryErrorDto>(text)?.code));
+            });
+            manager.ClientJoinTicket = (id, done) => { done(JsonUtility.FromJson<DirectoryRoomDto>(Room(id)), RoomJoinFailureReason.None); return () => { }; };
+        }
         private static string Room(string id, int port = 7777, string key = null) => JsonUtility.ToJson(new DirectoryRoomDto {
             roomId = id, roomCode = "ABC234", roomName = "Online", host = "127.0.0.1", port = port, currentPlayers = 1,
-            maxPlayers = 4, state = "WaitingForPlayers", protocolVersion = 5, ownerKey = key, expiresInSeconds = 50 });
+            maxPlayers = 4, state = "WaitingForPlayers", protocolVersion = 5, ownerKey = key, admissionTicket = new string('t', 43), allocationGeneration = 7, expiresInSeconds = 50 });
 
         [UnityTest]
         public IEnumerator PollFailure_CannotReplaceInvalidCode_AndRetryCanReachAdmission()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
             screen.RoomCodeInput.text = "OBC234"; screen.JoinCodeButton.onClick.Invoke();
@@ -72,7 +85,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator PendingResolve_PollFailureCannotReplaceProgress_BackFencesLateResponse()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
             screen.RoomCodeInput.text = "ABC234"; screen.JoinCodeButton.onClick.Invoke();
@@ -96,7 +109,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject,
                 Is.EqualTo(hub.GetComponent<MultiplayerHubView>().LanButton.gameObject));
             hub.SelectLan();
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send); hub.SelectOnline();
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange); hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
             var empty = (TMPro.TMP_Text)typeof(MultiplayerHubView).GetField("emptyText", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(screen);
             Assert.That(empty.text, Does.Contain("Loading"));
@@ -122,7 +135,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator DisabledHub_AbortsResolve_ReenabledHubCanBrowseAgain()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
             screen.RoomCodeInput.text = "ABC234"; screen.JoinCodeButton.onClick.Invoke();
@@ -170,7 +183,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator ConfiguredOnline_ListsRoomsWithoutLockingActionsDuringRefresh()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
             hub.SelectOnline(); var screen = hub.GetComponent<MultiplayerHubView>();
             Assert.That(manager.DirectoryRefreshing, Is.True);
@@ -187,7 +200,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator SlowFailingPolls_NeverLockOrRelabelCreate_AllocationLocksUntilTerminalError()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
             var label = screen.HostButton.GetComponentInChildren<TMPro.TMP_Text>();
@@ -235,7 +248,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator CancelledAllocate_IgnoresLateOwnerCredential_AndNeverStartsHostOrClient()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             exchange.Replies.Last()(200, "{\"rooms\":[]}");
             hub.GetComponent<MultiplayerHubView>().HostButton.onClick.Invoke();
@@ -251,7 +264,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator HttpCodeResolve_MapsFailureWithoutConnecting()
         {
-            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             Assert.That(manager.SelectDirectoryMode(RoomSessionMode.Online), Is.True);
             var result = RoomJoinFailureReason.None;
             manager.JoinRoomByCode("abc234", failure => result = failure);
@@ -294,7 +307,7 @@ namespace SmallArena.Tests.PlayMode
             // The production M5-02 authority path has its own fixture. Here a wire peer exercises client HTTP/admission/UI binding.
             var exchange = new Exchange(); var epoch = Guid.NewGuid().ToString("N"); var key = RoomOwnerKeyValidator.Generate();
             var owner = new RoomOwnerKeyValidator(epoch, RoomOwnerKeyValidator.ComputeVerifier(key), 0);
-            manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             exchange.Replies.Last()(200, "{\"rooms\":[]}");
             hub.GetComponent<MultiplayerHubView>().HostButton.onClick.Invoke();
