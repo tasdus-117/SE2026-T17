@@ -1,5 +1,7 @@
 # M5 — Dedicated Server, Go Room Directory và VPS/CD
 
+> Ghi chú hiện hành 08/12/2026: M5-00 bên dưới là thiết kế/audit lịch sử tại SHA đã ghi, không phải tình trạng source mới nhất. Dedicated boot, leadership và HTTP directory đã được tích hợp; xem [M5-03](../testing/m5.03-room-directory.md) và [TV3 Online Hub](../testing/tv3-online-hub.md). Không suy ra public deployment, WAN encryption hay Internet acceptance đã hoàn thành.
+
 > **M5-00: quyết định kiến trúc cho triển khai, chưa phải implementation hoặc nghiệm thu.** Baseline source `origin/main` **`64d1c655a7124e82d7df917ee313695887f3e9d5`**, sau PR63; ngày lập 04/12/2026. M5-01–05 bên dưới đều **PLANNED / NOT EXECUTED**. Không suy CI M4 xanh thành Linux Server/WAN đã pass. Quyết định TV1 được ghi theo yêu cầu M5-00; chữ ký reviewer vẫn PENDING.
 
 ## 1. Phạm vi, nguồn chuẩn và thuật ngữ

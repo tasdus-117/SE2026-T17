@@ -1,0 +1,69 @@
+{
+  "baseline": "1e360daf0f2739f66beec3a2b103a069694ed000",
+  "unityVersion": "6000.6.8f1",
+  "nativeTestRuns": {
+    "publish-editmode": {
+      "xmlSHA256": "2F5760CB214F49573BF8745F38F11CC2F3BFEF07F1A2B76FEC5D473A913F45DF",
+      "result": "Passed",
+      "total": 413,
+      "passed": 413,
+      "failed": 0,
+      "skipped": 0
+    },
+    "publish-playmode": {
+      "xmlSHA256": "812F7005EC45E793F666F97CE379AEDCF4E0934B91D843223566E3C3FE1231CB",
+      "result": "Skipped:Ignored",
+      "total": 618,
+      "passed": 616,
+      "failed": 0,
+      "skipped": 2
+    }
+  },
+  "staticGates": {
+    "scaffold": {
+      "SHA256": "D5C8E3EE46A2BBDA2B87480BD68603056FE4C57597CCAD47F43604574F2B782D",
+      "tail": [
+        "PASS: Project assembly graph is acyclic; dependency directions match the architecture.",
+        "PASS: MainMenu (index 0), Bootstrap (index 1), Arena_MVP (index 2), scene GUIDs, Mirror components and scene routing.",
+        "PASS: 7 project asmdefs, 1636 asset/folder metadata pairs, unique GUIDs, settings/URP/scene, package closure, team/context guides, Git hygiene."
+      ]
+    },
+    "input": {
+      "SHA256": "AE5D460105D96B59B0E3D0693247247F9D1532B53D3FE0410C195B08891B4F61",
+      "tail": [
+        "PASS: SmallArena.EditMode.Tests (16 source files, C# 9; project warnings are errors).",
+        "PASS: SmallArena.PlayMode.Tests (48 source files, C# 9; project warnings are errors).",
+        "Compiled actual sources from all seven project asmdefs. This is independent Roslyn compilation, not a Unity import/test execution."
+      ]
+    },
+    "compile": {
+      "SHA256": "A06624D9CC742177A8B8BB597F77C60B2E1B7391A1CB6D4F65381F80179BA786",
+      "tail": [
+        "PASS: SmallArena.EditMode.Tests (16 source files, C# 9; project warnings are errors).",
+        "PASS: SmallArena.PlayMode.Tests (48 source files, C# 9; project warnings are errors).",
+        "Compiled actual sources from all seven project asmdefs. This is independent Roslyn compilation, not a Unity import/test execution."
+      ]
+    },
+    "arena-configuration": {
+      "SHA256": "7B95ECFA3584D882DB3070EB348E94FB24F2CF4BD358238A2DF3AA1FE0086FCC",
+      "tail": [
+        "Configured active pipeline: Assets\\_Project\\Settings\\PC_RPAsset.asset; Linear color space.",
+        "PASS: PlayMode configuration probe compiles against installed Unity APIs (compile only).",
+        "Report: C:\\Users\\tasdus_117\\.codex\\worktrees\\57ce\\SE2026-T17\\TestResults\\ArenaConfiguration\\results.json"
+      ]
+    },
+    "arena-layout": {
+      "SHA256": "111944056174EDDF2486D394AF0B013A139C28F5F264EA41FF96297919EDA76B",
+      "tail": [
+        "PASS: 7755 saved-layout assertions; 21 Unity YAML files; 3 linked gameplay prefabs plus in-game menu; 16x16 open floor; networked obstacle generator; supported, separate spawns.",
+        "Report: C:\\Users\\tasdus_117\\.codex\\worktrees\\57ce\\SE2026-T17\\TestResults\\ArenaLayout\\results.json"
+      ]
+    }
+  },
+  "independentStaticReview": "No actionable findings; no human sign-off inferred.",
+  "remainingAcceptance": [
+    "Physical keyboard/pause",
+    "TV1 public HTTPS directory URL and Internet/WAN"
+  ],
+  "buildRerunForPublication": false
+}

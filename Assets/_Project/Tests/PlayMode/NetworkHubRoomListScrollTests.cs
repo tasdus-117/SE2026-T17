@@ -22,6 +22,7 @@ namespace SmallArena.Tests.PlayMode
             public bool DirectoryBusy => false;
             public bool DirectoryRefreshing { get; set; }
             public string DirectoryStatus => "";
+            public string DirectoryListStatus => "";
             public string CurrentRoomCode => "";
             public bool IsRoomPublic => true;
             public event Action RoomsDiscovered;

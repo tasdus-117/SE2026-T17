@@ -1,5 +1,7 @@
 # Central Room Directory — M5-03
 
+> Client release configuration (TV3): CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > optional `StreamingAssets/ClientDirectory.json` (`{"directoryUrl":""}`) > Online unavailable. Only the public URL belongs in this file; no server/admin credentials. Missing/malformed packaged config preserves LAN/offline. Dedicated configuration is unchanged. See [current TV3 setup and verification](../../docs/testing/tv3-online-hub.md).
+
 Dịch vụ Go `net/http`, RAM + `sync.RWMutex`, không DB/dependency ngoài standard library. Directory HTTP không thay thế KCP gameplay.
 
 ## Chạy local

@@ -42,6 +42,7 @@ namespace SmallArena.Tests.PlayMode
             public bool DirectoryBusy => false;
             public bool DirectoryRefreshing => false;
             public string DirectoryStatus => "";
+            public string DirectoryListStatus => "";
             public bool SelectDirectoryMode(RoomSessionMode mode) { DirectoryMode = mode; return true; }
 
             public string CurrentRoomCode => "ABC234";
@@ -123,6 +124,48 @@ namespace SmallArena.Tests.PlayMode
             Assert.That((string)reason.GetValue(view), Does.Contain("Leader"));
             yield return null;
         }
+        [UnityTest]
+        public IEnumerator OnlineLeaderNotice_TracksServerIdentityWithoutInitialOrReconnectPromotion()
+        {
+            OpenPanel(); view.SetOnlineSession(true);
+            var snapshot = new LobbySnapshot { RoomInstanceId = "epoch-a", Phase = LobbyPhase.Waiting, LocalConnectionId = 8,
+                Members = new[] { new LobbyMember { ConnectionId = 4, SlotIndex = 0, PlayerSessionId = "creator", IsHost = true },
+                    new LobbyMember { ConnectionId = 8, SlotIndex = 1, PlayerSessionId = "guest" } } };
+            view.Render(snapshot, false, "");
+            var notice = view.GetComponentsInChildren<TMPro.TMP_Text>(true).SingleOrDefault(t => t.name == "LeadershipNotice");
+            Assert.That(notice, Is.Not.Null, "Dedicated lobby needs a visible leadership notice.");
+            Assert.That(notice.text, Is.Empty, "First render does not announce a migration.");
+            snapshot.Members[0].IsHost = false; snapshot.Members[0].IsDisconnectedGrace = true; snapshot.Members[1].IsHost = true;
+            view.Render(snapshot, false, ""); Assert.That(notice.text, Does.Contain("You are now"));
+            var message = notice.text;
+            snapshot.Members[0].ConnectionId = 12; snapshot.Members[0].IsDisconnectedGrace = false;
+            view.Render(snapshot, false, ""); view.Render(snapshot, false, "");
+            Assert.That(notice.text, Is.EqualTo(message));
+            Assert.That(view.StartButton.gameObject.activeSelf, Is.True, "Returning creator must not reclaim leadership in presentation.");
+            snapshot.Members[1].ConnectionId = 14; snapshot.LocalConnectionId = 14;
+            view.Render(snapshot, false, ""); Assert.That(notice.text, Is.EqualTo(message), "Same leader session can reconnect with a new connection ID.");
+            snapshot.RoomInstanceId = "epoch-b"; view.Render(snapshot, false, ""); Assert.That(notice.text, Is.Empty);
+            view.Render(default, false, ""); view.Render(snapshot, false, ""); Assert.That(notice.text, Is.Empty);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator LobbyLeaveHint_DistinguishesLanHostGuestAndDedicatedLeader()
+        {
+            OpenPanel();
+            var snapshot = new LobbySnapshot { Phase = LobbyPhase.Waiting, LocalConnectionId = 4,
+                Members = new[] { new LobbyMember { ConnectionId = 4, IsHost = true } } };
+            view.SetOnlineSession(false); view.Render(snapshot, false, "");
+            var hint = view.GetComponentsInChildren<TMPro.TMP_Text>(true).SingleOrDefault(t => t.name == "LeaveHint");
+            Assert.That(hint, Is.Not.Null);
+            Assert.That(hint.text, Does.Contain("closes the room"));
+            snapshot.Members[0].IsHost = false; view.Render(snapshot, false, "");
+            Assert.That(hint.text, Does.Contain("host keeps").And.Not.Contain("closes"));
+            snapshot.Members[0].IsHost = true; view.SetOnlineSession(true); view.Render(snapshot, false, "");
+            Assert.That(hint.text, Does.Contain("dedicated room stays open").And.Not.Contain("closes"));
+            yield return null;
+        }
+
         [UnityTest]
         public IEnumerator ErrorModal_BlocksBackgroundAndRestoresFocus()
         {

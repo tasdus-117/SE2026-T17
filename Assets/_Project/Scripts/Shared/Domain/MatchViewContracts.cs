@@ -17,6 +17,7 @@ namespace SmallArena.Domain
         bool DirectoryBusy { get; }
         bool DirectoryRefreshing { get; }
         string DirectoryStatus { get; }
+        string DirectoryListStatus { get; }
         bool SelectDirectoryMode(RoomSessionMode mode);
         string CurrentRoomCode { get; }
         bool IsRoomPublic { get; }

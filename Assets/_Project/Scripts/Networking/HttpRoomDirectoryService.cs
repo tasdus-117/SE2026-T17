@@ -22,6 +22,7 @@ namespace SmallArena.Networking
         public bool ShutdownPending => reporter?.ShutdownPending == true;
         public RoomJoinFailureReason LastFailure { get; private set; }
         public string Status => RoomBrowserState.FailureText(LastFailure);
+        public string ListStatus { get; private set; } = "";
         public HttpRoomDirectoryService(string url, Func<double> clock = null, DirectoryExchange exchange = null, DedicatedRoomDirectoryReporter reporter = null)
         {
             now = clock ?? (() => Time.realtimeSinceStartupAsDouble); cache = new RoomDirectory(now, 15);
@@ -63,6 +64,7 @@ namespace SmallArena.Networking
                     }
                     catch (ArgumentException) { LastFailure = RoomJoinFailureReason.ProtocolMismatch; }
                 }
+                ListStatus = RoomBrowserState.FailureText(LastFailure);
                 Changed?.Invoke();
             });
         }

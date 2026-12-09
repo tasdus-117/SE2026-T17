@@ -31,6 +31,115 @@ namespace SmallArena.Tests.PlayMode
             roomId = id, roomCode = "ABC234", roomName = "Online", host = "127.0.0.1", port = port, currentPlayers = 1,
             maxPlayers = 4, state = "WaitingForPlayers", protocolVersion = 5, ownerKey = key, expiresInSeconds = 50 });
 
+        [UnityTest]
+        public IEnumerator PollFailure_CannotReplaceInvalidCode_AndRetryCanReachAdmission()
+        {
+            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            screen.RoomCodeInput.text = "OBC234"; screen.JoinCodeButton.onClick.Invoke();
+            exchange.Replies[0](503, "{\"code\":\"service_unavailable\"}");
+            Assert.That(screen.StatusText, Does.Contain("valid 6-character"), "Background failure must preserve field validation.");
+            screen.RoomCodeInput.text = "ABC234"; screen.JoinCodeButton.onClick.Invoke();
+            var resolve = exchange.Replies.Last();
+            screen.RefreshButton.onClick.Invoke();
+            Assert.That(screen.StatusText, Does.Contain("Finding"));
+            resolve(404, "{\"code\":\"room_not_found\"}");
+            Assert.That(screen.JoinCodeButton.interactable, Is.True);
+            screen.JoinCodeButton.onClick.Invoke();
+            NetworkServer.OnConnectedEvent += connection => connection.isAuthenticated = true;
+            var epoch = Guid.NewGuid().ToString("N");
+            NetworkServer.RegisterHandler<LobbyAdmissionRequest>((connection, request) => connection.Send(new LobbySnapshot {
+                RoomCode = "ABC234", RoomInstanceId = epoch, Phase = LobbyPhase.Waiting,
+                LocalConnectionId = connection.connectionId, Members = new[] { new LobbyMember { ConnectionId = connection.connectionId, SlotIndex = 0 } } }));
+            exchange.Replies.Last()(200, Room(epoch));
+            NetworkServer.Listen(4);
+            yield return Until(() => view.RoomVisible);
+            Assert.That(hub.GetComponent<MultiplayerHubView>().Visible, Is.False);
+            NetworkServer.DisconnectAll();
+            yield return Until(() => !NetworkClient.active && screen.Visible);
+            Assert.That(screen.StatusText, Does.Contain("Disconnected"), "A disconnect while the Hub is hidden must be reported on return.");
+            NetworkServer.Shutdown();
+            yield return Until(() => !MatchSessionNavigation.IsReturning && SceneManager.GetActiveScene().name == "MainMenu"
+                && UnityEngine.Object.FindAnyObjectByType<LobbyRoomView>() != null);
+            yield return null;
+            var returned = UnityEngine.Object.FindAnyObjectByType<LobbyRoomView>();
+            Assert.That(returned.GetComponent<MultiplayerHubView>().Visible, Is.True);
+            Assert.That(returned.ErrorVisible && returned.ErrorMessage.Contains("Connection lost"), Is.True);
+            manager = (ArenaNetworkManager)NetworkManager.singleton;
+        }
+
+        [UnityTest]
+        public IEnumerator PendingResolve_PollFailureCannotReplaceProgress_BackFencesLateResponse()
+        {
+            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            screen.RoomCodeInput.text = "ABC234"; screen.JoinCodeButton.onClick.Invoke();
+            var late = exchange.Replies.Last();
+            exchange.Replies[0](503, "{\"code\":\"service_unavailable\"}");
+            Assert.That(screen.StatusText, Does.Contain("Finding").And.Not.Contain("unavailable"));
+            view.BackButton.onClick.Invoke();
+            late(200, Room(Guid.NewGuid().ToString("N")));
+            Assert.That(NetworkClient.active || screen.Visible, Is.False);
+            OpenPanel(); hub.SelectLan();
+            Assert.That(screen.HostButton.interactable, Is.True);
+            Assert.That(screen.StatusText, Does.Not.Contain("Finding"));
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator HubLoadingEmptyAndUnavailable_HaveDistinctGuidanceAndUsableFocus()
+        {
+            var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
+            OpenPanel(); hub.SelectOnline();
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject,
+                Is.EqualTo(hub.GetComponent<MultiplayerHubView>().LanButton.gameObject));
+            hub.SelectLan();
+            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            var empty = (TMPro.TMP_Text)typeof(MultiplayerHubView).GetField("emptyText", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(screen);
+            Assert.That(empty.text, Does.Contain("Loading"));
+            exchange.Replies.Last()(200, "{\"rooms\":[]}");
+            Assert.That(empty.text, Does.Contain("Create Room").And.Not.Contain("Host"));
+            screen.HostButton.onClick.Invoke();
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(view.BackButton.gameObject));
+            exchange.Replies.Last()(503, "{\"code\":\"no_available_rooms\"}");
+            Assert.That(screen.StatusText, Does.Contain("Create Room").And.Contain("later"));
+            yield return null;
+        }
+
+        [TestCase("{\"directoryUrl\":\"https://release.example.com/\"}", "https://release.example.com")]
+        [TestCase("{}", "")]
+        [TestCase("broken json", "")]
+        [TestCase("{\"directoryUrl\":\"http://remote.example.com\"}", "")]
+        [TestCase("{\"directoryUrl\":\"https://user:password@release.example.com\"}", "")]
+        [TestCase("{\"directoryUrl\":\"https://release.example.com/?key=value\"}", "")]
+        [TestCase("{\"directoryUrl\":\"http://127.0.0.1:8080\"}", "http://127.0.0.1:8080")]
+        public void PackagedJson_UsesPublicUrlValidation_AndMalformedConfigDisablesOnline(string json, string expected)
+            => Assert.That(ArenaLaunchOptions.ReadClientDirectoryUrl(json), Is.EqualTo(expected));
+
+        [UnityTest]
+        public IEnumerator DisabledHub_AbortsResolve_ReenabledHubCanBrowseAgain()
+        {
+            var exchange = new Exchange(); manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            screen.RoomCodeInput.text = "ABC234"; screen.JoinCodeButton.onClick.Invoke();
+            var late = exchange.Replies.Last(); var requests = exchange.Paths.Count;
+            hub.enabled = false;
+            late(200, Room(Guid.NewGuid().ToString("N")));
+            Assert.That(NetworkClient.active, Is.False);
+            Assert.That(exchange.Aborts, Is.GreaterThan(0));
+            hub.enabled = true; hub.Show();
+            Assert.That(exchange.Paths.Count, Is.EqualTo(requests + 1));
+            exchange.Replies.Last()(200, "{\"rooms\":[]}");
+            Assert.That(screen.JoinCodeButton.interactable, Is.True);
+            screen.JoinCodeButton.onClick.Invoke();
+            Assert.That(exchange.Paths.Count(path => path == "GET /v1/rooms/code/ABC234"), Is.EqualTo(2), "Re-enable must not duplicate subscriptions.");
+            yield return null;
+        }
+
         [Test]
         public void Reporter_ArmsBeforeAck_ReregistersAfterEviction_AndDrainsDelete()
         {

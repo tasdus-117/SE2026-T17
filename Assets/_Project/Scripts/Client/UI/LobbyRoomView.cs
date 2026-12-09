@@ -33,6 +33,9 @@ namespace SmallArena.Client.UI
         private string roomCode = "";
         private float copiedUntil;
         private bool onlineSession;
+        [SerializeField] private TextMeshProUGUI leadershipNoticeText = null, leaveHintText = null;
+        private string observedRoom, observedLeader, leadershipNotice = "";
+        private bool observedOnlineRoom;
         private bool? startReady;
         [SerializeField] private TextMeshProUGUI startReasonText = null;
         public string StartReason { get; private set; } = "";
@@ -40,7 +43,7 @@ namespace SmallArena.Client.UI
         public string DisplayedRoomCode => roomCode;
         public Button CopyCodeButton => copyCodeButton;
         private void OnEnable() { if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode); }
-        private void OnDisable() { if (copyCodeButton != null) copyCodeButton.onClick.RemoveListener(CopyCode); }
+        private void OnDisable() { if (copyCodeButton != null) copyCodeButton.onClick.RemoveListener(CopyCode); ResetLeaderNotice(); }
         private void Update()
         {
             if (copiedUntil > 0 && Time.unscaledTime >= copiedUntil)
@@ -95,6 +98,26 @@ namespace SmallArena.Client.UI
             var play = menuCard.GetComponentsInChildren<Button>().FirstOrDefault(button => button.name == "SinglePlayerButton");
             if (EventSystem.current != null && play != null) EventSystem.current.SetSelectedGameObject(play.gameObject);
         }
+        private void ResetLeaderNotice()
+        { observedOnlineRoom = false; observedRoom = observedLeader = null; leadershipNotice = ""; }
+        private void RenderLeaderNotice(LobbySnapshot snapshot, LobbyMember[] members)
+        {
+            if (!onlineSession || snapshot.Phase == LobbyPhase.Offline) ResetLeaderNotice();
+            else
+            {
+                var leader = members.FirstOrDefault(member => member.IsLeader);
+                var hasLeader = members.Any(member => member.IsLeader);
+                var identity = hasLeader ? (!string.IsNullOrEmpty(leader.PlayerSessionId) ? leader.PlayerSessionId : "connection:" + leader.ConnectionId) : "";
+                var room = snapshot.RoomInstanceId ?? snapshot.LobbySessionId ?? snapshot.RoomCode;
+                if (observedOnlineRoom && room == observedRoom && identity != observedLeader)
+                    leadershipNotice = !hasLeader ? "Choosing a new Leader..."
+                        : leader.ConnectionId == snapshot.LocalConnectionId ? "You are now the Leader."
+                        : $"Player {leader.ConnectionId + 1} is now the Leader.";
+                else if (!observedOnlineRoom || room != observedRoom) leadershipNotice = "";
+                observedOnlineRoom = true; observedRoom = room; observedLeader = identity;
+            }
+            if (leadershipNoticeText != null) leadershipNoticeText.text = leadershipNotice;
+        }
         public void Render(LobbySnapshot snapshot, bool connecting, string status)
         {
             var inRoom = snapshot.Phase != LobbyPhase.Offline;
@@ -132,6 +155,9 @@ namespace SmallArena.Client.UI
                 }
             }
             var local = members.FirstOrDefault(member => member.ConnectionId == snapshot.LocalConnectionId);
+            RenderLeaderNotice(snapshot, members);
+            if (leaveHintText != null) leaveHintText.text = inRoom ? SessionUiText.LeaveHint(
+                onlineSession ? SmallArena.Domain.RoomSessionMode.Online : SmallArena.Domain.RoomSessionMode.Lan, local.IsLeader) : "";
             readyLabel.text = local.IsReady ? "Not Ready" : "Ready";
             readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && members.Any(m => m.ConnectionId == snapshot.LocalConnectionId) && !local.IsDisconnectedGrace;
             startButton.gameObject.SetActive(local.IsLeader);

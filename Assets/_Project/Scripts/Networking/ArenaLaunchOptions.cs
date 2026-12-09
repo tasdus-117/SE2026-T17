@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using SmallArena.Domain;
@@ -80,6 +81,16 @@ namespace SmallArena.Networking
                 SceneManager.LoadSceneAsync("Bootstrap");
         }
 
+        [Serializable] private sealed class ClientDirectorySettings { public string directoryUrl = ""; }
+        public static string ReadClientDirectoryUrl(string json)
+        {
+            try
+            {
+                var settings = JsonUtility.FromJson<ClientDirectorySettings>(json);
+                return DirectoryConnectionOptions.Read(Array.Empty<string>(), defaultUrl: settings?.directoryUrl ?? "").Url;
+            }
+            catch (ArgumentException) { return ""; }
+        }
         internal static ArenaLaunchOptions ReadProcessOptions()
         {
             var arguments = Environment.GetCommandLineArgs();
@@ -89,7 +100,19 @@ namespace SmallArena.Networking
             serverArguments[arguments.Length] = "--dedicated-server";
             arguments = serverArguments;
 #endif
-            return Read(arguments, Environment.GetEnvironmentVariable);
+            var options = Read(arguments, Environment.GetEnvironmentVariable);
+            // Server configuration is separate. An explicit empty URL environment override disables the client fallback.
+            if (!options.DedicatedServer.Enabled && options.Directory.Url == ""
+                && Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL") == null)
+            {
+                try
+                {
+                    var path = Path.Combine(Application.streamingAssetsPath, "ClientDirectory.json");
+                    if (File.Exists(path)) options.Directory = DirectoryConnectionOptions.Read(Array.Empty<string>(), defaultUrl: ReadClientDirectoryUrl(File.ReadAllText(path)));
+                }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { /* LAN/offline remain available. */ }
+            }
+            return options;
         }
     }
 }
