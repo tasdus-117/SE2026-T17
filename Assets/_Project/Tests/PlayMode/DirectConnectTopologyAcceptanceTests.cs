@@ -70,7 +70,7 @@ namespace SmallArena.Tests.PlayMode
                 occupiedDiscovery.Bind(new IPEndPoint(IPAddress.Any, manager.DiscoveryPort));
             }
             if (topology == 0) manager.StartHostedRoom();
-            else manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--port", "7778" }));
+            else manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest", "--port", "7778" }));
             yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene);
             Assert.That(manager.RoomEnabled && RoomCodeGenerator.IsValid(manager.CurrentRoomCode), Is.True);
             Assert.That(Guid.TryParseExact(manager.RoomInstanceId, "N", out _), Is.True);

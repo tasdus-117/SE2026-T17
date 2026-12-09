@@ -19,6 +19,7 @@ namespace SmallArena.Networking
         public bool IsAvailable => !disposed && LastFailure == RoomJoinFailureReason.None;
         public bool Busy => actionPending;
         public bool IsRefreshing => listPending;
+        public int PendingReleaseCount => reporter?.PendingReleaseCount ?? 0;
         public bool ShutdownPending => reporter?.ShutdownPending == true;
         public RoomJoinFailureReason LastFailure { get; private set; }
         public string Status => RoomBrowserState.FailureText(LastFailure);
@@ -29,6 +30,7 @@ namespace SmallArena.Networking
             http = new DirectoryHttpClient(url, exchange: exchange); this.reporter = reporter;
         }
         public void PublishRoom(RoomListingInfo listing, RoomResolvedEndpoint endpoint) => reporter?.Publish(listing, endpoint);
+        public void ReleaseAdmission(DirectoryAdmissionReleaseDto receipt) => reporter?.ReleaseAdmission(receipt);
         public void RemoveRoom(string roomInstanceId) => reporter?.Remove(roomInstanceId);
         public void Tick() { if (!disposed) { http.Tick(); reporter?.Tick(); } }
         public IReadOnlyList<RoomListingInfo> GetPublicRooms() => cache.GetPublicRooms();

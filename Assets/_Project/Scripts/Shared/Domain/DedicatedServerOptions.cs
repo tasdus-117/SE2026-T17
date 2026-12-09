@@ -6,6 +6,7 @@ namespace SmallArena.Domain
     public sealed class DedicatedServerOptions
     {
         public bool Enabled { get; private set; }
+        public bool AllowGuest { get; private set; }
         public ushort Port { get; private set; } = 7777;
         public int MaxPlayers { get; private set; } = 4;
         public string RoomName { get; private set; } = "Small Arena";
@@ -20,6 +21,14 @@ namespace SmallArena.Domain
             result.Enabled = enabled == "1" || string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase);
             foreach (var argument in arguments) if (argument == "--dedicated-server") result.Enabled = true;
             if (!result.Enabled) return result; // Ordinary GUI/legacy CLI startup does not consume service configuration.
+            var guest = environment?.Invoke("SMALLARENA_ALLOW_GUEST") ?? "false";
+            for (var i = 0; i < arguments.Length; i++)
+                if (arguments[i] == "--allow-guest")
+                    guest = i + 1 < arguments.Length && !arguments[i + 1].StartsWith("--", StringComparison.Ordinal) ? arguments[++i] : "true";
+            if (guest == "1") guest = "true";
+            if (guest == "0") guest = "false";
+            if (!bool.TryParse(guest, out var allowGuest)) throw new ArgumentException("--allow-guest / SMALLARENA_ALLOW_GUEST must be boolean.");
+            result.AllowGuest = allowGuest;
             result.Directory = DirectoryConnectionOptions.Read(arguments, environment);
             string Value(string flag, string variable, string fallback)
             {

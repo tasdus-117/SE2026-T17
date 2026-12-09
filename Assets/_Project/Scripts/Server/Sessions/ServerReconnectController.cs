@@ -51,11 +51,11 @@ namespace SmallArena.Server.Sessions
         public void Register(NetworkConnectionToClient connection)
         {
             if (tracker == null || Find(connection) != null) return;
-            var record = tracker.Register(manager.CurrentRoomCode, manager.RoomInstanceId, ConnectionKey(connection), out var token);
+            var record = tracker.Register(manager.CurrentRoomCode, manager.RoomInstanceId, ConnectionKey(connection), out var token, lobby.Room.IdentityFor(connection.connectionId)?.UserId);
             var binding = new Binding { Session = record, Connection = connection, Reservation = connection, MemberConnectionId = connection.connectionId };
             bindings.Add(record.PlayerSessionId, binding); lobby.Room.AssignSession(connection.connectionId, record.PlayerSessionId);
             connection.Send(new SessionCredentialMessage { Value = new SessionCredentialAssignedMessage { RoomCode = record.RoomCode,
-                RoomInstanceId = record.RoomInstanceId, PlayerSessionId = record.PlayerSessionId, ReconnectToken = token,
+                RoomInstanceId = record.RoomInstanceId, PlayerSessionId = record.PlayerSessionId, ReconnectToken = token, UserId = record.UserId,
                 Port = manager.transport is PortTransport port ? port.Port : (ushort)7777,
                 GraceSeconds = lifecycle != null ? lifecycle.ReconnectGraceSeconds : 15 } });
         }
@@ -98,7 +98,7 @@ namespace SmallArena.Server.Sessions
                 || request.RequestId == null || request.RequestId.Length != 32 || request.RoomInstanceId != manager.RoomInstanceId)
             { Reject(connection, ReconnectRejectedReason.InvalidToken); return; }
             var reason = tracker.BeginResume(request.RoomCode, request.RoomInstanceId, request.PlayerSessionId, request.ReconnectToken,
-                request.RequestId, ConnectionKey(connection), Now, out var record);
+                request.RequestId, ConnectionKey(connection), Now, out var record, request.UserId);
             if (reason != ReconnectRejectedReason.None) { Reject(connection, reason); return; }
             var binding = bindings[record.PlayerSessionId];
             if (duplicate)
@@ -173,7 +173,7 @@ namespace SmallArena.Server.Sessions
             {
                 var actor = NetworkServer.spawned.Values.FirstOrDefault(i => i.TryGetComponent<NetworkHealth>(out var h) && h.ParticipantId == p.ParticipantId && h.SessionId == session.SessionId);
                 var pose = actor != null ? actor.transform.position : Vector3.zero;
-                return new BaselineParticipant { PlayerSessionId = p.PlayerSessionId, ParticipantId = p.ParticipantId, DisplayName = "Player " + (p.SlotIndex + 1),
+                return new BaselineParticipant { PlayerSessionId = p.PlayerSessionId, ParticipantId = p.ParticipantId, DisplayName = lobby.Room.Members.FirstOrDefault(m => m.PlayerSessionId == p.PlayerSessionId).DisplayName ?? "Player " + (p.SlotIndex + 1),
                     Slot = p.SlotIndex, ConnectionId = p.ConnectionId, NetId = actor != null ? actor.netId : 0, X = pose.x, Y = pose.y, Z = pose.z,
                     RotationY = actor != null ? actor.transform.eulerAngles.y : 0, CurrentHp = p.Character.Health, MaxHp = session.Configuration.MaxHealth,
                     FacingX = actor != null ? actor.GetComponent<NetworkCombat>().FacingDirection.x : 0,

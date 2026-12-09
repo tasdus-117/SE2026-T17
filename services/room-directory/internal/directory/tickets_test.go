@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,100 @@ import (
 
 	"smallarena/room-directory/internal/identity"
 )
+
+func TestHeartbeatReportsAuthoritativeAllocationGeneration(t *testing.T) {
+	f := newTicketFixture(t)
+	a := f.allocate(t, "user-owner", "")
+	w := request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", Heartbeat{State: "WaitingForPlayers", OwnerPending: true}, "secret")
+	var assignment Assignment
+	if err := json.Unmarshal(w.Body.Bytes(), &assignment); err != nil || assignment.AllocationGeneration != a.AllocationGeneration {
+		t.Fatal(w.Code, w.Body, err)
+	}
+	if w := consume(t, f, a, a.AdmissionTicket); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	w = request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", Heartbeat{State: "WaitingForPlayers", CurrentPlayers: 1}, "secret")
+	if err := json.Unmarshal(w.Body.Bytes(), &assignment); err != nil || assignment.AllocationGeneration != a.AllocationGeneration || assignment.Allocated {
+		t.Fatal(w.Code, w.Body, err)
+	}
+}
+
+func TestHeartbeatReceiptReleaseIsAuthenticatedIdempotentAndGenerationFenced(t *testing.T) {
+	f := newTicketFixture(t)
+	a := f.allocate(t, "user-owner", "")
+	if w := consume(t, f, a, a.AdmissionTicket); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	hash := sha256.Sum256([]byte(a.AdmissionTicket))
+	release := AdmissionRelease{TicketHash: hex.EncodeToString(hash[:]), AllocationGeneration: a.AllocationGeneration}
+	body := Heartbeat{State: "WaitingForPlayers", CurrentPlayers: 1, ReleasedAdmissions: []AdmissionRelease{release}}
+	if w := request(t, New("", nil, 0, 0).Handler(), "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", body, ""); w.Code != 401 {
+		t.Fatal("receipt release must fail closed without a management secret", w.Code)
+	}
+	if w := request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", body, "wrong"); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	body.ReleasedAdmissions[0].AllocationGeneration++
+	request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", body, "secret")
+	if len(f.s.rooms[a.RoomID].users) != 1 {
+		t.Fatal("stale release removed active membership")
+	}
+	body.ReleasedAdmissions[0].AllocationGeneration = a.AllocationGeneration
+	for i := 0; i < 2; i++ {
+		if w := request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", body, "secret"); w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	if len(f.s.rooms[a.RoomID].users) != 0 || len(f.s.quotas) != 0 {
+		t.Fatal("departure retained quota/membership")
+	}
+	if w := consume(t, f, a, a.AdmissionTicket); w.Code != 401 {
+		t.Fatal("receipt release resurrected consumed ticket", w.Code)
+	}
+}
+
+func TestReceiptReleaseCancelsLateUnprocessedConsumption(t *testing.T) {
+	f := newTicketFixture(t)
+	a := f.allocate(t, "user-owner", "")
+	hash := sha256.Sum256([]byte(a.AdmissionTicket))
+	body := Heartbeat{State: "WaitingForPlayers", ReleasedAdmissions: []AdmissionRelease{{TicketHash: hex.EncodeToString(hash[:]), AllocationGeneration: a.AllocationGeneration}}}
+	if w := request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", body, "secret"); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := consume(t, f, a, a.AdmissionTicket); w.Code != 401 {
+		t.Fatal("late consumption accepted cancelled proof", w.Code)
+	}
+	if len(f.s.quotas) != 0 {
+		t.Fatal("cancelled owner retained quota")
+	}
+}
+
+func TestRejectedReplayCannotReleaseOriginalAdmission(t *testing.T) {
+	f := newTicketFixture(t)
+	a := f.allocate(t, "user-owner", "")
+	attempt := strings.Repeat("a", 32)
+	body := ticketBody(a, a.AdmissionTicket)
+	body["admissionAttemptId"] = attempt
+	if w := request(t, f.h, "POST", "/v1/internal/tickets/consume", body, "secret"); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	body["admissionAttemptId"] = strings.Repeat("b", 32)
+	if w := request(t, f.h, "POST", "/v1/internal/tickets/consume", body, "secret"); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	hash := sha256.Sum256([]byte(a.AdmissionTicket))
+	release := AdmissionRelease{TicketHash: hex.EncodeToString(hash[:]), AllocationGeneration: a.AllocationGeneration, AdmissionAttemptID: strings.Repeat("b", 32)}
+	heartbeat := Heartbeat{State: "WaitingForPlayers", CurrentPlayers: 1, ReleasedAdmissions: []AdmissionRelease{release}}
+	request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", heartbeat, "secret")
+	if len(f.s.rooms[a.RoomID].users) != 1 {
+		t.Fatal("rejected replay released the admitted user's membership")
+	}
+	heartbeat.ReleasedAdmissions[0].AdmissionAttemptID = attempt
+	request(t, f.h, "POST", "/v1/rooms/"+a.RoomID+"/heartbeat", heartbeat, "secret")
+	if len(f.s.rooms[a.RoomID].users) != 0 {
+		t.Fatal("original admission receipt failed to release membership")
+	}
+}
 
 type testUsers struct{}
 

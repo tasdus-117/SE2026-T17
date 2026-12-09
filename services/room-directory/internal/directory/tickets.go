@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
@@ -79,6 +80,7 @@ func (s *Registry) clearRoomLocked(room *record) {
 		}
 	}
 	room.users = make(map[string]Principal)
+	room.admissionReceipts = nil
 	room.lease = nil
 }
 func (s *Registry) releasePendingQuotaLocked(t *ticket) {
@@ -203,6 +205,7 @@ func (s *Registry) consumeTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		AdmissionAttemptID   string `json:"admissionAttemptId,omitempty"`
 		Ticket               string `json:"ticket"`
 		RoomID               string `json:"roomId"`
 		AllocationGeneration uint64 `json:"allocationGeneration"`
@@ -211,7 +214,7 @@ func (s *Registry) consumeTicket(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if len(body.Ticket) != 43 {
+	if len(body.Ticket) != 43 || body.AdmissionAttemptID != "" && !validID(body.AdmissionAttemptID) {
 		fail(w, 401, "invalid_ticket")
 		return
 	}
@@ -258,6 +261,39 @@ func (s *Registry) consumeTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room.users[t.principal.UserID] = t.principal
+	if room.admissionReceipts == nil {
+		room.admissionReceipts = make(map[[32]byte]admissionReceipt)
+	}
+	room.admissionReceipts[hash] = admissionReceipt{t.principal, body.AdmissionAttemptID}
 	delete(s.tickets, hash)
 	write(w, 200, t.principal)
+}
+
+// Management-only receipt release is idempotent and fenced to this allocation, not inferred from player counts.
+func (s *Registry) releaseAdmissionLocked(room *record, release AdmissionRelease) {
+	if release.AllocationGeneration != room.generation {
+		return
+	}
+	bytes, err := hex.DecodeString(release.TicketHash)
+	if err != nil || len(bytes) != 32 {
+		return
+	}
+	var hash [32]byte
+	copy(hash[:], bytes)
+	if t := s.tickets[hash]; t != nil && t.roomID == room.room.RoomID && t.generation == room.generation {
+		delete(s.tickets, hash)
+		if t.owner && room.lease != nil && room.lease.ticketHash == hash {
+			s.clearRoomLocked(room)
+			return
+		}
+		s.releasePendingQuotaLocked(t)
+	}
+	if receipt, ok := room.admissionReceipts[hash]; ok && receipt.attemptID == release.AdmissionAttemptID {
+		p := receipt.principal
+		delete(room.admissionReceipts, hash)
+		delete(room.users, p.UserID)
+		if s.quotas[p.UserID] == room.room.RoomID {
+			delete(s.quotas, p.UserID)
+		}
+	}
 }

@@ -1,0 +1,170 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Linq;
+using Mirror;
+using NUnit.Framework;
+using SmallArena.Domain;
+using SmallArena.Networking;
+using SmallArena.Protocol;
+using SmallArena.Server.Sessions;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace SmallArena.Tests.PlayMode
+{
+    public sealed class NetworkTicketAdmissionTests : LobbyTestFixture
+    {
+        private long consumeStatus;
+        private int consumes;
+        private bool hold;
+        private Action<long, string> delayed;
+        private string user;
+        private string identityOverride;
+        private int releasedReceipts;
+        private TicketConsumptionRequest lastRequest;
+        private const string Ticket = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        private string IdentityJson => JsonUtility.ToJson(new TicketConsumptionResponse
+            { userId = user, username = "verified_user", displayName = "Verified <Player>", authSessionId = new string('s', 43) });
+        private IEnumerator Boot(bool guest = false, bool configured = true)
+        {
+            consumes = 0; consumeStatus = 200; hold = false; delayed = null; lastRequest = null; user = new string('u', 43);
+            identityOverride = null; releasedReceipts = 0;
+            manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", (method, path, body, done) =>
+            {
+                if (path == "/v1/internal/tickets/consume")
+                {
+                    consumes++; lastRequest = JsonUtility.FromJson<TicketConsumptionRequest>(body);
+                    if (hold) delayed = done;
+                    else done(consumeStatus, consumeStatus == 200 ? identityOverride ?? IdentityJson : "{}");
+                }
+                else
+                {
+                    if (path.EndsWith("/heartbeat", StringComparison.Ordinal))
+                        releasedReceipts += JsonUtility.FromJson<HeartbeatObservation>(body).releasedAdmissions?.Length ?? 0;
+                    done(200, path.EndsWith("/heartbeat", StringComparison.Ordinal) ? "{\"allocated\":false,\"allocationGeneration\":7}" : "{}");
+                }
+                return () => { };
+            });
+            var args = new System.Collections.Generic.List<string> { "--dedicated-server" };
+            if (guest) args.Add("--allow-guest");
+            if (configured) args.AddRange(new[] { "--directory-url", "http://127.0.0.1:8080", "--directory-token", "management-test-only" });
+            manager.StartDedicatedServer(DedicatedServerOptions.Read(args.ToArray()));
+            yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene
+                && (!configured || manager.ServerAllocationGeneration == 7));
+        }
+        [Serializable] private sealed class HeartbeatObservation { public DirectoryAdmissionReleaseDto[] releasedAdmissions = null; }
+        private IEnumerator Admit(int id, string ticket = Ticket, ulong generation = 7, string ownerKey = null)
+        {
+            transport.ConnectResumeVirtual(id);
+            yield return Until(() => NetworkServer.connections.ContainsKey(id));
+            if (ownerKey != null)
+                transport.SendFromVirtual(id, new DedicatedRoomAdmissionRequest { AdmissionTicket = ticket, AllocationGeneration = generation,
+                    Claim = new RoomOwnerClaim { Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = manager.RoomInstanceId,
+                        RequestId = Guid.NewGuid().ToString("N"), RoomOwnerKey = ownerKey } });
+            else transport.SendFromVirtual(id, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
+                RoomCode = manager.CurrentRoomCode, RoomInstanceId = manager.RoomInstanceId, AdmissionTicket = ticket, AllocationGeneration = generation });
+            yield return Until(() => hold && consumes > 0 || transport.RejectionTo(id) != null || server.Room.Members.Any(m => m.ConnectionId == id));
+        }
+        [UnityTest]
+        public IEnumerator ValidOwnerAndJoiner_UseOnlyBackendIdentity_AndReplicateDisplayName()
+        {
+            yield return Boot();
+            var key = RoomOwnerKeyValidator.Generate(); server.ConfigureOwnerKey(RoomOwnerKeyValidator.ComputeVerifier(key));
+            yield return Admit(20, ownerKey: key);
+            Assert.That(lastRequest.roomId, Is.EqualTo(manager.RoomInstanceId));
+            Assert.That(lastRequest.allocationGeneration, Is.EqualTo(7));
+            Assert.That(lastRequest.protocolVersion, Is.EqualTo(5));
+            Assert.That(server.Room.Members.Single().IsLeader, Is.True);
+            Assert.That(server.Room.IdentityFor(20)?.AuthSessionId, Is.EqualTo(new string('s', 43)));
+            var record = manager.GetComponent<ServerReconnectController>().Tracker.Sessions.Single();
+            Assert.That(record.UserId, Is.EqualTo(user));
+            user = new string('v', 43); yield return Admit(21);
+            yield return Until(() => transport.SnapshotTo(21).Members?.Length == 2);
+            Assert.That(transport.SnapshotTo(21).Members.All(m => m.DisplayName == "Verified <Player>"), Is.True);
+            Assert.That(transport.SnapshotTo(21).Members.Select(m => m.UserId).Distinct().Count(), Is.EqualTo(2));
+            var lobbyView = UnityEngine.Object.FindAnyObjectByType<SmallArena.Client.UI.LobbyRoomView>();
+            lobbyView.Render(transport.SnapshotTo(21), false, "");
+            Assert.That(lobbyView.SlotName(0), Does.Contain("Verified <Player>"));
+            transport.DisconnectVirtual(21);
+            yield return Until(() => server.Room.Count == 1 && releasedReceipts > 0);
+        }
+        [UnityTest]
+        public IEnumerator MissingOrWrongGenerationTicket_CannotBypassDirectConnect()
+        {
+            yield return Boot();
+            yield return Admit(20, null);
+            yield return Admit(21, generation: 6);
+            Assert.That(server.Room.Count, Is.Zero);
+            Assert.That(consumes, Is.Zero);
+            Assert.That(NetworkServer.active && !NetworkClient.active, Is.True);
+        }
+        [UnityTest]
+        public IEnumerator ReplayAndDirectoryErrors_FailClosedWithoutGuestFallback()
+        {
+            yield return Boot();
+            var id = 20;
+            foreach (var status in new long[] { 401, 409, 503 })
+            {
+                consumeStatus = status; yield return Admit(id++);
+                Assert.That(server.Room.Count, Is.Zero);
+            }
+            Assert.That(consumes, Is.EqualTo(3));
+        }
+        [UnityTest]
+        public IEnumerator DuplicateVerifiedUser_CannotTakeSecondSlot()
+        {
+            yield return Boot(); yield return Admit(20); yield return Admit(21);
+            Assert.That(server.Room.Count, Is.EqualTo(1));
+            Assert.That(transport.RejectionTo(21), Is.EqualTo("DuplicateUser"));
+            Assert.That(server.Room.TryJoin(99, false, server.Room.IdentityFor(20)), Is.False);
+            Assert.That(server.Room.TryJoin(98, false), Is.True, "Anonymous Guest slots remain a domain capability, controlled by the admission policy.");
+        }
+        [UnityTest]
+        public IEnumerator DisconnectedPendingConnection_CannotCommitLateHttpResponse()
+        {
+            yield return Boot(); hold = true; yield return Admit(20);
+            Assert.That(server.Room.Count, Is.Zero);
+            transport.DisconnectVirtual(20);
+            yield return Until(() => !NetworkServer.connections.ContainsKey(20));
+            delayed(200, IdentityJson); yield return null;
+            Assert.That(server.Room.Count, Is.Zero);
+            Assert.That(manager.HasPendingRoomAdmissions, Is.False);
+        }
+        [UnityTest]
+        public IEnumerator PendingHttpAdmission_TimesOutAndRejectsLateResponse()
+        {
+            yield return Boot(); hold = true; yield return Admit(20);
+            transport.SendFromVirtual(20, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
+                AdmissionTicket = Ticket, AllocationGeneration = 7 });
+            yield return Until(() => !NetworkServer.connections.ContainsKey(20));
+            delayed(200, IdentityJson); yield return null;
+            Assert.That(consumes, Is.EqualTo(1), "Repeated admission cannot consume a second proof while the first is pending.");
+            Assert.That(server.Room.Count, Is.Zero);
+        }
+        [UnityTest]
+        public IEnumerator MalformedVerifiedIdentity_FailsClosed()
+        {
+            yield return Boot(); identityOverride = "{}"; yield return Admit(20);
+            Assert.That(server.Room.Count, Is.Zero);
+            Assert.That(transport.RejectionTo(20), Does.Contain("ticket rejected"));
+        }
+        [UnityTest]
+        public IEnumerator UnconfiguredProductionDedicatedServer_RejectsAdmission()
+        {
+            yield return Boot(configured: false); yield return Admit(20);
+            Assert.That(server.Room.Count, Is.Zero);
+            Assert.That(consumes, Is.Zero);
+        }
+        [UnityTest]
+        public IEnumerator ExplicitGuestDevServer_StillAdmitsWithoutBackend()
+        {
+            yield return Boot(guest: true, configured: false); yield return Admit(20, null);
+            Assert.That(server.Room.Members.Single().UserId, Is.Null.Or.Empty);
+            Assert.That(manager.AllowGuest, Is.True);
+            Assert.That(consumes, Is.Zero);
+        }
+    }
+}
+#endif

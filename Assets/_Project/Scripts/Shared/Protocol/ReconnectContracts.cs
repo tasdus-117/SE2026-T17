@@ -5,14 +5,14 @@ namespace SmallArena.Protocol
     public static class ReconnectProtocol { public const int Version = 6; public const int MaximumSnapshotBytes = 256 * 1024; }
     public struct SessionCredentialAssignedMessage
     {
-        public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, Host;
+        public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, Host, UserId;
         public ushort Port;
         public double GraceSeconds;
     }
     public struct ReconnectAttemptRequest
     {
         public int Version;
-        public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, RequestId;
+        public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, RequestId, UserId;
     }
     public struct MatchBaselineAckMessage
     {

@@ -126,6 +126,7 @@ namespace SmallArena.Networking
         {
             var directory = Directory();
             RoomInstanceId = Guid.NewGuid().ToString("N");
+            ServerAllocationGeneration = 0;
             Func<string, bool> inUse = code => directory?.IsAvailable == true
                 && directory.ResolveRoomCode(code).FailureReason != RoomJoinFailureReason.RoomNotFound;
             CurrentRoomCode = assignedRoomCode ?? RoomCodeGenerator.Generate(inUse);
@@ -172,12 +173,12 @@ namespace SmallArena.Networking
         }
         private void ReceiveRoomAdmission(NetworkConnectionToClient connection, LobbyAdmissionRequest request)
         {
-            if (!connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Remove(connection)) return;
+            if (!connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Contains(connection)) return;
             if (request.Version != LobbyAdmissionRequest.CurrentVersion
                 || ((!string.IsNullOrEmpty(request.RoomCode) || !string.IsNullOrEmpty(request.RoomInstanceId))
                     && (request.RoomCode != CurrentRoomCode || request.RoomInstanceId != RoomInstanceId)))
             { RejectRoomConnection(connection, "Room no longer available or incompatible client."); return; }
-            ServerConnected?.Invoke(connection);
+            VerifyAdmission(connection, request.AdmissionTicket, request.AllocationGeneration, null);
             Debug.Log($"[TV1] Room admission: {connection.connectionId}");
         }
         private System.Collections.IEnumerator ExpireRoomAdmission(NetworkConnectionToClient connection)
@@ -190,6 +191,7 @@ namespace SmallArena.Networking
         {
             base.Update();
             roomDirectory?.Tick();
+            TickTicketAdmissions();
             if (ProcessDedicatedShutdown()) return;
             UpdateReconnectClient();
             if (roomDirectory == null) return;
@@ -209,6 +211,7 @@ namespace SmallArena.Networking
         public override void OnDestroy()
         {
             ShutdownDedicatedServer();
+            ResetTicketAdmissions();
             UnregisterDedicatedShutdown();
             CancelRoomCodeJoin();
             roomDirectory?.Dispose(); roomDirectory = null;

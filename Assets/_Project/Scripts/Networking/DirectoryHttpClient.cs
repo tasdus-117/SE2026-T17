@@ -31,6 +31,7 @@ namespace SmallArena.Networking
                     redirectLimit = 0 };
                 if (body != null) { op.Request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body)); op.Request.SetRequestHeader("Content-Type", "application/json"); }
                 if (!string.IsNullOrEmpty(token)) op.Request.SetRequestHeader("Authorization", "Bearer " + token);
+                op.Request.SetRequestHeader("Cache-Control", "no-store");
                 op.Request.SendWebRequest();
             }
             return () => Cancel(op);

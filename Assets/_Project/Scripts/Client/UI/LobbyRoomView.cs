@@ -144,9 +144,12 @@ namespace SmallArena.Client.UI
                 var occupied = members.Any(member => member.SlotIndex == index);
                 var member = members.FirstOrDefault(item => item.SlotIndex == index);
                 if (index < slotNames.Length && slotNames[index] != null)
+                    {
+                    slotNames[index].richText = false;
                     slotNames[index].text = occupied
-                        ? $"{index + 1}. Player {member.ConnectionId + 1}{(member.IsLeader ? (onlineSession || snapshot.IsDedicatedServer ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
+                        ? $"{index + 1}. {(!string.IsNullOrEmpty(member.DisplayName) ? member.DisplayName : "Player " + (member.ConnectionId + 1))}{(member.IsLeader ? (onlineSession || snapshot.IsDedicatedServer ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
                         : $"{index + 1}. Empty slot";
+                }
                 if (index < slotStatuses.Length && slotStatuses[index] != null)
                 {
                     slotStatuses[index].text = !occupied ? "Waiting..." : member.IsDisconnectedGrace ? "Reconnecting..." : member.IsReady ? "READY" : "Not Ready";
