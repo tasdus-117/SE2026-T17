@@ -19,7 +19,7 @@ func TestCombinedRoutesAndGracefulShutdown(t *testing.T) {
 	c.Memory = 8192
 	c.Time = 1
 	c.Threads = 1
-	store, err := auth.OpenStore(context.Background(), filepath.Join(t.TempDir(), "auth.db"))
+	store, err := auth.OpenStore(context.Background(), filepath.Join(t.TempDir(), "private", "auth.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
