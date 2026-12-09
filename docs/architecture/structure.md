@@ -1,18 +1,18 @@
 # Cấu trúc và trách nhiệm
 
-## Đặc tả M5 — chưa triển khai
+## Kiến trúc M5 và trạng thái triển khai
 
-[M5 Dedicated Server, Go Room Directory và VPS/CD](m5-dedicated-server-cd.md) chốt hướng Method A: Linux Server một room/process, Room Owner Key + dynamic Lobby Leader, HTTPS directory và secure KCP, drain/rollback CD riêng. Baseline audit `64d1c655`; roadmap M5-01–05 là PLANNED, không thay runtime M4 hoặc workflow CI Phase1+2 hiện tại. Gameplay redesign/HUD polish và consumer release packaging ngoài scope M5.
+[M5 Dedicated Server, Go Room Directory và VPS/CD](m5-dedicated-server-cd.md) giữ thiết kế/audit lịch sử `64d1c655`. Trên main `b6af258` (PR #82) đã có dedicated build/boot seam, dynamic leader, HTTP directory và M5.4-A Auth/SQLite. [M5.4 Security ADR](m5-4-security-auth-adr.md) bổ sung trust boundaries, tokens/tickets, quota và Guest policy; B có trên nhánh `b75d2ac` nhưng chưa merge tại lần kiểm tra, C/D/E còn chờ. Secure WAN, Linux/VPS acceptance và CD không được coi đã nghiệm thu. Gameplay redesign/HUD polish và consumer packaging ngoài scope task hạ tầng/auth.
 
 ## Trạng thái sau di trú
 
-Baseline main `1c9b641a285c05bfb1783f76d8ffb4c57d677289` (PR #60): M1–M3 và M4.1–M4.4 đã tích hợp, gồm LAN room directory/Hub, retained reconnect và finite-weapon combat offline/online. Xem [runtime PR #60](../testing/single-weapon-orbit.md), [M4 contracts](../protocol/tv1-m4-contracts.md) và [contract/runtime](../protocol/tv2-004-contracts.md). [Báo cáo di trú](main-migration-audit.md) giữ evidence nguồn/GUID/namespace lịch sử. Các tên ví dụ bên dưới chỉ định hướng kiến trúc. `PROJECT_CONTEXT.md` là context local bị ignore, không phải dependency của tài liệu bàn giao.
+Baseline kiểm tra `b6af258`: M1–M4 đã tích hợp, gồm LAN/HTTP directory/Hub, retained reconnect và finite-weapon offline/online. [Expressive combat](../testing/expressive-combat.md) mô tả Slipper/Broom/FishGun hiện hành; [runtime PR #60](../testing/single-weapon-orbit.md) giữ evidence cũ. [M4 contracts](../protocol/tv1-m4-contracts.md) và [contract/runtime](../protocol/tv2-004-contracts.md) giữ hợp đồng; [báo cáo di trú](main-migration-audit.md) giữ source/GUID/namespace lịch sử. Các tên ví dụ bên dưới chỉ định hướng kiến trúc. `PROJECT_CONTEXT.md` local/ignored, không phải dependency của fresh clone.
 
 Scene hiện có: MainMenu (index 0), Bootstrap (index 1), Arena_MVP (index 2). GameManager/readiness ở Server/Simulation; Health/combat/pickup ở Server/Combat; local PlayerController/camera ở Client/Presentation; input ở Client/Input; HUD/menu ở Client/UI. Player/Bot prefab ở Characters, pickup ở Combat. Runtime tổng hợp cũ được thay bằng Shared.Protocol và hợp đồng Shared; không có tham chiếu Client↔Server.
 
-[TV1.1](tv1.1-network-lifecycle.md) thêm ArenaNetworkManager/NetworkPlayer. [TV1.2](tv1.2-server-movement.md) thêm MovementInput, NetworkMovement và ServerPlayerMovement; ArenaNetworkTransform thực hiện ServerToClient replication và teleport qua NetworkTransformReliable. OfflineMatchScope tách actor/HUD offline. NetworkCombat/NetworkHealth nối Domain với server runtime; MatchSessionRuntime dùng OnlineMatch/OnlineCharacterState qua ServerMatchLifecycleController. **ReconnectProtocol v5 đã triển khai**: grace mặc định15s, retained participant/body/score/LifeId, token CSPRNG/verifier, `BindingGeneration` fencing và baseline snapshot/ACK + server commit trước input unlock. Snapshot sender cap `min(8192 bytes, reliable transport maximum)`, gồm weapon/ammo/durability và loot/flight state. Voluntary Leave không giữ grace; không host migration/process-restart recovery hoặc chứng nhận Internet. Báo cáo M1 là lịch sử theo baseline riêng.
+[TV1.1](tv1.1-network-lifecycle.md) thêm ArenaNetworkManager/NetworkPlayer. [TV1.2](tv1.2-server-movement.md) thêm MovementInput, NetworkMovement và ServerPlayerMovement; ArenaNetworkTransform thực hiện ServerToClient replication và teleport qua NetworkTransformReliable. OfflineMatchScope tách actor/HUD offline. NetworkCombat/NetworkHealth nối Domain với server runtime; MatchSessionRuntime dùng OnlineMatch/OnlineCharacterState qua ServerMatchLifecycleController. **ReconnectProtocol v6 đã triển khai**: grace mặc định15s, retained participant/body/score/LifeId, token CSPRNG/verifier, `BindingGeneration` fencing và baseline snapshot/ACK + server commit trước input unlock. Snapshot sender cap `min(8192 bytes, reliable transport maximum)`, gồm weapon/ammo/durability và loot/flight state. Voluntary Leave không giữ grace; không host migration/process-restart recovery hoặc chứng nhận Internet. Báo cáo M1 là lịch sử theo baseline riêng.
 
-M4 admission qua `ArenaRoomDirectory`/`IRoomBrowserPort`: MainMenu → MultiplayerHub → LobbyRoom, public LAN discovery UDP47777, room code CSPRNG6 ký tự và code+room-instance admission trước roster. `ServerReconnectController` giữ slot trong grace; client `ArenaReconnect`/overlay reset held input, chờ replicated world/baseline rồi ACK. Shared.Domain và Shared.Protocol vẫn engine-free; Networking không reference ngược Server/Client. Production bật ranged; một slot Club12/Gun12, server swept projectiles và offline adapters dùng shared rules. Implemented không thay thế nghiệm thu #24/#26/#27 trên cùng SHA/build.
+M4 admission qua `ArenaRoomDirectory`/`IRoomBrowserPort`: MainMenu → MultiplayerHub → LobbyRoom, public LAN discovery UDP47777, room code CSPRNG6 ký tự và code+room-instance admission trước roster. `ServerReconnectController` giữ slot trong grace; client `ArenaReconnect`/overlay reset held input, chờ replicated world/baseline rồi ACK. Shared.Domain và Shared.Protocol vẫn engine-free; Networking không reference ngược Server/Client. Production bật ranged; một slot Slipper/Broom12 uses hoặc FishGun12 rounds, server swept projectiles và offline adapters dùng shared rules. Implemented không thay thế nghiệm thu #24/#26/#27 trên cùng SHA/build.
 
 M2 TV1 bổ sung LobbyMessages trong Networking, LobbyRoom/ServerLobbyController trong Server/Sessions, view/controller UI trong Client/UI và ArenaNetworkRoot prefab cho MainMenu. [Phòng chờ cơ bản](m2-lobby-rooms.md) đã kiểm chứng Host/Join/Ready/Start và capacity bốn người; [kết quả native/standalone](../testing/m2-lobby-results.md) ghi rõ phạm vi. Bootstrap M1 trực tiếp và các tính năng offline vẫn giữ riêng.
 
@@ -25,13 +25,13 @@ M2 TV1 bổ sung LobbyMessages trong Networking, LobbyRoom/ServerLobbyController
 - `config/`: mẫu cấu hình chạy cho các môi trường, không chứa mật khẩu hoặc token thật.
 - `tools/`: công cụ kiểm thử bên ngoài game.
 - `scripts/`: tự động hóa build và chạy; khác với mã C# trong Assets.
-- `.github/workflows/`: CI Phase1+2 gồm diff/static/unity/quality; Windows tests, XML gate, strict7 compile/layout và Windows x64 Mono build cùng job. Harness nhiều process chỉ local, không là required CI job.
+- `.github/workflows/`: Unity Phase1+2 gồm diff/static/unity/quality; thêm job Go race/static build độc lập. Windows tests/XML/strict7/layout/Mono build cùng job unity. Docs-only skip unity, job Go vẫn chạy; harness nhiều process chỉ local.
 - `Packages/`, `ProjectSettings/`: Unity tạo khi khởi tạo project thật; phải quản lý bằng Git.
 - `Library/`, `Temp/`, `Builds/`, `TestResults/`, `reports/`: dữ liệu phát sinh; không commit.
 
 ## Scenes
 
-Build settings hiện có MainMenu, Bootstrap và Arena_MVP. MainMenu chứa MultiplayerHub và LobbyRoom UI; không có Lobby.unity riêng. Host/Join qua public list hoặc room code; raw-IP chỉ compatibility/debug. Bootstrap là đường chẩn đoán M1. Arena_MVP phục vụ trận mạng và mẫu offline qua scope riêng.
+Build settings hiện có MainMenu, Bootstrap và Arena_MVP. MainMenu chứa MultiplayerHub và LobbyRoom UI; không có Lobby.unity riêng. Host/Join qua list/code hoặc production Direct Connect Host + Port; legacy `--arena-*` vẫn riêng cho compatibility/debug. Bootstrap là đường chẩn đoán M1, không thay dedicated production root. Arena_MVP phục vụ trận mạng và mẫu offline qua scope riêng.
 
 ## Prefabs
 

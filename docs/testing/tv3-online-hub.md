@@ -1,5 +1,7 @@
 # TV3 — Online Hub và dedicated lobby
 
+> Đồng bộ trạng thái 10/12/2026: evidence/ảnh/test counts bên dưới giữ nguyên theo SHA gốc, không phải test chạy lại. Main `b6af258` đã có M5.4-A và Direct Connect Host + Port; M5.4-B đã triển khai trên nhánh `b75d2ac`, chưa thấy merge. Khi service B được dùng, client Hub cũ không có login/Bearer/ticket sẽ nhận 401 ở Create và chưa có end-to-end admission C/D. Xem [Security ADR](../architecture/m5-4-security-auth-adr.md) và [runtime commands](../../README.md). Guest restriction/production fail-closed là acceptance C/D/E, không phải UI guard đã bật.
+
 Ngày 08/12/2026; base `origin/main` `1e360daf0f2739f66beec3a2b103a069694ed000` (PR72). Nhánh `codex/tv3-online-hub`; evidence dưới đây được ghi trước commit. Kết quả dưới đây thuộc working tree có source manifest/diff riêng, không chứng nhận binary chỉ từ SHA base.
 
 ## Trạng thái hiện hành
@@ -50,20 +52,33 @@ $env:SMALLARENA_DIRECTORY_URL = 'http://127.0.0.1:18080'
 
 ## Setup local thật
 
-Trong `services/room-directory`, với Go đã có:
+Trong `services/room-directory`, với Go 1.23+ đã có (loopback dev):
 
 ```powershell
 $env:ROOM_DIRECTORY_ADDR = '127.0.0.1:18080'
+$env:AUTH_DB_PATH = Join-Path (Get-Location) 'data/smallarena.db'
+$secret = Read-Host 'Management token (cung gia tri o dedicated)' -AsSecureString
+$env:ROOM_DIRECTORY_AUTH_TOKEN = [Net.NetworkCredential]::new('', $secret).Password
 go run ./cmd/room-directory
 ```
 
 Trong thư mục build Windows, khởi động process dedicated riêng:
 
 ```powershell
+$secret = Read-Host 'Management token (cung gia tri Go service)' -AsSecureString
+$env:SMALLARENA_DIRECTORY_TOKEN = [Net.NetworkCredential]::new('', $secret).Password
 .\SmallArena.exe -batchmode -nographics --dedicated-server --port 28777 --public-host 127.0.0.1 --directory-url http://127.0.0.1:18080 -logFile dedicated-local.log
 ```
 
-Mở hai client thường với URL trên. Client A vào Online → Create Room; B Join bằng code/list, Ready cả hai rồi Leader Start. Leader rời: B tiếp tục trên server, UI phản ánh leader mới. Không đưa token server vào client. Chế độ directory không đặt admin token chỉ dành cho loopback dev; giữ bearer/env hiện có cho môi trường triển khai thật.
+Trên baseline M5-03/M5.4-A của báo cáo gốc, mở hai client với URL trên: A Online → Create, B Join bằng list/code, cả hai Ready rồi Leader Start; Leader rời thì B tiếp tục. Đây là checklist compatibility của service trước B, **không** phải checklist đã pass với authenticated allocation. Với service B, kiểm API user login → allocate/ticket → management consume riêng; chưa chứng nhận Hub login/Mirror admission khi C/D chưa nối. Không đưa management token vào client để lách 401.
+
+### Checklist hiện hành và phần chờ C/D
+
+- LAN: Hub → LAN → Create, client khác Join Code/list; không cần Go login. Direct: Host/IP và Port nhập riêng, default7777; dedicated dev có thể dùng28777 như ví dụ, không cần legacy `--arena-client`.
+- Direct Dedicated leader leave giữ server/room sống; Listen Host leave đóng room. Badge/Start/Return/leave text phải theo server topology/leader, không suy từ tab Online.
+- Guest Offline/LAN tiếp tục hoạt động. Không tuyên bố Guest đã bị chặn trên Dedicated production: C phải enforce ticket phía server, D phải chặn Online actions/giữ tokens RAM-only; Direct IP không được thành bypass.
+- B API: thiếu/invalid user Bearer →401, quota conflict→409; idempotent retry không cấp room thứ hai; ticket dùng đúng một lần, binding/TTL/generation sai bị từ chối. Đây là test plan cho đúng service revision, không phải bằng chứng Unity UI đã chạy.
+- C/D tương lai: login/register/refresh/logout, cancel/late response, không persistence vào PlayerPrefs/file, no silent LAN fallback khi Online auth lỗi; xác minh score/respawn/rematch/reconnect vẫn giữ authority.
 
 Đây là local HTTP + dedicated/KCP, không phải Internet acceptance. Public deployment/WAN encryption, Linux/VPS/CD và nghiệm thu nhiều máy thuộc dependency TV1.
 
