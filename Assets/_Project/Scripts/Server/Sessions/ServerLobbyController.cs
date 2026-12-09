@@ -40,6 +40,7 @@ namespace SmallArena.Server.Sessions
         private void OnEnable()
         {
             manager = GetComponent<ArenaNetworkManager>();
+            room.VerifiedUserRemoved += manager.ReleaseVerifiedUser;
             manager.ServerStarted += Open;
             manager.ServerStopped += Close;
             manager.ServerConnected += Join;
@@ -64,6 +65,7 @@ namespace SmallArena.Server.Sessions
         private void OnDisable()
         {
             if (manager == null) return;
+            room.VerifiedUserRemoved -= manager.ReleaseVerifiedUser;
             manager.ServerStarted -= Open;
             manager.ServerStopped -= Close;
             manager.ServerConnected -= Join;
@@ -103,17 +105,23 @@ namespace SmallArena.Server.Sessions
         {
             if (!manager.RoomEnabled) return;
             if (manager.IsDedicatedDraining) { manager.RejectRoomConnection(connection, "Server is shutting down."); return; }
+            var identity = manager.GetVerifiedAdmission(connection);
+            if (!manager.AllowGuest && !identity.HasValue)
+            { manager.RejectRoomConnection(connection, "Authenticated admission required."); return; }
+            if (room.HasUser(identity?.UserId))
+            { manager.RejectRoomConnection(connection, "DuplicateUser"); return; }
             var claim = manager.GetRoomOwnerClaim(connection);
             var now = OwnerNow;
             if (manager.IsDedicatedServer && (OwnerClaimPending && (!claim.HasValue || !ownerKey.Verify(claim.Value.RoomInstanceId, claim.Value.RoomOwnerKey, now))
                 || claim.HasValue && (ownerKey == null || ownerKey.IsClaimed)))
             { manager.RejectRoomConnection(connection, "Room owner claim rejected."); return; }
-            if (!room.TryJoin(connection.connectionId, connection == NetworkServer.localConnection))
+            if (!room.TryJoin(connection.connectionId, connection == NetworkServer.localConnection, identity))
             {
                 manager.RejectRoomConnection(connection, room.Count >= LobbyRoom.Capacity
                     ? LobbyLimits.FullReason : "The match has already started.");
                 return;
             }
+            manager.AcceptVerifiedAdmission(connection);
             admitted[connection.connectionId] = connection;
             reconnect?.Register(connection);
             if (manager.IsDedicatedServer)

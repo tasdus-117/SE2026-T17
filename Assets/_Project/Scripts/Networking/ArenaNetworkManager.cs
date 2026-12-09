@@ -88,7 +88,7 @@ namespace SmallArena.Networking
         }
         private void ConfigureRoom()
         {
-            clientOwnerClaim = null;
+            clientOwnerClaim = null; clientAdmissionTicket = null; clientAllocationGeneration = 0;
             lobbyAdmitted = false;
             clientMatchPhase = SmallArena.Domain.MatchLifecyclePhase.WaitingForPlayers;
             voluntaryExit = leavingAcknowledged = clientWasBound = ReconnectFailed = false;
@@ -246,7 +246,7 @@ namespace SmallArena.Networking
                 NetworkClient.Send(new ReconnectAttemptMessage { Value = new SmallArena.Protocol.ReconnectAttemptRequest {
                     Version = SmallArena.Protocol.ReconnectProtocol.Version, RoomCode = clientCredential.RoomCode,
                     RoomInstanceId = clientCredential.RoomInstanceId, PlayerSessionId = clientCredential.PlayerSessionId,
-                    ReconnectToken = clientCredential.ReconnectToken, RequestId = reconnectRequestId } });
+                    ReconnectToken = clientCredential.ReconnectToken, UserId = clientCredential.UserId, RequestId = reconnectRequestId } });
                 if (!NetworkClient.ready) NetworkClient.Ready();
                 return;
             }
@@ -254,11 +254,12 @@ namespace SmallArena.Networking
             {
                 if (clientOwnerClaim.HasValue)
                 {
-                    NetworkClient.Send(new DedicatedRoomAdmissionRequest { Claim = clientOwnerClaim.Value });
-                    clientOwnerClaim = null;
+                    NetworkClient.Send(new DedicatedRoomAdmissionRequest { Claim = clientOwnerClaim.Value, AdmissionTicket = clientAdmissionTicket, AllocationGeneration = clientAllocationGeneration });
+                    clientOwnerClaim = null; clientAdmissionTicket = null; clientAllocationGeneration = 0;
                 }
                 else NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
-                    RoomCode = expectedDirectoryCode, RoomInstanceId = expectedDirectoryRoom });
+                    RoomCode = expectedDirectoryCode, RoomInstanceId = expectedDirectoryRoom, AdmissionTicket = clientAdmissionTicket, AllocationGeneration = clientAllocationGeneration });
+                clientAdmissionTicket = null; clientAllocationGeneration = 0;
             }
             // Lobby messages do not need scene readiness. Wait until admission and the arena load
             // before Ready/AddPlayer; a rejected client must not send gameplay messages.
@@ -310,7 +311,7 @@ namespace SmallArena.Networking
         {
             InvalidateFailedAdmission();
             if (!IsReconnecting) ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Offline;
-            clientOwnerClaim = null;
+            clientOwnerClaim = null; clientAdmissionTicket = null; clientAllocationGeneration = 0;
             CancelRoomCodeJoin();
             expectedDirectoryRoom = expectedDirectoryCode = null;
             if (!IsReconnecting && !NetworkServer.active) { CurrentRoomCode = ""; clientCredential = default; clientWasBound = false; }
@@ -475,6 +476,7 @@ namespace SmallArena.Networking
             processedDisconnects.Add(conn, new object());
             if (NetworkServer.connections.TryGetValue(conn.connectionId, out var current) && !ReferenceEquals(current, conn)) return;
             pendingRoomAdmissions.Remove(conn);
+            CancelTicketAdmission(conn);
             rejectedConnections.Remove(conn);
             if (ServerTryRetainConnection?.Invoke(conn) == true)
             { ServerConnectionRetained?.Invoke(conn); return; }
@@ -500,6 +502,7 @@ namespace SmallArena.Networking
             UnregisterDedicatedShutdown();
             processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
             pendingRoomAdmissions.Clear();
+            ResetTicketAdmissions();
             StopDirectoryHosting();
             rejectedConnections.Clear();
             reservedSpawns.Clear();

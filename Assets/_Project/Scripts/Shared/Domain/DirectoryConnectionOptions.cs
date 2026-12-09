@@ -35,7 +35,8 @@ namespace SmallArena.Domain
 
     [Serializable] public sealed class DirectoryRoomDto
     {
-        public string roomId, roomCode, roomName, host, state, ownerKey;
+        public string roomId, roomCode, roomName, host, state, ownerKey, admissionTicket;
+        public ulong allocationGeneration;
         public int port, currentPlayers, maxPlayers, protocolVersion, expiresInSeconds;
         public RoomResolvedEndpoint Endpoint()
         {
@@ -51,13 +52,14 @@ namespace SmallArena.Domain
     }
     [Serializable] public sealed class DirectoryListDto { public DirectoryRoomDto[] rooms; }
     [Serializable] public sealed class DirectoryErrorDto { public string code; }
-    [Serializable] public sealed class DirectoryHeartbeatDto { public bool allocated; public string ownerKeyVerifier; public long leaseExpiresAtUtc; }
+    [Serializable] public sealed class DirectoryHeartbeatDto { public bool allocated; public string ownerKeyVerifier; public long leaseExpiresAtUtc; public ulong allocationGeneration; }
     [Serializable] public sealed class DirectoryRegistrationDto
     {
         public string roomId, roomCode, roomName, host, state;
         public int port, currentPlayers, maxPlayers = 4, protocolVersion = 5;
         public bool ownerPending;
     }
+    [Serializable] public sealed class DirectoryAdmissionReleaseDto { public string ticketHash, admissionAttemptId; public ulong allocationGeneration; }
     [Serializable] public sealed class DirectoryAckDto { public string ownerKeyVerifier; }
 
     public static class DirectoryFailure

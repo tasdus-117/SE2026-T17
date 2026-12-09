@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
         private IEnumerator Boot(double grace = 15)
         {
             transport.MessageToVirtual += Observe;
-            manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server" }));
+            manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }));
             yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene);
             lifecycle = manager.GetComponent<ServerMatchLifecycleController>(); reconnect = manager.GetComponent<ServerReconnectController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,

@@ -35,15 +35,26 @@ type Registration struct {
 	OwnerKeyVerifier string `json:"ownerKeyVerifier,omitempty"`
 	OwnerPending     bool   `json:"ownerPending"`
 }
+type admissionReceipt struct {
+	principal Principal
+	attemptID string
+}
+type AdmissionRelease struct {
+	AdmissionAttemptID   string `json:"admissionAttemptId,omitempty"`
+	TicketHash           string `json:"ticketHash"`
+	AllocationGeneration uint64 `json:"allocationGeneration"`
+}
 type Heartbeat struct {
-	CurrentPlayers int    `json:"currentPlayers"`
-	State          string `json:"state"`
-	OwnerPending   bool   `json:"ownerPending"`
+	ReleasedAdmissions []AdmissionRelease `json:"releasedAdmissions,omitempty"`
+	CurrentPlayers     int                `json:"currentPlayers"`
+	State              string             `json:"state"`
+	OwnerPending       bool               `json:"ownerPending"`
 }
 type Assignment struct {
-	Allocated         bool   `json:"allocated"`
-	OwnerKeyVerifier  string `json:"ownerKeyVerifier,omitempty"`
-	LeaseExpiresAtUTC int64  `json:"leaseExpiresAtUtc,omitempty"`
+	AllocationGeneration uint64 `json:"allocationGeneration"`
+	Allocated            bool   `json:"allocated"`
+	OwnerKeyVerifier     string `json:"ownerKeyVerifier,omitempty"`
+	LeaseExpiresAtUTC    int64  `json:"leaseExpiresAtUtc,omitempty"`
 }
 type Allocation struct {
 	Room
@@ -64,12 +75,13 @@ type lease struct {
 	retryTicket    []byte
 }
 type record struct {
-	room         Room
-	seen         time.Time
-	ownerPending bool
-	lease        *lease
-	generation   uint64
-	users        map[string]Principal
+	room              Room
+	seen              time.Time
+	ownerPending      bool
+	lease             *lease
+	generation        uint64
+	users             map[string]Principal
+	admissionReceipts map[[32]byte]admissionReceipt
 }
 type Registry struct {
 	mu             sync.RWMutex
@@ -264,6 +276,10 @@ func (s *Registry) heartbeat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_request")
 		return
 	}
+	if len(body.ReleasedAdmissions) > 0 && !s.auth {
+		fail(w, 401, "unauthorized")
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked()
@@ -272,21 +288,36 @@ func (s *Registry) heartbeat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "room_not_found")
 		return
 	}
+	if len(body.ReleasedAdmissions) > 32 {
+		fail(w, 400, "too_many_releases")
+		return
+	}
+	for _, release := range body.ReleasedAdmissions {
+		if !validVerifier(release.TicketHash) || release.AdmissionAttemptID != "" && !validID(release.AdmissionAttemptID) {
+			fail(w, 400, "invalid_release")
+			return
+		}
+	}
+	for _, release := range body.ReleasedAdmissions {
+		s.releaseAdmissionLocked(room, release)
+	}
 	room.seen = s.now()
 	room.room.CurrentPlayers = body.CurrentPlayers
 	room.room.State = body.State
 	room.ownerPending = body.OwnerPending
-	assignment := Assignment{}
+	assignment := Assignment{AllocationGeneration: room.generation}
 	if l := room.lease; l != nil {
 		if l.acked && body.CurrentPlayers > 0 && !body.OwnerPending {
+			// Legacy owner-key admission has no consume receipt; do not resurrect a departed ticket owner.
+			if !l.claimed {
+				room.users[l.owner.UserID] = l.owner
+			}
 			l.claimed = true
 			l.key = ""
-			// Legacy owner-key admission remains usable until Unity consumes tickets in M5.4-C.
-			room.users[l.owner.UserID] = l.owner
 			room.lease = nil
 		}
 		if !l.claimed {
-			assignment = Assignment{true, l.verifier, l.expires.UnixMilli()}
+			assignment = Assignment{Allocated: true, OwnerKeyVerifier: l.verifier, LeaseExpiresAtUTC: l.expires.UnixMilli(), AllocationGeneration: room.generation}
 		}
 	}
 	if (body.State == "Idle" || body.State == "WaitingForPlayers") && body.CurrentPlayers == 0 && !body.OwnerPending && room.lease == nil {

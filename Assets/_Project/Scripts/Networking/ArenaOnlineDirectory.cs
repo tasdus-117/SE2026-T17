@@ -54,8 +54,8 @@ namespace SmallArena.Networking
             {
                 if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
                 if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure); return; }
-                try { JoinDedicatedRoom(room.Endpoint(), room.ownerKey); }
-                finally { room.ownerKey = null; }
+                try { JoinDedicatedRoom(room.Endpoint(), room.ownerKey, room.admissionTicket, room.allocationGeneration); }
+                finally { room.ownerKey = room.admissionTicket = null; }
             });
         }
         private void ResolveOnlineRoom(string code, Action<RoomJoinFailureReason> completed)
@@ -92,7 +92,9 @@ namespace SmallArena.Networking
             if (string.IsNullOrEmpty(options?.Url)) return;
             DirectoryMode = RoomSessionMode.Online;
             var reporter = new DedicatedRoomDirectoryReporter(options, () => ServerDirectoryIdle?.Invoke() == true,
-                () => ServerOwnerClaimPending?.Invoke() == true, (verifier, seconds) => ServerArmOwnerLease?.Invoke(verifier, seconds) == true);
+                () => ServerOwnerClaimPending?.Invoke() == true, (verifier, seconds) => ServerArmOwnerLease?.Invoke(verifier, seconds) == true,
+                exchange: directoryExchange, allocationChanged: (id, generation) =>
+                { if (id == RoomInstanceId) ServerAllocationGeneration = generation; });
             SetRoomDirectoryService(new HttpRoomDirectoryService(options.Url, reporter: reporter));
         }
     }

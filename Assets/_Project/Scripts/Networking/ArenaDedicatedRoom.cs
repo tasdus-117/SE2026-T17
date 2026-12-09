@@ -17,12 +17,13 @@ namespace SmallArena.Networking
             => ownerClaims.TryGetValue(connection, out var claim) ? claim : (RoomOwnerClaim?)null;
 
         /// <summary>Trusted allocation response only; credentials are RAM-only and never part of a room listing.</summary>
-        public void JoinDedicatedRoom(RoomResolvedEndpoint endpoint, string roomOwnerKey)
+        public void JoinDedicatedRoom(RoomResolvedEndpoint endpoint, string roomOwnerKey, string admissionTicket = null, ulong allocationGeneration = 0)
         {
             if (endpoint == null || NetworkServer.active || NetworkClient.active || roomOwnerKey == null || roomOwnerKey.Length != 43)
                 throw new InvalidOperationException("An idle client, resolved endpoint and owner proof are required.");
             if (!(transport is PortTransport port)) throw new InvalidOperationException("Port-based transport required.");
             ConfigureRoom();
+            clientAdmissionTicket = admissionTicket; clientAllocationGeneration = allocationGeneration;
             expectedJoinEndpoint = endpoint; lobbyAdmitted = false; ActiveSessionMode = RoomSessionMode.Online;
             expectedDirectoryCode = endpoint.RoomCode; expectedDirectoryRoom = endpoint.RoomInstanceId;
             clientOwnerClaim = new RoomOwnerClaim { Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = endpoint.RoomInstanceId,
@@ -32,14 +33,12 @@ namespace SmallArena.Networking
         }
         private void ReceiveDedicatedAdmission(NetworkConnectionToClient connection, DedicatedRoomAdmissionRequest request)
         {
-            if (!IsDedicatedServer || !connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Remove(connection)) return;
+            if (!IsDedicatedServer || !connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Contains(connection)) return;
             var claim = request.Claim;
             if (claim.Version != RoomOwnerClaim.ContractVersion || claim.RoomInstanceId != RoomInstanceId
                 || !Guid.TryParseExact(claim.RequestId, "N", out _) || claim.RoomOwnerKey == null || claim.RoomOwnerKey.Length != 43)
             { RejectRoomConnection(connection, "Room owner claim rejected."); return; }
-            ownerClaims.Add(connection, claim);
-            try { ServerConnected?.Invoke(connection); }
-            finally { ownerClaims.Remove(connection); }
+            VerifyAdmission(connection, request.AdmissionTicket, request.AllocationGeneration, claim);
         }
         public void RefreshDedicatedRoomVisibility() => PublishDirectoryRoom();
         public void ResetDedicatedRoomIdentity()

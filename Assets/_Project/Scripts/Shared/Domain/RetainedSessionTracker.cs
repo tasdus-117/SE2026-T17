@@ -33,10 +33,11 @@ namespace SmallArena.Domain
 
     public sealed class RetainedPlayerSession
     {
-        internal RetainedPlayerSession(string id, string room, string instance, string token, long binding)
-        { PlayerSessionId = id; RoomCode = room; RoomInstanceId = instance; TokenVerifier = ReconnectTokenGenerator.Verifier(token); ConnectionKey = binding; }
+        internal RetainedPlayerSession(string id, string room, string instance, string token, long binding, string userId)
+        { PlayerSessionId = id; RoomCode = room; RoomInstanceId = instance; TokenVerifier = ReconnectTokenGenerator.Verifier(token); ConnectionKey = binding; UserId = userId; }
         internal byte[] TokenVerifier { get; }
         public string PlayerSessionId { get; }
+        public string UserId { get; }
         public string RoomCode { get; }
         public string RoomInstanceId { get; }
         public long ConnectionKey { get; internal set; }
@@ -65,13 +66,13 @@ namespace SmallArena.Domain
         public RetainedPlayerSession Find(string id) => id != null && sessions.TryGetValue(id, out var session) ? session : null;
         private void Observe(double now)
         { OnlineMatch.RequireTime(now); if (now < lastTime) throw new ArgumentOutOfRangeException(nameof(now)); lastTime = now; }
-        public RetainedPlayerSession Register(string room, string instance, long binding, out string token)
+        public RetainedPlayerSession Register(string room, string instance, long binding, out string token, string userId = null)
         {
             if (!RoomCodeGenerator.IsValid(room) || !Guid.TryParseExact(instance, "N", out _) || binding <= 0 || ReservedCount >= 4
                 || sessions.Values.Any(s => s.State != SessionConnectionState.Expired && s.ConnectionKey == binding)) throw new InvalidOperationException("Invalid session admission.");
             foreach (var old in sessions.Values.Where(s => s.State == SessionConnectionState.Expired).Take(Math.Max(0, sessions.Count - 15)).ToArray()) sessions.Remove(old.PlayerSessionId);
             token = ReconnectTokenGenerator.Generate();
-            var record = new RetainedPlayerSession(Guid.NewGuid().ToString("N"), room, instance, token, binding);
+            var record = new RetainedPlayerSession(Guid.NewGuid().ToString("N"), room, instance, token, binding, userId);
             sessions.Add(record.PlayerSessionId, record); return record;
         }
         public bool Disconnect(RetainedPlayerSession record, long binding, double now, bool eligible, bool voluntary, double? graceSeconds = null)
@@ -84,11 +85,12 @@ namespace SmallArena.Domain
             record.SnapshotId = null; record.SnapshotContext = null; record.RequestId = null;
             return true;
         }
-        public ReconnectRejectedReason BeginResume(string room, string instance, string id, string token, string requestId, long binding, double now, out RetainedPlayerSession record)
+        public ReconnectRejectedReason BeginResume(string room, string instance, string id, string token, string requestId, long binding, double now, out RetainedPlayerSession record, string userId = null)
         {
             Observe(now); record = Find(id);
             if (record == null) return ReconnectRejectedReason.SessionNotFound;
             if (!ReconnectTokenGenerator.Compare(record.TokenVerifier, ReconnectTokenGenerator.Verifier(token))) return ReconnectRejectedReason.InvalidToken;
+            if (!string.Equals(record.UserId, userId, StringComparison.Ordinal)) return ReconnectRejectedReason.InvalidToken;
             if (record.RoomCode != room || record.RoomInstanceId != instance) return ReconnectRejectedReason.RoomMismatch;
             if (record.State == SessionConnectionState.Expired || now >= record.GraceDeadline && record.State != SessionConnectionState.Connected) return ReconnectRejectedReason.GraceExpired;
             if (record.State == SessionConnectionState.AwaitingBaselineAck && now >= record.ClaimDeadline) return ReconnectRejectedReason.BaselineTimeout;
