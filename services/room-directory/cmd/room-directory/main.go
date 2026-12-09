@@ -73,6 +73,7 @@ func serve(ctx context.Context, listener net.Listener, registry *directory.Regis
 	defer cancel()
 	mux := http.NewServeMux()
 	service.Mount(mux)
+	registry.SetUserAuthenticator(service)
 	mux.Handle("/", registry.Handler())
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
 		WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}

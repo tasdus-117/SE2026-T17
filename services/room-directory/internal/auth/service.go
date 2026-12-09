@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"smallarena/room-directory/internal/identity"
 	"strings"
 	"time"
 
@@ -21,11 +22,7 @@ var (
 	ErrOverloaded   = errors.New("auth_busy")
 )
 
-type User struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-}
+type User = identity.User
 type Tokens struct {
 	AccessToken      string `json:"accessToken"`
 	RefreshToken     string `json:"refreshToken"`
@@ -75,7 +72,7 @@ func (s *Service) Register(ctx context.Context, username, displayName, password 
 	if err != nil {
 		return User{}, err
 	}
-	u := User{id, username, displayName}
+	u := User{ID: id, Username: username, DisplayName: displayName}
 	now := s.now().Unix()
 	_, err = s.store.db.ExecContext(ctx, `INSERT INTO users(id,username,display_name,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)`, id, username, displayName, hash, now, now)
 	var constraint *sqlite.Error
@@ -227,7 +224,7 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, raw string) (User
 	}
 	var u User
 	now := s.now().Unix()
-	err := s.store.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.display_name FROM access_tokens a JOIN auth_sessions s ON s.id=a.session_id JOIN users u ON u.id=a.user_id WHERE a.token_hash = ? AND a.expires_at > ? AND s.expires_at > ? AND s.last_active_at > ? AND s.revoked_at IS NULL AND u.status = ?`, tokenHash(raw), now, now, now-3600, "active").Scan(&u.ID, &u.Username, &u.DisplayName)
+	err := s.store.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.display_name,s.id FROM access_tokens a JOIN auth_sessions s ON s.id=a.session_id JOIN users u ON u.id=a.user_id WHERE a.token_hash = ? AND a.expires_at > ? AND s.expires_at > ? AND s.last_active_at > ? AND s.revoked_at IS NULL AND u.status = ?`, tokenHash(raw), now, now, now-3600, "active").Scan(&u.ID, &u.Username, &u.DisplayName, &u.AuthSessionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrUnauthorized
 	}

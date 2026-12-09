@@ -1,6 +1,6 @@
 # Central Room Directory — M5-03
 
-> Trạng thái 10/12/2026: main `b6af258` đã merge M5.4-A (PR #82); REST table bên dưới mô tả **source main hiện tại**. M5.4-B đã commit trên nhánh `feat/m5-4b-authenticated-allocation-tickets` tại `b75d2ac`, chưa có trong origin/main sau fetch. Phần B cuối tài liệu là contract của nhánh đó, không tuyên bố endpoint đã có trên main. Xem [SEC-ADR-01–07](../../docs/architecture/m5-4-security-auth-adr.md) và [lệnh Dedicated/Client](../../README.md).
+> Trạng thái: M5.4-A đã merge (PR #82); tài liệu này mô tả source M5.4-B trên PR #83, gồm allocation authorization và admission tickets. C/D vẫn cần tích hợp Mirror/client; chưa phải admission Online end-to-end. Xem [SEC-ADR-01–07](../../docs/architecture/m5-4-security-auth-adr.md) và [lệnh Dedicated/Client](../../README.md).
 
 > Client release configuration (TV3): CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > optional `StreamingAssets/ClientDirectory.json` (`{"directoryUrl":""}`) > Online unavailable. Only the public URL belongs in this file; no server/admin credentials. Missing/malformed packaged config preserves LAN/offline. Dedicated configuration is unchanged. See [current TV3 setup and verification](../../docs/testing/tv3-online-hub.md).
 
@@ -35,13 +35,15 @@ JSON camelCase; request tối đa 8192 byte; lỗi `{"code":"..."}`. Room ID là
 | DELETE /v1/rooms/{roomId} | Bearer | Unpublish khi drain |
 | GET /v1/rooms | Public | `{rooms:[...]}`, tối đa 64, sorted RoomCode |
 | GET /v1/rooms/code/{roomCode} | Public | Lookup không phân biệt hoa/thường; 404 nếu mất/hết TTL |
-| POST /v1/rooms/allocate | Public | Body `{"protocolVersion":5}`, reserve idle server atomically |
+| POST /v1/rooms/allocate | User Bearer | Body `{"protocolVersion":5}`, reserve idle server atomically; optional `Idempotency-Key` |
+| POST /v1/rooms/{roomId}/tickets | User Bearer | Body `{"protocolVersion":5}`, ticket cho joiner |
+| POST /v1/internal/tickets/consume | Management Bearer | Atomically consume ticket và trả verified identity |
 
 Registration: `roomId`, `roomCode`, `roomName`, `host`, `port`, `currentPlayers`, `maxPlayers`, `state`, `protocolVersion`, optional `ownerKeyVerifier`, `ownerPending`. Heartbeat: `currentPlayers`, `state`, `ownerPending`. States: `Starting`, `WaitingForPlayers`, `Countdown`, `InProgress`, `Ended`, `Draining`. Heartbeat 5s, TTL 15s inclusive, sweep 2s; lookup cũng prune. Heartbeat 404 yêu cầu re-register. Code collision trả 409; store tối đa 256 instances.
 
-Allocation chỉ chọn Waiting/zero players/unleased/no owner pending. Sinh CSPRNG 256-bit URL-safe owner key (43 chars), giữ lease 60s + SHA-256 verifier. Heartbeat trả `allocated`, `ownerKeyVerifier`, `leaseExpiresAtUtc` (Unix ms). Server arm verifier **trước** ACK; allocate chờ tối đa 8s trước khi trả endpoint + owner key. Public list/code không trả key/verifier/token. Idle/unclaimed room ẩn khỏi browser để khách không chiếm initial leader trước creator.
+Allocation chỉ chọn Waiting/zero players/unleased/no owner pending. Sinh CSPRNG 256-bit URL-safe owner key (43 chars), giữ reservation 30s + SHA-256 verifier. Heartbeat trả `allocated`, `ownerKeyVerifier`, `leaseExpiresAtUtc` (Unix ms). Server arm verifier **trước** ACK; allocate chờ tối đa 8s trước khi trả endpoint + owner key + admission ticket. Public list/code không trả key/verifier/token. Idle/unclaimed room ẩn khỏi browser để khách không chiếm initial leader trước creator.
 
-503 `no_available_rooms` khi hết idle server; `allocation_not_ready` khi chưa ACK. Timeout/cancel không giải phóng lease sớm, tránh cấp kép; chờ lease 60s/room epoch reset. Restart dịch vụ mất RAM store; reporter đăng ký lại, lease đã arm vẫn được dedicated server bảo vệ. Không có persistence/orchestrator M6.
+503 `no_available_rooms` khi hết idle server; `allocation_not_ready` khi chưa ACK. Timeout/cancel không giải phóng reservation sớm, tránh cấp kép; chờ 30s/room epoch reset. Restart dịch vụ mất RAM registry/tickets/quota; reporter đăng ký lại, lease đã arm vẫn được dedicated server bảo vệ. Chỉ accounts/auth sessions được persist ở SQLite; không có room persistence/orchestrator M6.
 
 ## Unity và container
 
@@ -59,7 +61,7 @@ Multi-stage static Go, scratch/non-root 65532, healthcheck `/room-directory heal
 
 ## M5.4-A — Auth và persistence
 
-Auth là control plane độc lập; main M5.4-A **chưa** gate allocation/admission bằng user token. B thay đổi Go authorization như phần cuối; C/D còn phải nối Mirror/client. Directory v5, RoomOwnerClaim v2 và Reconnect v6 không đổi. Không dùng server management token làm user token.
+Auth là control plane độc lập; M5.4-B bên dưới yêu cầu user token tại allocation/ticket issuance. Directory v5, RoomOwnerClaim v2 và Reconnect v6 không đổi. Không dùng server management token làm user token.
 
 | Route | JSON / quyền | Kết quả |
 |---|---|---|
@@ -89,22 +91,21 @@ go build -o "$env:TEMP/room-directory-test.exe" ./cmd/room-directory
 
 Benchmark dùng profile production mặc định; functional tests dùng profile nhẹ để không biến race suite thành load test. Không trả account credentials qua directory listing; chưa triển khai login UI, Guest policy, JWT, email/reset-password hoặc WAN KCP encryption ở work package này.
 
-## M5.4-B — Contract đã triển khai trên nhánh, chờ merge
+## M5.4-B — Allocation authorization và single-use admission
 
-Nguồn đối chiếu: `b75d2ac005d0088b440b5a9208f825a6b3161fbc`. Khi B được tích hợp, bảng main M5-03 thay đổi quyền allocation và có thêm hai route:
+`POST /v1/rooms/allocate` và `POST /v1/rooms/{roomId}/tickets` bắt buộc `Authorization: Bearer <accessToken>` từ login. `auth.Service.AuthenticateAccessToken` chạy **trước** registry lock; shared `internal/identity.User` có AuthSessionID nội bộ, không thêm field vào JSON `/me`. Directory không gọi SQLite hay Argon2 dưới mutex.
 
-| Route | Authorization / body | Response |
-|---|---|---|
-| POST /v1/rooms/allocate | **User access Bearer**; `{"protocolVersion":5}`; optional `Idempotency-Key` | 200 room/ownerKey/expiry + `allocationGeneration`, `admissionTicket`, `leaseExpiresInSeconds` |
-| POST /v1/rooms/{roomId}/tickets | **User access Bearer**; `{"protocolVersion":5}` | 201 `{ticket,expiresInSeconds,allocationGeneration,room}` |
-| POST /v1/internal/tickets/consume | **Management Bearer**; `{ticket,roomId,allocationGeneration,protocolVersion}` | 200 `{userId,username,displayName,authSessionId}` |
+- Quota: mỗi UserID tối đa một room, tính cả owner reservation, joiner ticket chờ và membership đã consume. Pending reservation/ticket hết hạn inclusive sau 30s giải phóng quota nếu chưa active. DELETE, room TTL và heartbeat Idle/WaitingForPlayers zero players/unleased xóa memberships, quota, outstanding tickets và retry cache.
+- `Idempotency-Key`: optional 1–128 printable ASCII, scoped theo UserID, cache tối đa 60s. Retry cùng auth session chia sẻ pending ACK và trả cùng room/ownerKey/generation/**cùng ticket chưa dùng**. Không gia hạn reservation; key khác hoặc quota đang giữ trả 409. Sau consume/cleanup hoặc từ auth session khác, retry không tái cấp admission (409 khi allocation không còn retryable). Cache được xóa cùng room lifecycle; không giữ endpoint cũ sau eviction.
+- Allocation response giữ `Room`, `ownerKey`, `expiresInSeconds`, thêm `leaseExpiresInSeconds`, `allocationGeneration`, `admissionTicket`. Generation uint64 do registry tăng đơn điệu khi cấp lease, kể cả room ID bị remove/re-register trong cùng process. Restart làm mất toàn bộ tickets nên proof cũ không thể replay.
+- Ticket: 32-byte CSPRNG/43-char Base64URL, bound `(UserID,AuthSessionID,RoomID,AllocationGeneration,ProtocolVersion=5)`, TTL tối đa 30s. Ticket store chỉ giữ SHA-256 và claims; để trả đúng ticket khi retry, lease giữ bản sao **AES-GCM encrypted** với key RAM riêng của process, không lưu plaintext ticket/cache vào DB/log. Maps giới hạn 2048 tickets/4096 retry entries. Quá tải trả 503.
+- Joiner chỉ nhận ticket cho room Waiting có owner/members, không owner pending, đủ slot (tính cả pending tickets), và chưa giữ quota. Response 201 `{ticket,expiresInSeconds,allocationGeneration,room}`. Idle pool room không cho joiner chiếm initial leader.
+- Consume: `POST /v1/internal/tickets/consume`, management Bearer riêng, JSON `{"ticket":"...","roomId":"...","allocationGeneration":1,"protocolVersion":5}`. Bắt buộc cấu hình `ROOM_DIRECTORY_AUTH_TOKEN`; endpoint mới fail-closed nếu secret trống (management routes cũ giữ semantics dev). Atomic check hash/TTL/room/state/generation/protocol/duplicate user, delete ticket, commit membership. 200 `{userId,username,displayName,authSessionId}`, `no-store`; không trả access/refresh token, password hash hay management secret. Replay 401, binding/duplicate/quota conflict 409.
+- Identity là snapshot lúc issue, không kéo dài auth session; TTL ticket độc lập và tối đa 30s. C/D phải mang ticket từ client tới dedicated và gọi consume trước admission. Unity chưa đổi ở B: client Online cũ chưa có Bearer sẽ nhận 401; ownerKey/registration/heartbeat/ACK vẫn hoạt động để tích hợp dần, **chưa phải end-to-end authenticated Mirror admission**.
+- Presence hiện dùng room lifecycle và player counts của reporter cũ. Chưa có per-user departure/reconnect reconciliation: quota của user đã consume giữ đến room reset/removal/TTL. C cần đồng bộ membership theo identity; không đoán user rời từ giảm count. Registry/tickets/quota volatile, chưa có multi-replica/restart reconciliation.
 
-- `GET /healthz`, list/code lookup, registration/heartbeat/allocation-ack/DELETE và auth routes giữ nguyên; Directory JSON lỗi vẫn `{"code":"..."}`, auth lỗi `{"error":"..."}`. Không có endpoint metrics, JWT hay flag disable-auth được bổ sung.
-- User auth gọi SQLite trước Registry mutex. Quota1/user tính reservation/pending/active; lease reservation từ 60s M5-03 xuống **30s** ở B. ACK chờ tối đa8s vẫn giữ; public listing không chứa credentials.
-- Ticket CSPRNG32 byte/43-char Base64URL, single-use/TTL30s, bound user/auth-session/room/generation/protocol5. Store giữ hash/claims; bản retry encrypted AES-GCM trong RAM để trả lại cùng proof chưa dùng. Không persist tickets/quota/rooms; restart không khôi phục chúng.
-- `Idempotency-Key` 1–128 printable ASCII, scoped UserID, tối đa60s/cùng auth session, không gia hạn reservation. Retry sau consume/cleanup không cấp lại admission. Generation tăng theo process, không reuse khi remove/re-register.
-- Consume bắt buộc management secret kể cả dev (empty secret fail-closed cho route mới), kiểm atomic binding/TTL/capacity/duplicate, xóa ticket và commit identity. Thiếu user/management Bearer401, quota/binding/replay conflict401/409; maps giới hạn2048 tickets/4096 retry entries, quá tải503. Tất cả no-store, strict JSON/max8192.
-- DELETE/TTL/heartbeat Idle hoặc Waiting zero players/unleased clear tickets/memberships/quota. Individual departure/restart/multi-replica reconciliation chưa có: quota active giữ tới room cleanup. Identity ticket là snapshot lúc issue, không tự thu hồi bởi logout sau issue trong cửa sổ30s.
-- Unity main chưa gửi user Bearer/ticket. Khi trỏ client cũ tới B, Create sẽ bị401 và join-by-code chưa có ticket admission C/D; không thêm server token vào client để lách. Guest Offline/LAN và Direct Dedicated dev có sẵn; production Guest fail-closed cần C/D/E, chưa được đảm bảo bằng việc chọn tab Online hay Direct IP.
+Errors vẫn là Directory `{"code":"..."}`: 401 `unauthorized`/`invalid_ticket`; 409 `active_room_quota`, `owner_pending`, `room_full`, `allocation_expired`, `ticket_binding_mismatch`, `already_admitted`; 400 `invalid_idempotency_key`/`invalid_request`; 503 giữ các mã availability cũ. JSON strict/max8192 và no-store giữ nguyên.
 
-Hướng dẫn chạy local và ma trận trạng thái A/B/C/D/E ở [README gốc](../../README.md); trust boundaries/acceptance ở [Security ADR](../../docs/architecture/m5-4-security-auth-adr.md). Không thay kết quả test lịch sử bằng mô tả contract này.
+Unity client cũ không gửi user Bearer/ticket; không dùng management token để lách. Guest Offline/LAN và Direct Dedicated dev có sẵn; production Guest fail-closed cần C/D/E. Identity ticket là snapshot lúc issue, logout sau issue không tự thu hồi ticket trong cửa sổ 30s.
+
+Xem [README gốc](../../README.md) và [Security ADR](../../docs/architecture/m5-4-security-auth-adr.md). Không thay kết quả test lịch sử bằng mô tả contract này.
