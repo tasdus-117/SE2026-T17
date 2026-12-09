@@ -2,7 +2,7 @@
 
 > Client release configuration (TV3): CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > optional `StreamingAssets/ClientDirectory.json` (`{"directoryUrl":""}`) > Online unavailable. Only the public URL belongs in this file; no server/admin credentials. Missing/malformed packaged config preserves LAN/offline. Dedicated configuration is unchanged. See [current TV3 setup and verification](../../docs/testing/tv3-online-hub.md).
 
-Dịch vụ Go `net/http`, RAM + `sync.RWMutex`, không DB/dependency ngoài standard library. Directory HTTP không thay thế KCP gameplay.
+Dịch vụ Go `net/http`: directory vẫn dùng RAM + `sync.RWMutex`; module auth riêng dùng SQLite pure-Go (`modernc.org/sqlite`) và Argon2id (`golang.org/x/crypto`). Directory HTTP không thay thế KCP gameplay.
 
 ## Chạy local
 
@@ -50,3 +50,35 @@ docker run --rm -p 127.0.0.1:8080:8080 --env ROOM_DIRECTORY_AUTH_TOKEN smallaren
 ```
 
 Multi-stage static Go, scratch/non-root 65532, healthcheck `/room-directory healthcheck`. Đặt TLS reverse proxy trước public HTTP; server token không đưa vào client. `public-host` phải reachable; không có NAT traversal/UDP relay. TLS directory **không mã hóa KCP/reconnect**. WAN encryption/rate limits/CD thuộc M5-04, chưa chứng nhận Internet acceptance.
+
+## M5.4-A — Auth và persistence
+
+Auth là control plane độc lập; **chưa** yêu cầu user token tại room allocation/admission (M5.4-B). Directory v5, RoomOwnerClaim v2 và Reconnect v6 không đổi. Không dùng server management token làm user token.
+
+| Route | JSON / quyền | Kết quả |
+|---|---|---|
+| POST /v1/auth/register | `username`, `displayName`, `password` | 201 `{id,username,displayName}`; trùng username 409 |
+| POST /v1/auth/login | `username`, `password`, optional `clientFingerprint` | 200 `{accessToken,refreshToken,expiresInSeconds,user}` |
+| POST /v1/auth/refresh | `refreshToken` | 200 token pair mới; reuse token đã dùng thu hồi toàn session |
+| POST /v1/auth/logout | Bearer access token; body rỗng hoặc `{}` | 204, thu hồi session và xóa access tokens |
+| GET /v1/auth/me | Bearer access token | 200 `{id,username,displayName}` |
+
+Lỗi auth dùng `{"error":"..."}`; unknown user/wrong password cùng 401 `invalid_credentials`. JSON tối đa 8192 byte, cấm unknown/trailing fields, phản hồi `no-store`. Tokens là 32-byte CSPRNG Base64URL; DB chỉ giữ SHA-256, không ghi token/password vào log. `clientFingerprint` chỉ metadata, không phải bằng chứng xác thực.
+
+- `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); Windows `Chmod` không thiết lập NTFS ACL. Dùng thư mục private; không đặt DB vào share/public directory.
+- `AUTH_ARGON2_MEMORY_KIB=32768`, `AUTH_ARGON2_TIME=2`, `AUTH_ARGON2_THREADS=2`; salt 16 byte, key 32 byte, PHC Argon2id v19. Username ASCII 3–20; displayName trim/printable 2–20 rune; password 15–128 rune + denylist nhúng, không ép composition.
+- `AUTH_MAX_HASH_CONCURRENCY=2`, `AUTH_HASH_QUEUE_SIZE=16`; hàng đợi chờ tối đa 3s, quá tải trả 503 + Retry-After. Config bị giới hạn CPU/memory, tổng Argon2 memory tối đa 512 MiB.
+- Login 5/IP/phút, register 3/IP/giờ, exponential backoff 1–32s theo IP + normalized username; maps giới hạn 8192 entries và expiry. Chỉ dùng peer `RemoteAddr`, **không tin** X-Forwarded-For. Sau reverse proxy, các client dùng chung IP quota cho đến khi có trusted-proxy policy; thêm edge limits khi triển khai. Limits là process-local, không tự chia sẻ giữa replica.
+- Access 15 phút; refresh idle 60 phút, session tuyệt đối 8 giờ. Refresh atomic rotation cập nhật activity; `/me` không kéo dài refresh window. Token cũ được giữ đến hết session để phát hiện replay. Cleanup mỗi phút, dừng theo server context; DB đóng sau HTTP drain.
+- Docker có `/data` private thuộc UID 65532, `AUTH_DB_PATH=/data/smallarena.db`. **Mount persistent volume** tại `/data` (quyền UID 65532); không mount thì dữ liệu mất khi thay container. Scratch/static build không cần CGO; Go race tests vẫn cần C compiler.
+- CI thêm job `Go auth and room directory` (Go 1.23.x, race tests + CGO_ENABLED=0 build), giữ nguyên bốn job hiện tại và `CI Quality Gate`. Muốn job Go thành branch-protection required check cần cấu hình repository riêng.
+
+```powershell
+go mod tidy
+go test -race -v ./...
+go test -bench=BenchmarkArgon2id -benchmem ./internal/auth
+$env:CGO_ENABLED='0'
+go build -o "$env:TEMP/room-directory-test.exe" ./cmd/room-directory
+```
+
+Benchmark dùng profile production mặc định; functional tests dùng profile nhẹ để không biến race suite thành load test. Không trả account credentials qua directory listing; chưa triển khai login UI, Guest policy, JWT, email/reset-password hoặc WAN KCP encryption ở work package này.
