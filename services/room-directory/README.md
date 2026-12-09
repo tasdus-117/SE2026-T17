@@ -1,5 +1,7 @@
 # Central Room Directory — M5-03
 
+> Trạng thái: M5.4-A đã merge (PR #82); tài liệu này mô tả source M5.4-B trên PR #83, gồm allocation authorization và admission tickets. C/D vẫn cần tích hợp Mirror/client; chưa phải admission Online end-to-end. Xem [SEC-ADR-01–07](../../docs/architecture/m5-4-security-auth-adr.md) và [lệnh Dedicated/Client](../../README.md).
+
 > Client release configuration (TV3): CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > optional `StreamingAssets/ClientDirectory.json` (`{"directoryUrl":""}`) > Online unavailable. Only the public URL belongs in this file; no server/admin credentials. Missing/malformed packaged config preserves LAN/offline. Dedicated configuration is unchanged. See [current TV3 setup and verification](../../docs/testing/tv3-online-hub.md).
 
 Dịch vụ Go `net/http`: directory vẫn dùng RAM + `sync.RWMutex`; module auth riêng dùng SQLite pure-Go (`modernc.org/sqlite`) và Argon2id (`golang.org/x/crypto`). Directory HTTP không thay thế KCP gameplay.
@@ -9,6 +11,10 @@ Dịch vụ Go `net/http`: directory vẫn dùng RAM + `sync.RWMutex`; module au
 ```powershell
 cd services/room-directory
 go test -race -v ./...
+$env:ROOM_DIRECTORY_ADDR = '127.0.0.1:18080'
+$env:AUTH_DB_PATH = Join-Path (Get-Location) 'data/smallarena.db'
+$secret = Read-Host 'Management token' -AsSecureString
+$env:ROOM_DIRECTORY_AUTH_TOKEN = [Net.NetworkCredential]::new('', $secret).Password
 go run ./cmd/room-directory
 ```
 
@@ -67,7 +73,7 @@ Auth là control plane độc lập; M5.4-B bên dưới yêu cầu user token t
 
 Lỗi auth dùng `{"error":"..."}`; unknown user/wrong password cùng 401 `invalid_credentials`. JSON tối đa 8192 byte, cấm unknown/trailing fields, phản hồi `no-store`. Tokens là 32-byte CSPRNG Base64URL; DB chỉ giữ SHA-256, không ghi token/password vào log. `clientFingerprint` chỉ metadata, không phải bằng chứng xác thực.
 
-- `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); Windows `Chmod` không thiết lập NTFS ACL. Dùng thư mục private; không đặt DB vào share/public directory.
+- `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); parent đã có phải 0700 hoặc startup từ chối. Windows `Chmod` không thiết lập NTFS ACL. `data/`, `*.db`, `*.db-wal`, `*.db-shm` được ignore trong service; không commit DB, không đặt vào share/public directory.
 - `AUTH_ARGON2_MEMORY_KIB=32768`, `AUTH_ARGON2_TIME=2`, `AUTH_ARGON2_THREADS=2`; salt 16 byte, key 32 byte, PHC Argon2id v19. Username ASCII 3–20; displayName trim/printable 2–20 rune; password 15–128 rune + denylist nhúng, không ép composition.
 - `AUTH_MAX_HASH_CONCURRENCY=2`, `AUTH_HASH_QUEUE_SIZE=16`; hàng đợi chờ tối đa 3s, quá tải trả 503 + Retry-After. Config bị giới hạn CPU/memory, tổng Argon2 memory tối đa 512 MiB.
 - Login 5/IP/phút, register 3/IP/giờ, exponential backoff 1–32s theo IP + normalized username; maps giới hạn 8192 entries và expiry. Chỉ dùng peer `RemoteAddr`, **không tin** X-Forwarded-For. Sau reverse proxy, các client dùng chung IP quota cho đến khi có trusted-proxy policy; thêm edge limits khi triển khai. Limits là process-local, không tự chia sẻ giữa replica.
@@ -99,3 +105,7 @@ Benchmark dùng profile production mặc định; functional tests dùng profile
 - Presence hiện dùng room lifecycle và player counts của reporter cũ. Chưa có per-user departure/reconnect reconciliation: quota của user đã consume giữ đến room reset/removal/TTL. C cần đồng bộ membership theo identity; không đoán user rời từ giảm count. Registry/tickets/quota volatile, chưa có multi-replica/restart reconciliation.
 
 Errors vẫn là Directory `{"code":"..."}`: 401 `unauthorized`/`invalid_ticket`; 409 `active_room_quota`, `owner_pending`, `room_full`, `allocation_expired`, `ticket_binding_mismatch`, `already_admitted`; 400 `invalid_idempotency_key`/`invalid_request`; 503 giữ các mã availability cũ. JSON strict/max8192 và no-store giữ nguyên.
+
+Unity client cũ không gửi user Bearer/ticket; không dùng management token để lách. Guest Offline/LAN và Direct Dedicated dev có sẵn; production Guest fail-closed cần C/D/E. Identity ticket là snapshot lúc issue, logout sau issue không tự thu hồi ticket trong cửa sổ 30s.
+
+Xem [README gốc](../../README.md) và [Security ADR](../../docs/architecture/m5-4-security-auth-adr.md). Không thay kết quả test lịch sử bằng mô tả contract này.
