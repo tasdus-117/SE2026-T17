@@ -1,5 +1,7 @@
 # Central Room Directory — M5-03
 
+> Trạng thái 10/12/2026: main `b6af258` đã merge M5.4-A (PR #82); REST table bên dưới mô tả **source main hiện tại**. M5.4-B đã commit trên nhánh `feat/m5-4b-authenticated-allocation-tickets` tại `b75d2ac`, chưa có trong origin/main sau fetch. Phần B cuối tài liệu là contract của nhánh đó, không tuyên bố endpoint đã có trên main. Xem [SEC-ADR-01–07](../../docs/architecture/m5-4-security-auth-adr.md) và [lệnh Dedicated/Client](../../README.md).
+
 > Client release configuration (TV3): CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > optional `StreamingAssets/ClientDirectory.json` (`{"directoryUrl":""}`) > Online unavailable. Only the public URL belongs in this file; no server/admin credentials. Missing/malformed packaged config preserves LAN/offline. Dedicated configuration is unchanged. See [current TV3 setup and verification](../../docs/testing/tv3-online-hub.md).
 
 Dịch vụ Go `net/http`: directory vẫn dùng RAM + `sync.RWMutex`; module auth riêng dùng SQLite pure-Go (`modernc.org/sqlite`) và Argon2id (`golang.org/x/crypto`). Directory HTTP không thay thế KCP gameplay.
@@ -9,6 +11,10 @@ Dịch vụ Go `net/http`: directory vẫn dùng RAM + `sync.RWMutex`; module au
 ```powershell
 cd services/room-directory
 go test -race -v ./...
+$env:ROOM_DIRECTORY_ADDR = '127.0.0.1:18080'
+$env:AUTH_DB_PATH = Join-Path (Get-Location) 'data/smallarena.db'
+$secret = Read-Host 'Management token' -AsSecureString
+$env:ROOM_DIRECTORY_AUTH_TOKEN = [Net.NetworkCredential]::new('', $secret).Password
 go run ./cmd/room-directory
 ```
 
@@ -53,7 +59,7 @@ Multi-stage static Go, scratch/non-root 65532, healthcheck `/room-directory heal
 
 ## M5.4-A — Auth và persistence
 
-Auth là control plane độc lập; **chưa** yêu cầu user token tại room allocation/admission (M5.4-B). Directory v5, RoomOwnerClaim v2 và Reconnect v6 không đổi. Không dùng server management token làm user token.
+Auth là control plane độc lập; main M5.4-A **chưa** gate allocation/admission bằng user token. B thay đổi Go authorization như phần cuối; C/D còn phải nối Mirror/client. Directory v5, RoomOwnerClaim v2 và Reconnect v6 không đổi. Không dùng server management token làm user token.
 
 | Route | JSON / quyền | Kết quả |
 |---|---|---|
@@ -65,7 +71,7 @@ Auth là control plane độc lập; **chưa** yêu cầu user token tại room 
 
 Lỗi auth dùng `{"error":"..."}`; unknown user/wrong password cùng 401 `invalid_credentials`. JSON tối đa 8192 byte, cấm unknown/trailing fields, phản hồi `no-store`. Tokens là 32-byte CSPRNG Base64URL; DB chỉ giữ SHA-256, không ghi token/password vào log. `clientFingerprint` chỉ metadata, không phải bằng chứng xác thực.
 
-- `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); Windows `Chmod` không thiết lập NTFS ACL. Dùng thư mục private; không đặt DB vào share/public directory.
+- `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); parent đã có phải 0700 hoặc startup từ chối. Windows `Chmod` không thiết lập NTFS ACL. `data/`, `*.db`, `*.db-wal`, `*.db-shm` được ignore trong service; không commit DB, không đặt vào share/public directory.
 - `AUTH_ARGON2_MEMORY_KIB=32768`, `AUTH_ARGON2_TIME=2`, `AUTH_ARGON2_THREADS=2`; salt 16 byte, key 32 byte, PHC Argon2id v19. Username ASCII 3–20; displayName trim/printable 2–20 rune; password 15–128 rune + denylist nhúng, không ép composition.
 - `AUTH_MAX_HASH_CONCURRENCY=2`, `AUTH_HASH_QUEUE_SIZE=16`; hàng đợi chờ tối đa 3s, quá tải trả 503 + Retry-After. Config bị giới hạn CPU/memory, tổng Argon2 memory tối đa 512 MiB.
 - Login 5/IP/phút, register 3/IP/giờ, exponential backoff 1–32s theo IP + normalized username; maps giới hạn 8192 entries và expiry. Chỉ dùng peer `RemoteAddr`, **không tin** X-Forwarded-For. Sau reverse proxy, các client dùng chung IP quota cho đến khi có trusted-proxy policy; thêm edge limits khi triển khai. Limits là process-local, không tự chia sẻ giữa replica.
@@ -82,3 +88,23 @@ go build -o "$env:TEMP/room-directory-test.exe" ./cmd/room-directory
 ```
 
 Benchmark dùng profile production mặc định; functional tests dùng profile nhẹ để không biến race suite thành load test. Không trả account credentials qua directory listing; chưa triển khai login UI, Guest policy, JWT, email/reset-password hoặc WAN KCP encryption ở work package này.
+
+## M5.4-B — Contract đã triển khai trên nhánh, chờ merge
+
+Nguồn đối chiếu: `b75d2ac005d0088b440b5a9208f825a6b3161fbc`. Khi B được tích hợp, bảng main M5-03 thay đổi quyền allocation và có thêm hai route:
+
+| Route | Authorization / body | Response |
+|---|---|---|
+| POST /v1/rooms/allocate | **User access Bearer**; `{"protocolVersion":5}`; optional `Idempotency-Key` | 200 room/ownerKey/expiry + `allocationGeneration`, `admissionTicket`, `leaseExpiresInSeconds` |
+| POST /v1/rooms/{roomId}/tickets | **User access Bearer**; `{"protocolVersion":5}` | 201 `{ticket,expiresInSeconds,allocationGeneration,room}` |
+| POST /v1/internal/tickets/consume | **Management Bearer**; `{ticket,roomId,allocationGeneration,protocolVersion}` | 200 `{userId,username,displayName,authSessionId}` |
+
+- `GET /healthz`, list/code lookup, registration/heartbeat/allocation-ack/DELETE và auth routes giữ nguyên; Directory JSON lỗi vẫn `{"code":"..."}`, auth lỗi `{"error":"..."}`. Không có endpoint metrics, JWT hay flag disable-auth được bổ sung.
+- User auth gọi SQLite trước Registry mutex. Quota1/user tính reservation/pending/active; lease reservation từ 60s M5-03 xuống **30s** ở B. ACK chờ tối đa8s vẫn giữ; public listing không chứa credentials.
+- Ticket CSPRNG32 byte/43-char Base64URL, single-use/TTL30s, bound user/auth-session/room/generation/protocol5. Store giữ hash/claims; bản retry encrypted AES-GCM trong RAM để trả lại cùng proof chưa dùng. Không persist tickets/quota/rooms; restart không khôi phục chúng.
+- `Idempotency-Key` 1–128 printable ASCII, scoped UserID, tối đa60s/cùng auth session, không gia hạn reservation. Retry sau consume/cleanup không cấp lại admission. Generation tăng theo process, không reuse khi remove/re-register.
+- Consume bắt buộc management secret kể cả dev (empty secret fail-closed cho route mới), kiểm atomic binding/TTL/capacity/duplicate, xóa ticket và commit identity. Thiếu user/management Bearer401, quota/binding/replay conflict401/409; maps giới hạn2048 tickets/4096 retry entries, quá tải503. Tất cả no-store, strict JSON/max8192.
+- DELETE/TTL/heartbeat Idle hoặc Waiting zero players/unleased clear tickets/memberships/quota. Individual departure/restart/multi-replica reconciliation chưa có: quota active giữ tới room cleanup. Identity ticket là snapshot lúc issue, không tự thu hồi bởi logout sau issue trong cửa sổ30s.
+- Unity main chưa gửi user Bearer/ticket. Khi trỏ client cũ tới B, Create sẽ bị401 và join-by-code chưa có ticket admission C/D; không thêm server token vào client để lách. Guest Offline/LAN và Direct Dedicated dev có sẵn; production Guest fail-closed cần C/D/E, chưa được đảm bảo bằng việc chọn tab Online hay Direct IP.
+
+Hướng dẫn chạy local và ma trận trạng thái A/B/C/D/E ở [README gốc](../../README.md); trust boundaries/acceptance ở [Security ADR](../../docs/architecture/m5-4-security-auth-adr.md). Không thay kết quả test lịch sử bằng mô tả contract này.
