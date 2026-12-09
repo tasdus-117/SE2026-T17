@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -109,7 +110,7 @@ func TestHeartbeatTTLAndDeterministicListing(t *testing.T) {
 	}
 }
 func TestManagementAuthAndInvalidPayloads(t *testing.T) {
-	s := New("secret", nil, 0, 0)
+	s := New("secret", nil, 0, 0, testUsers{})
 	h := s.Handler()
 	room := fixture(1)
 	request(t, h, "POST", "/v1/rooms/register", room, "secret")
@@ -121,7 +122,7 @@ func TestManagementAuthAndInvalidPayloads(t *testing.T) {
 	if w := request(t, h, "DELETE", "/v1/rooms/"+room.RoomID, nil, "wrong"); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
-	if w := request(t, h, "POST", "/v1/rooms/allocate", map[string]int{"protocolVersion": 4}, ""); w.Code != 409 {
+	if w := request(t, h, "POST", "/v1/rooms/allocate", map[string]int{"protocolVersion": 4}, "user"); w.Code != 409 {
 		t.Fatal(w.Code)
 	}
 	room.RoomID = "1123456789abcdef0123456789abcdef"
@@ -144,7 +145,7 @@ func TestManagementAuthAndInvalidPayloads(t *testing.T) {
 	}
 }
 func TestConcurrentAllocationsOnlyOneWinsAndRequiresAck(t *testing.T) {
-	s := New("secret", nil, 0, 2*time.Second)
+	s := New("secret", nil, 0, 2*time.Second, testUsers{})
 	server := httptest.NewServer(s.Handler())
 	defer server.Close()
 	room := fixture(0)
@@ -157,6 +158,7 @@ func TestConcurrentAllocationsOnlyOneWinsAndRequiresAck(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			req, _ := http.NewRequest("POST", server.URL+"/v1/rooms/allocate", strings.NewReader(`{"protocolVersion":5}`))
+			req.Header.Set("Authorization", fmt.Sprintf("Bearer user-%d", i))
 			resp, e := http.DefaultClient.Do(req)
 			if e != nil {
 				statuses <- 0
@@ -225,18 +227,18 @@ func TestConcurrentAllocationsOnlyOneWinsAndRequiresAck(t *testing.T) {
 func TestLeaseTimeoutAndRetryDoNotAllocateTwice(t *testing.T) {
 	var mu sync.Mutex
 	now := time.Unix(100, 0)
-	s := New("", func() time.Time { mu.Lock(); defer mu.Unlock(); return now }, time.Hour, time.Millisecond)
+	s := New("", func() time.Time { mu.Lock(); defer mu.Unlock(); return now }, time.Hour, time.Millisecond, testUsers{})
 	h := s.Handler()
 	room := fixture(0)
 	request(t, h, "POST", "/v1/rooms/register", room, "")
-	if w := request(t, h, "POST", "/v1/rooms/allocate", map[string]int{"protocolVersion": 5}, ""); w.Code != 503 {
+	if w := request(t, h, "POST", "/v1/rooms/allocate", map[string]int{"protocolVersion": 5}, "user"); w.Code != 503 {
 		t.Fatal(w.Code)
 	}
-	if w := request(t, h, "POST", "/v1/rooms/allocate", nil, ""); w.Code != 503 {
+	if w := request(t, h, "POST", "/v1/rooms/allocate", nil, "user"); w.Code != 409 {
 		t.Fatal("lease must remain reserved", w.Code)
 	}
 	mu.Lock()
-	now = now.Add(60 * time.Second)
+	now = now.Add(30 * time.Second)
 	mu.Unlock()
 	s.Sweep()
 	s.mu.RLock()

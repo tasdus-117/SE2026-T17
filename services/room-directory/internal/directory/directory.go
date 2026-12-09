@@ -2,10 +2,9 @@ package directory
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/cipher"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,31 +47,46 @@ type Assignment struct {
 }
 type Allocation struct {
 	Room
-	OwnerKey         string `json:"ownerKey"`
-	ExpiresInSeconds int    `json:"expiresInSeconds"`
+	OwnerKey              string `json:"ownerKey"`
+	ExpiresInSeconds      int    `json:"expiresInSeconds"`
+	LeaseExpiresInSeconds int    `json:"leaseExpiresInSeconds"`
+	AllocationGeneration  uint64 `json:"allocationGeneration"`
+	AdmissionTicket       string `json:"admissionTicket"`
 }
 type lease struct {
 	key, verifier  string
 	expires        time.Time
 	acked, claimed bool
 	done           chan struct{}
+	owner          Principal
+	generation     uint64
+	ticketHash     [32]byte
+	retryTicket    []byte
 }
 type record struct {
 	room         Room
 	seen         time.Time
 	ownerPending bool
 	lease        *lease
+	generation   uint64
+	users        map[string]Principal
 }
 type Registry struct {
-	mu           sync.RWMutex
-	rooms        map[string]*record
-	now          func() time.Time
-	ttl, ackWait time.Duration
-	tokenHash    [32]byte
-	auth         bool
+	mu             sync.RWMutex
+	rooms          map[string]*record
+	now            func() time.Time
+	ttl, ackWait   time.Duration
+	tokenHash      [32]byte
+	auth           bool
+	usersAuth      UserAuthenticator
+	tickets        map[[32]byte]*ticket
+	quotas         map[string]string
+	retries        map[retryKey]retryAllocation
+	nextGeneration uint64
+	retryCipher    cipher.AEAD
 }
 
-func New(token string, now func() time.Time, ttl, ackWait time.Duration) *Registry {
+func New(token string, now func() time.Time, ttl, ackWait time.Duration, users ...UserAuthenticator) *Registry {
 	if now == nil {
 		now = time.Now
 	}
@@ -82,7 +96,12 @@ func New(token string, now func() time.Time, ttl, ackWait time.Duration) *Regist
 	if ackWait <= 0 {
 		ackWait = 8 * time.Second
 	}
-	return &Registry{rooms: make(map[string]*record), now: now, ttl: ttl, ackWait: ackWait, tokenHash: sha256.Sum256([]byte(token)), auth: token != ""}
+	s := &Registry{rooms: make(map[string]*record), now: now, ttl: ttl, ackWait: ackWait, tokenHash: sha256.Sum256([]byte(token)), auth: token != "",
+		tickets: make(map[[32]byte]*ticket), quotas: make(map[string]string), retries: make(map[retryKey]retryAllocation)}
+	if len(users) > 0 {
+		s.usersAuth = users[0]
+	}
+	return s
 }
 func validCode(code string) bool {
 	if len(code) != 6 {
@@ -98,7 +117,7 @@ func validCode(code string) bool {
 func validID(id string) bool      { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
 func validVerifier(v string) bool { b, e := hex.DecodeString(v); return e == nil && len(b) == 32 }
 func validState(s string) bool {
-	return s == "Starting" || s == "WaitingForPlayers" || s == "Countdown" || s == "InProgress" || s == "Ended" || s == "Draining"
+	return s == "Idle" || s == "Starting" || s == "WaitingForPlayers" || s == "Countdown" || s == "InProgress" || s == "Ended" || s == "Draining"
 }
 func validRoom(r Room) bool {
 	return validID(r.RoomID) && validCode(r.RoomCode) && len(r.RoomName) > 0 && len(r.RoomName) <= 64 && !strings.ContainsAny(r.RoomName, "\r\n\x00") && len(r.Host) > 0 && len(r.Host) <= 253 && !strings.ContainsAny(r.Host, "/:?#@ \r\n") && r.Port > 0 && r.Port <= 65535 && r.MaxPlayers == 4 && r.CurrentPlayers >= 0 && r.CurrentPlayers <= 4 && validState(r.State)
@@ -107,11 +126,27 @@ func (s *Registry) pruneLocked() {
 	now := s.now()
 	for id, r := range s.rooms {
 		if now.Sub(r.seen) >= s.ttl {
+			s.clearRoomLocked(r)
 			delete(s.rooms, id)
 			continue
 		}
 		if r.lease != nil && !now.Before(r.lease.expires) {
-			r.lease = nil
+			if !r.lease.claimed {
+				s.clearRoomLocked(r)
+			} else {
+				r.lease = nil
+			}
+		}
+	}
+	for hash, t := range s.tickets {
+		if !now.Before(t.expires) {
+			delete(s.tickets, hash)
+			s.releasePendingQuotaLocked(t)
+		}
+	}
+	for key, r := range s.retries {
+		if !now.Before(r.expires) {
+			delete(s.retries, key)
 		}
 	}
 }
@@ -174,6 +209,8 @@ func (s *Registry) Handler() http.Handler {
 	m.HandleFunc("GET /v1/rooms", s.list)
 	m.HandleFunc("GET /v1/rooms/code/{roomCode}", s.resolve)
 	m.HandleFunc("POST /v1/rooms/allocate", s.allocate)
+	m.HandleFunc("POST /v1/rooms/{roomId}/tickets", s.issueTicket)
+	m.HandleFunc("POST /v1/internal/tickets/consume", s.protected(s.consumeTicket))
 	return m
 }
 func (s *Registry) register(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +251,7 @@ func (s *Registry) register(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "registry_full")
 			return
 		}
-		s.rooms[body.RoomID] = &record{room: body.Room, seen: s.now(), ownerPending: body.OwnerPending}
+		s.rooms[body.RoomID] = &record{room: body.Room, seen: s.now(), ownerPending: body.OwnerPending, users: make(map[string]Principal)}
 	}
 	write(w, 200, map[string]bool{"registered": true})
 }
@@ -244,10 +281,16 @@ func (s *Registry) heartbeat(w http.ResponseWriter, r *http.Request) {
 		if l.acked && body.CurrentPlayers > 0 && !body.OwnerPending {
 			l.claimed = true
 			l.key = ""
+			// Legacy owner-key admission remains usable until Unity consumes tickets in M5.4-C.
+			room.users[l.owner.UserID] = l.owner
+			room.lease = nil
 		}
 		if !l.claimed {
 			assignment = Assignment{true, l.verifier, l.expires.UnixMilli()}
 		}
+	}
+	if (body.State == "Idle" || body.State == "WaitingForPlayers") && body.CurrentPlayers == 0 && !body.OwnerPending && room.lease == nil {
+		s.clearRoomLocked(room)
 	}
 	write(w, 200, assignment)
 }
@@ -278,6 +321,9 @@ func (s *Registry) ack(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Registry) remove(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
+	if room := s.rooms[r.PathValue("roomId")]; room != nil {
+		s.clearRoomLocked(room)
+	}
 	delete(s.rooms, r.PathValue("roomId"))
 	s.mu.Unlock()
 	w.WriteHeader(204)
@@ -334,70 +380,6 @@ func (s *Registry) resolve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fail(w, 404, "room_not_found")
-}
-func (s *Registry) allocate(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ProtocolVersion int `json:"protocolVersion"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if body.ProtocolVersion != 0 && body.ProtocolVersion != 5 {
-		fail(w, 409, "protocol_mismatch")
-		return
-	}
-	s.mu.Lock()
-	s.pruneLocked()
-	var chosen *record
-	if chosen == nil {
-		ids := make([]string, 0, len(s.rooms))
-		for id := range s.rooms {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			v := s.rooms[id]
-			if v.room.State == "WaitingForPlayers" && v.room.CurrentPlayers == 0 && !v.ownerPending && v.lease == nil {
-				chosen = v
-				break
-			}
-		}
-		if chosen == nil {
-			s.mu.Unlock()
-			fail(w, 503, "no_available_rooms")
-			return
-		}
-		var entropy [32]byte
-		if _, e := rand.Read(entropy[:]); e != nil {
-			s.mu.Unlock()
-			fail(w, 503, "service_unavailable")
-			return
-		}
-		key := base64.RawURLEncoding.EncodeToString(entropy[:])
-		hash := sha256.Sum256([]byte(key))
-		chosen.lease = &lease{key: key, verifier: hex.EncodeToString(hash[:]), expires: s.now().Add(60 * time.Second), done: make(chan struct{})}
-	}
-	l := chosen.lease
-	id := chosen.room.RoomID
-	s.mu.Unlock()
-	timer := time.NewTimer(s.ackWait)
-	defer timer.Stop()
-	select {
-	case <-l.done:
-	case <-r.Context().Done():
-		return
-	case <-timer.C:
-		fail(w, 503, "allocation_not_ready")
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked()
-	if s.rooms[id] != chosen || chosen.lease != l || !l.acked || l.claimed {
-		fail(w, 409, "allocation_expired")
-		return
-	}
-	write(w, 200, Allocation{chosen.room, l.key, int(l.expires.Sub(s.now()).Seconds())})
 }
 
 // Serve owns both the HTTP listener and eviction worker, and bounds graceful shutdown.
