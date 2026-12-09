@@ -1,5 +1,11 @@
 # TV2 source audit and integration packet — 25-Nov-2026
 
+Current FR-205 supplement (08-Dec-2026, baseline `1e360daf`):
+[TV2-007 results and identity audit](tv2-007-results.md) traces delayed melee,
+bullets/throws, environmental defeat, capped credit and once-per-life publication.
+The dated tables below remain historical; their raycast-only and pending-reconnect
+descriptions do not describe the current expressive combat / reconnect-v6 runtime.
+
 Prepared by Codex for Long / 23001901 / @HoangLong205. Source inspection is
 separate from runtime execution and human approval. Runtime baseline is main
 `74a6c56f8e9baeddfa2ef11273b2bf5f21cf9837`, Unity6000.6.8f1 (237b6593792b).

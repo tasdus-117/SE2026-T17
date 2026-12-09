@@ -69,6 +69,55 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(lifecycle.Session.ByConnection(1).DamageDealt, Is.EqualTo(10));
             yield return Until(() => hud.GetComponent<KillFeedHudView>().FeedText.Contains("Player 1 eliminated Player 2"));
         }
+        [UnityTest] public IEnumerator FR205_ExactLethalCallbacksPublishOnceAndNewLifeCanDieAgain() => LethalCallbacks(7);
+        [UnityTest] public IEnumerator FR205_OverkillCallbacksPublishOnceAndNewLifeCanDieAgain() => LethalCallbacks(int.MaxValue);
+        private IEnumerator LethalCallbacks(int lethal)
+        {
+            yield return Begin();
+            var killer = lifecycle.Session.ByConnection(1); var victim = lifecycle.Session.ByConnection(2);
+            var notices = 0; var deaths = 0;
+            Action died = () => { deaths++; Assert.That(ServerOther.TakeDamageFrom(ServerOwner, lethal), Is.False); };
+            ServerOther.OnDeath += died;
+            lifecycle.Session.Eliminated += _ => notices++;
+            try
+            {
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 0), Is.False);
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, -1), Is.False);
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 3), Is.True);
+                Assert.That(ServerOther.CurrentHealth, Is.EqualTo(7));
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, lethal), Is.True);
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, int.MaxValue), Is.False);
+                Assert.That(ServerOther.TakeDamage(10), Is.False);
+                Assert.That(ServerOther.CurrentHealth, Is.Zero); Assert.That(victim.LifeId, Is.EqualTo(1));
+                Assert.That(killer.DamageDealt, Is.EqualTo(10)); Assert.That(killer.Kills, Is.EqualTo(1));
+                Assert.That(victim.Deaths, Is.EqualTo(1)); Assert.That(notices, Is.EqualTo(1)); Assert.That(deaths, Is.EqualTo(1));
+                Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.EqualTo(1));
+                yield return Until(() => other.CurrentHealth == 0 && proxy.Feed.Count == 1 && proxy.Scores.Any(r => r.Kills == 1));
+                Assert.That(proxy.Scores.Single(r => r.ParticipantId == owner.ParticipantId).DamageDealt, Is.EqualTo(10));
+                Assert.That(proxy.Scores.Single(r => r.ParticipantId == other.ParticipantId).Deaths, Is.EqualTo(1));
+                Assert.That(other.LifeId, Is.EqualTo(1));
+                Assert.That(proxy.Feed[0].AttackerId, Is.EqualTo(owner.ParticipantId));
+                yield return Until(() => ServerOther.LifeId == 2 && ServerOther.CanBeDamaged && other.LifeId == 2 && other.CurrentHealth == 10);
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 10), Is.True);
+                Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 10), Is.False);
+                yield return Until(() => other.CurrentHealth == 0 && other.LifeId == 2 && proxy.Feed.Count == 2 && proxy.Scores.Any(r => r.Kills == 2));
+                Assert.That(killer.DamageDealt, Is.EqualTo(20)); Assert.That(victim.Deaths, Is.EqualTo(2));
+                Assert.That(proxy.Scores.Single(r => r.ParticipantId == owner.ParticipantId).DamageDealt, Is.EqualTo(20));
+                Assert.That(notices, Is.EqualTo(2)); Assert.That(deaths, Is.EqualTo(2));
+            }
+            finally { ServerOther.OnDeath -= died; }
+        }
+        [UnityTest] public IEnumerator FR205_EnvironmentAfterNonlethalAttackDoesNotInheritCredit()
+        {
+            yield return Begin();
+            Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 3), Is.True);
+            Place(ServerOther, new Vector3(1000, -6, 1000));
+            yield return Until(() => proxy.Feed.Count == 1 && proxy.Scores.Any(r => r.Deaths == 1));
+            Assert.That(proxy.Feed[0].AttackerId, Is.Empty);
+            var attacker = proxy.Scores.Single(r => r.ParticipantId == owner.ParticipantId);
+            Assert.That(attacker.Kills, Is.Zero); Assert.That(attacker.DamageDealt, Is.EqualTo(3));
+            Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.EqualTo(1));
+        }
         [UnityTest] public IEnumerator TargetTwoKills_ReplicatesWinnerAndResult_AndLocksInput()
         {
             yield return Begin(2); yield return KillOther(); yield return Until(() => other.LifeId == 2); yield return KillOther();
@@ -114,6 +163,20 @@ namespace SmallArena.Tests.PlayMode
             fake.SetActive(true); NetworkServer.Spawn(fake);
             Assert.That(ServerOther.TakeDamageFrom(attacker, 10), Is.False);
             Assert.That(ServerOther.CurrentHealth, Is.EqualTo(10)); Assert.That(lifecycle.Session.ByConnection(1).DamageDealt, Is.Zero);
+            var config = new GameplayConfiguration(countdownDurationSeconds: 0);
+            var foreign = new MatchSessionRuntime("foreign-session", config);
+            Assert.That(foreign.AddParticipant("foreign/0", 10, 0, 0), Is.True);
+            attacker.BindRuntime(() => true, null, null);
+            attacker.PublishRuntime(foreign.ByConnection(10), config, MatchLifecyclePhase.InProgress);
+            Assert.That(attacker.CanAct, Is.True, "Exercise the session gate with an otherwise eligible server attacker.");
+            Assert.That(attacker.SessionId, Is.Not.EqualTo(ServerOther.SessionId));
+            Assert.That(ServerOther.TakeDamageFrom(attacker, 10), Is.False);
+            Assert.That(ServerOther.CurrentHealth, Is.EqualTo(10));
+            Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.Zero);
+            yield return Until(() => ServerOther.CanBeDamaged);
+            Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 1), Is.True);
+            Assert.That(ServerOther.CurrentHealth, Is.EqualTo(9));
+            Assert.That(lifecycle.Session.ByConnection(1).DamageDealt, Is.EqualTo(1));
         }
     }
 

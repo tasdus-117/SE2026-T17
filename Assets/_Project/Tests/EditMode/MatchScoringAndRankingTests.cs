@@ -58,6 +58,25 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.RecordElimination("P0", "P1"), Is.False); Assert.That(events, Is.EqualTo(1)); Assert.That(s.ByParticipant("P0").Kills, Is.EqualTo(1));
         }
         [Test] public void AliveVictimCannotBeDeclaredEliminated() => Assert.That(Create().RecordElimination("P0", "P1"), Is.False);
+        [Test] public void FR205_TwoAttackersAndReentrantEliminationCreditOnlyFirstLethalHit()
+        {
+            var s = Create(3); var notices = 0;
+            s.Eliminated += _ =>
+            {
+                notices++;
+                Assert.That(s.TryDamage("P2", 1, 10, 1, "P1", 1), Is.False);
+                Assert.That(s.RecordElimination("P1", "P2"), Is.False);
+            };
+            Assert.That(s.TryDamage("P2", 1, 10, 1, "P0", 1), Is.True);
+            Assert.That(s.TryDamage("P2", 1, int.MaxValue, 1, "P1", 1), Is.False);
+            Assert.That(s.ByParticipant("P2").Character.Health, Is.Zero);
+            Assert.That(s.ByParticipant("P2").Deaths, Is.EqualTo(1));
+            Assert.That(s.ByParticipant("P0").Kills, Is.EqualTo(1));
+            Assert.That(s.ByParticipant("P0").DamageDealt, Is.EqualTo(10));
+            Assert.That(s.ByParticipant("P1").Kills, Is.Zero);
+            Assert.That(s.ByParticipant("P1").DamageDealt, Is.Zero);
+            Assert.That(notices, Is.EqualTo(1));
+        }
         [Test] public void RespawnRetainsLedgerAndAllowsOnlyOneDeathForNewLife()
         {
             var s = Create(); s.RecordDamage("P0", "P1", 10, 1); s.TryRespawn("P1", 1, 2, true);
