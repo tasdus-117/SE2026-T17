@@ -24,6 +24,7 @@ namespace SmallArena.Domain
         event Action RoomsDiscovered;
         void SetBrowsing(bool active);
         void StartHostedRoom(string roomName = null, bool isPublic = true);
+        void JoinDirectRoom(string host, ushort port = 7777);
         bool TryJoinRoomByCode(string roomCode, out RoomJoinFailureReason failureReason);
         void JoinRoomByCode(string roomCode, Action<RoomJoinFailureReason> completed);
         void CancelRoomCodeJoin();

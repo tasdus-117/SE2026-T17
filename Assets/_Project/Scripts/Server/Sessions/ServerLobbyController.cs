@@ -212,6 +212,7 @@ namespace SmallArena.Server.Sessions
             foreach (var connection in NetworkServer.connections.Values)
                 if (connection.isAuthenticated && System.Array.Exists(members, member => member.ConnectionId == connection.connectionId))
                     connection.Send(new LobbySnapshot { Phase = room.Phase, LocalConnectionId = connection.connectionId, CanStart = room.CanStart, Members = members,
+                        IsDedicatedServer = manager.IsDedicatedServer,
                         RoomCode = manager.CurrentRoomCode, RoomInstanceId = manager.RoomInstanceId, IsPublic = manager.IsRoomPublic, LobbySessionId = SessionId });
         }
     }

@@ -21,9 +21,9 @@ namespace SmallArena.Client.UI
         public Button LeaveButton => leaveButton;
         public Button ResultReturnButton => resultReturnButton;
 
-        public void SetSessionContext(SmallArena.Domain.RoomSessionMode mode, bool lanHost)
+        public void SetSessionContext(SmallArena.Domain.RoomSessionMode mode, bool lanHost, bool dedicatedServer = false)
         {
-            if (pauseHint != null) pauseHint.text = "Gameplay input paused. The match keeps running.\n" + SessionUiText.LeaveHint(mode, lanHost, true);
+            if (pauseHint != null) pauseHint.text = "Gameplay input paused. The match keeps running.\n" + SessionUiText.LeaveHint(mode, lanHost, true, dedicatedServer);
         }
         public void ShowPause(bool show) => pausePanel.SetActive(show);
         public void ShowResult(bool winner)

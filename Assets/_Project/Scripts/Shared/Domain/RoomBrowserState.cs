@@ -88,6 +88,16 @@ namespace SmallArena.Domain
             reportedStatus = ""; actionBusy = true; Status = "Creating room..."; Changed?.Invoke();
             port.StartHostedRoom(isPublic: true);
         }
+        public void JoinDirect(string host, string portText)
+        {
+            if (!Visible || Busy) return;
+            var number = (ushort)7777;
+            if (string.IsNullOrWhiteSpace(host) || Uri.CheckHostName(host.Trim()) == UriHostNameType.Unknown
+                || !string.IsNullOrWhiteSpace(portText) && (!ushort.TryParse(portText.Trim(), out number) || number == 0))
+            { Status = "Enter a valid Host/IP and Port (1-65535; default 7777)."; Changed?.Invoke(); return; }
+            reportedStatus = ""; actionBusy = true; Status = "Connecting..."; generation++; Changed?.Invoke();
+            port.JoinDirectRoom(host.Trim(), number);
+        }
         public void ReportConnectionState(bool connecting, string status)
         {
             if (!Visible) return;

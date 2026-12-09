@@ -53,7 +53,8 @@ namespace SmallArena.Client.UI
             {
                 var session = NetworkManager.singleton as ArenaNetworkManager;
                 view.SetSessionContext(session != null && (NetworkClient.active || NetworkServer.active)
-                    ? session.ActiveSessionMode : RoomSessionMode.Offline, NetworkClient.activeHost);
+                    ? session.ActiveSessionMode : RoomSessionMode.Offline, NetworkClient.activeHost,
+                    (NetworkManager.singleton as ArenaNetworkManager)?.CurrentRoom.IsDedicatedServer == true);
                 view.ShowPause(true);
                 ApplyInputGate();
                 SceneNavigation.ShowMenuCursor();

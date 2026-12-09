@@ -43,9 +43,13 @@ namespace SmallArena.Client.UI
         public RectTransform CharacterPreviewSlot => characterPreviewSlot;
         public string StatusText => statusText.text;
         public int RowCount => activeRows;
+        public DirectConnectPanel DirectConnect { get; private set; }
+        public void EnsureDirectConnectUi()
+        { if (DirectConnect == null) DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton); }
         private void Awake() => roomScroll = roomList.GetComponentInParent<ScrollRect>(true);
         public void SetVisible(bool visible)
         {
+            if (!visible && DirectConnect != null) DirectConnect.Hide();
             var opening = visible && !panel.activeSelf; panel.SetActive(visible);
             if (opening && EventSystem.current != null && hostButton.IsInteractable()) EventSystem.current.SetSelectedGameObject(hostButton.gameObject);
         }
@@ -86,6 +90,7 @@ namespace SmallArena.Client.UI
         }
         public void Render(RoomBrowserState state, Action<string> join)
         {
+            if (DirectConnect != null) DirectConnect.Render(state.Busy, state.Status);
             joinRoom = join;
             var online = displayedOnline == true;
             emptyText.text = state.IsRefreshing ? (online ? "Loading Online rooms..." : "Loading LAN rooms...")

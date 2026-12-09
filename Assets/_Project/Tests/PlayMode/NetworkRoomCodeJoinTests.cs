@@ -90,6 +90,33 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(manager.CurrentRoomCode, Is.Empty);
             }
         }
+        [UnityTest] public IEnumerator DirectDedicated_Uses7778WithoutDiscovery_AndReplicatesTopology()
+        {
+            using (var occupied = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ExclusiveAddressUse = true })
+            {
+                occupied.Bind(new IPEndPoint(IPAddress.Any, manager.DiscoveryPort));
+                manager.StartDedicatedServer(SmallArena.Domain.DedicatedServerOptions.Read(new[] { "--dedicated-server", "--port", "7778" }));
+                yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene);
+                Assert.That(SmallArena.Domain.RoomCodeGenerator.IsValid(manager.CurrentRoomCode), Is.True);
+                Assert.That(manager.RoomInstanceId, Is.Not.Empty);
+                Assert.That(manager.GetDiscoveredPublicRooms(), Is.Empty);
+                manager.JoinDirectRoom("127.0.0.1", 7778);
+                yield return Until(() => manager.CurrentRoom.Members?.Length == 1 && manager.HasReconnectCredentials);
+                Assert.That(manager.RoomEnabled && manager.CurrentRoom.IsDedicatedServer, Is.True);
+                Assert.That(((PortTransport)manager.transport).Port, Is.EqualTo(7778));
+                Assert.That(manager.ActiveSessionMode, Is.EqualTo(SmallArena.Domain.RoomSessionMode.Lan));
+                Assert.That(manager.CurrentRoom.Members.Single().IsLeader, Is.True);
+                var view = Object.FindAnyObjectByType<SmallArena.Client.UI.LobbyRoomView>();
+                view.SetOnlineSession(false); view.Render(manager.CurrentRoom, false, "");
+                Assert.That(view.SlotName(0), Does.Contain("Leader").And.Not.Contain("Host"));
+                Assert.That(view.GetComponentsInChildren<TMPro.TMP_Text>(true).Single(t => t.name == "LeaveHint").text,
+                    Does.Contain("dedicated room stays open").And.Not.Contain("closes"));
+                manager.offlineScene = ""; manager.StopClient();
+                yield return Until(() => !NetworkClient.active);
+                manager.StopServer();
+                using (var released = new UdpClient(7778)) Assert.That(released.Client.IsBound, Is.True);
+            }
+        }
         [UnityTest] public IEnumerator CodeOnlyJoinUsesDiscoveredKcpEndpointAndRealLobbyMessages()
         {
             // Mirror has one static native client: a server-side observer represents the other member.

@@ -14,6 +14,8 @@ namespace SmallArena.Client.UI
         private void OnEnable()
         {
             view = GetComponent<MultiplayerHubView>();
+            view.EnsureDirectConnectUi();
+            view.DirectConnect.JoinRequested += JoinDirect;
             view.HostButton.onClick.AddListener(Host);
             view.JoinCodeButton.onClick.AddListener(JoinCode);
             view.RefreshButton.onClick.AddListener(RefreshRooms);
@@ -51,6 +53,12 @@ namespace SmallArena.Client.UI
         private void Update() => state?.Tick(Time.unscaledTimeAsDouble);
         private void Host() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(); }
         private void JoinCode() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
+        private void JoinDirect(string host, string portText)
+        {
+            if (transportConnecting) return;
+            if (OnlineSelected) SelectLan();
+            state?.JoinDirect(host, portText);
+        }
         private void RefreshRooms() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Refresh(); }
         private void NormalizeCode(string code) => view.RoomCodeInput.SetTextWithoutNotify(RoomCodeGenerator.Normalize(code));
         private void Render() { if (OnlineSelected && port?.OnlineConfigured != true) return; view.SetMode(OnlineSelected); view.SetVisible(state.Visible); view.Render(state, code => state.Join(code)); }
@@ -58,6 +66,7 @@ namespace SmallArena.Client.UI
         {
             if (view != null)
             {
+                if (view.DirectConnect != null) view.DirectConnect.JoinRequested -= JoinDirect;
                 view.HostButton.onClick.RemoveListener(Host);
                 view.JoinCodeButton.onClick.RemoveListener(JoinCode);
                 view.RefreshButton.onClick.RemoveListener(RefreshRooms);
