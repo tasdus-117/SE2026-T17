@@ -36,6 +36,17 @@ namespace SmallArena.Networking
         private int pendingDamage;
         private float pendingRange;
         private bool pendingLegacy;
+        private readonly Dictionary<uint, long> pendingTargetLives = new Dictionary<uint, long>(4);
+        private void CapturePendingTargetLives()
+        {
+            pendingTargetLives.Clear();
+            foreach (var identity in NetworkServer.spawned.Values)
+                if (identity.TryGetComponent<NetworkHealth>(out var target) && target.SessionId == health.SessionId)
+                    pendingTargetLives[target.netId] = target.LifeId;
+        }
+        private bool IsPendingTarget(NetworkHealth target, AttackExecutedEvent action) => target != null
+            && target.SessionId == action.SessionId && pendingTargetLives.TryGetValue(target.netId, out var life)
+            && target.LifeId == life;
         public event Action<int> OnDamageChanged;
         private static readonly Vector3 Offset = MeleeHitGeometry.Offset;
         private const float Radius = MeleeHitGeometry.Radius;
@@ -184,6 +195,7 @@ namespace SmallArena.Networking
                     if (!health.CanAct) break;
                     var victim = collider.GetComponentInParent<NetworkHealth>();
                     if (victim == null || victim == health || !victim.isServer || !victim.CanBeDamaged || !damaged.Add(victim)
+                        || !IsPendingTarget(victim, value)
                         || !MeleeHitGeometry.InReach(transform.position, direction, collider.bounds.center, pendingRange)
                         || !MeleeHitGeometry.TouchesSphere(collider, center, radius)
                         || Physics.Linecast(origin, collider.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
@@ -205,9 +217,12 @@ namespace SmallArena.Networking
             var impulseDirection = target != null ? target.transform.position - transform.position : direction;
             impulseDirection.y = 0;
             if (impulseDirection.sqrMagnitude < .000001f) impulseDirection = direction;
-            PublishImpact(value, hit.Point, target, hit.Contact && target == null, impulseDirection);
+            // Contact can run after a respawn. An accepted swing may still hit a
+            // retained same-life body, but must not resolve onto its replacement life.
+            var validTarget = IsPendingTarget(target, value);
+            PublishImpact(value, hit.Point, validTarget ? target : null, hit.Contact && !validTarget, impulseDirection);
         }
-        public override void OnStopServer() { health.OnLifecycleChanged -= InvalidatePending; pendingAttack = default; attackPoseUntil = 0; }
-        private void OnDisable() { if (isServer) pendingAttack = default; attackPoseUntil = 0; }
+        public override void OnStopServer() { health.OnLifecycleChanged -= InvalidatePending; pendingAttack = default; pendingTargetLives.Clear(); attackPoseUntil = 0; }
+        private void OnDisable() { if (isServer) { pendingAttack = default; pendingTargetLives.Clear(); } attackPoseUntil = 0; }
     }
 }

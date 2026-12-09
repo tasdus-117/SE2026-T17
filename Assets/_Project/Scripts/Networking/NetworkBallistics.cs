@@ -72,7 +72,11 @@ namespace SmallArena.Networking
             // Capture damage before a throw removes its buff, or a later weapon switch changes it.
             value.Damage = value.IsThrow ? 1 : value.Weapon == WeaponMode.Ranged ? executingDamage : value.Damage;
             LastExecution = value;
-            if (value.ContactAt > value.ServerTime) pendingAttack = value;
+            if (value.ContactAt > value.ServerTime)
+            {
+                CapturePendingTargetLives();
+                pendingAttack = value;
+            }
             if (value.IsThrow || value.Weapon == WeaponMode.Ranged)
             {
                 ServerLaunch(value, pendingDrop); pendingDrop = null;

@@ -23,7 +23,7 @@ namespace SmallArena.Tests.PlayMode
         private NetworkHealth ServerOwner => ownerServer.GetComponent<NetworkHealth>();
         private NetworkHealth ServerOther => otherServer.GetComponent<NetworkHealth>();
         private IEnumerator StartSession(int lives = 0, double duration = 8, double countdown = .5,
-            double speed = 5, double timeout = .25, double respawn = .3)
+            double speed = 5, double timeout = .25, double respawn = .3, double protection = .01, double separation = 1)
         {
             yield return StartWorld();
             NetworkClient.localPlayer.GetComponent<NetworkMovement>().SubmitInput(Vector2.zero, false);
@@ -37,13 +37,172 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(prefab, Is.Not.Null); NetworkClient.RegisterPrefab(prefab);
             lifecycle = manager.gameObject.AddComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
-                matchDurationSeconds: duration, respawnDelaySeconds: respawn, minimumSafeSpawnDistanceMetres: 1,
+                matchDurationSeconds: duration, respawnDelaySeconds: respawn, minimumSafeSpawnDistanceMetres: separation,
                 maxHorizontalSpeedMetresPerSecond: speed, validInputTimeoutSeconds: timeout,
-                spawnProtectionSeconds: .01, countdownDurationSeconds: countdown, maximumLives: lives), prefab, floor.GetComponent<BoxCollider>());
+                spawnProtectionSeconds: protection, countdownDurationSeconds: countdown, maximumLives: lives), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("native-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             yield return Until(() => owner.IsLifecycleBound && other.IsLifecycleBound && owner.MatchPhase == MatchLifecyclePhase.Countdown);
         }
         private IEnumerator Live() => Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && owner.CanAct && other.CanAct);
+
+        // Drive the production Update at deterministic monotonic times, without a frame
+        // between the before/at/after assertions. Reflection is confined to the test clock.
+        private void RespawnTick(double now)
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(ServerMatchLifecycleController).GetField("lastServerTime", flags).SetValue(lifecycle, now);
+            typeof(ServerMatchLifecycleController).GetMethod("Update", flags).Invoke(lifecycle, null);
+        }
+
+        [UnityTest] public IEnumerator TV2008_DeadlineCommitsOnce_ProtectionHasInclusiveExpiry()
+        {
+            yield return StartSession(duration: 30, respawn: 3, protection: 1, separation: 1.5);
+            yield return Live();
+            yield return Until(() => lifecycle.Session.ByConnection(2).Character.CanReceiveDamage(NetworkTime.localTime));
+            var participant = lifecycle.Session.ByConnection(2);
+            Assert.That(ServerOther.TakeDamage(10), Is.True);
+            var deadline = participant.Character.RespawnAtSeconds.Value;
+            var corpse = otherServer.transform.position;
+            RespawnTick(deadline - .000001);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(1));
+            Assert.That(ServerOther.CurrentHealth, Is.Zero);
+            Assert.That(ServerOther.CanAct, Is.False);
+            Assert.That(otherServer.transform.position, Is.EqualTo(corpse));
+            var publishedAtSpawn = 0;
+            System.Action observe = () => {
+                if (ServerOther.LifeId != 2) return;
+                publishedAtSpawn++;
+                Assert.That(otherServer.transform.position, Is.EqualTo(new Vector3(1003, 1.04f, 1003)));
+            };
+            ServerOther.OnLifecycleChanged += observe;
+            RespawnTick(deadline);
+            ServerOther.OnLifecycleChanged -= observe;
+            Assert.That(publishedAtSpawn, Is.GreaterThan(0), "Pose must precede new-life publication.");
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2));
+            Assert.That(ServerOther.CurrentHealth, Is.EqualTo(10));
+            Assert.That(ServerOther.CanAct, Is.True, "Protection permits movement.");
+            Assert.That(participant.Deaths, Is.EqualTo(1));
+            Assert.That(participant.Character.Loadout, Is.EqualTo(CombatLoadout.Empty));
+            Assert.That(participant.Character.ProtectionUntilSeconds, Is.EqualTo(deadline + 1));
+            RespawnTick(deadline + .000001);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2));
+            RespawnTick(deadline + 1 - .000001);
+            Assert.That(ServerOther.TryBeginRuntimeAttack(), Is.False);
+            Assert.That(ServerOther.TakeDamage(1), Is.False);
+            RespawnTick(deadline + 1);
+            Assert.That(ServerOther.TryBeginRuntimeAttack(), Is.True);
+            Assert.That(ServerOther.TakeDamage(1), Is.True);
+            yield return Until(() => other.LifeId == 2 && other.CurrentHealth == 9);
+        }
+
+        [UnityTest] public IEnumerator TV2008_AllBlockedWaitsUntilExactRetry_ThenPublishesOneLife()
+        {
+            yield return StartSession(duration: 30, respawn: 3, separation: 1.5);
+            yield return Live();
+            var markers = NetworkManager.startPositions.Where(t => t.name == "Combat start").ToArray();
+            var blockers = markers.Select(marker => {
+                var cube = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); cube.layer = 6;
+                cube.transform.position = marker.position; cube.transform.localScale = Vector3.one * 2;
+                return cube.GetComponent<Collider>();
+            }).ToArray();
+            Assert.That(ServerOther.TakeDamage(10), Is.True);
+            var deadline = lifecycle.Session.ByConnection(2).Character.RespawnAtSeconds.Value;
+            var corpse = otherServer.transform.position;
+            RespawnTick(deadline);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(1));
+            Assert.That(ServerOther.CurrentHealth, Is.Zero);
+            Assert.That(otherServer.transform.position, Is.EqualTo(corpse));
+            Assert.That(otherServer.GetComponent<CharacterController>().enabled, Is.False);
+            blockers[1].enabled = false;
+            RespawnTick(deadline + .5 - .000001);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(1));
+            RespawnTick(deadline + .5);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2));
+            Assert.That(otherServer.transform.position, Is.EqualTo(new Vector3(1003, 1.04f, 1003)));
+            RespawnTick(deadline + 1);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2));
+            yield return Until(() => other.LifeId == 2 && other.CurrentHealth == 10
+                && Vector3.Distance(other.transform.position, otherServer.transform.position) < .05f);
+        }
+
+        [UnityTest] public IEnumerator TV2008_GeometryRejectsFootprintCoverCapsule_AndAcceptsDistanceBoundary()
+        {
+            yield return StartSession(duration: 30, separation: 1.5); yield return Live();
+            var markers = NetworkManager.startPositions.Where(t => t.name == "Combat start").ToArray();
+            var method = typeof(ServerMatchLifecycleController).GetMethod("TrySpawnPosition", BindingFlags.Instance | BindingFlags.NonPublic);
+            System.Func<bool> choose = () => (bool)method.Invoke(lifecycle, new object[] { ServerOther, 1, Vector3.zero });
+            System.Action<Vector3> place = point => { foreach (var marker in markers) marker.position = point; Physics.SyncTransforms(); };
+            place(new Vector3(1003, 500, 1003));
+            Assert.That(choose(), Is.True, "Marker height does not replace designated ground.");
+            lifecycle.ArenaFloor.enabled = false;
+            Assert.That(choose(), Is.False); lifecycle.ArenaFloor.enabled = true;
+            place(new Vector3(1009.75f, 1, 1003));
+            Assert.That(choose(), Is.False, "Center inside floor is insufficient for full capsule footprint.");
+            place(new Vector3(1003, 500, 1003));
+            var blocker = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); blocker.layer = 6;
+            blocker.transform.position = new Vector3(1003, 1, 1003); Physics.SyncTransforms();
+            Assert.That(choose(), Is.False, "Cover top is not the designated floor.");
+            blocker.layer = 7; Physics.SyncTransforms();
+            Assert.That(choose(), Is.False, "Player-layer capsule overlap also blocks placement.");
+            blocker.SetActive(false);
+            foreach (var distance in new[] { 1.499f, 1.5f, 1.501f })
+            {
+                ownerServer.transform.position = new Vector3(1003 - distance, 1.04f, 1003);
+                Physics.SyncTransforms();
+                Assert.That(choose(), Is.EqualTo(distance >= 1.5f), "Live-player separation " + distance);
+            }
+        }
+
+        [UnityTest] public IEnumerator TV2008_StaleCallbackDuringNextDeathCannotReviveOrTeleport()
+        {
+            yield return StartSession(duration: 30); yield return Live();
+            Assert.That(ServerOther.TakeDamage(10), Is.True);
+            var participant = lifecycle.Session.ByConnection(2);
+            var firstDeadline = participant.Character.RespawnAtSeconds.Value;
+            RespawnTick(firstDeadline);
+            RespawnTick(firstDeadline + .02);
+            Assert.That(ServerOther.TakeDamage(10), Is.True);
+            var secondDeadline = participant.Character.RespawnAtSeconds.Value;
+            var corpse = otherServer.transform.position;
+            Assert.That(lifecycle.Session.TryRespawn(participant.ParticipantId, 1, secondDeadline, true), Is.False);
+            lifecycle.PublishNow();
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2)); Assert.That(ServerOther.CurrentHealth, Is.Zero);
+            Assert.That(otherServer.transform.position, Is.EqualTo(corpse));
+            RespawnTick(secondDeadline);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(3));
+            Assert.That(ServerOther.CurrentHealth, Is.EqualTo(10));
+            Assert.That(lifecycle.Session.TryRespawn(participant.ParticipantId, 2, secondDeadline, true), Is.False);
+            lifecycle.PublishNow(); Assert.That(ServerOther.LifeId, Is.EqualTo(3));
+        }
+
+        [UnityTest] public IEnumerator TV2008_RetainedPendingLifeCannotSpawnBeforeAck_OrAfterReset()
+        {
+            yield return StartSession(duration: 30); yield return Live();
+            Assert.That(ServerOther.TakeDamage(10), Is.True);
+            var session = lifecycle.Session; var participant = session.ByConnection(2);
+            var deadline = participant.Character.RespawnAtSeconds.Value;
+            var connection = NetworkServer.connections[2];
+            lifecycle.Retain(connection, deadline + 10);
+            RespawnTick(deadline);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(1)); Assert.That(ServerOther.CanAct, Is.False);
+            Assert.That(lifecycle.Rebind(connection, ServerOther, 2), Is.True);
+            lifecycle.CommitReconnect(participant.ParticipantId, 1);
+            RespawnTick(deadline);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(1));
+            Assert.That(ServerOther.IsBindingReady, Is.False);
+            lifecycle.CommitReconnect(participant.ParticipantId, 2);
+            RespawnTick(deadline);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2));
+            RespawnTick(deadline + .02);
+            Assert.That(ServerOther.TakeDamage(10), Is.True);
+            var corpse = otherServer.transform.position;
+            lifecycle.ResetForLobby();
+            Assert.That(session.TryRespawn(participant.ParticipantId, 2, deadline + 1, true), Is.False);
+            RespawnTick(deadline + 1);
+            Assert.That(lifecycle.Session, Is.Null);
+            Assert.That(ServerOther.LifeId, Is.EqualTo(2));
+            Assert.That(otherServer.transform.position, Is.EqualTo(corpse));
+        }
 
         [UnityTest] public IEnumerator RuntimeDeathRespawnBetweenObservations_ClearsFreshIntentAndRetainsWatermarks()
         {

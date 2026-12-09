@@ -135,8 +135,8 @@ namespace SmallArena.Client.UI
             if (selectedRow != null)
             {
                 var replacement = rows.Take(activeRows).FirstOrDefault(row => row.Root.name == selectedRow)?.Button;
-                if (replacement != null && replacement.IsActive() && replacement.IsInteractable())
-                    EventSystem.current.SetSelectedGameObject(replacement.gameObject);
+                EventSystem.current.SetSelectedGameObject(
+                    replacement != null && replacement.IsActive() && replacement.IsInteractable() ? replacement.gameObject : null);
             }
             emptyText.gameObject.SetActive(activeRows == 0);
             FocusAvailable(state.Busy ? GetComponent<LobbyRoomView>()?.BackButton : hostButton);

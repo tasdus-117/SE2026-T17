@@ -59,6 +59,14 @@ namespace SmallArena.Tests.PlayMode
             NetworkServer.DisconnectAll();
             yield return Until(() => !NetworkClient.active && screen.Visible);
             Assert.That(screen.StatusText, Does.Contain("Disconnected"), "A disconnect while the Hub is hidden must be reported on return.");
+            NetworkServer.Shutdown();
+            yield return Until(() => !MatchSessionNavigation.IsReturning && SceneManager.GetActiveScene().name == "MainMenu"
+                && UnityEngine.Object.FindAnyObjectByType<LobbyRoomView>() != null);
+            yield return null;
+            var returned = UnityEngine.Object.FindAnyObjectByType<LobbyRoomView>();
+            Assert.That(returned.GetComponent<MultiplayerHubView>().Visible, Is.True);
+            Assert.That(returned.ErrorVisible && returned.ErrorMessage.Contains("Connection lost"), Is.True);
+            manager = (ArenaNetworkManager)NetworkManager.singleton;
         }
 
         [UnityTest]

@@ -19,6 +19,11 @@ and resolves once at server contact time: slipper 0.08 s, broom 0.20 s. Unarmed
 contact remains immediate. The last durability use resolves with its captured
 weapon even though the loadout becomes empty. Impact confirmation is distinct
 from acceptance. Stale life/binding/session and terminal-phase contact is canceled.
+FR-205: pending melee captures same-session target netId/LifeId pairs before
+deferral, like bullets/throws. Contact may hit only a captured, unchanged target
+life; a replacement life stays untouched even after protection expires. A target
+rebind retaining that life remains eligible. This is a server-local guard with
+no wire change; see [TV2-007 evidence](../testing/tv2-007-results.md).
 Protection uses the existing half-open interval ending at ProtectionUntil; it
 rejects damage and knockback from melee, projectiles and throws. Reconnect never
 adds time. Impulses are computed by authority and integrated through the existing

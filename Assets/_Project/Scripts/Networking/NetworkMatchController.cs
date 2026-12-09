@@ -25,7 +25,16 @@ namespace SmallArena.Networking
     public sealed class NetworkMatchController : NetworkBehaviour
     {
         [SyncVar] private string sessionId = "";
-        [SyncVar] private MatchLifecyclePhase phase;
+        [SyncVar(hook = nameof(PhaseChanged))] private MatchLifecyclePhase phase;
+        private void PhaseChanged(MatchLifecyclePhase previous, MatchLifecyclePhase current)
+        {
+            if (NetworkManager.singleton is ArenaNetworkManager manager) manager.ObserveClientMatchPhase(current);
+        }
+        public override void OnStartClient()
+        {
+            base.OnStartClient();
+            PhaseChanged(phase, phase);
+        }
         [SyncVar] private double matchClock;
         [SyncVar] private double phaseDeadline;
         [SyncVar] private double sampledAt;

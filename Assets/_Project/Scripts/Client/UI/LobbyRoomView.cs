@@ -36,6 +36,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI leadershipNoticeText = null, leaveHintText = null;
         private string observedRoom, observedLeader, leadershipNotice = "";
         private bool observedOnlineRoom;
+        private bool? startReady;
         [SerializeField] private TextMeshProUGUI startReasonText = null;
         public string StartReason { get; private set; } = "";
         public void SetOnlineSession(bool online) => onlineSession = online;
@@ -160,7 +161,14 @@ namespace SmallArena.Client.UI
             readyLabel.text = local.IsReady ? "Not Ready" : "Ready";
             readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && members.Any(m => m.ConnectionId == snapshot.LocalConnectionId) && !local.IsDisconnectedGrace;
             startButton.gameObject.SetActive(local.IsLeader);
-            startButton.interactable = local.IsLeader && !local.IsDisconnectedGrace && snapshot.CanStart;
+            var canStart = local.IsLeader && !local.IsDisconnectedGrace && snapshot.Phase == LobbyPhase.Waiting
+                && members.Length >= 2 && snapshot.CanStart;
+            startButton.interactable = canStart;
+            if (startReady != canStart)
+            {
+                PocketArenaStyle.Button(startButton, canStart);
+                startReady = canStart;
+            }
             leaveButton.interactable = snapshot.Phase == LobbyPhase.Waiting;
             var leaderName = onlineSession ? "Leader" : "Host";
             StartReason = snapshot.Phase == LobbyPhase.Loading ? "Starting match..."

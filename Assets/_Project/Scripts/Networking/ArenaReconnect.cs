@@ -71,8 +71,15 @@ namespace SmallArena.Networking
                 _ => "Unable to resume this session."
             }), false);
             NetworkClient.RegisterHandler<VoluntaryLeaveAck>(_ => leavingAcknowledged = true);
-            NetworkClient.RegisterHandler<HostedRoomClosedMessage>(_ =>
-            { PrepareVoluntaryExit(); MatchSessionNavigation.RecordNotice("Host closed the room."); MatchSessionNavigation.ReturnToMainMenu(); });
+            NetworkClient.RegisterHandler<HostedRoomClosedMessage>(message =>
+            {
+                var showNotice = RoomDisconnectPolicy.ShowConnectionLost(lobbyAdmitted, clientMatchPhase,
+                    postMatchClosure: message.MatchEnded);
+                PrepareVoluntaryExit();
+                if (showNotice) MatchSessionNavigation.RecordNotice("Host closed the room.");
+                else MatchSessionNavigation.ClearNotice();
+                MatchSessionNavigation.ReturnToRoomBrowser();
+            });
         }
         public bool BeginResumeAdmission(NetworkConnectionToClient connection)
             => connection != null && connection.isAuthenticated && !rejectedConnections.Contains(connection) && pendingRoomAdmissions.Remove(connection);
@@ -96,7 +103,7 @@ namespace SmallArena.Networking
             if (roomEnabled && NetworkServer.active && mode == NetworkManagerMode.Host)
                 foreach (var peer in NetworkServer.connections.Values)
                     if (peer != NetworkServer.localConnection && peer.isAuthenticated)
-                    { closingPeers.Add(peer); peer.Send(new HostedRoomClosedMessage()); }
+                    { closingPeers.Add(peer); peer.Send(new HostedRoomClosedMessage { MatchEnded = clientMatchPhase == MatchLifecyclePhase.Ended }); }
             if (notifyServer && NetworkClient.isConnected && !NetworkClient.activeHost) NetworkClient.Send(new VoluntaryLeaveMessage());
             ClientReconnectChanged?.Invoke();
         }
