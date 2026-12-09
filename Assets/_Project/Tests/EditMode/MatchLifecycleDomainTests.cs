@@ -53,6 +53,51 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.ByParticipant("B").Character.Health, Is.Zero);
             Assert.That(s.TryRespawn("B", 1, 5.5, true), Is.True);
         }
+        [Test] public void TV2008_PreviousLifeCallbackCannotReviveSecondDeath_CurrentLifeCan()
+        {
+            var s = Create(countdown: 0); var b = s.ByParticipant("B");
+            Assert.That(s.TryDamage("B", 1, 10, 1), Is.True);
+            Assert.That(s.TryRespawn("B", 1, 3, true), Is.True);
+            Assert.That(s.TryRespawn("B", 1, 3, true), Is.False);
+            Assert.That(s.TryDamage("B", 2, 10, 4), Is.True);
+            Assert.That(s.TryRespawn("B", 1, 6, true), Is.False);
+            Assert.That(b.LifeId, Is.EqualTo(2)); Assert.That(b.Character.Health, Is.Zero);
+            Assert.That(b.Deaths, Is.EqualTo(2));
+            Assert.That(s.TryRespawn("B", 2, 6, true), Is.True);
+            Assert.That(b.LifeId, Is.EqualTo(3)); Assert.That(b.Character.Health, Is.EqualTo(10));
+        }
+
+        [Test] public void TV2008_RetainedDeadLifeWaitsForCurrentBindingAck()
+        {
+            var s = Create(countdown: 0); var b = s.ByParticipant("B");
+            s.AssignPlayerSession(2, "retained", 1);
+            Assert.That(s.TryDamage("B", 1, 10, 1), Is.True);
+            Assert.That(s.RetainConnection(2, 1), Is.True);
+            Assert.That(s.TryRespawn("B", 1, 3, true), Is.False);
+            Assert.That(s.RebindConnection("B", 3, 2, 3), Is.True);
+            Assert.That(s.CommitBinding("B", 1, 3), Is.False);
+            Assert.That(s.TryRespawn("B", 1, 3, true), Is.False);
+            Assert.That(b.LifeId, Is.EqualTo(1));
+            Assert.That(b.Character.RespawnAtSeconds, Is.EqualTo(3));
+            Assert.That(s.CommitBinding("B", 2, 3), Is.True);
+            Assert.That(s.TryRespawn("B", 1, 3, true), Is.True);
+            Assert.That(b.LifeId, Is.EqualTo(2)); Assert.That(b.Deaths, Is.EqualTo(1));
+        }
+
+        [Test] public void TV2008_ExactMatchDeadlineAndTeardownCancelRespawn()
+        {
+            var s = Create(countdown: 0);
+            Assert.That(s.TryDamage("B", 1, 10, 8), Is.True);
+            s.Tick(10);
+            Assert.That(s.TryRespawn("B", 1, 10, true), Is.False);
+            Assert.That(s.ByParticipant("B").LifeId, Is.EqualTo(1));
+            s.Teardown(10);
+            Assert.That(s.TryRespawn("B", 1, 10, true), Is.False);
+            var next = Create(countdown: 0);
+            Assert.That(next.TryRespawn("B", 1, 3, true), Is.False, "Same local ID in a new runtime is not pending.");
+            Assert.That(next.ByParticipant("B").LifeId, Is.EqualTo(1));
+        }
+
         [Test] public void FiniteStockExhaustionEndsMatchWithoutRespawn()
         {
             var s = Create(1); s.Tick(3); s.TryDamage("B", 1, 10, 3);
