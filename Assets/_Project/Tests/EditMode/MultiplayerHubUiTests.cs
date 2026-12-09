@@ -7,6 +7,31 @@ namespace SmallArena.Tests.EditMode
 {
     public sealed class MultiplayerHubUiTests
     {
+        [TestCase("", 7777)] [TestCase("7778", 7778)]
+        public void DirectConnect_UsesExplicitOrDefaultPort_AndLocksOneRequest(string port, int expected)
+        {
+            var browser = new Browser();
+            using (var state = new RoomBrowserState(browser))
+            {
+                state.Show(0); state.JoinDirect(" 127.0.0.1 ", port); state.JoinDirect("localhost", port);
+                Assert.That(browser.DirectHost, Is.EqualTo("127.0.0.1"));
+                Assert.That(browser.DirectPort, Is.EqualTo(expected)); Assert.That(browser.DirectRequests, Is.EqualTo(1));
+                Assert.That(state.Busy, Is.True);
+                state.ReportConnectionState(false, "Connection failed"); Assert.That(state.Busy, Is.False);
+            }
+        }
+        [TestCase("", "7777")] [TestCase("127.0.0.1:7778", "7778")]
+        [TestCase("localhost", "0")] [TestCase("localhost", "65536")] [TestCase("localhost", "abc")]
+        public void InvalidDirectEndpoint_DoesNotStartConnection(string host, string port)
+        {
+            var browser = new Browser();
+            using (var state = new RoomBrowserState(browser))
+            {
+                state.Show(0); state.JoinDirect(host, port);
+                Assert.That(browser.DirectRequests, Is.Zero); Assert.That(state.Busy, Is.False);
+                Assert.That(state.Status, Does.Contain("Host/IP and Port"));
+            }
+        }
         private sealed class Browser : IRoomBrowserPort
         {
             public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
@@ -27,6 +52,9 @@ namespace SmallArena.Tests.EditMode
             public string JoinedCode;
             public Action<RoomJoinFailureReason> Pending;
             public void SetBrowsing(bool active) => Browsing = active;
+            public string DirectHost; public ushort DirectPort; public int DirectRequests;
+            public void JoinDirectRoom(string host, ushort port = 7777)
+            { DirectHost = host; DirectPort = port; DirectRequests++; }
             public void StartHostedRoom(string roomName = null, bool isPublic = true) { Assert.That(isPublic, Is.True); Hosts++; }
             public bool TryJoinRoomByCode(string code, out RoomJoinFailureReason reason) { reason = RoomJoinFailureReason.None; return true; }
             public void JoinRoomByCode(string code, Action<RoomJoinFailureReason> completed) { JoinedCode = code; Pending = completed; }

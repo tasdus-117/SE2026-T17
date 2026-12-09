@@ -62,11 +62,26 @@ namespace SmallArena.Networking
         public void JoinRoom(string address)
         {
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
+            ConnectRoomClient(string.IsNullOrWhiteSpace(address) ? "localhost" : address.Trim());
+        }
+
+        public void JoinDirectRoom(string host, ushort port = 7777)
+        {
+            if (!roomEnabled || NetworkClient.active) return;
+            if (string.IsNullOrWhiteSpace(host) || Uri.CheckHostName(host.Trim()) == UriHostNameType.Unknown || port == 0)
+                throw new ArgumentException("Enter a host/IP and a port between 1 and 65535.");
+            if (!(transport is PortTransport portTransport)) throw new InvalidOperationException("Port-based transport required.");
+            portTransport.Port = port;
+            ConnectRoomClient(host.Trim());
+        }
+        private void ConnectRoomClient(string host)
+        {
+            CancelRoomCodeJoin();
             ConfigureRoom();
             ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Lan;
             expectedJoinEndpoint = null; lobbyAdmitted = false;
             expectedDirectoryRoom = expectedDirectoryCode = null;
-            networkAddress = string.IsNullOrWhiteSpace(address) ? "localhost" : address.Trim();
+            networkAddress = host;
             ConnectionStatus = "Connecting...";
             StartClient();
             RoomChanged?.Invoke();

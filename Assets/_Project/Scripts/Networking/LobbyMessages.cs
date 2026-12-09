@@ -21,6 +21,7 @@ namespace SmallArena.Networking
         public string RoomInstanceId;
         public string LobbySessionId;
         public bool IsPublic;
+        public bool IsDedicatedServer;
         public LobbyPhase Phase;
         public int LocalConnectionId;
         public bool CanStart;

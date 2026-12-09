@@ -53,6 +53,7 @@ namespace SmallArena.Tests.PlayMode
             public Action<RoomJoinFailureReason> Pending;
             public readonly List<RoomListingInfo> Rooms = new List<RoomListingInfo>();
             public void SetBrowsing(bool value) => Browsing = value;
+            public void JoinDirectRoom(string host, ushort port = 7777) { }
             public void StartHostedRoom(string roomName = null, bool isPublic = true) => Creates++;
             public bool TryJoinRoomByCode(string code, out RoomJoinFailureReason failure) { failure = RoomJoinFailureReason.RoomNotFound; return false; }
             public void JoinRoomByCode(string code, Action<RoomJoinFailureReason> completed) { Joins++; Pending = completed; }
@@ -163,6 +164,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hint.text, Does.Contain("host keeps").And.Not.Contain("closes"));
             snapshot.Members[0].IsHost = true; view.SetOnlineSession(true); view.Render(snapshot, false, "");
             Assert.That(hint.text, Does.Contain("dedicated room stays open").And.Not.Contain("closes"));
+            view.SetOnlineSession(false); snapshot.IsDedicatedServer = true; view.Render(snapshot, false, "");
+            Assert.That(hint.text, Does.Contain("dedicated room stays open").And.Not.Contain("closes"));
+            Assert.That(view.SlotName(0), Does.Contain("Leader").And.Not.Contain("Host"));
+            snapshot.Members[0].ConnectionId = 5; view.Render(snapshot, false, "");
+            var notice = view.GetComponentsInChildren<TMPro.TMP_Text>(true).Single(t => t.name == "LeadershipNotice");
+            Assert.That(notice.text, Does.Contain("now the Leader"));
             yield return null;
         }
 

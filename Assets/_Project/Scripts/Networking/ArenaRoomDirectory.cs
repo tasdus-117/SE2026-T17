@@ -51,7 +51,7 @@ namespace SmallArena.Networking
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
             var name = roomName ?? "Small Arena";
             _ = new RoomListingInfo("AAAAAA", name, "Host", 0);
-            if (Directory()?.IsAvailable != true) { RoomChanged?.Invoke(); return; }
+            Directory(); // Discovery is optional; direct admission only needs a valid room identity.
             CancelRoomCodeJoin();
             hostedRoomName = name; IsRoomPublic = isPublic;
             if (!(transport is PortTransport portTransport))
@@ -65,8 +65,6 @@ namespace SmallArena.Networking
                 try
                 {
                     StartHost();
-                    if (roomDirectory?.IsAvailable != true)
-                    { RollbackLanHostStartup(); ConnectionStatus = "Room directory unavailable."; }
                     break;
                 }
                 catch (SocketException error)
@@ -127,11 +125,12 @@ namespace SmallArena.Networking
         private void BeginDirectoryHosting()
         {
             var directory = Directory();
-            if (directory?.IsAvailable != true) return;
             RoomInstanceId = Guid.NewGuid().ToString("N");
-            CurrentRoomCode = assignedRoomCode ?? RoomCodeGenerator.Generate(code => directory.ResolveRoomCode(code).FailureReason != RoomJoinFailureReason.RoomNotFound);
-            if (assignedRoomCode != null && directory.ResolveRoomCode(assignedRoomCode).FailureReason != RoomJoinFailureReason.RoomNotFound)
-                CurrentRoomCode = RoomCodeGenerator.Generate(code => directory.ResolveRoomCode(code).FailureReason != RoomJoinFailureReason.RoomNotFound);
+            Func<string, bool> inUse = code => directory?.IsAvailable == true
+                && directory.ResolveRoomCode(code).FailureReason != RoomJoinFailureReason.RoomNotFound;
+            CurrentRoomCode = assignedRoomCode ?? RoomCodeGenerator.Generate(inUse);
+            if (assignedRoomCode != null && inUse(assignedRoomCode))
+                CurrentRoomCode = RoomCodeGenerator.Generate(inUse);
             directoryPhase = RoomDirectoryPhase.Lobby; directoryPlayers = 0;
             PublishDirectoryRoom();
         }

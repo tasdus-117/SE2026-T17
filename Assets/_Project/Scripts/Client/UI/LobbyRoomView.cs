@@ -102,7 +102,7 @@ namespace SmallArena.Client.UI
         { observedOnlineRoom = false; observedRoom = observedLeader = null; leadershipNotice = ""; }
         private void RenderLeaderNotice(LobbySnapshot snapshot, LobbyMember[] members)
         {
-            if (!onlineSession || snapshot.Phase == LobbyPhase.Offline) ResetLeaderNotice();
+            if (!(onlineSession || snapshot.IsDedicatedServer) || snapshot.Phase == LobbyPhase.Offline) ResetLeaderNotice();
             else
             {
                 var leader = members.FirstOrDefault(member => member.IsLeader);
@@ -145,7 +145,7 @@ namespace SmallArena.Client.UI
                 var member = members.FirstOrDefault(item => item.SlotIndex == index);
                 if (index < slotNames.Length && slotNames[index] != null)
                     slotNames[index].text = occupied
-                        ? $"{index + 1}. Player {member.ConnectionId + 1}{(member.IsLeader ? (onlineSession ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
+                        ? $"{index + 1}. Player {member.ConnectionId + 1}{(member.IsLeader ? (onlineSession || snapshot.IsDedicatedServer ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
                         : $"{index + 1}. Empty slot";
                 if (index < slotStatuses.Length && slotStatuses[index] != null)
                 {
@@ -157,7 +157,8 @@ namespace SmallArena.Client.UI
             var local = members.FirstOrDefault(member => member.ConnectionId == snapshot.LocalConnectionId);
             RenderLeaderNotice(snapshot, members);
             if (leaveHintText != null) leaveHintText.text = inRoom ? SessionUiText.LeaveHint(
-                onlineSession ? SmallArena.Domain.RoomSessionMode.Online : SmallArena.Domain.RoomSessionMode.Lan, local.IsLeader) : "";
+                onlineSession ? SmallArena.Domain.RoomSessionMode.Online : SmallArena.Domain.RoomSessionMode.Lan,
+                local.IsLeader && !snapshot.IsDedicatedServer, dedicatedServer: snapshot.IsDedicatedServer) : "";
             readyLabel.text = local.IsReady ? "Not Ready" : "Ready";
             readyButton.interactable = snapshot.Phase == LobbyPhase.Waiting && members.Any(m => m.ConnectionId == snapshot.LocalConnectionId) && !local.IsDisconnectedGrace;
             startButton.gameObject.SetActive(local.IsLeader);
@@ -170,7 +171,7 @@ namespace SmallArena.Client.UI
                 startReady = canStart;
             }
             leaveButton.interactable = snapshot.Phase == LobbyPhase.Waiting;
-            var leaderName = onlineSession ? "Leader" : "Host";
+            var leaderName = onlineSession || snapshot.IsDedicatedServer ? "Leader" : "Host";
             StartReason = snapshot.Phase == LobbyPhase.Loading ? "Starting match..."
                 : !local.IsLeader ? "Waiting for the " + leaderName + " to start."
                 : members.Length < 2 ? "Need at least 2 players to start."

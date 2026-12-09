@@ -37,6 +37,8 @@ namespace SmallArena.Tests.PlayMode
             public int Refreshes;
             public bool Browsing;
             public void SetBrowsing(bool active) => Browsing=active;
+            public string DirectHost; public ushort DirectPort; public int DirectCalls;
+            public void JoinDirectRoom(string host, ushort port = 7777) { DirectHost = host; DirectPort = port; DirectCalls++; }
             public void StartHostedRoom(string roomName=null,bool isPublic=true) { }
             public bool TryJoinRoomByCode(string code,out RoomJoinFailureReason failure) { failure=RoomJoinFailureReason.RoomNotFound; return false; }
             public void JoinRoomByCode(string code,Action<RoomJoinFailureReason> completed) => completed(RoomJoinFailureReason.RoomNotFound);
@@ -49,6 +51,21 @@ namespace SmallArena.Tests.PlayMode
             public Observer(int id) : base(id) { isAuthenticated=true; }
             protected override void SendToTransport(ArraySegment<byte> data,int channelId=Channels.Reliable) { }
             public override void Disconnect() { }
+        }
+        [UnityTest] public IEnumerator DirectPanel_ValidatesPortAndSubmitsOnceWithoutLegacyAddressPanel()
+        {
+            var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
+            var browser = new Browser(); hub.Bind(browser); OpenPanel();
+            var direct = hub.GetComponent<MultiplayerHubView>().DirectConnect;
+            direct.Open.onClick.Invoke(); direct.Host.text = " 127.0.0.1 "; direct.Port.text = "0";
+            direct.Connect.onClick.Invoke();
+            Assert.That(browser.DirectCalls, Is.Zero); Assert.That(direct.Status.text, Does.Contain("Host/IP and Port"));
+            direct.Port.text = "7778"; direct.Connect.onClick.Invoke(); direct.Connect.onClick.Invoke();
+            Assert.That(browser.DirectCalls, Is.EqualTo(1)); Assert.That(browser.DirectHost, Is.EqualTo("127.0.0.1"));
+            Assert.That(browser.DirectPort, Is.EqualTo(7778)); Assert.That(direct.Connect.interactable, Is.False);
+            hub.ReportConnectionState(false, "Unable to join");
+            Assert.That(direct.Connect.interactable, Is.True); Assert.That(direct.Status.text, Does.Contain("Unable to join"));
+            direct.Cancel.onClick.Invoke(); yield return null;
         }
         private static ushort FreePort()
         {

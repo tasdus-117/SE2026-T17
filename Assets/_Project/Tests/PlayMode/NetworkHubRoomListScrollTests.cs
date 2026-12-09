@@ -29,6 +29,7 @@ namespace SmallArena.Tests.PlayMode
             public readonly List<RoomListingInfo> Rooms = new List<RoomListingInfo>();
             public bool SelectDirectoryMode(RoomSessionMode mode) => mode == RoomSessionMode.Lan;
             public void SetBrowsing(bool active) { }
+            public void JoinDirectRoom(string host, ushort port = 7777) { }
             public void StartHostedRoom(string roomName = null, bool isPublic = true) { }
             public bool TryJoinRoomByCode(string code, out RoomJoinFailureReason failure) { failure = RoomJoinFailureReason.RoomNotFound; return false; }
             public void JoinRoomByCode(string code, Action<RoomJoinFailureReason> completed) => completed(RoomJoinFailureReason.RoomNotFound);
