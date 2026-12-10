@@ -26,6 +26,12 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class ClientAuthOnlineHubTests : LobbyTestFixture
     {
+        [TestCase(1920,1080,1440,810)] [TestCase(2560,1440,1920,1080)]
+        [TestCase(1366,768,1280,720)] [TestCase(1280,720,1280,720)]
+        [TestCase(1024,600,1024,600)] [TestCase(0,0,1,1)]
+        public void WindowedSize_UsesThreeQuarterWorkAreaWithSafeMinimumAndMonitorClamp(int width, int height, int expectedWidth, int expectedHeight)
+            => Assert.That(ScreenDisplayController.WindowedResolutionFor(width, height), Is.EqualTo(new Vector2Int(expectedWidth, expectedHeight)));
+
         [Test]
         public void AuthStartup_InteractiveOnly_PreservesHeadlessAndEveryAutomatedRole()
         {
@@ -559,15 +565,43 @@ namespace SmallArena.Tests.PlayMode
                         root.Q<TextField>("AuthUsername").value = "player";
                         Assert.That(root.Q<TextField>("AuthDisplayName"), Is.Null);
                         Assert.That(root.Q<TextField>("AuthPassword").label, Is.EqualTo("Password"));
-                        foreach (var size in new[] { new Vector2(1280,720), new Vector2(1920,1080) })
+                        foreach (var size in new[] { new Vector2(1280,720), new Vector2(1920,1080), new Vector2(1024,576), new Vector2(1280,420) })
                         {
                             root.style.width = size.x; root.style.height = size.y;
-                            yield return null; yield return null;
-                            var left = root.Q<VisualElement>("AuthPanel"); var stage = root.Q<VisualElement>("AuthShowcase");
+                            yield return null; yield return null; yield return null;
+                            var left = root.Q<ScrollView>("AuthPanel"); var stage = root.Q<VisualElement>("AuthShowcase");
                             Assert.That(left.worldBound.width, Is.EqualTo(380).Within(1));
-                            Assert.That(stage.worldBound.width, Is.GreaterThanOrEqualTo(size.x * .7f));
+                            Assert.That(stage.worldBound.width, Is.EqualTo(size.x - 380).Within(1));
                             Assert.That(stage.worldBound.xMin, Is.GreaterThanOrEqualTo(left.worldBound.xMax - 1));
                             Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").worldBound.xMax, Is.LessThanOrEqualTo(left.worldBound.xMax));
+                            var area = root.Q<VisualElement>("ShowcaseArtArea"); var hero = root.Q<VisualElement>("ShowcaseHero");
+                            Assert.That(area.worldBound.yMin, Is.GreaterThanOrEqualTo(root.Q<VisualElement>("ShowcaseHeading").worldBound.yMax));
+                            foreach (var part in hero.Children())
+                            {
+                                Assert.That(part.worldBound.yMin, Is.GreaterThanOrEqualTo(area.worldBound.yMin - 1), part.name + " top");
+                                Assert.That(part.worldBound.yMax, Is.LessThanOrEqualTo(area.worldBound.yMax + 1), part.name + " bottom");
+                                Assert.That(part.worldBound.xMin, Is.GreaterThanOrEqualTo(area.worldBound.xMin - 1), part.name + " left");
+                                Assert.That(part.worldBound.xMax, Is.LessThanOrEqualTo(area.worldBound.xMax + 1), part.name + " right");
+                            }
+                            if (size.y >= 720)
+                            {
+                                Assert.That(left.verticalScroller.highValue, Is.LessThanOrEqualTo(1), "All form controls fit at 720p/1080p.");
+                                Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthGuest").worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax));
+                            }
+                            if (size.y == 420)
+                            {
+                                var scroller = left.verticalScroller;
+                                Assert.That(scroller.highValue, Is.GreaterThan(0));
+                                Assert.That(scroller.resolvedStyle.width, Is.EqualTo(6).Within(.1f));
+                                Assert.That(scroller.Q<VisualElement>("unity-low-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                                Assert.That(scroller.Q<VisualElement>("unity-high-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                                var dragger = scroller.Q<VisualElement>("unity-dragger");
+                                Assert.That(dragger.resolvedStyle.backgroundColor.a, Is.EqualTo(.35f).Within(.01f));
+                                Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(3).Within(.1f));
+                                var guest = root.Q<UnityEngine.UIElements.Button>("AuthGuest"); left.ScrollTo(guest); yield return null;
+                                Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
+                                left.scrollOffset = Vector2.zero;
+                            }
                         }
                         root.style.width = StyleKeyword.Null; root.style.height = StyleKeyword.Null;
                         var passphrase = root.Q<TextField>("AuthPassword"); passphrase.value = "a long test passphrase";

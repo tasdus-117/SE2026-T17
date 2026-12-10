@@ -4,10 +4,10 @@
 .account-screen { flex-grow: 1; flex-direction: row; }
 .account-panel { width: 380px; min-width: 380px; max-width: 380px; background-color: #14171F; border-right-width: 1px; border-right-color: #334155; }
 .account-panel > .unity-scroll-view__content-viewport > .unity-scroll-view__content-container { flex-grow: 1; }
-.account-card { flex-grow: 1; padding: 32px; justify-content: center; }
+.account-card { flex-grow: 1; flex-shrink: 0; padding: 16px 32px; justify-content: center; }
 .account-brand { font-size: 26px; -unity-font-style: bold; letter-spacing: 2px; margin-bottom: 8px; }
-.account-subtitle { color: #CBD5E1; font-size: 13px; margin-bottom: 24px; }
-.account-title { font-size: 24px; -unity-font-style: bold; margin-top: 20px; margin-bottom: 12px; }
+.account-subtitle { color: #CBD5E1; font-size: 13px; margin-bottom: 12px; }
+.account-title { font-size: 24px; -unity-font-style: bold; margin-top: 8px; margin-bottom: 8px; }
 .account-tabs { flex-direction: row; }
 .account-tabs Button { flex-grow: 1; background-color: #1E293B; color: #CBD5E1; font-size: 13px; }
 .account-tabs Button.selected { background-color: #263B56; color: #FFFFFF; border-bottom-color: #60A5FA; }
@@ -20,8 +20,8 @@
 .account-secondary:hover { background-color: #334155; }
 .account-card Button:disabled { background-color: #334155; color: #CBD5E1; }
 .account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
-.account-card TextField { flex-direction: column; margin: 12px 0 0 0; }
-.unity-base-field__label { color: #F8FAFC; margin-bottom: 8px; min-width: 0; }
+.account-card TextField { flex-direction: column; margin: 8px 0 0 0; }
+.unity-base-field__label { color: #F8FAFC; margin-bottom: 6px; min-width: 0; }
 .unity-text-field__input, .unity-base-text-field__input,
 .unity-text-field__input:hover, .unity-base-text-field__input:hover,
 .unity-text-field__input:disabled, .unity-base-text-field__input:disabled {
@@ -36,19 +36,20 @@
 .unity-text-field__input:focus, .unity-base-text-field__input:focus { background-color: #263448; color: #F8FAFC; border-color: #93C5FD; }
 .unity-base-text-field__input--placeholder, .unity-text-field__input--placeholder { color: #CBD5E1; }
 .invalid .unity-text-field__input, .invalid .unity-base-text-field__input { border-color: #EF4444; }
-.account-field-error { color: #FCA5A5; white-space: normal; font-size: 11px; min-height: 14px; }
-.account-helper { color: #CBD5E1; white-space: normal; font-size: 13px; margin-top: 8px; }
-.account-feedback { color: #FDE68A; white-space: normal; min-height: 36px; margin: 12px 0 8px 0; font-size: 13px; }
+.account-field-error { color: #FCA5A5; white-space: normal; font-size: 11px; min-height: 13px; }
+.account-helper { color: #CBD5E1; white-space: normal; font-size: 12px; margin-top: 6px; }
+.account-feedback { color: #FDE68A; white-space: normal; min-height: 28px; margin: 8px 0; font-size: 13px; }
 .account-feedback:focus { border-width: 1px; border-color: #93C5FD; }
-.account-divider { color: #CBD5E1; -unity-text-align: middle-center; margin: 4px 0; }
-.auth-showcase { flex-grow: 1; background-color: #0C1824; overflow: hidden; }
+.account-divider { color: #CBD5E1; -unity-text-align: middle-center; margin: 2px 0; }
+.auth-showcase { flex-grow: 1; min-height: 0; padding: 32px 40px; background-color: #0C1824; overflow: hidden; }
 .showcase-grid { position: absolute; top: 32px; bottom: 32px; left: 32px; right: 32px; border-width: 1px; border-color: #243849; border-radius: 12px; }
 .showcase-line { position: absolute; left: 0; right: 0; height: 1px; background-color: #162B39; }
 .showcase-column { position: absolute; top: 0; bottom: 0; width: 1px; background-color: #162B39; }
-.showcase-heading { position: absolute; top: 56px; left: 56px; right: 40px; }
+.showcase-heading { flex-shrink: 0; }
 .showcase-kicker { color: #A7DCCF; font-size: 13px; -unity-font-style: bold; letter-spacing: 3px; }
-.showcase-title { color: #F8FAFC; font-size: 64px; -unity-font-style: bold; margin-top: 16px; }
-.showcase-hero { position: absolute; right: 9%; bottom: 96px; width: 420px; height: 440px; }
+.showcase-title { color: #F8FAFC; font-size: 64px; -unity-font-style: bold; margin-top: 12px; }
+.showcase-art-area { flex-grow: 1; min-height: 0; margin: 16px 0; overflow: hidden; }
+.showcase-hero { position: absolute; right: 0; bottom: 0; width: 420px; height: 440px; transform-origin: right bottom; }
 .hero-halo { position: absolute; left: -48px; top: -40px; width: 480px; height: 480px; border-radius: 240px; background-color: #122C36; border-width: 1px; border-color: #26505A; }
 .hero-platform { position: absolute; left: 0; bottom: 0; width: 420px; height: 88px; border-radius: 44px; background-color: #263D48; border-width: 2px; border-color: #3E6570; }
 .hero-shadow { position: absolute; left: 70px; bottom: 24px; width: 280px; height: 44px; border-radius: 30px; background-color: #0A141E; }
@@ -56,15 +57,23 @@
 .hero-eye-left, .hero-eye-right { position: absolute; top: 150px; width: 19px; height: 34px; border-radius: 12px; background-color: #141E29; }
 .hero-eye-left { left: 158px; } .hero-eye-right { left: 236px; }
 .hero-shine { position: absolute; left: 129px; top: 77px; width: 44px; height: 22px; border-radius: 16px; background-color: #CAEADF; }
-.showcase-footer { position: absolute; left: 56px; bottom: 52px; color: #CBD5E1; font-size: 16px; }
-.showcase-status { position: absolute; right: 48px; bottom: 48px; color: #CBD5E1; background-color: #141F2D; border-width: 1px; border-color: #334155; border-radius: 16px; padding: 8px 16px; font-size: 12px; }
-.auth-showcase.compact .showcase-title { font-size: 46px; }
-.auth-showcase.compact .showcase-heading { left: 40px; top: 40px; }
-.auth-showcase.compact .showcase-hero { right: 40px; bottom: 88px; scale: 0.82 0.82; transform-origin: right bottom; }
-.auth-showcase.compact .showcase-footer { left: 40px; font-size: 13px; }
+.showcase-bottom { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; flex-shrink: 0; }
+.showcase-footer { color: #CBD5E1; font-size: 13px; margin: 6px 16px 6px 0; }
+.showcase-status { color: #CBD5E1; background-color: #141F2D; border-width: 1px; border-color: #334155; border-radius: 16px; padding: 8px 12px; font-size: 12px; }
 .profile-root { color: #F8FAFC; }
 .profile-nameplate { position: absolute; padding: 10px 14px; border-radius: 14px; background-color: rgba(15,23,42,0.9); border-width: 1px; border-color: #64748B; }
 .profile-nameplate TextField { flex-direction: column; margin: 0; }
 .profile-nameplate .unity-base-field__label { font-size: 11px; color: #CBD5E1; margin-bottom: 4px; }
 .profile-nameplate .unity-text-field__input { min-height: 36px; padding: 4px 10px; -unity-text-align: middle-center; -unity-font-style: bold; font-size: 18px; background-color: #0F172A; }
-.profile-feedback { font-size: 11px; min-height: 14px; color: #A7F3D0; white-space: normal; }
+.profile-feedback { font-size: 11px; min-height: 13px; color: #A7F3D0; white-space: normal; }
+
+.account-panel .unity-scroller--vertical { width: 6px; min-width: 6px; max-width: 6px; margin: 0; padding: 0; border-width: 0; background-color: rgba(15, 23, 42, 0.25); }
+.account-panel .unity-scroller--vertical #unity-low-button,
+.account-panel .unity-scroller--vertical #unity-high-button { display: none; width: 0; height: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; border-width: 0; }
+.account-panel .unity-scroller--vertical .unity-slider { width: 6px; min-width: 0; margin: 0; padding: 0; border-width: 0; background-color: transparent; }
+.account-panel .unity-scroller--vertical #unity-tracker { left: 0; right: 0; width: 6px; border-width: 0; border-radius: 3px; background-color: rgba(15, 23, 42, 0.25); }
+.account-panel .unity-scroller--vertical #unity-dragger-border { border-width: 0; background-color: transparent; }
+.account-panel .unity-scroller--vertical #unity-dragger { left: 1px; right: 1px; width: 4px; min-width: 4px; border-width: 0; border-radius: 3px; background-color: rgba(148, 163, 184, 0.35); }
+.account-panel .unity-scroller--vertical #unity-dragger:hover { background-color: rgba(148, 163, 184, 0.65); }
+.account-panel .unity-scroller--vertical #unity-dragger:active,
+.account-panel .unity-scroller--vertical .unity-slider:active #unity-dragger { background-color: #38BDF8; }

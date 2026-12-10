@@ -54,6 +54,9 @@ namespace SmallArena.Client.UI
             root.AddToClassList("account-root");
             modal = new VisualElement { name = "AccountGate" }; modal.AddToClassList("account-screen"); root.Add(modal);
             var left = new ScrollView(ScrollViewMode.Vertical) { name = "AuthPanel" }; left.AddToClassList("account-panel"); modal.Add(left);
+            left.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            left.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            left.verticalScroller.slider.focusable = true;
             form = new VisualElement { name = "AccountCard" }; form.AddToClassList("account-card"); left.Add(form);
             var brand = new Label("SMALL ARENA"); brand.AddToClassList("account-brand"); form.Add(brand);
             var subtitle = new Label("Account & Online Access"); subtitle.AddToClassList("account-subtitle"); form.Add(subtitle);
@@ -88,22 +91,31 @@ namespace SmallArena.Client.UI
         {
             var stage = new VisualElement { name = "AuthShowcase", pickingMode = PickingMode.Ignore };
             stage.AddToClassList("auth-showcase"); modal.Add(stage);
-            stage.RegisterCallback<GeometryChangedEvent>(e => stage.EnableInClassList("compact", e.newRect.width < 1100));
             var grid = new VisualElement(); grid.AddToClassList("showcase-grid"); stage.Add(grid);
             for (var i = 1; i <= 4; i++)
             {
                 var line = new VisualElement(); line.AddToClassList("showcase-line"); line.style.top = Length.Percent(i * 20); grid.Add(line);
                 var column = new VisualElement(); column.AddToClassList("showcase-column"); column.style.left = Length.Percent(i * 20); grid.Add(column);
             }
-            var heading = new VisualElement(); heading.AddToClassList("showcase-heading"); stage.Add(heading);
+            var heading = new VisualElement { name = "ShowcaseHeading" }; heading.AddToClassList("showcase-heading"); stage.Add(heading);
             var kicker = new Label("SMALL CAST. BIG SCUFFLES."); kicker.AddToClassList("showcase-kicker"); heading.Add(kicker);
             var headline = new Label("A LITTLE\nARENA.\nA LOT OF CHAOS."); headline.AddToClassList("showcase-title"); heading.Add(headline);
-            var scene = new VisualElement { name = "ShowcaseHero" }; scene.AddToClassList("showcase-hero"); stage.Add(scene);
+            stage.RegisterCallback<GeometryChangedEvent>(e => headline.style.fontSize = Mathf.Clamp(Mathf.Min(e.newRect.width * .055f, e.newRect.height * .075f), 20, 64));
+            var area = new VisualElement { name = "ShowcaseArtArea" }; area.AddToClassList("showcase-art-area"); stage.Add(area);
+            var scene = new VisualElement { name = "ShowcaseHero" }; scene.AddToClassList("showcase-hero"); area.Add(scene);
+            area.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                // The halo extends outside the 420x440 body; fit the entire 480x480 illustration.
+                var scale = Mathf.Clamp01(Mathf.Min(e.newRect.width, e.newRect.height) / 480f);
+                scene.style.scale = new Scale(new Vector3(scale, scale, 1));
+                scene.style.right = 12 * scale;
+            });
             foreach (var part in new[] { "halo", "platform", "shadow", "bean", "eye-left", "eye-right", "shine" })
             { var shape = new VisualElement { pickingMode = PickingMode.Ignore }; shape.AddToClassList("hero-" + part); scene.Add(shape); }
-            var footer = new Label("Quick rounds. Real rivals. Your arena."); footer.AddToClassList("showcase-footer"); stage.Add(footer);
+            var bottom = new VisualElement(); bottom.AddToClassList("showcase-bottom"); stage.Add(bottom);
+            var footer = new Label("Quick rounds. Real rivals. Your arena."); footer.AddToClassList("showcase-footer"); bottom.Add(footer);
             var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Directory configured" : "Offline / LAN available"));
-            status.AddToClassList("showcase-status"); stage.Add(status);
+            status.AddToClassList("showcase-status"); bottom.Add(status);
         }
         private void FieldEdited(TextField field)
         {
