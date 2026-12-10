@@ -31,6 +31,7 @@ namespace SmallArena.Tests.PlayMode
         private void ConfigureOnlineTestDirectory(Exchange exchange)
         {
             manager.ConfigureOnlineDirectory("http://127.0.0.1:8080", exchange.Send);
+            SmallArena.Client.ClientAccountRuntime.Ensure(manager);
             UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>().OnlineAuthorized = () => true;
             manager.ClientOnlineError = () => "";
             manager.ClientAllocateRoom = done => exchange.Send("POST", "/v1/rooms/allocate", "{\"protocolVersion\":5}", (status, text) =>

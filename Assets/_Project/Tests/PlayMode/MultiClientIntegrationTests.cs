@@ -126,6 +126,15 @@ namespace SmallArena.Tests.PlayMode
             { new MovementInput { Sequence = sent, MoveX = move.x, MoveZ = move.y } });
             return sent;
         }
+        [UnityTest]
+        public IEnumerator DisconnectedVirtualPeer_DropsQueuedPayloadInsteadOfDeliveringToClosedConnection()
+        {
+            yield return StartWorld();
+            transport.DisconnectVirtual(2);
+            transport.SendFromVirtual(2, new ReadyMessage());
+            yield return Until(() => !NetworkServer.connections.ContainsKey(2));
+            AssertNoOrphans();
+        }
         private uint SendVirtual(int sender, NetworkIdentity target, Vector2 move)
         {
             var sent = sequence++;
@@ -421,7 +430,18 @@ namespace SmallArena.Tests.PlayMode
                 while (batcher.GetBatch(batch))
                 {
                     var copy = batch.ToArray();
-                    pending.Enqueue(() => OnServerDataReceived.Invoke(id, new ArraySegment<byte>(copy), channelId));
+                    visible.TryGetValue(id, out var expectedPeer);
+                    NetworkServer.connections.TryGetValue(id, out var expectedConnection);
+                    pending.Enqueue(() =>
+                    {
+                        // Like KCP, closed/replaced peers cannot deliver their buffered ACKs or gameplay packets.
+                        if (!server || !NetworkServer.connections.TryGetValue(id, out var currentConnection)) return;
+                        var samePeer = expectedPeer != null
+                            ? visible.TryGetValue(id, out var currentPeer) && ReferenceEquals(expectedPeer, currentPeer)
+                            : id == NativeClientId && client && ReferenceEquals(expectedConnection, currentConnection);
+                        if (samePeer)
+                            OnServerDataReceived.Invoke(id, new ArraySegment<byte>(copy), channelId);
+                    });
                 }
             }
         }

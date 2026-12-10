@@ -6,6 +6,7 @@ using SmallArena.Domain;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UIElements;
+using UnityEngine.TextCore.Text;
 using ToolkitButton = UnityEngine.UIElements.Button;
 
 namespace SmallArena.Client.UI
@@ -18,6 +19,22 @@ namespace SmallArena.Client.UI
         private ReconnectOverlay reconnect;
         private UIDocument document;
         private PanelSettings settings;
+        private PanelTextSettings textSettings;
+        [Serializable] private sealed class DefaultFontBinding { public FontAsset m_DefaultFontAsset; }
+        private FontAsset fontAsset;
+        private int mainThread, refreshPending, viewGeneration;
+        private bool disposed;
+        private void Awake() => mainThread = Thread.CurrentThread.ManagedThreadId;
+        private void QueueRefresh() => Interlocked.Exchange(ref refreshPending, 1);
+        private bool CanApply(int generation) => Thread.CurrentThread.ManagedThreadId == mainThread
+            && this != null && !disposed && isActiveAndEnabled && generation == viewGeneration && document != null;
+        private static PanelTextSettings CreateTextSettings(FontAsset defaultFont)
+        {
+            var result = ScriptableObject.CreateInstance<PanelTextSettings>();
+            // Unity 6000.6 ATG still reads this serialized default; its C# setter is obsolete.
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(new DefaultFontBinding { m_DefaultFontAsset = defaultFont }), result);
+            return result;
+        }
         private VisualElement bar, modal, form;
         private Label badge, message, title;
         private TextField username, displayName, password;
@@ -31,22 +48,40 @@ namespace SmallArena.Client.UI
         public bool GateVisible => modal != null && modal.style.display != DisplayStyle.None;
         public void Bind(ClientAccountRuntime service)
         {
-            if (runtime != null) runtime.Store.Changed -= Refresh;
-            runtime = service; runtime.Store.Changed += Refresh;
+            if (Thread.CurrentThread.ManagedThreadId != mainThread) throw new InvalidOperationException("Bind account visuals on the Unity main thread.");
+            if (!ClientAccountRuntime.CanCreateAccountView) return;
+            if (disposed) throw new ObjectDisposedException(nameof(ClientAccountView));
+            if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
+            runtime = service ?? throw new ArgumentNullException(nameof(service));
             loading = GetComponent<ArenaLoadingOverlay>(); reconnect = GetComponent<ReconnectOverlay>();
-            if (document == null) Build();
+            if (!isActiveAndEnabled) return;
+            runtime.Store.Changed += QueueRefresh;
+            if (document == null || document.rootVisualElement == null || document.rootVisualElement.childCount == 0) Build();
             Refresh();
         }
         private void Build()
         {
-            settings = ScriptableObject.CreateInstance<PanelSettings>();
-            settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("UI/AccountTheme");
-            settings.sortingOrder = 900;
-            settings.scaleMode = PanelScaleMode.ScaleWithScreenSize; settings.referenceResolution = new Vector2Int(1920, 1080);
-            document = gameObject.AddComponent<UIDocument>(); document.panelSettings = settings;
+            if (settings == null)
+            {
+                // Text jobs must receive a prepared FontAsset, never lazily resolve Font.GetDefault on a worker.
+                var theme = Resources.Load<ThemeStyleSheet>("UI/AccountTheme");
+                var sourceFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                if (theme == null || sourceFont == null) throw new InvalidOperationException("Account UI requires its theme and default font.");
+                // Built-in LegacyRuntime has no embedded font face; resolve its OS fallback explicitly.
+                fontAsset = FontAsset.CreateFontAsset(sourceFont.fontNames[0], "Regular");
+                if (fontAsset == null) throw new InvalidOperationException("Account UI requires an available system font.");
+                fontAsset.TryAddCharacters("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,!?-_/():", out _);
+                textSettings = CreateTextSettings(fontAsset);
+                settings = ScriptableObject.CreateInstance<PanelSettings>();
+                settings.themeStyleSheet = theme; settings.textSettings = textSettings;
+                settings.sortingOrder = 900;
+                settings.scaleMode = PanelScaleMode.ScaleWithScreenSize; settings.referenceResolution = new Vector2Int(1920, 1080);
+            }
+            if (document == null) document = gameObject.AddComponent<UIDocument>();
+            document.enabled = true; document.panelSettings = settings;
             var root = document.rootVisualElement; root.pickingMode = PickingMode.Ignore;
             root.style.flexGrow = 1; root.style.color = Color.white;
-            root.style.unityFontDefinition = FontDefinition.FromFont(Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
+            root.style.unityFontDefinition = FontDefinition.FromSDFFont(fontAsset);
             bar = new VisualElement { name = "AccountStatusBar" };
             bar.style.position = Position.Absolute; bar.style.top = 12; bar.style.right = 12; bar.style.width = 420;
             bar.style.backgroundColor = new Color(.05f, .09f, .15f, .96f); bar.style.paddingLeft = bar.style.paddingRight = 12;
@@ -73,10 +108,10 @@ namespace SmallArena.Client.UI
                 if (e.keyCode == KeyCode.Escape) { Close(); e.StopPropagation(); }
                 else if (e.keyCode == KeyCode.Return && !busy) { Submit(); e.StopPropagation(); }
             });
-            focusLock = new GameObject("AccountModalFocus", typeof(RectTransform), typeof(Canvas));
+            if (focusLock == null) focusLock = new GameObject("AccountModalFocus", typeof(RectTransform), typeof(Canvas));
             focusLock.transform.SetParent(transform, false);
             var canvas = focusLock.GetComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 900; focusLock.SetActive(false); focusLock.AddComponent<ModalFocus>();
+            canvas.sortingOrder = 900; focusLock.SetActive(false); if (focusLock.GetComponent<ModalFocus>() == null) focusLock.AddComponent<ModalFocus>();
         }
         private static ToolkitButton Button(string text, Action clicked)
         {
@@ -92,7 +127,7 @@ namespace SmallArena.Client.UI
         }
         public void Open()
         {
-            if (NetworkClient.active || NetworkServer.active) return;
+            if (!CanApply(viewGeneration) || NetworkClient.active || NetworkServer.active) return;
             modal.style.display = DisplayStyle.Flex; focusLock.SetActive(true);
             register = false; retryAt = 0; message.text = runtime.Auth == null ? "Room service is not configured. Offline / LAN are available." : "Sign in for Online rooms. Guest can play Offline / LAN / Direct Connect.";
             RenderForm(); username.Focus();
@@ -109,10 +144,10 @@ namespace SmallArena.Client.UI
         }
         private async void Submit()
         {
-            if (busy || runtime.Auth == null || Time.realtimeSinceStartupAsDouble < retryAt) return;
+            if (!CanApply(viewGeneration) || busy || runtime.Auth == null || Time.realtimeSinceStartupAsDouble < retryAt) return;
             var error = AuthInputValidator.Validate(username.value.Trim(), displayName.value, password.value, register);
             if (error.Length > 0) { message.text = error; return; }
-            request?.Dispose(); request = new CancellationTokenSource(); var operation = request;
+            request?.Dispose(); request = new CancellationTokenSource(); var operation = request; var generation = viewGeneration;
             busy = true; RenderForm(); message.text = "Please wait...";
             var secret = password.value; password.value = "";
             try
@@ -120,53 +155,65 @@ namespace SmallArena.Client.UI
                 if (register)
                 {
                     await runtime.Auth.RegisterAsync(username.value.Trim(), displayName.value, secret, operation.Token);
-                    if (operation.IsCancellationRequested) return;
+                    if (operation.IsCancellationRequested || !CanApply(generation)) return;
                     register = false; message.text = "Account created. Sign in with your passphrase.";
                 }
                 else
                 {
                     await runtime.Auth.LoginAsync(username.value.Trim(), secret, operation.Token);
-                    if (operation.IsCancellationRequested) return;
+                    if (operation.IsCancellationRequested || !CanApply(generation)) return;
                     Close();
                 }
             }
             catch (ClientServiceException failure)
-            { if (!operation.IsCancellationRequested) { message.text = retryReason = failure.Message; lastRetry = -1; retryAt = Time.realtimeSinceStartupAsDouble + failure.RetryAfterSeconds; } }
-            catch (ArgumentException failure) { if (!operation.IsCancellationRequested) message.text = failure.Message; }
+            { if (!operation.IsCancellationRequested && CanApply(generation)) { message.text = retryReason = failure.Message; lastRetry = -1; retryAt = Time.realtimeSinceStartupAsDouble + failure.RetryAfterSeconds; } }
+            catch (ArgumentException failure) { if (!operation.IsCancellationRequested && CanApply(generation)) message.text = failure.Message; }
             catch (Exception failure) when (failure is OperationCanceledException || failure is System.Net.Http.HttpRequestException)
-            { if (!operation.IsCancellationRequested) message.text = "Service unavailable or timed out. Please try again."; }
+            { if (!operation.IsCancellationRequested && CanApply(generation)) message.text = "Service unavailable or timed out. Please try again."; }
             finally
             {
                 secret = null;
-                if (request == operation) { request = null; busy = false; if (this != null) { RenderForm(); Refresh(); } }
+                if (request == operation) { request = null; busy = false; if (CanApply(generation)) { RenderForm(); Refresh(); } }
                 operation.Dispose();
             }
         }
         private async void EndSession(bool switchUser)
         {
-            if (busy || NetworkClient.active || NetworkServer.active) return;
+            if (!CanApply(viewGeneration) || busy || NetworkClient.active || NetworkServer.active) return;
+            var generation = viewGeneration; var store = runtime.Store; var epoch = store.Generation; var auth = runtime.Auth;
             busy = true; runtime.CancelOnlineAction(); Refresh();
-            try { if (runtime.Auth != null) await runtime.Auth.LogoutAsync(); }
+            try { if (auth != null) await auth.LogoutAsync(); }
             catch (Exception error) when (error is ClientServiceException || error is OperationCanceledException || error is System.Net.Http.HttpRequestException) { }
-            finally { runtime.Store.Clear(); busy = false; if (this != null) { Refresh(); if (switchUser) Open(); } }
+            finally
+            {
+                if (auth == null && store.Generation == epoch) store.Clear();
+                if (CanApply(generation)) { busy = false; Refresh(); if (switchUser) Open(); }
+            }
         }
         private void EnterGuest() { runtime.CancelOnlineAction(); runtime.Store.EnterGuestMode(); Close(); }
+        private void CancelVisualRequest()
+        {
+            viewGeneration++; var pending = request; request = null; busy = false; pending?.Cancel();
+        }
         public void Close()
         {
-            request?.Cancel(); password.value = ""; modal.style.display = DisplayStyle.None; focusLock.SetActive(false);
+            if (!CanApply(viewGeneration)) return;
+            CancelVisualRequest(); password.value = ""; modal.style.display = DisplayStyle.None; focusLock.SetActive(false);
         }
         private void Refresh()
         {
-            if (runtime == null || document == null) return;
-            var signedIn = runtime.Store.IsAuthenticated;
-            badge.text = signedIn ? "Signed in as " + runtime.Store.Current.DisplayName : runtime.Store.IsGuestMode ? "Guest Mode (Offline / LAN)" : "Signed out (Offline / LAN available)";
+            if (runtime == null || !CanApply(viewGeneration)) return;
+            var session = runtime.Store.Current;
+            var signedIn = session != null;
+            badge.text = signedIn ? "Signed in as " + session.DisplayName : runtime.Store.IsGuestMode ? "Guest Mode (Offline / LAN)" : "Signed out (Offline / LAN available)";
             signIn.style.display = signedIn ? DisplayStyle.None : DisplayStyle.Flex;
             logout.style.display = switchAccount.style.display = signedIn ? DisplayStyle.Flex : DisplayStyle.None;
             signIn.SetEnabled(!busy); logout.SetEnabled(!busy); switchAccount.SetEnabled(!busy);
         }
         private void Update()
         {
-            if (document == null) return;
+            if (!CanApply(viewGeneration)) return;
+            if (Interlocked.Exchange(ref refreshPending, 0) != 0) Refresh();
             var visible = SceneManager.GetActiveScene().name == "MainMenu" && !NetworkClient.active && !NetworkServer.active
                 && (loading == null || !loading.IsVisible) && (reconnect == null || !reconnect.IsVisible);
             document.rootVisualElement.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
@@ -176,15 +223,35 @@ namespace SmallArena.Client.UI
             if (remaining != lastRetry) { lastRetry = remaining; message.text = retryReason + (remaining > 0 ? " Retry in " + remaining + "s." : " You can retry now."); RenderForm(); }
         }
         private void OnEnable()
-        { if (runtime != null) { runtime.Store.Changed -= Refresh; runtime.Store.Changed += Refresh; Refresh(); } }
+        {
+            if (runtime == null || !ClientAccountRuntime.CanCreateAccountView) return;
+            runtime.Store.Changed -= QueueRefresh; runtime.Store.Changed += QueueRefresh;
+            Build(); Refresh();
+        }
         private void OnDisable()
         {
-            if (runtime != null) runtime.Store.Changed -= Refresh;
-            request?.Cancel(); if (password != null) password.value = "";
+            if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
+            CancelVisualRequest();
+            if (password != null) password.value = "";
             if (modal != null) modal.style.display = DisplayStyle.None;
             if (focusLock != null) focusLock.SetActive(false);
-            if (document != null) document.rootVisualElement.style.display = DisplayStyle.None;
+            if (document != null) { document.rootVisualElement?.Clear(); document.enabled = false; }
         }
-        private void OnDestroy() { if (focusLock != null) Destroy(focusLock); if (settings != null) Destroy(settings); }
+        private void OnDestroy()
+        {
+            disposed = true;
+            if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
+            CancelVisualRequest();
+            if (document != null) { document.rootVisualElement?.Clear(); document.enabled = false; document.panelSettings = null; Destroy(document); }
+            if (focusLock != null) Destroy(focusLock);
+            if (settings != null) Destroy(settings);
+            if (textSettings != null) Destroy(textSettings);
+            if (fontAsset != null)
+            {
+                if (fontAsset.material != null) Destroy(fontAsset.material);
+                if (fontAsset.atlasTextures != null) foreach (var atlas in fontAsset.atlasTextures) if (atlas != null) Destroy(atlas);
+                Destroy(fontAsset);
+            }
+        }
     }
 }

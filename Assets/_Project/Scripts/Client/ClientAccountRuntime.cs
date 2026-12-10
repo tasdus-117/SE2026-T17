@@ -6,6 +6,7 @@ using SmallArena.Domain;
 using SmallArena.Networking;
 using SmallArena.Client.UI;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace SmallArena.Client
@@ -26,6 +27,9 @@ namespace SmallArena.Client
         private bool refreshing;
         private double nextSilentRefresh;
         private ClientAccountView accountView;
+        private int mainThread, accountChangePending;
+        public static bool CanCreateAccountView => !Application.isBatchMode && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
+        private void Awake() => mainThread = Thread.CurrentThread.ManagedThreadId;
         public static ClientAccountRuntime Ensure(ArenaNetworkManager manager)
         {
             var launch = ArenaLaunchOptions.Read(Environment.GetCommandLineArgs(), Environment.GetEnvironmentVariable);
@@ -45,9 +49,13 @@ namespace SmallArena.Client
             manager.ClientJoinTicket = Ticket;
             manager.ClientOnlineError = () => LastError;
             Configure();
+            // Auth services above are required in headless clients; only visual construction is optional.
             accountView = target.GetComponent<ClientAccountView>();
-            if (accountView == null) accountView = target.gameObject.AddComponent<ClientAccountView>();
-            accountView.Bind(this);
+            if (CanCreateAccountView)
+            {
+                if (accountView == null) accountView = target.gameObject.AddComponent<ClientAccountView>();
+                accountView.Bind(this);
+            }
         }
         private void Configure()
         {
@@ -59,6 +67,7 @@ namespace SmallArena.Client
         }
         private void Update()
         {
+            if (Interlocked.Exchange(ref accountChangePending, 0) != 0) AccountChanged();
             if (manager != null)
             {
                 Configure();
@@ -127,6 +136,7 @@ namespace SmallArena.Client
         private void OnDisable() { Store.Changed -= AccountChanged; }
         private void AccountChanged()
         {
+            if (Thread.CurrentThread.ManagedThreadId != mainThread) { Interlocked.Exchange(ref accountChangePending, 1); return; }
             if (!Store.IsAuthenticated) CancelOnlineAction();
         }
         private void Unbind()
