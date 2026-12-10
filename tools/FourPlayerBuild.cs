@@ -23,7 +23,7 @@ namespace SmallArena.Tools
             try
             {
                 var paths = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
-                if (!paths.SequenceEqual(new[] { "Assets/_Project/Scenes/MainMenu.unity", "Assets/_Project/Scenes/Bootstrap.unity", "Assets/_Project/Scenes/Arena_MVP.unity" }))
+                if (!paths.SequenceEqual(new[] { "Assets/_Project/Scenes/Bootstrap.unity", "Assets/_Project/Scenes/AuthMenu.unity", "Assets/_Project/Scenes/MainMenu.unity", "Assets/_Project/Scenes/Arena_MVP.unity" }))
                     throw new InvalidOperationException("Unexpected scene order.");
                 if (PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone) != ScriptingImplementation.Mono2x)
                     throw new InvalidOperationException("Existing Mono backend required; settings will not be changed.");

@@ -66,9 +66,11 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return LoadMainMenu();
             var canvas = Object.FindAnyObjectByType<MainMenuController>().GetComponent<Canvas>();
-            Assert.That(SceneManager.GetActiveScene().buildIndex, Is.Zero);
-            Assert.That(SceneUtility.GetScenePathByBuildIndex(1), Does.EndWith("Bootstrap.unity"));
-            Assert.That(SceneUtility.GetScenePathByBuildIndex(2), Does.EndWith("Arena_MVP.unity"));
+            Assert.That(SceneManager.GetActiveScene().buildIndex, Is.EqualTo(2));
+            Assert.That(SceneUtility.GetScenePathByBuildIndex(0), Does.EndWith("Bootstrap.unity"));
+            Assert.That(SceneUtility.GetScenePathByBuildIndex(1), Does.EndWith("AuthMenu.unity"));
+            Assert.That(SceneUtility.GetScenePathByBuildIndex(2), Does.EndWith("MainMenu.unity"));
+            Assert.That(SceneUtility.GetScenePathByBuildIndex(3), Does.EndWith("Arena_MVP.unity"));
             Assert.That(canvas.renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
             Assert.That(canvas.GetComponent<CanvasScaler>().referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
             Assert.That(canvas.GetComponent<GraphicRaycaster>().enabled, Is.True);
@@ -276,7 +278,7 @@ namespace SmallArena.Tests.PlayMode
 
         private static void AssertFreshMatch()
         {
-            Assert.That(SceneManager.GetActiveScene().buildIndex, Is.EqualTo(2));
+            Assert.That(SceneManager.GetActiveScene().buildIndex, Is.EqualTo(3));
             Assert.That(Object.FindAnyObjectByType<GameManager>().CurrentState, Is.EqualTo(MatchState.Playing));
             Assert.That(GameObject.Find("Bot").GetComponent<Health>().CurrentHealth, Is.EqualTo(10));
             Assert.That(Object.FindAnyObjectByType<CombatController>().CurrentDamage, Is.EqualTo(1));

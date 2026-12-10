@@ -54,6 +54,7 @@ namespace SmallArena.Domain
         private readonly Func<DateTimeOffset> now;
         private readonly object refreshSync = new object();
         private Task refreshFlight;
+        private Task logoutFlight;
         private long refreshGeneration;
         private readonly string fingerprint = Guid.NewGuid().ToString("N");
         public AuthSessionCoordinator(ClientAuthSessionStore store, IClientAuthHttp http, Func<DateTimeOffset> clock = null)
@@ -75,7 +76,8 @@ namespace SmallArena.Domain
         }
         public async Task LoginAsync(string username, string password, CancellationToken cancellation = default)
         {
-            var error = AuthInputValidator.Validate(username, null, password, false);
+            // Registration policy must not prevent submitting existing credentials to the server.
+            var error = AuthInputValidator.ValidateLogin(username, password);
             if (error != "") throw new ArgumentException(error);
             Store.Clear(); var epoch = Store.Generation; var started = now();
             var body = new AuthCredentialsDto { username = username, password = password, clientFingerprint = fingerprint };
@@ -101,19 +103,21 @@ namespace SmallArena.Domain
             finally { if (dto != null) dto.accessToken = dto.refreshToken = null; }
         }
         private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
-        public Task RefreshAsync()
+        public Task RefreshAsync() => RefreshAtGeneration(Store.Generation);
+        private Task RefreshAtGeneration(long epoch)
         {
             lock (refreshSync)
             {
-                if (refreshFlight == null || refreshFlight.IsCompleted || refreshGeneration != Store.Generation)
-                { refreshGeneration = Store.Generation; refreshFlight = RefreshCoreAsync(); }
+                if (epoch != Store.Generation) throw new OperationCanceledException();
+                if (refreshFlight == null || refreshFlight.IsCompleted || refreshGeneration != epoch)
+                { refreshGeneration = epoch; refreshFlight = RefreshCoreAsync(epoch); }
                 return refreshFlight;
             }
         }
-        private async Task RefreshCoreAsync()
+        private async Task RefreshCoreAsync(long epoch)
         {
-            var session = Store.Current; var epoch = Store.Generation; var started = now();
-            if (session == null || started >= session.RefreshExpiresAtUtc) { Store.Clear(); throw new ClientServiceException(401, "session_expired"); }
+            var session = Store.CurrentAtGeneration(epoch); var started = now();
+            if (session == null || started >= session.RefreshExpiresAtUtc) { Store.TryClear(epoch); throw new ClientServiceException(401, "session_expired"); }
             var body = new AuthRefreshDto { refreshToken = session.RefreshToken };
             try
             {
@@ -127,30 +131,34 @@ namespace SmallArena.Domain
             catch
             {
                 // An ambiguous transport failure may have rotated the proof. Never retry that old refresh token.
-                if (epoch == Store.Generation) Store.Clear();
+                Store.TryClear(epoch);
                 throw;
             }
             finally { body.refreshToken = null; }
         }
-        public async Task<ClientHttpResponse> SendAuthenticatedAsync(string method, string path, object body,
+        public Task<ClientHttpResponse> SendAuthenticatedAsync(string method, string path, object body,
             string idempotencyKey = null, CancellationToken cancellation = default)
+            => SendAtGenerationAsync(Store.Generation, method, path, body, idempotencyKey, cancellation);
+        private async Task<ClientHttpResponse> SendAtGenerationAsync(long epoch, string method, string path, object body,
+            string idempotencyKey, CancellationToken cancellation)
         {
-            var epoch = Store.Generation;
-            if (!Store.IsAuthenticated || IsEndingSession && path != "/v1/auth/logout") throw new ClientServiceException(401, "sign_in_required");
-            if (Store.NeedsProactiveRefresh(now(), TimeSpan.FromSeconds(60))) await RefreshAsync();
+            var session = Store.CurrentAtGeneration(epoch);
+            if (session == null || IsEndingSession && path != "/v1/auth/logout") throw new ClientServiceException(401, "sign_in_required");
+            if (now().AddSeconds(60) >= session.AccessExpiresAtUtc) await RefreshAtGeneration(epoch);
             cancellation.ThrowIfCancellationRequested();
-            if (epoch != Store.Generation || Store.Current == null) throw new OperationCanceledException();
-            var usedToken = Store.Current.AccessToken;
+            var usedToken = Store.CurrentAtGeneration(epoch)?.AccessToken;
+            if (usedToken == null) throw new OperationCanceledException();
             var response = await Http.SendAsync(method, path, body, Headers(usedToken, idempotencyKey), cancellation);
             if (epoch != Store.Generation) throw new OperationCanceledException();
             if (response.Status == 401)
             {
-                if (Store.Current?.AccessToken == usedToken) await RefreshAsync();
+                if (Store.CurrentAtGeneration(epoch)?.AccessToken == usedToken) await RefreshAtGeneration(epoch);
                 cancellation.ThrowIfCancellationRequested();
-                if (epoch != Store.Generation || Store.Current == null) throw new OperationCanceledException();
-                response = await Http.SendAsync(method, path, body, Headers(Store.Current.AccessToken, idempotencyKey), cancellation);
+                var retryToken = Store.CurrentAtGeneration(epoch)?.AccessToken;
+                if (retryToken == null) throw new OperationCanceledException();
+                response = await Http.SendAsync(method, path, body, Headers(retryToken, idempotencyKey), cancellation);
                 if (epoch != Store.Generation) throw new OperationCanceledException();
-                if (response.Status == 401) Store.Clear();
+                if (response.Status == 401) Store.TryClear(epoch);
             }
             Check(response); return response;
         }
@@ -159,11 +167,43 @@ namespace SmallArena.Domain
             var response = await SendAuthenticatedAsync("GET", "/v1/auth/me", null, cancellation: cancellation);
             return Http.Read<AuthProfileDto>(response.Body);
         }
-        public async Task LogoutAsync(CancellationToken cancellation = default)
+        public Task LogoutAsync(CancellationToken cancellation = default)
+        {
+            lock (refreshSync)
+            {
+                if (logoutFlight == null || logoutFlight.IsCompleted) logoutFlight = LogoutCoreAsync(cancellation);
+                return logoutFlight;
+            }
+        }
+        private async Task LogoutCoreAsync(CancellationToken cancellation)
         {
             var epoch = Store.Generation; IsEndingSession = true;
-            try { if (Store.IsAuthenticated) await SendAuthenticatedAsync("POST", "/v1/auth/logout", null, cancellation: cancellation); }
-            finally { if (epoch == Store.Generation) Store.Clear(); IsEndingSession = false; }
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    var revoke = RevokeAsync(epoch, timeout.Token);
+                    var completed = await Task.WhenAny(revoke, Task.Delay(Timeout.Infinite, timeout.Token));
+                    if (completed != revoke)
+                    {
+                        // Observe a late transport failure without allowing it to affect a newer session.
+                        _ = revoke.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                        throw new OperationCanceledException(timeout.Token);
+                    }
+                    await revoke;
+                }
+                finally { timeout.Cancel(); Store.TryClear(epoch); IsEndingSession = false; }
+            }
+        }
+        private async Task RevokeAsync(long epoch, CancellationToken cancellation)
+        {
+            Task pending;
+            lock (refreshSync) pending = refreshGeneration == epoch ? refreshFlight : null;
+            if (pending != null && !pending.IsCompleted) await pending;
+            cancellation.ThrowIfCancellationRequested();
+            if (epoch != Store.Generation) throw new OperationCanceledException();
+            if (Store.IsAuthenticated) await SendAtGenerationAsync(epoch, "POST", "/v1/auth/logout", null, null, cancellation);
         }
         protected void Check(ClientHttpResponse response)
         {

@@ -19,17 +19,49 @@ namespace SmallArena.Client
         public AuthDirectoryClient Auth { get; private set; }
         public string LastError { get; private set; } = "";
         public bool OnlineAuthorized => Store.IsAuthenticated && Auth?.IsEndingSession != true;
-        public bool GateVisible => accountView != null && accountView.GateVisible;
-        public void ShowLogin() { if (accountView != null) accountView.Open(); }
+        public bool GateVisible => CanCreateAccountView && SceneManager.GetActiveScene().name == "AuthMenu";
+        public void ShowLogin()
+        {
+            if (CanCreateAccountView && !NetworkClient.active && !NetworkServer.active && !signingOut)
+            { CancelOnlineAction(); Store.Clear(); SceneManager.LoadSceneAsync("AuthMenu"); }
+        }
+        public async void SignOutToAuth()
+        {
+            if (!CanCreateAccountView || NetworkClient.active || NetworkServer.active || signingOut) return;
+            signingOut = true; CancelOnlineAction(); var epoch = Store.Generation;
+            try { if (Auth != null) await Auth.LogoutAsync(); else Store.Clear(); }
+            catch (Exception error) when (error is ClientServiceException || error is OperationCanceledException || error is System.Net.Http.HttpRequestException) { }
+            finally
+            {
+                signingOut = false;
+                if (this != null && !Store.IsAuthenticated && !Store.IsGuestMode && Store.Generation >= epoch)
+                    _ = SceneManager.LoadSceneAsync("AuthMenu");
+            }
+        }
+        public void CompleteAccountSelection()
+        {
+            if (CanCreateAccountView && (Store.IsAuthenticated || Store.IsGuestMode)
+                && SceneManager.GetActiveScene().name == "AuthMenu") SceneManager.LoadSceneAsync("MainMenu");
+        }
         private RoomDirectoryClient rooms;
         private ArenaNetworkManager manager;
         private string configuredUrl = "";
-        private bool refreshing;
+        private bool refreshing, signingOut;
         private double nextSilentRefresh;
-        private ClientAccountView accountView;
         private int mainThread, accountChangePending;
         public static bool CanCreateAccountView => !Application.isBatchMode && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
         private void Awake() => mainThread = Thread.CurrentThread.ManagedThreadId;
+        public static ClientAccountRuntime EnsureForMenu()
+        {
+            var launch = ArenaLaunchOptions.ReadProcessOptions();
+            if (launch.Role != ArenaNetworkRole.None || launch.DedicatedServer.Enabled) return null;
+            if (Instance == null)
+            {
+                var root = new GameObject("ClientAccountSession");
+                DontDestroyOnLoad(root); Instance = root.AddComponent<ClientAccountRuntime>();
+            }
+            Instance.Configure(launch.Directory.Url); return Instance;
+        }
         public static ClientAccountRuntime Ensure(ArenaNetworkManager manager)
         {
             var launch = ArenaLaunchOptions.Read(Environment.GetCommandLineArgs(), Environment.GetEnvironmentVariable);
@@ -48,20 +80,12 @@ namespace SmallArena.Client
             manager.ClientAllocateRoom = Allocate;
             manager.ClientJoinTicket = Ticket;
             manager.ClientOnlineError = () => LastError;
-            Configure();
-            // Auth services above are required in headless clients; only visual construction is optional.
-            accountView = target.GetComponent<ClientAccountView>();
-            if (CanCreateAccountView)
-            {
-                if (accountView == null) accountView = target.gameObject.AddComponent<ClientAccountView>();
-                accountView.Bind(this);
-            }
+            Configure(target.ClientDirectoryUrl);
         }
-        private void Configure()
+        private void Configure(string url)
         {
-            var url = manager.ClientDirectoryUrl;
             if (url == configuredUrl) return;
-            manager.CancelRoomCodeJoin(); Auth?.Dispose(); Auth = null; rooms = null;
+            CancelOnlineAction(); Auth?.Dispose(); Auth = null; rooms = null;
             Store.Clear(); configuredUrl = url;
             if (url.Length > 0) { Auth = new AuthDirectoryClient(url, Store); rooms = new RoomDirectoryClient(Auth); }
         }
@@ -70,10 +94,11 @@ namespace SmallArena.Client
             if (Interlocked.Exchange(ref accountChangePending, 0) != 0) AccountChanged();
             if (manager != null)
             {
-                Configure();
+                Configure(manager.ClientDirectoryUrl);
                 // A dedicated root can become active after the menu's OnEnable during CLI startup.
-                if (manager.IsDedicatedServer) { if (accountView != null) accountView.enabled = false; Unbind(); return; }
+                if (manager.IsDedicatedServer) { Unbind(); return; }
             }
+            if (signingOut || Auth?.IsEndingSession == true) return;
             var utcNow = DateTimeOffset.UtcNow;
             var session = Store.Current;
             if (session != null && utcNow >= session.RefreshExpiresAtUtc)

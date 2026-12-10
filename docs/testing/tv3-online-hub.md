@@ -52,6 +52,25 @@ $env:SMALLARENA_DIRECTORY_URL = 'http://127.0.0.1:18080'
 
 ## Setup local thật
 
+### Helper hiện hành: hai service console từ một lệnh
+
+Cần Go 1.23+ trên PATH và Windows build cùng revision; không cần mở Unity Editor. Từ root repo hoặc double-click file BAT:
+
+```powershell
+.\tools\Start-LocalOnlineStack.bat
+.\tools\Start-LocalOnlineStack.ps1 -ServerExe '.\Builds\WindowsStandalone\SmallArena.exe' -RoomCode ABC234 -RoomName 'Local QA'
+# Opt-in dev và xóa local accounts/sessions (chỉ khi đã dừng stack):
+.\tools\Start-LocalOnlineStack.bat -AllowGuest -ResetDb
+```
+
+Default `DirectoryPort=18080`, `GamePort=7777`, `MaxPlayers=4`, Guest off; `RoomCode=LACAL2` vì `LOCAL1` chứa `O`/`1` bị runtime từ chối. `ServerExe` trống sẽ chọn Unity player mới nhất dưới `Builds/`, loại crash handler. Helper chờ Go `/healthz` khoảng 15s trước khi launch server; cold Go cache có thể cần warm/build ra `Temp/` trước khi thử lại. Đợi console server báo đăng ký room rồi mới kiểm tra Create/Join.
+
+DB persistent local nằm trong `Temp/local-online-stack/auth.db` cùng WAL/SHM, luôn gitignored. Token quản trị random mới mỗi lần, không ghi file/in summary; parent env được khôi phục. Client mở riêng với `--directory-url http://127.0.0.1:18080`, đăng ký/đăng nhập ở AuthMenu, rồi Multiplayer → Online. Guest vẫn bị chặn Online; `-AllowGuest` chỉ đổi admission policy của dedicated dev server, không bỏ qua client auth gate.
+
+Dừng bằng Ctrl+C ở console Dedicated rồi console Go. Summary in PID của hai console để force-stop đúng cây process khi cần; đóng launcher không dừng service. Không reset DB đang được dùng. Helper không build player, không chỉnh firewall, không deploy và không phải evidence đã nghiệm thu stack thật; body/evidence lịch sử bên dưới được giữ nguyên.
+
+### Setup thủ công (hướng dẫn/evidence lịch sử)
+
 Trong `services/room-directory`, với Go 1.23+ đã có (loopback dev):
 
 ```powershell

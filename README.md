@@ -143,7 +143,24 @@ Commit mã, asset + `.meta`, `Packages/`, `ProjectSettings/` và tài liệu. Kh
 
 Chi tiết: [M1 nhiều client](docs/testing/m1-multi-client-testing.md), [lobby governance](docs/testing/m2-lobby-governance.md), [M3.1/TH2](docs/testing/m3.1-match-lifecycle.md), [Fair Weapon Respawn](docs/testing/weapon-respawn-fair-spawn.md), [M3.2 score và rematch](docs/testing/m3.2-scoreboard-and-win-loop.md).
 
-### M5 local: Go + Dedicated + Client (ba terminal)
+### M5 local: khởi động stack bằng một lệnh
+
+Cần Go 1.23+ trên `PATH` và Windows player build cùng revision (`tools/Build-WindowsStandalone.ps1`). Double-click `tools\Start-LocalOnlineStack.bat`, hoặc chạy từ root repo:
+
+```powershell
+.\tools\Start-LocalOnlineStack.bat
+.\tools\Start-LocalOnlineStack.ps1 -ServerExe '.\Builds\WindowsStandalone\SmallArena.exe' -DirectoryPort 18080 -GamePort 7777
+# Chỉ dành cho dev: cho phép Guest; ResetDb xóa toàn bộ local accounts/sessions.
+.\tools\Start-LocalOnlineStack.bat -AllowGuest -ResetDb
+```
+
+Helper mở hai console, đợi Go `/healthz` tối đa khoảng 15s rồi launch Dedicated Server. Default: Directory `http://127.0.0.1:18080`, KCP `127.0.0.1:7777`, room `LACAL2` / `Local Test Arena`, 4 players, Guest **off**. `LOCAL1` không hợp lệ vì alphabet RoomCode loại `O`/`1`; dùng `-RoomCode ABC234` để đổi. `-RoomName` đổi tên phòng; `-MaxPlayers` hiện chỉ nhận `4`.
+
+SQLite nằm tại `Temp/local-online-stack/auth.db` (gitignored), giữ dữ liệu giữa các lượt trừ khi dùng `-ResetDb`; dừng stack trước khi reset. Management token CSPRNG 32-byte mới mỗi lượt chỉ truyền qua môi trường/CLI, không hardcode, không lưu file hay in ra summary; môi trường shell gọi được khôi phục. Mặc định Guest off cũng ghi đè env Guest kế thừa.
+
+Client chạy riêng với `--directory-url http://127.0.0.1:18080`, vào AuthMenu đăng ký/đăng nhập rồi Multiplayer → Online. Đợi console Dedicated báo đăng ký room trước khi Create Room. Ctrl+C tại console Dedicated trước, rồi console Go; summary có PID console và lệnh force-stop theo từng process tree nếu cần. Đóng launcher không tự dừng hai service. Nếu cold Go download/compile vượt timeout, warm cache/build ra `Temp/` rồi chạy lại. Đây là loopback dev, không phải cấu hình triển khai WAN.
+
+### M5 local: Go + Dedicated + Client (ba terminal, thao tác thủ công)
 
 Chạy từ root repo, dùng binary Windows đã build cùng revision. Các lệnh dưới đây là hướng dẫn, không phải evidence đã chạy trong PR docs. `127.0.0.1` chỉ phục vụ cùng máy; LAN/Internet cần public host reachable và cấu hình firewall/TLS riêng.
 

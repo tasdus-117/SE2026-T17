@@ -59,6 +59,10 @@ internal static class ArenaLayoutVerifier
         var scene = Read(scenePath);
         var mainMenuPath = System.IO.Path.Combine(prefix, "Scenes/MainMenu.unity");
         var mainMenu = Read(mainMenuPath);
+        var auth = Read(System.IO.Path.Combine(prefix, "Scenes/AuthMenu.unity"));
+        var authControllerGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Client/UI/AuthMenuController.cs.meta"));
+        Check(auth.OfType("MonoBehaviour").Count() == 1 && auth.OfType("MonoBehaviour").Any(item => Text(Map(Field(item.Data, "m_Script")), "guid") == authControllerGuid), "AuthMenu must contain only its account controller, without network/gameplay singletons.");
+        Check(auth.OfType("Camera").Count() == 1 && auth.Named("AuthMenu") != null, "AuthMenu must have a UI camera and form host.");
         var inGameMenu = Read(System.IO.Path.Combine(prefix, "Prefabs/UI/InGameMenu.prefab"));
         var networkHud = Read(System.IO.Path.Combine(prefix, "Prefabs/UI/NetworkHUD.prefab"));
         var overhead = Read(System.IO.Path.Combine(prefix, "Prefabs/UI/OpponentHealthBar.prefab"));
@@ -492,10 +496,12 @@ internal static class ArenaLayoutVerifier
             || item.Id == offlineLoot.Id || item.Id == offlineFire.Id || item.Id == offlineFeedback.Id || item.Id == sceneModals[0].Id), "Unexpected scene gameplay script.");
         var build = Read(System.IO.Path.Combine(root, "ProjectSettings/EditorBuildSettings.asset")).Only("EditorBuildSettings");
         var buildScenes = Sequence(Field(build.Data, "m_Scenes")).Select(Map).ToArray();
-        Check(buildScenes.Length == 3 && Text(buildScenes[0], "path") == "Assets/_Project/Scenes/MainMenu.unity" && Number(buildScenes[0], "enabled") == 1, "MainMenu must be the enabled startup scene.");
-        Check(Text(buildScenes[1], "path") == "Assets/_Project/Scenes/Bootstrap.unity" && Number(buildScenes[1], "enabled") == 1, "Bootstrap must be enabled at index 1.");
-        Check(Text(buildScenes[2], "path") == "Assets/_Project/Scenes/Arena_MVP.unity" && Number(buildScenes[2], "enabled") == 1, "Arena must be enabled at index 2.");
-        Check(Text(buildScenes[2], "guid") == ReadGuid(scenePath + ".meta") && Text(buildScenes[0], "guid") == ReadGuid(mainMenuPath + ".meta"), "Build scene GUID mismatch.");
+        Check(buildScenes.Length == 4 && Text(buildScenes[0], "path") == "Assets/_Project/Scenes/Bootstrap.unity" && Number(buildScenes[0], "enabled") == 1, "Bootstrap must be enabled at index 0.");
+        Check(Text(buildScenes[1], "path") == "Assets/_Project/Scenes/AuthMenu.unity" && Number(buildScenes[1], "enabled") == 1, "AuthMenu must be enabled at index 1.");
+        Check(Text(buildScenes[2], "path") == "Assets/_Project/Scenes/MainMenu.unity" && Number(buildScenes[2], "enabled") == 1, "MainMenu must be enabled at index 2.");
+        Check(Text(buildScenes[3], "path") == "Assets/_Project/Scenes/Arena_MVP.unity" && Number(buildScenes[3], "enabled") == 1, "Arena_MVP must be enabled at index 3.");
+        Check(Text(buildScenes[3], "guid") == ReadGuid(scenePath + ".meta") && Text(buildScenes[2], "guid") == ReadGuid(mainMenuPath + ".meta"), "Build scene GUID mismatch.");
+        Check(Text(buildScenes[1], "guid") == ReadGuid(System.IO.Path.Combine(prefix, "Scenes/AuthMenu.unity.meta")), "AuthMenu build GUID mismatch.");
         Record UiScript(Record owner, string path)
         {
             var guid = ReadGuid(System.IO.Path.Combine(packageRoot, "com.unity.ugui/Runtime/UGUI/UI/Core/" + path + ".cs.meta"));

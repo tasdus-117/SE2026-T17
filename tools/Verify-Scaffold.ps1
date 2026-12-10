@@ -94,7 +94,7 @@ $buildSettings = [IO.File]::ReadAllText((Join-Path $taskRoot 'ProjectSettings/Ed
 Assert-Scaffold ($buildSettings -match 'path: Assets/_Project/Scenes/Arena_MVP.unity') 'Arena scene is not configured.'
 Assert-Scaffold (Test-Path -LiteralPath 'Assets/_Project/Scenes/Arena_MVP.unity') 'Arena scene is missing.'
 $scenes = [regex]::Matches($buildSettings, '(?m)^  - enabled: 1\r?\n    path: (.+)\r?\n    guid: ([0-9a-f]{32})')
-Assert-Scaffold ($scenes.Count -eq 3 -and $scenes[0].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/MainMenu.unity' -and $scenes[1].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/Bootstrap.unity' -and $scenes[2].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/Arena_MVP.unity') 'MainMenu, Bootstrap and Arena must be enabled at indices 0, 1 and 2.'
+Assert-Scaffold ($scenes.Count -eq 4 -and ($scenes[0].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/Bootstrap.unity' -and $scenes[1].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/AuthMenu.unity' -and $scenes[2].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/MainMenu.unity' -and $scenes[3].Groups[1].Value.Trim() -eq 'Assets/_Project/Scenes/Arena_MVP.unity') ) 'Bootstrap, AuthMenu, MainMenu and Arena must be enabled at indices 0, 1, 2 and 3.'
 foreach ($scene in $scenes) {
     $scenePath = $scene.Groups[1].Value.Trim()
     Assert-Scaffold ((Get-Content -LiteralPath ($scenePath + '.meta') -Raw) -match ('guid: ' + $scene.Groups[2].Value)) "Build scene GUID mismatch: $scenePath"
@@ -105,7 +105,7 @@ $managerGuid = [regex]::Match($managerMeta, 'guid: ([a-f0-9]{32})').Groups[1].Va
 Assert-Scaffold ($bootstrap -match 'm_Name: _NetworkManager' -and $bootstrap.Contains("guid: $managerGuid") -and $bootstrap -match 'guid: 6b0fecffa3f624585964b0d0eb21b18e') 'Bootstrap must contain ArenaNetworkManager and KCP transport.'
 Assert-Scaffold ($bootstrap -match 'autoCreatePlayer: 1' -and $bootstrap -match 'playerSpawnMethod: 1' -and $bootstrap -match 'maxConnections: 4' -and $bootstrap -match 'playerPrefab: \{fileID: 1001, guid: cf2ac3b249e940d4af247e7ec57e65f7, type: 3\}') 'Network prefab, four-player limit or round-robin spawn configuration is invalid.'
 Assert-Scaffold ($bootstrap -match 'transport: \{fileID: 1003\}' -and $bootstrap -match 'onlineScene: Assets/_Project/Scenes/Arena_MVP.unity' -and $bootstrap -match 'offlineScene: Assets/_Project/Scenes/Bootstrap.unity') 'Bootstrap scene routing or transport reference is invalid.'
-Write-Output 'PASS: MainMenu (index 0), Bootstrap (index 1), Arena_MVP (index 2), scene GUIDs, Mirror components and scene routing.'
+Write-Output 'PASS: Bootstrap (index 0), AuthMenu (index 1), MainMenu (index 2), Arena_MVP (index 3), scene GUIDs, Mirror components and scene routing.'
 
 $manifest = Get-Content -LiteralPath 'Packages/manifest.json' -Raw | ConvertFrom-Json
 $lock = Get-Content -LiteralPath 'Packages/packages-lock.json' -Raw | ConvertFrom-Json

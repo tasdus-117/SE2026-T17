@@ -91,7 +91,7 @@ namespace SmallArena.Networking
             }
             catch (ArgumentException) { return ""; }
         }
-        internal static ArenaLaunchOptions ReadProcessOptions()
+        public static ArenaLaunchOptions ReadProcessOptions()
         {
             var arguments = Environment.GetCommandLineArgs();
 #if UNITY_SERVER

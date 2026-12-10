@@ -335,6 +335,9 @@ namespace SmallArena.Networking
         public override void Start()
         {
             var launch = ArenaLaunchOptions.ReadProcessOptions();
+            // Bootstrap retains its legacy debug root; dedicated rooms require the production controllers.
+            if (launch.DedicatedServer.Enabled && !roomEnabled)
+            { Destroy(gameObject); SceneManager.LoadSceneAsync("MainMenu"); return; }
             if (directoryOptions == null) directoryOptions = launch.Directory;
             EnableRangedCombat = launch.RangedCombat;
             DiscoveryPort = launch.DiscoveryPort;

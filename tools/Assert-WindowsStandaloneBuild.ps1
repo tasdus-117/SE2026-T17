@@ -4,19 +4,19 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $ProjectPath).FullName
-$expected = @('Assets/_Project/Scenes/MainMenu.unity', 'Assets/_Project/Scenes/Bootstrap.unity', 'Assets/_Project/Scenes/Arena_MVP.unity')
+$expected = @('Assets/_Project/Scenes/Bootstrap.unity', 'Assets/_Project/Scenes/AuthMenu.unity', 'Assets/_Project/Scenes/MainMenu.unity', 'Assets/_Project/Scenes/Arena_MVP.unity')
 $settings = [IO.File]::ReadAllText((Join-Path $root 'ProjectSettings/EditorBuildSettings.asset'))
 $entries = [regex]::Matches($settings, '(?m)^  - enabled: ([01])\r?\n    path: ([^\r\n]+)\r?\n    guid: ([0-9a-fA-F]{32})\s*$')
 $enabled = @($entries | Where-Object { $_.Groups[1].Value -eq '1' })
 $paths = @($enabled | ForEach-Object { $_.Groups[2].Value.Trim() })
-if (($paths -join '|') -cne ($expected -join '|')) { throw 'Enabled scenes must be MainMenu (0), Bootstrap (1), Arena_MVP (2), in that order.' }
+if (($paths -join '|') -cne ($expected -join '|')) { throw 'Enabled scenes must be Bootstrap (0), AuthMenu (1), MainMenu (2), Arena_MVP (3), in that order.' }
 foreach ($scene in $enabled) {
     $path = Join-Path $root $scene.Groups[2].Value.Trim()
     if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "Missing/empty build scene: $path" }
     if (-not (Test-Path -LiteralPath ($path + '.meta') -PathType Leaf) -or
         [IO.File]::ReadAllText($path + '.meta') -notmatch ('(?mi)^guid: ' + $scene.Groups[3].Value + '\s*$')) { throw "Build scene GUID mismatch: $path" }
 }
-Write-Output 'PASS: enabled scene order, scene files and GUIDs: MainMenu (0), Bootstrap (1), Arena_MVP (2).'
+Write-Output 'PASS: enabled scene order, scene files and GUIDs: Bootstrap (0), AuthMenu (1), MainMenu (2), Arena_MVP (3).'
 if ($ScenesOnly) { return }
 $output = Join-Path $root 'Builds/WindowsStandalone'
 foreach ($name in @('SmallArena.exe', 'UnityPlayer.dll', 'build-report.json')) {

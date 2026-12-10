@@ -47,7 +47,7 @@ try {
         $settings = Join-Path $root 'ProjectSettings/EditorBuildSettings.asset'
         Copy-Item -LiteralPath (Join-Path $source 'ProjectSettings/EditorBuildSettings.asset') -Destination $settings
         Copy-Item -LiteralPath (Join-Path $source 'ProjectSettings/ProjectVersion.txt') -Destination (Join-Path $root 'ProjectSettings/ProjectVersion.txt')
-        foreach ($name in @('MainMenu', 'Bootstrap', 'Arena_MVP')) {
+        foreach ($name in @('Bootstrap', 'AuthMenu', 'MainMenu', 'Arena_MVP')) {
             [IO.File]::WriteAllText((Join-Path $root "Assets/_Project/Scenes/$name.unity"), '%YAML 1.1')
             Copy-Item -LiteralPath (Join-Path $source "Assets/_Project/Scenes/$name.unity.meta") -Destination (Join-Path $root "Assets/_Project/Scenes/$name.unity.meta")
         }
@@ -66,7 +66,7 @@ try {
         $globals = Join-Path $output 'SmallArena_Data/globalgamemanagers'
         [IO.File]::WriteAllText($globals, 'synthetic global build data')
         $report = Join-Path $output 'build-report.json'
-        $manifest = @{ UnityVersion = '6000.6.8f1'; Target = 'StandaloneWindows64'; Result = 'Succeeded'; Backend = 'Mono2x'; Errors = 0; Warnings = 0; Bytes = 3; Scenes = @('Assets/_Project/Scenes/MainMenu.unity', 'Assets/_Project/Scenes/Bootstrap.unity', 'Assets/_Project/Scenes/Arena_MVP.unity') }
+        $manifest = @{ UnityVersion = '6000.6.8f1'; Target = 'StandaloneWindows64'; Result = 'Succeeded'; Backend = 'Mono2x'; Errors = 0; Warnings = 0; Bytes = 3; Scenes = @('Assets/_Project/Scenes/Bootstrap.unity', 'Assets/_Project/Scenes/AuthMenu.unity', 'Assets/_Project/Scenes/MainMenu.unity', 'Assets/_Project/Scenes/Arena_MVP.unity') }
         $log = Join-Path $root 'Logs/WindowsStandalone/build.log'
         [IO.File]::WriteAllText($log, 'Synthetic successful build')
         switch ($case.Fault) {
