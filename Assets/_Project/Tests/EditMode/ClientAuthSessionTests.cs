@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using SmallArena.Domain;
+
+namespace SmallArena.Tests.EditMode
+{
+    public sealed class ClientAuthSessionTests
+    {
+        private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1000);
+        private static AuthenticatedUserSession Session(int accessSeconds = 900) => new AuthenticatedUserSession(new string('u', 43), "player", "Player",
+            new string('a', 43), new string('r', 43), Now.AddSeconds(accessSeconds), Now.AddHours(1), Now.AddHours(8));
+        private static AuthTokensDto Tokens() => new AuthTokensDto { accessToken = new string('b', 43), refreshToken = new string('s', 43), expiresInSeconds = 900,
+            user = new AuthProfileDto { id = new string('u', 43), username = "player", displayName = "Player" } };
+        private sealed class Http : IClientAuthHttp
+        {
+            public sealed class Request
+            {
+                public string Method, Path;
+                public object Body;
+                public IReadOnlyDictionary<string, string> Headers;
+                public TaskCompletionSource<ClientHttpResponse> Result = new TaskCompletionSource<ClientHttpResponse>();
+            }
+            public readonly List<Request> Requests = new List<Request>();
+            private readonly Dictionary<string, object> payloads = new Dictionary<string, object>();
+            public Task<ClientHttpResponse> SendAsync(string method, string path, object body, IReadOnlyDictionary<string, string> headers, CancellationToken cancellation)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var request = new Request { Method = method, Path = path, Body = body, Headers = headers };
+                Requests.Add(request); return request.Result.Task;
+            }
+            public T Read<T>(string json) where T : class => payloads.TryGetValue(json ?? "", out var value) ? value as T : null;
+            public void Reply(int request, int status, object payload = null, int retry = 0)
+            {
+                var key = "response-" + request; payloads[key] = payload;
+                Requests[request].Result.SetResult(new ClientHttpResponse { Status = status, Body = key, RetryAfterSeconds = retry });
+            }
+            public async Task Wait(int count)
+            { for (var i = 0; i < 1000 && Requests.Count < count; i++) await Task.Yield(); Assert.That(Requests.Count, Is.EqualTo(count)); }
+        }
+        [Test]
+        public void Store_IsRamOnlyAndClearsTokenReferencesAndEpoch()
+        {
+            var store = new ClientAuthSessionStore(); var session = Session();
+            Assert.That(store.IsGuestMode, Is.True);
+            store.SetAuthenticatedSession(session); var epoch = store.Generation;
+            Assert.That(store.IsAuthenticated && !store.IsGuestMode, Is.True);
+            Assert.That(store.NeedsProactiveRefresh(Now.AddSeconds(841), TimeSpan.FromSeconds(60)), Is.True);
+            Assert.That(store.NeedsProactiveRefresh(Now.AddSeconds(839), TimeSpan.FromSeconds(60)), Is.False);
+            store.EnterGuestMode();
+            Assert.That(store.Current, Is.Null); Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null);
+            Assert.That(store.IsGuestMode && !store.IsAuthenticated && store.Generation > epoch, Is.True);
+            store.SetAuthenticatedSession(Session()); session = store.Current; store.Clear();
+            Assert.That(session.AccessToken, Is.Null); Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+        }
+        [TestCase(14, false)] [TestCase(15, true)] [TestCase(128, true)] [TestCase(129, false)]
+        public void Passphrase_BoundsMatchBackendUnicodeScalarPolicy(int length, bool valid)
+            => Assert.That(AuthInputValidator.Validate("player", "Player", new string('x', length), true) == "", Is.EqualTo(valid));
+        [Test]
+        public void InputValidation_RejectsInvalidNamesAndCountsEmojiAsOneCharacter()
+        {
+            Assert.That(AuthInputValidator.Validate("ab", "Player", new string('x', 15), true), Is.Not.Empty);
+            Assert.That(AuthInputValidator.Validate("invalid-name", "Player", new string('x', 15), true), Is.Not.Empty);
+            Assert.That(AuthInputValidator.Validate("player", "Bad\nName", new string('x', 15), true), Is.Not.Empty);
+            Assert.That(AuthInputValidator.Validate("player", "x", new string('x', 15), true), Is.Not.Empty);
+            Assert.That(AuthInputValidator.Validate("player", " Player ", new string('x', 13) + "\ud83d\ude00\ud83d\ude00", true), Is.Empty);
+            Assert.That(AuthInputValidator.Validate("player", "Player", new string('x', 14) + "\ud800", true), Is.Not.Empty);
+        }
+        [Test]
+        public async Task Refresh_IsSingleFlightAndRotatesProofOnlyOnce()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session());
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var first = auth.RefreshAsync(); var second = auth.RefreshAsync();
+            Assert.That(first, Is.SameAs(second)); Assert.That(http.Requests.Count, Is.EqualTo(1));
+            Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/refresh"));
+            Assert.That(((AuthRefreshDto)http.Requests[0].Body).refreshToken, Is.EqualTo(new string('r', 43)));
+            http.Reply(0, 200, Tokens()); await Task.WhenAll(first, second);
+            Assert.That(store.Current.RefreshToken, Is.EqualTo(new string('s', 43)));
+            Assert.That(((AuthRefreshDto)http.Requests[0].Body).refreshToken, Is.Null);
+        }
+        [Test]
+        public async Task Refresh401_ClearsSessionAndNeverReusesConsumedProof()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session());
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var refresh = auth.RefreshAsync(); http.Reply(0, 401, new AuthErrorDto { error = "invalid_credentials" });
+            try { await refresh; Assert.Fail("Refresh must reject."); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
+            Assert.That(store.Current, Is.Null); Assert.That(http.Requests.Count, Is.EqualTo(1));
+        }
+        [Test]
+        public async Task Allocation401_RetriesOnceWithSameIdempotencyKeyAndNewBearer()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session());
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now); var rooms = new AuthenticatedRoomRequests(auth, http);
+            var allocation = rooms.AllocateRoomAsync();
+            var key = http.Requests[0].Headers["Idempotency-Key"];
+            Assert.That(http.Requests[0].Headers["Authorization"], Is.EqualTo("Bearer " + new string('a', 43)));
+            Assert.That(http.Requests[0].Headers["Cache-Control"], Is.EqualTo("no-store"));
+            http.Reply(0, 401, new AuthErrorDto { code = "unauthorized" }); await http.Wait(2);
+            http.Reply(1, 200, Tokens()); await http.Wait(3);
+            Assert.That(http.Requests[2].Headers["Idempotency-Key"], Is.EqualTo(key));
+            Assert.That(http.Requests[2].Headers["Authorization"], Is.EqualTo("Bearer " + new string('b', 43)));
+            http.Reply(2, 503, new AuthErrorDto { code = "no_available_rooms" });
+            try { await allocation; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Code, Is.EqualTo("no_available_rooms")); }
+            Assert.That(http.Requests.Count, Is.EqualTo(3));
+        }
+        [Test]
+        public async Task JoinTicket_UsesAuthenticatedRoomEndpointAndCarriesGeneration()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session()); var http = new Http();
+            var rooms = new AuthenticatedRoomRequests(new AuthSessionCoordinator(store, http, () => Now), http);
+            var id = Guid.NewGuid().ToString("N"); var task = rooms.RequestJoinTicketAsync(id);
+            Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/rooms/" + id + "/tickets"));
+            Assert.That(http.Requests[0].Method, Is.EqualTo("POST"));
+            Assert.That(((DirectoryProtocolRequest)http.Requests[0].Body).protocolVersion, Is.EqualTo(5));
+            var dto = new DirectoryTicketDto { ticket = new string('t', 43), allocationGeneration = 7, expiresInSeconds = 30,
+                room = new DirectoryRoomDto { roomId = id, roomCode = "ABC234", host = "127.0.0.1", port = 7778, maxPlayers = 4, protocolVersion = 5 } };
+            http.Reply(0, 201, dto); var room = await task;
+            Assert.That(room.admissionTicket, Is.EqualTo(new string('t', 43))); Assert.That(room.allocationGeneration, Is.EqualTo(7));
+            Assert.That(dto.ticket, Is.Null); room.admissionTicket = null;
+        }
+        [Test]
+        public async Task GuestCannotAllocate_AndCancelledAccountCannotAcceptLateLogin()
+        {
+            var store = new ClientAuthSessionStore(); var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            try { await new AuthenticatedRoomRequests(auth, http).AllocateRoomAsync(); Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
+            Assert.That(http.Requests, Is.Empty);
+            var login = auth.LoginAsync("player", new string('x', 15)); store.EnterGuestMode(); http.Reply(0, 200, Tokens());
+            try { await login; Assert.Fail(); } catch (OperationCanceledException) { }
+            Assert.That(store.IsGuestMode && !store.IsAuthenticated, Is.True);
+            Assert.That(((AuthCredentialsDto)http.Requests[0].Body).password, Is.Null);
+        }
+        [Test]
+        public async Task ProactiveRefreshPrecedesMe_AndLogoutClearsTokens()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session(45)); var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now); var me = auth.GetMeAsync();
+            Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/refresh"));
+            http.Reply(0, 200, Tokens()); await http.Wait(2); http.Reply(1, 200, Tokens().user); await me;
+            var session = store.Current; var logout = auth.LogoutAsync();
+            Assert.That(http.Requests[2].Path, Is.EqualTo("/v1/auth/logout")); http.Reply(2, 204); await logout;
+            Assert.That(store.IsAuthenticated, Is.False); Assert.That(session.AccessToken, Is.Null);
+        }
+        [Test]
+        public async Task Register429_PreservesRetryAfterAndClearsPasswordReference()
+        {
+            var http = new Http(); var auth = new AuthSessionCoordinator(new ClientAuthSessionStore(), http, () => Now);
+            var register = auth.RegisterAsync("player", "Player", new string('x', 15)); http.Reply(0, 429, new AuthErrorDto { error = "rate_limited" }, 37);
+            try { await register; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.RetryAfterSeconds, Is.EqualTo(37)); }
+            Assert.That(((AuthRegistrationDto)http.Requests[0].Body).password, Is.Null);
+        }
+        [Test]
+        public async Task CancelledRoomRequest_DoesNotCancelSharedRotatingRefresh()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session(45)); var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now);
+            using (var cancellation = new CancellationTokenSource())
+            {
+                var request = auth.GetMeAsync(cancellation.Token); cancellation.Cancel();
+                Assert.That(http.Requests[0].Result.Task.IsCompleted, Is.False);
+                http.Reply(0, 200, Tokens());
+                try { await request; Assert.Fail(); } catch (OperationCanceledException) { }
+                Assert.That(store.IsAuthenticated, Is.True); Assert.That(http.Requests.Count, Is.EqualTo(1));
+                Assert.That(store.Current.RefreshToken, Is.EqualTo(new string('s', 43)));
+            }
+        }
+        [Test]
+        public async Task RefreshFromPreviousLogin_CannotOverwriteNewSessionOrBlockItsRefresh()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session()); var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now); var old = auth.RefreshAsync();
+            store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('c', 43),
+                new string('d', 43), Now.AddMinutes(15), Now.AddHours(1), Now.AddHours(8)));
+            var fresh = auth.RefreshAsync(); Assert.That(fresh, Is.Not.SameAs(old));
+            Assert.That(((AuthRefreshDto)http.Requests[1].Body).refreshToken, Is.EqualTo(new string('d', 43)));
+            http.Reply(0, 200, Tokens());
+            try { await old; Assert.Fail(); } catch (OperationCanceledException) { }
+            Assert.That(store.Current.AccessToken, Is.EqualTo(new string('c', 43)));
+            http.Reply(1, 200, Tokens()); await fresh;
+            Assert.That(store.Current.AccessToken, Is.EqualTo(new string('b', 43)));
+        }
+        [Test]
+        public async Task AmbiguousRefreshTimeout_ClearsSessionInsteadOfReusingOldProof()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session()); var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now); var refresh = auth.RefreshAsync();
+            http.Requests[0].Result.SetException(new OperationCanceledException());
+            try { await refresh; Assert.Fail(); } catch (OperationCanceledException) { }
+            Assert.That(store.Current, Is.Null); Assert.That(http.Requests.Count, Is.EqualTo(1));
+        }
+    }
+}

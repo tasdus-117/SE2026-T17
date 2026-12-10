@@ -85,6 +85,7 @@ namespace SmallArena.Networking
         public bool TryJoinRoomByCode(string roomCode, out RoomJoinFailureReason failureReason)
         {
             failureReason = RoomJoinFailureReason.DirectoryUnavailable;
+            if (DirectoryMode == RoomSessionMode.Online) { failureReason = RoomJoinFailureReason.Unauthorized; return false; }
             if (!roomEnabled || NetworkClient.active) return false;
             if (!RoomCodeGenerator.IsValid(RoomCodeGenerator.Normalize(roomCode)))
             { failureReason = RoomJoinFailureReason.InvalidCodeFormat; return false; }
@@ -108,6 +109,7 @@ namespace SmallArena.Networking
         public void CancelRoomCodeJoin()
         {
             joinAttempt++; pendingDirectoryAction = false;
+            var cancel = cancelAuthenticatedRoomRequest; cancelAuthenticatedRoomRequest = null; cancel?.Invoke();
             if (roomDirectory is HttpRoomDirectoryService http) http.CancelPending();
         }
         private System.Collections.IEnumerator ResolveAndJoin(string code, Action<RoomJoinFailureReason> completed, int attempt)

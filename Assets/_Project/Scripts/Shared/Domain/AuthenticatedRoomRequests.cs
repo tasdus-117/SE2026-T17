@@ -1,0 +1,43 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SmallArena.Domain
+{
+    public class AuthenticatedRoomRequests
+    {
+        private readonly AuthSessionCoordinator auth;
+        private readonly IClientAuthHttp http;
+        public AuthenticatedRoomRequests(AuthSessionCoordinator auth, IClientAuthHttp http) { this.auth = auth; this.http = http; }
+        public async Task<DirectoryRoomDto> AllocateRoomAsync(CancellationToken cancellation = default)
+        {
+            // One key per user action, preserved by the coordinator's single 401 retry.
+            var response = await auth.SendAuthenticatedAsync("POST", "/v1/rooms/allocate", new DirectoryProtocolRequest(), Guid.NewGuid().ToString("N"), cancellation);
+            var room = http.Read<DirectoryRoomDto>(response.Body);
+            try
+            {
+                if (room == null || room.ownerKey?.Length != 43 || room.admissionTicket?.Length != 43 || room.allocationGeneration == 0
+                    || room.expiresInSeconds <= 0) throw new ArgumentException();
+                _ = room.Endpoint(); return room;
+            }
+            catch (ArgumentException)
+            { if (room != null) room.ownerKey = room.admissionTicket = null; throw new ClientServiceException(503, "invalid_room_response"); }
+        }
+        public async Task<DirectoryRoomDto> RequestJoinTicketAsync(string roomId, CancellationToken cancellation = default)
+        {
+            if (!Guid.TryParseExact(roomId, "N", out _)) throw new ArgumentException("Invalid room identity.");
+            var response = await auth.SendAuthenticatedAsync("POST", "/v1/rooms/" + roomId + "/tickets", new DirectoryProtocolRequest(), cancellation: cancellation);
+            var ticket = http.Read<DirectoryTicketDto>(response.Body);
+            try
+            {
+                if (ticket?.room == null || ticket.room.roomId != roomId || ticket.ticket?.Length != 43 || ticket.allocationGeneration == 0
+                    || ticket.expiresInSeconds <= 0 || ticket.expiresInSeconds > 30) throw new ArgumentException();
+                _ = ticket.room.Endpoint();
+                ticket.room.admissionTicket = ticket.ticket; ticket.room.allocationGeneration = ticket.allocationGeneration;
+                return ticket.room;
+            }
+            catch (ArgumentException) { throw new ClientServiceException(503, "invalid_ticket_response"); }
+            finally { if (ticket != null) ticket.ticket = null; }
+        }
+    }
+}

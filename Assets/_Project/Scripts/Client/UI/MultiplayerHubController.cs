@@ -1,3 +1,5 @@
+using System;
+using System.Threading;
 using SmallArena.Domain;
 using UnityEngine;
 
@@ -10,9 +12,38 @@ namespace SmallArena.Client.UI
         private RoomBrowserState state;
         private IRoomBrowserPort port;
         private bool transportConnecting;
+        private ClientAccountRuntime account;
+        private bool wantsOnline;
+        private int accountChangePending;
+        private void QueueAccountChanged() => Interlocked.Exchange(ref accountChangePending, 1);
+        public Func<bool> OnlineAuthorized;
+        public void BindAccount(ClientAccountRuntime runtime)
+        {
+            if (!ReferenceEquals(account, null)) account.Store.Changed -= QueueAccountChanged;
+            account = runtime;
+            if (account != null) { OnlineAuthorized = () => account.OnlineAuthorized; account.Store.Changed += QueueAccountChanged; }
+        }
+        private void AccountChanged()
+        {
+            if (OnlineAuthorized?.Invoke() != true)
+            {
+                if (OnlineSelected && view.Visible) { state?.Hide(); view.ShowOnlineSignInRequired(); }
+                return;
+            }
+            if (wantsOnline) { wantsOnline = false; SelectOnline(); }
+            else if (OnlineSelected && view.Visible) Show();
+        }
+        private bool AuthorizeOnline(bool openGate = false)
+        {
+            if (!OnlineSelected || port?.OnlineConfigured != true || OnlineAuthorized?.Invoke() == true) return true;
+            state?.Hide(); view.ShowOnlineSignInRequired();
+            if (openGate) { wantsOnline = true; account?.ShowLogin(); }
+            return false;
+        }
         public bool OnlineSelected { get; private set; }
         private void OnEnable()
         {
+            if (account != null) { account.Store.Changed -= QueueAccountChanged; account.Store.Changed += QueueAccountChanged; }
             view = GetComponent<MultiplayerHubView>();
             view.EnsureDirectConnectUi();
             view.DirectConnect.JoinRequested += JoinDirect;
@@ -32,36 +63,40 @@ namespace SmallArena.Client.UI
             view = GetComponent<MultiplayerHubView>();
             state = new RoomBrowserState(port); state.Changed += Render;
         }
-        public void Show() { if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
+        public void Show() { if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
         public void SelectOnline()
         {
             if (transportConnecting) return;
             state?.Hide();
             if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
-            OnlineSelected = true; Show();
+            OnlineSelected = true; if (AuthorizeOnline(true)) Show();
         }
         public void SelectLan()
         {
             if (transportConnecting) return;
             state?.Hide();
             if (port?.SelectDirectoryMode(RoomSessionMode.Lan) != true) return;
-            OnlineSelected = false; view.SetMode(false); Show();
+            wantsOnline = false; OnlineSelected = false; view.SetMode(false); Show();
         }
         public void Hide() { transportConnecting = false; state?.Hide(); if (view != null) view.SetVisible(false); }
         public void ReportConnectionState(bool connecting, string status)
         { transportConnecting = connecting; if (!OnlineSelected || port?.OnlineConfigured == true) state?.ReportConnectionState(connecting, status); }
-        private void Update() => state?.Tick(Time.unscaledTimeAsDouble);
-        private void Host() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(); }
-        private void JoinCode() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
+        private void Update()
+        {
+            if (Interlocked.Exchange(ref accountChangePending, 0) != 0) AccountChanged();
+            state?.Tick(Time.unscaledTimeAsDouble);
+        }
+        private void Host() { if (!AuthorizeOnline(true)) return; if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(); }
+        private void JoinCode() { if (!AuthorizeOnline(true)) return; if (!OnlineSelected || port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
         private void JoinDirect(string host, string portText)
         {
             if (transportConnecting) return;
             if (OnlineSelected) SelectLan();
             state?.JoinDirect(host, portText);
         }
-        private void RefreshRooms() { if (!OnlineSelected || port?.OnlineConfigured == true) state?.Refresh(); }
+        private void RefreshRooms() { if (!AuthorizeOnline()) return; if (!OnlineSelected || port?.OnlineConfigured == true) state?.Refresh(); }
         private void NormalizeCode(string code) => view.RoomCodeInput.SetTextWithoutNotify(RoomCodeGenerator.Normalize(code));
-        private void Render() { if (OnlineSelected && port?.OnlineConfigured != true) return; view.SetMode(OnlineSelected); view.SetVisible(state.Visible); view.Render(state, code => state.Join(code)); }
+        private void Render() { if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) return; view.SetMode(OnlineSelected); view.SetVisible(state.Visible); view.Render(state, code => { if (AuthorizeOnline(true)) state.Join(code); }); }
         private void OnDisable()
         {
             if (view != null)
@@ -75,6 +110,7 @@ namespace SmallArena.Client.UI
                 if (view.OnlineButton != null) view.OnlineButton.onClick.RemoveListener(SelectOnline);
             }
             state?.Dispose(); state = null;
+            if (!ReferenceEquals(account, null)) account.Store.Changed -= QueueAccountChanged;
         }
     }
 }

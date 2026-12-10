@@ -14,6 +14,11 @@ namespace SmallArena.Networking
         public Func<byte[], double, bool> ServerArmOwnerLease;
         public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
         public RoomSessionMode ActiveSessionMode { get; private set; } = RoomSessionMode.Offline;
+        public string ClientDirectoryUrl => directoryOptions?.Url ?? ArenaLaunchOptions.ReadProcessOptions().Directory.Url;
+        public Func<Action<DirectoryRoomDto, RoomJoinFailureReason>, Action> ClientAllocateRoom;
+        public Func<string, Action<DirectoryRoomDto, RoomJoinFailureReason>, Action> ClientJoinTicket;
+        public Func<string> ClientOnlineError;
+        private Action cancelAuthenticatedRoomRequest;
         public bool OnlineConfigured => !string.IsNullOrEmpty(directoryOptions?.Url);
         public bool DirectoryBusy => pendingDirectoryAction || NetworkClient.active && !lobbyAdmitted
             || roomDirectory is HttpRoomDirectoryService http && http.Busy;
@@ -43,20 +48,25 @@ namespace SmallArena.Networking
             return true;
         }
         private void DirectoryChanged() { RoomChanged?.Invoke(); RoomsDiscovered?.Invoke(); }
-        private void DirectoryFailed(RoomJoinFailureReason failure)
-        { pendingDirectoryAction = false; ConnectionStatus = RoomBrowserState.FailureText(failure); DirectoryChanged(); }
+        private void DirectoryFailed(RoomJoinFailureReason failure, bool authenticatedAction = false)
+        { pendingDirectoryAction = false; ConnectionStatus = authenticatedAction ? ClientOnlineError?.Invoke() : null;
+            if (string.IsNullOrEmpty(ConnectionStatus)) ConnectionStatus = RoomBrowserState.FailureText(failure); DirectoryChanged(); }
         private void AllocateOnlineRoom()
         {
             if (NetworkServer.active || NetworkClient.active || DirectoryBusy) return;
             if (!(Directory() is HttpRoomDirectoryService http)) { DirectoryFailed(RoomJoinFailureReason.ServiceUnavailable); return; }
+            if (ClientAllocateRoom == null) { DirectoryFailed(RoomJoinFailureReason.Unauthorized); return; }
             var attempt = ++joinAttempt; pendingDirectoryAction = true; ConnectionStatus = "Creating Online room...";
-            http.AllocateOnlineRoom((room, failure) =>
+            var cancel = ClientAllocateRoom((room, failure) =>
             {
-                if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
-                if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure); return; }
+                if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active)
+                { if (room != null) room.admissionTicket = room.ownerKey = null; return; }
+                cancelAuthenticatedRoomRequest = null;
+                if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure, true); return; }
                 try { JoinDedicatedRoom(room.Endpoint(), room.ownerKey, room.admissionTicket, room.allocationGeneration); }
                 finally { room.ownerKey = room.admissionTicket = null; }
             });
+            if (pendingDirectoryAction && !NetworkClient.active) cancelAuthenticatedRoomRequest = cancel;
         }
         private void ResolveOnlineRoom(string code, Action<RoomJoinFailureReason> completed)
         {
@@ -67,7 +77,21 @@ namespace SmallArena.Networking
             {
                 if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active) return;
                 if (!result.Success) { DirectoryFailed(result.FailureReason); completed(result.FailureReason); return; }
-                JoinResolvedRoom(result.Endpoint); completed(RoomJoinFailureReason.None);
+                if (ClientJoinTicket == null) { DirectoryFailed(RoomJoinFailureReason.Unauthorized); completed(RoomJoinFailureReason.Unauthorized); return; }
+                var cancel = ClientJoinTicket(result.Endpoint.RoomInstanceId, (room, failure) =>
+                {
+                    if (attempt != joinAttempt || DirectoryMode != RoomSessionMode.Online || NetworkClient.active || NetworkServer.active)
+                    { if (room != null) room.admissionTicket = room.ownerKey = null; return; }
+                    cancelAuthenticatedRoomRequest = null;
+                    if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure, true); completed(failure); return; }
+                    try
+                    {
+                        if (room.roomId != result.Endpoint.RoomInstanceId) { DirectoryFailed(RoomJoinFailureReason.ProtocolMismatch); completed(RoomJoinFailureReason.ProtocolMismatch); return; }
+                        JoinAuthenticatedRoom(room.Endpoint(), room.admissionTicket, room.allocationGeneration); completed(RoomJoinFailureReason.None);
+                    }
+                    finally { room.admissionTicket = room.ownerKey = null; }
+                });
+                if (pendingDirectoryAction && !NetworkClient.active) cancelAuthenticatedRoomRequest = cancel;
             });
         }
         private void JoinResolvedRoom(RoomResolvedEndpoint endpoint)

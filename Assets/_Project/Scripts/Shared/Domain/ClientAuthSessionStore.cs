@@ -1,0 +1,69 @@
+using System;
+
+namespace SmallArena.Domain
+{
+    public sealed class AuthenticatedUserSession
+    {
+        public string UserId { get; }
+        public string Username { get; }
+        public string DisplayName { get; }
+        public string AccessToken { get; private set; }
+        public string RefreshToken { get; private set; }
+        public DateTimeOffset AccessExpiresAtUtc { get; }
+        public DateTimeOffset RefreshExpiresAtUtc { get; }
+        public DateTimeOffset AbsoluteExpiresAtUtc { get; }
+        public AuthenticatedUserSession(string userId, string username, string displayName, string accessToken, string refreshToken,
+            DateTimeOffset accessExpiresAtUtc, DateTimeOffset refreshExpiresAtUtc, DateTimeOffset absoluteExpiresAtUtc)
+        {
+            if (!AuthInputValidator.IsValidProfile(userId, username, displayName) || !ValidToken(accessToken) || !ValidToken(refreshToken) || accessExpiresAtUtc > absoluteExpiresAtUtc
+                || refreshExpiresAtUtc > absoluteExpiresAtUtc) throw new ArgumentException("Invalid auth session.");
+            UserId = userId; Username = username; DisplayName = displayName; AccessToken = accessToken; RefreshToken = refreshToken;
+            AccessExpiresAtUtc = accessExpiresAtUtc; RefreshExpiresAtUtc = refreshExpiresAtUtc; AbsoluteExpiresAtUtc = absoluteExpiresAtUtc;
+        }
+        private static bool ValidToken(string token)
+        {
+            if (token == null || token.Length != 43) return false;
+            foreach (var c in token) if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')) return false;
+            return true;
+        }
+        internal void ClearSecrets() { AccessToken = RefreshToken = null; }
+    }
+
+    /// <summary>Process memory only. Epoch changes fence login/refresh and room responses after account changes.</summary>
+    public sealed class ClientAuthSessionStore
+    {
+        private readonly object sync = new object();
+        private AuthenticatedUserSession current;
+        private long generation;
+        private bool guest = true;
+        public event Action Changed;
+        public AuthenticatedUserSession Current { get { lock (sync) return current; } }
+        public long Generation { get { lock (sync) return generation; } }
+        public bool IsAuthenticated { get { lock (sync) return current != null; } }
+        public bool IsGuestMode { get { lock (sync) return guest; } }
+        public bool NeedsProactiveRefresh(DateTimeOffset utcNow, TimeSpan leadWindow)
+        { lock (sync) return current != null && utcNow + leadWindow >= current.AccessExpiresAtUtc; }
+        public void SetAuthenticatedSession(AuthenticatedUserSession session)
+        {
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            lock (sync) { current?.ClearSecrets(); current = session; guest = false; generation++; }
+            Changed?.Invoke();
+        }
+        public bool TryReplace(long expectedGeneration, AuthenticatedUserSession session)
+        {
+            lock (sync)
+            {
+                if (generation != expectedGeneration || current == null) { session.ClearSecrets(); return false; }
+                current.ClearSecrets(); current = session;
+            }
+            Changed?.Invoke(); return true;
+        }
+        public void EnterGuestMode() => Reset(true);
+        public void Clear() => Reset(false);
+        private void Reset(bool asGuest)
+        {
+            lock (sync) { current?.ClearSecrets(); current = null; guest = asGuest; generation++; }
+            Changed?.Invoke();
+        }
+    }
+}
