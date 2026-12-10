@@ -44,6 +44,45 @@ namespace SmallArena.Client.UI
         public string StatusText => statusText.text;
         public int RowCount => activeRows;
         public DirectConnectPanel DirectConnect { get; private set; }
+        public Button SignInButton { get; private set; }
+        public Button LogoutButton { get; private set; }
+        public Button SwitchAccountButton { get; private set; }
+        private GameObject accountActions;
+        public void EnsureAccountUi()
+        {
+            if (accountActions != null) return;
+            // The Hub owns these controls; its inactive panel keeps the MainMenu completely clear.
+            accountActions = new GameObject("HubAccountActions", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            accountActions.transform.SetParent(panel.transform, false);
+            var rect = (RectTransform)accountActions.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
+            rect.anchoredPosition = new Vector2(-84, -84); rect.sizeDelta = new Vector2(860, 78);
+            var layout = accountActions.GetComponent<HorizontalLayoutGroup>();
+            layout.childAlignment = TextAnchor.MiddleRight; layout.spacing = 12;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = false; layout.childForceExpandHeight = true;
+            SignInButton = AccountButton("Sign In / Register", 330);
+            LogoutButton = AccountButton("Logout", 180);
+            SwitchAccountButton = AccountButton("Switch Account", 270);
+        }
+        private Button AccountButton(string title, float width)
+        {
+            var button = Instantiate(hostButton, accountActions.transform);
+            button.name = title; button.onClick = new Button.ButtonClickedEvent();
+            button.transform.localScale = Vector3.one; button.gameObject.SetActive(true);
+            var label = button.GetComponentInChildren<TMP_Text>(true); label.text = title; label.fontSize = 26;
+            var layout = button.GetComponent<LayoutElement>();
+            if (layout == null) layout = button.gameObject.AddComponent<LayoutElement>();
+            layout.preferredWidth = width;
+            PocketArenaStyle.Button(button); return button;
+        }
+        public void RenderAccount(bool available, bool authenticated, bool interactable)
+        {
+            EnsureAccountUi(); accountActions.SetActive(available);
+            SignInButton.gameObject.SetActive(!authenticated);
+            LogoutButton.gameObject.SetActive(authenticated); SwitchAccountButton.gameObject.SetActive(authenticated);
+            SignInButton.interactable = LogoutButton.interactable = SwitchAccountButton.interactable = interactable;
+        }
         public void EnsureDirectConnectUi()
         { if (DirectConnect == null) DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton); }
         private void Awake() => roomScroll = roomList.GetComponentInParent<ScrollRect>(true);
@@ -70,7 +109,7 @@ namespace SmallArena.Client.UI
         {
             ShowOnlineUnavailable();
             statusText.text = "Sign in for Online rooms. Guest can use Offline, LAN and Direct Connect.";
-            emptyText.text = "Online rooms require an account. Use Sign In above or choose LAN.";
+            emptyText.text = "Online rooms require an account. Use Sign In / Register in this Hub or choose LAN.";
             DirectConnect?.Render(false, statusText.text);
         }
         public void ShowOnlineUnavailable()

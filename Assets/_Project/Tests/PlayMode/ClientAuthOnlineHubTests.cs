@@ -53,6 +53,9 @@ namespace SmallArena.Tests.PlayMode
             {
                 Assert.That(hub.GetComponent<MultiplayerHubView>().HostButton.interactable, Is.True);
                 hub.SelectOnline();
+                Assert.That(hub.GetComponent<MultiplayerHubView>().SignInButton.gameObject.activeInHierarchy, Is.True);
+                Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
+                hub.GetComponent<MultiplayerHubView>().SignInButton.onClick.Invoke();
                 yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu"
                     && Object.FindAnyObjectByType<ClientAccountView>() != null);
                 var document = Object.FindAnyObjectByType<UIDocument>();
@@ -280,6 +283,7 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync("MainMenu"); yield return null;
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
         }
         [UnityTearDown]
         public IEnumerator Cleanup()
@@ -403,13 +407,69 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
             Assert.That(runtime.Store.IsGuestMode, Is.True);
             Assert.That(Object.FindAnyObjectByType<ClientAccountView>(), Is.Null);
-            Assert.That(Object.FindAnyObjectByType<ClientAccountStatusBar>(), Is.Not.Null);
+            Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
+            Assert.That(Object.FindAnyObjectByType<MultiplayerHubView>().SignInButton.gameObject.activeInHierarchy, Is.False);
             var now = DateTimeOffset.UtcNow;
             runtime.Store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
             runtime.SignOutToAuth();
             Assert.That(runtime.Store.Current, Is.Null);
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu");
             Assert.That(runtime.Store.IsAuthenticated, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator HubAccountActions_StayInsideHub_AndRouteSignInLogoutAndSwitchBackToAuth()
+        {
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
+            {
+                var previousUrl = Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+                Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                try
+                {
+                    manager.ConfigureOnlineDirectory(backend.Url);
+                    manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
+                    var runtime = ClientAccountRuntime.Ensure(manager); runtime.Store.EnterGuestMode();
+                    var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
+                    var hubView = hub.GetComponent<MultiplayerHubView>();
+                    Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
+                    Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.False);
+                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "ExitButton" })
+                        Assert.That(GameObject.Find(name).GetComponent<UnityEngine.UI.Button>().IsInteractable(), Is.True, name);
+                    Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); hub.SelectOnline();
+                    Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.True);
+                    Assert.That(hubView.SignInButton.transform.parent.parent.name, Is.EqualTo("MultiplayerHub"));
+                    Assert.That(hubView.HostButton.interactable, Is.False);
+                    if (!ClientAccountRuntime.CanCreateAccountView)
+                    {
+                        Assert.That(hubView.SignInButton.interactable, Is.False);
+                        Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
+                        Assert.That(runtime.Store.IsGuestMode, Is.True);
+                        yield break;
+                    }
+                    hubView.SignInButton.onClick.Invoke();
+                    Assert.That(runtime.Store.IsGuestMode || runtime.Store.IsAuthenticated, Is.False);
+                    yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                    for (var attempt = 0; attempt < 2; attempt++)
+                    {
+                        Object.FindAnyObjectByType<ClientAccountView>().EnterGuest();
+                        yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
+                        manager = (ArenaNetworkManager)NetworkManager.singleton;
+                        manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
+                        var now = DateTimeOffset.UtcNow;
+                        var session = new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8));
+                        runtime.Store.SetAuthenticatedSession(session);
+                        Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); yield return null;
+                        hubView = Object.FindAnyObjectByType<MultiplayerHubView>();
+                        Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.False);
+                        Assert.That(hubView.LogoutButton.gameObject.activeInHierarchy && hubView.SwitchAccountButton.gameObject.activeInHierarchy, Is.True);
+                        (attempt == 0 ? hubView.LogoutButton : hubView.SwitchAccountButton).onClick.Invoke();
+                        Assert.That(runtime.Store.Current, Is.Null); Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null);
+                        yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                    }
+                    Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+                }
+                finally { Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
+            }
         }
 
         [UnityTest]
