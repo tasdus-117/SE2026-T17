@@ -11,6 +11,8 @@ namespace SmallArena.Client.UI
         private void OnEnable()
         {
             SceneNavigation.ShowMenuCursor();
+            if (ClientAccountRuntime.CanCreateAccountView && ClientAccountRuntime.EnsureForMenu() != null
+                && GetComponent<ClientAccountStatusBar>() == null) gameObject.AddComponent<ClientAccountStatusBar>();
             if (characterPreviewCamera != null)
                 characterPreviewCamera.enabled = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
         }

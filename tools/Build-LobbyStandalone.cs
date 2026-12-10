@@ -19,7 +19,7 @@ namespace SmallArena.Tools
             PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Standalone, ManagedStrippingLevel.Disabled);
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
-                scenes = new[] { "Assets/_Project/Scenes/MainMenu.unity", "Assets/_Project/Scenes/Bootstrap.unity", "Assets/_Project/Scenes/Arena_MVP.unity" },
+                scenes = new[] { "Assets/_Project/Scenes/Bootstrap.unity", "Assets/_Project/Scenes/AuthMenu.unity", "Assets/_Project/Scenes/MainMenu.unity", "Assets/_Project/Scenes/Arena_MVP.unity" },
                 locationPathName = output, target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.Development,
                 extraScriptingDefines = new[] { "SMALL_ARENA_M2_SMOKE" }

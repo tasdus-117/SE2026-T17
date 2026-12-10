@@ -32,7 +32,7 @@ if ($process.ExitCode -ne 0) { throw "Unity Linux Server build failed: exit $($p
 $manifest = Get-Content -LiteralPath (Join-Path $output 'build-report.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($manifest.Target -ne 'StandaloneLinux64' -or $manifest.Subtarget -ne 'Server' -or $manifest.Backend -ne 'Mono2x' -or
     $manifest.Result -ne 'Succeeded' -or $manifest.Errors -ne 0 -or $manifest.Bytes -le 0) { throw 'Invalid Linux Server BuildReport.' }
-$expectedScenes = @('Assets/_Project/Scenes/MainMenu.unity', 'Assets/_Project/Scenes/Bootstrap.unity', 'Assets/_Project/Scenes/Arena_MVP.unity')
+$expectedScenes = @('Assets/_Project/Scenes/Bootstrap.unity', 'Assets/_Project/Scenes/AuthMenu.unity', 'Assets/_Project/Scenes/MainMenu.unity', 'Assets/_Project/Scenes/Arena_MVP.unity')
 if (($manifest.Scenes -join '|') -ne ($expectedScenes -join '|')) { throw 'Linux Server build scene order is inconsistent.' }
 $binary = Join-Path $output 'SmallArenaServer.x86_64'
 if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Missing SmallArenaServer.x86_64.' }

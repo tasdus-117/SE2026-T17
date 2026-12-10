@@ -14,8 +14,9 @@ namespace SmallArena.Tools
     {
         private static readonly string[] RequiredScenes =
         {
-            "Assets/_Project/Scenes/MainMenu.unity",
             "Assets/_Project/Scenes/Bootstrap.unity",
+            "Assets/_Project/Scenes/AuthMenu.unity",
+            "Assets/_Project/Scenes/MainMenu.unity",
             "Assets/_Project/Scenes/Arena_MVP.unity"
         };
 
@@ -66,7 +67,7 @@ namespace SmallArena.Tools
                 var scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).ToArray();
                 var paths = scenes.Select(scene => scene.path).ToArray();
                 if (!paths.SequenceEqual(RequiredScenes))
-                    throw new InvalidOperationException("Enabled scenes must be MainMenu (0), Bootstrap (1), Arena_MVP (2), in that order.");
+                    throw new InvalidOperationException("Enabled scenes must be Bootstrap (0), AuthMenu (1), MainMenu (2), Arena_MVP (3), in that order.");
                 foreach (var scene in scenes)
                 {
                     if (!File.Exists(scene.path) || AssetDatabase.LoadAssetAtPath<SceneAsset>(scene.path) == null ||

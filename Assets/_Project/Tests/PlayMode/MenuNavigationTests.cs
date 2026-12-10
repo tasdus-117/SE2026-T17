@@ -276,7 +276,7 @@ namespace SmallArena.Tests.PlayMode
 
         private static void AssertFreshMatch()
         {
-            Assert.That(SceneManager.GetActiveScene().buildIndex, Is.EqualTo(2));
+            Assert.That(SceneManager.GetActiveScene().buildIndex, Is.EqualTo(3));
             Assert.That(Object.FindAnyObjectByType<GameManager>().CurrentState, Is.EqualTo(MatchState.Playing));
             Assert.That(GameObject.Find("Bot").GetComponent<Health>().CurrentHealth, Is.EqualTo(10));
             Assert.That(Object.FindAnyObjectByType<CombatController>().CurrentDamage, Is.EqualTo(1));
