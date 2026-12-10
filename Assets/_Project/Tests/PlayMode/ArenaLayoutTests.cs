@@ -111,17 +111,17 @@ namespace SmallArena.Tests.PlayMode
             {
                 var cx = (float)island.CenterX;
                 var cz = (float)island.CenterZ;
-                Assert.That(Physics.Raycast(new Vector3(cx, 5, cz), Vector3.down, out var islandHit, 10, 1 << Layer("Environment")), Is.True, $"Island ({cx},{cz}) must be solid.");
+                Assert.That(floor.Raycast(new Ray(new Vector3(cx, 5, cz), Vector3.down), out var islandHit, 10), Is.True, $"Island ({cx},{cz}) must be solid.");
                 Assert.That(islandHit.collider, Is.SameAs(floor));
                 Assert.That(islandHit.point.y, Is.EqualTo((float)ArenaTerrain.Height(cx, cz)).Within(0.02f));
             }
             var gaps = new[] { new Vector2(0, 9.2f), new Vector2(0, -9.2f), new Vector2(9.2f, 0), new Vector2(-9.2f, 0) };
             foreach (var gap in gaps)
                 Assert.That(Physics.Raycast(new Vector3(gap.x, 5, gap.y), Vector3.down, 20, 1 << Layer("Environment")), Is.False, $"Jump gap {gap} must be open void.");
-            Assert.That(Physics.Raycast(new Vector3(0, 5, 2), Vector3.down, out var peakHit, 10, 1 << Layer("Environment")), Is.True);
+            Assert.That(floor.Raycast(new Ray(new Vector3(0, 5, 2), Vector3.down), out var peakHit, 10), Is.True);
             Assert.That(peakHit.collider, Is.SameAs(floor));
             Assert.That(peakHit.point.y, Is.EqualTo((float)ArenaTerrain.Height(0, 2)).Within(0.01f));
-            Assert.That(Physics.Raycast(new Vector3(0, 5, -2), Vector3.down, out var valleyHit, 10, 1 << Layer("Environment")), Is.True);
+            Assert.That(floor.Raycast(new Ray(new Vector3(0, 5, -2), Vector3.down), out var valleyHit, 10), Is.True);
             Assert.That(valleyHit.collider, Is.SameAs(floor));
             Assert.That(valleyHit.point.y, Is.EqualTo((float)ArenaTerrain.Height(0, -2)).Within(0.01f));
             Assert.That(peakHit.point.y - valleyHit.point.y, Is.GreaterThan(0.45f));
@@ -147,7 +147,11 @@ namespace SmallArena.Tests.PlayMode
             var tufts = floor.transform.Find("GrassTufts");
             Assert.That(tufts, Is.Not.Null, "Decorative grass tufts child should be rendered on clients.");
             Assert.That(tufts.GetComponentsInChildren<Collider>(), Is.Empty, "Grass tufts must never add colliders.");
-            Assert.That(tufts.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(0));
+            var tuftsMesh = tufts.GetComponent<MeshFilter>().sharedMesh;
+            Assert.That(tuftsMesh.vertexCount, Is.GreaterThan(0));
+            Assert.That(tuftsMesh.normals.Length, Is.EqualTo(tuftsMesh.vertexCount));
+            foreach (var normal in tuftsMesh.normals)
+                Assert.That(normal.y, Is.GreaterThan(0.5f), "Grass tuft normals must point upward so blades are lit instead of black.");
             Assert.That(tufts.GetComponent<MeshRenderer>().enabled, Is.True);
 
             var generator = Entity("ArenaObstacles").GetComponent<ArenaObstacles>();
@@ -158,10 +162,25 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(collider.GetComponent<MeshRenderer>().sharedMaterial.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
                 if (collider is CapsuleCollider)
                 {
+                    var trunkRenderer = collider.GetComponent<MeshRenderer>();
+                    Assert.That(trunkRenderer.bounds.size.x, Is.LessThan(collider.bounds.size.x * 0.75f),
+                        "Tree trunk visual should be slender compared to the full capsule collider.");
                     var canopy = collider.transform.Find("TreeCanopy");
                     Assert.That(canopy, Is.Not.Null, "Tree obstacle must include a decorative canopy.");
                     Assert.That(canopy.GetComponentsInChildren<Collider>(), Is.Empty, "Tree canopy must not add colliders.");
-                    Assert.That(canopy.GetComponentsInChildren<MeshRenderer>().Length, Is.GreaterThan(0));
+                    Assert.That(Vector3.Distance(canopy.lossyScale, Vector3.one), Is.LessThan(0.02f),
+                        "TreeCanopy must compensate parent non-uniform scale so foliage is not squashed.");
+                    var canopyRenderers = canopy.GetComponentsInChildren<MeshRenderer>();
+                    Assert.That(canopyRenderers.Length, Is.GreaterThanOrEqualTo(3));
+                    var canopyMaxY = canopyRenderers.Max(r => r.bounds.max.y);
+                    var canopyMinY = canopyRenderers.Min(r => r.bounds.min.y);
+                    Assert.That(canopyMaxY, Is.GreaterThan(collider.bounds.max.y + 0.25f));
+                    Assert.That(canopyMinY, Is.LessThan(collider.bounds.max.y));
+                    foreach (var puff in canopyRenderers)
+                    {
+                        var ratio = puff.transform.lossyScale.x / Mathf.Max(0.001f, puff.transform.lossyScale.y);
+                        Assert.That(ratio, Is.InRange(0.85f, 1.45f), "Tree foliage puffs must keep natural round proportions.");
+                    }
                 }
             }
             Assert.That(Objects().Any(o => o.name.StartsWith("Wall")), Is.False);

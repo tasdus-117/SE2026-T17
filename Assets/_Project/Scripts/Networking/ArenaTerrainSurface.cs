@@ -189,9 +189,9 @@ namespace SmallArena.Networking
             var template = meshRenderer.sharedMaterial;
             grassTexture = CreateGrassTexture();
             cliffTexture = CreateCliffTexture();
-            grassMaterial = CloneUrpMaterial(template, "ArenaGrassSurface", new Color(0.35f, 0.62f, 0.27f, 1f), 0.12f, grassTexture);
-            cliffMaterial = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.42f, 0.40f, 0.37f, 1f), 0.08f, cliffTexture);
-            tuftMaterial = CloneUrpMaterial(template, "ArenaGrassTufts", new Color(0.28f, 0.56f, 0.22f, 1f), 0.10f, null);
+            grassMaterial = CloneUrpMaterial(template, "ArenaGrassSurface", new Color(0.38f, 0.66f, 0.28f, 1f), 0.08f, grassTexture);
+            cliffMaterial = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.45f, 0.43f, 0.39f, 1f), 0.06f, cliffTexture);
+            tuftMaterial = CloneUrpMaterial(template, "ArenaGrassTufts", new Color(0.32f, 0.62f, 0.24f, 1f), 0.08f, null);
             meshRenderer.sharedMaterials = new[] { grassMaterial, cliffMaterial };
 
             tuftsMesh = BuildGrassTuftsMesh();
@@ -221,9 +221,30 @@ namespace SmallArena.Networking
             return mat;
         }
 
+        private static float TileableValueNoise(float u, float v, int period, int seed)
+        {
+            var fx = u * period;
+            var fy = v * period;
+            var x0 = Mathf.FloorToInt(fx) % period; if (x0 < 0) x0 += period;
+            var y0 = Mathf.FloorToInt(fy) % period; if (y0 < 0) y0 += period;
+            var x1 = (x0 + 1) % period;
+            var y1 = (y0 + 1) % period;
+            var tx = fx - Mathf.Floor(fx); tx = tx * tx * (3f - 2f * tx);
+            var ty = fy - Mathf.Floor(fy); ty = ty * ty * (3f - 2f * ty);
+            float Hash(int hx, int hy)
+            {
+                var h = (hx * 374761393) ^ (hy * 668265263) ^ (seed * 1274126177);
+                h = (h ^ (h >> 13)) * 1274126177;
+                return ((h ^ (h >> 16)) & 0x7fffffff) / (float)0x7fffffff;
+            }
+            var a = Mathf.Lerp(Hash(x0, y0), Hash(x1, y0), tx);
+            var b = Mathf.Lerp(Hash(x0, y1), Hash(x1, y1), tx);
+            return Mathf.Lerp(a, b, ty);
+        }
+
         private static Texture2D CreateGrassTexture()
         {
-            const int size = 64;
+            const int size = 128;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
                 name = "ArenaGrassTex",
@@ -233,14 +254,17 @@ namespace SmallArena.Networking
             var pixels = new Color32[size * size];
             for (var y = 0; y < size; y++)
             {
+                var v = y / (float)size;
                 for (var x = 0; x < size; x++)
                 {
-                    var patch = Mathf.Sin(x * Mathf.PI * 2f / size) * Mathf.Cos(y * Mathf.PI * 2f / size);
-                    var grain = (((x * 73856093) ^ (y * 19349663)) & 31) / 31f - 0.5f;
-                    var shade = Mathf.Clamp01(0.86f + patch * 0.08f + grain * 0.14f);
-                    var r = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 222f), 0, 255);
-                    var g = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 255f), 0, 255);
-                    var b = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 204f), 0, 255);
+                    var u = x / (float)size;
+                    var n = TileableValueNoise(u, v, 4, 11) * 0.50f
+                        + TileableValueNoise(u, v, 8, 29) * 0.30f
+                        + TileableValueNoise(u, v, 24, 53) * 0.20f;
+                    var shade = Mathf.Lerp(0.84f, 1.06f, n);
+                    var r = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 218f), 0, 255);
+                    var g = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 246f), 0, 255);
+                    var b = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 194f), 0, 255);
                     pixels[y * size + x] = new Color32(r, g, b, 255);
                 }
             }
@@ -280,47 +304,59 @@ namespace SmallArena.Networking
         private static Mesh BuildGrassTuftsMesh()
         {
             var rng = new System.Random(17052026);
-            var vertices = new List<Vector3>(1400);
-            var triangles = new List<int>(2100);
+            var vertices = new List<Vector3>(2400);
+            var normals = new List<Vector3>(2400);
+            var triangles = new List<int>(2400);
             const float margin = 0.65f;
 
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
                 var island = ArenaTerrain.Islands[i];
-                var tuftCount = i == 0 ? 36 : 14;
+                var tuftCount = i == 0 ? 40 : 14;
                 for (var t = 0; t < tuftCount; t++)
                 {
                     var x = (float)(island.MinX + margin + rng.NextDouble() * (island.SizeX - 2 * margin));
                     var z = (float)(island.MinZ + margin + rng.NextDouble() * (island.SizeZ - 2 * margin));
                     var baseY = (float)ArenaTerrain.Height(x, z) - 0.02f;
-                    var h = 0.18f + (float)rng.NextDouble() * 0.14f;
-                    var w = 0.09f + (float)rng.NextDouble() * 0.05f;
+                    var h = 0.18f + (float)rng.NextDouble() * 0.13f;
+                    var w = 0.08f + (float)rng.NextDouble() * 0.04f;
                     var angle = (float)(rng.NextDouble() * System.Math.PI);
-                    AppendBladeQuad(new Vector3(x, baseY, z), w, h, angle, vertices, triangles);
-                    AppendBladeQuad(new Vector3(x, baseY, z), w, h * 0.9f, angle + 1.047f, vertices, triangles);
+                    var root = new Vector3(x, baseY, z);
+                    AppendBlade(root, w, h, angle, vertices, normals, triangles);
+                    AppendBlade(root, w, h * 0.88f, angle + 1.047f, vertices, normals, triangles);
+                    AppendBlade(root, w * 0.9f, h * 0.78f, angle + 2.094f, vertices, normals, triangles);
                 }
             }
 
             var mesh = new Mesh { name = "ArenaGrassTuftsMesh" };
             mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
             mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
         }
 
-        private static void AppendBladeQuad(Vector3 root, float halfWidth, float height, float angle,
-            List<Vector3> vertices, List<int> triangles)
+        private static void AppendBlade(Vector3 root, float halfWidth, float height, float angle,
+            List<Vector3> vertices, List<Vector3> normals, List<int> triangles)
         {
             var dx = Mathf.Cos(angle) * halfWidth;
             var dz = Mathf.Sin(angle) * halfWidth;
+            var leanX = -Mathf.Sin(angle) * height * 0.18f;
+            var leanZ = Mathf.Cos(angle) * height * 0.18f;
+            var a = new Vector3(root.x - dx, root.y, root.z - dz);
+            var b = new Vector3(root.x + dx, root.y, root.z + dz);
+            var tip = new Vector3(root.x + leanX, root.y + height, root.z + leanZ);
+            // Separate vertices per face with upward-biased normals prevent opposing-face normal cancellation.
+            var nUp = new Vector3(leanX * 0.5f, 1f, leanZ * 0.5f).normalized;
             var i = vertices.Count;
-            vertices.Add(new Vector3(root.x - dx, root.y, root.z - dz));
-            vertices.Add(new Vector3(root.x + dx, root.y, root.z + dz));
-            vertices.Add(new Vector3(root.x, root.y + height, root.z));
-            // Double-sided triangle so thin grass blades are visible from any camera angle.
-            triangles.Add(i); triangles.Add(i + 2); triangles.Add(i + 1);
+            vertices.Add(a); vertices.Add(tip); vertices.Add(b);
+            normals.Add(Vector3.up); normals.Add(nUp); normals.Add(Vector3.up);
             triangles.Add(i); triangles.Add(i + 1); triangles.Add(i + 2);
+
+            var j = vertices.Count;
+            vertices.Add(a); vertices.Add(b); vertices.Add(tip);
+            normals.Add(Vector3.up); normals.Add(Vector3.up); normals.Add(nUp);
+            triangles.Add(j); triangles.Add(j + 1); triangles.Add(j + 2);
         }
 #endif
 
