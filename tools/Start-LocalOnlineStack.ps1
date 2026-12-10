@@ -53,6 +53,13 @@ try {
     $udp.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Any, $GamePort))
 } catch { throw "Game UDP port $GamePort is unavailable. Stop its owner or choose -GamePort." } finally { $udp.Dispose() }
 New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
+$directoryExe = Join-Path $runtimeRoot 'room-directory.exe'
+Write-Host 'Building Go directory (cold compilation may take a while)...'
+Push-Location -LiteralPath $serviceRoot
+try {
+    & $go.Source build -v -o $directoryExe ./cmd/room-directory
+    if ($LASTEXITCODE -ne 0) { throw "Go directory build failed (exit $LASTEXITCODE). No services were started." }
+} finally { Pop-Location }
 if ($ResetDb) {
     $files = @(Get-ChildItem -LiteralPath $runtimeRoot -Filter 'auth.db*' -File)
     # Never unlink a SQLite database/sidecar still held open by another local process.
@@ -96,8 +103,8 @@ try {
         $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process')
     }
-    $directoryProcess = Start-StackConsole 'Small Arena - Directory + Auth' $serviceRoot ('& ' + (Quote-PowerShellLiteral $go.Source) + ' run ./cmd/room-directory')
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    $directoryProcess = Start-StackConsole 'Small Arena - Directory + Auth' $serviceRoot ('& ' + (Quote-PowerShellLiteral $directoryExe))
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
     $ready = $false
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($directoryProcess.HasExited) { throw 'Go directory exited before health readiness. Check Go dependencies/configuration and retry.' }
@@ -107,7 +114,7 @@ try {
         } catch { }
         Start-Sleep -Milliseconds 200
     }
-    if (-not $ready) { throw 'Go /healthz did not become ready within 15s. Warm the Go dependency/build cache before retrying a cold start.' }
+    if (-not $ready) { throw 'Go /healthz did not become ready within 30s. Check the Directory console for startup errors.' }
     $arguments = @('-batchmode', '-nographics', '--dedicated-server', '--port', [string]$GamePort,
         '--public-host', '127.0.0.1', '--room-code', $RoomCode, '--room-name', $RoomName,
         '--max-players', [string]$MaxPlayers, '--directory-url', $directoryUrl, '-logFile', '-')
