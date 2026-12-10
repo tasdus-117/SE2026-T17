@@ -1,6 +1,8 @@
 using Mirror;
+using SmallArena.Domain;
 using SmallArena.Networking;
 using SmallArena.Input;
+using SmallArena.Protocol;
 using UnityEngine;
 
 namespace SmallArena.Client.Presentation
@@ -20,9 +22,20 @@ namespace SmallArena.Client.Presentation
         [SerializeField] private float maximumPitch = 65f;
         [SerializeField] private float orbitSmoothTime = .05f;
 
+        private const float SprintFovBoost = 7f;
+        private const float FovSmoothTime = 0.12f;
+
         private Vector3 currentVelocity;
+        private Camera cachedCamera;
+        private float baseFov;
+        private float fovVelocity;
         private NetworkIdentity targetIdentity;
+        private NetworkHealth targetHealth;
         private PlayerInputHandler input;
+        private ISprintStateSource sprintSource;
+#if !UNITY_SERVER
+        private SmallArena.Client.UI.SprintSpeedFx sprintFx;
+#endif
         private float yaw, desiredYaw, desiredPitch;
         private float yawVelocity, pitchVelocity;
 
@@ -34,15 +47,23 @@ namespace SmallArena.Client.Presentation
                 && !identity.isLocalPlayer) newTarget = null;
             target = newTarget;
             targetIdentity = target != null ? target.GetComponent<NetworkIdentity>() : null;
+            targetHealth = target != null ? target.GetComponent<NetworkHealth>() : null;
             input = target != null ? target.GetComponent<PlayerInputHandler>() : null;
+            sprintSource = target != null ? target.GetComponent<ISprintStateSource>() : null;
             currentVelocity = Vector3.zero;
             yawVelocity = pitchVelocity = 0;
             desiredYaw = yaw;
             desiredPitch = pitchAngle;
+            if (target == null) ResetSprintFxImmediate();
         }
 
         private void Awake()
         {
+            cachedCamera = GetComponent<Camera>();
+            baseFov = cachedCamera != null ? cachedCamera.fieldOfView : 60f;
+#if !UNITY_SERVER
+            sprintFx = GetComponent<SmallArena.Client.UI.SprintSpeedFx>() ?? gameObject.AddComponent<SmallArena.Client.UI.SprintSpeedFx>();
+#endif
             desiredPitch = pitchAngle;
             ApplyRotation();
             // Serialized offline targets need the same cached input/ownership binding as network spawns.
@@ -63,6 +84,7 @@ namespace SmallArena.Client.Presentation
             NetworkPlayer.OnLocalPlayerSpawned -= HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= HandleLocalPlayerDespawned;
             currentVelocity = Vector3.zero;
+            ResetSprintFxImmediate();
         }
 
         private void HandleLocalPlayerSpawned(NetworkPlayer player)
@@ -102,11 +124,47 @@ namespace SmallArena.Client.Presentation
 
         private void LateUpdate()
         {
+            UpdateSprintFeedback();
             if (target == null) return;
             var desiredPosition = target.position + Quaternion.Euler(pitchAngle - 30f, yaw, 0) * followOffset;
             transform.position = Vector3.SmoothDamp(transform.position, desiredPosition,
                 ref currentVelocity, smoothTime);
             ApplyRotation();
+        }
+
+        private bool IsLocalTargetSprinting()
+        {
+            if (target == null || input == null || !input.CanCollectGameplayInput) return false;
+            if (targetIdentity != null)
+            {
+                if (!targetIdentity.isLocalPlayer) return false;
+                if (targetHealth != null && !targetHealth.CanAct) return false;
+                var move = input.MoveInput;
+                return SprintRules.IsActive(input.SprintHeld, move.x, move.y);
+            }
+            return sprintSource != null && sprintSource.IsSprinting;
+        }
+
+        private void UpdateSprintFeedback()
+        {
+            var sprinting = IsLocalTargetSprinting();
+            if (cachedCamera != null)
+            {
+                var desiredFov = sprinting ? baseFov + SprintFovBoost : baseFov;
+                cachedCamera.fieldOfView = Mathf.SmoothDamp(cachedCamera.fieldOfView, desiredFov, ref fovVelocity, FovSmoothTime);
+            }
+#if !UNITY_SERVER
+            if (sprintFx != null) sprintFx.SetSprinting(sprinting, Time.deltaTime);
+#endif
+        }
+
+        private void ResetSprintFxImmediate()
+        {
+            fovVelocity = 0f;
+            if (cachedCamera != null) cachedCamera.fieldOfView = baseFov;
+#if !UNITY_SERVER
+            if (sprintFx != null) sprintFx.ResetImmediate();
+#endif
         }
 
         private void ApplyRotation() => transform.rotation = Quaternion.Euler(pitchAngle, yaw, 0f);
