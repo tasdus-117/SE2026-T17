@@ -24,7 +24,17 @@ namespace SmallArena.Client.UI
             { NetworkManager.singleton.enabled = false; Destroy(NetworkManager.singleton.gameObject); }
             if (!ClientAccountRuntime.CanCreateAccountView) { SceneManager.LoadSceneAsync("MainMenu"); return; }
             var runtime = ClientAccountRuntime.EnsureForMenu();
-            SceneManager.LoadSceneAsync(runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode ? "MainMenu" : "AuthMenu");
+            runtime.Store.Clear();
+            SceneManager.LoadSceneAsync("AuthMenu");
+        }
+
+        public static bool RedirectUnsignedMainMenu(bool automatedTestRun)
+        {
+            if (automatedTestRun || NetworkClient.active || NetworkServer.active
+                || !ShouldRouteToAuth(ClientAccountRuntime.CanCreateAccountView, ArenaLaunchOptions.ReadProcessOptions())) return false;
+            var runtime = ClientAccountRuntime.EnsureForMenu();
+            if (runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode) return false;
+            runtime.ShowLogin(); return true;
         }
 
         private void Start()

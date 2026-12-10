@@ -4,6 +4,13 @@ namespace SmallArena.Domain
 {
     public static class AuthInputValidator
     {
+        public static string ValidateLogin(string username, string password)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return "Enter your username.";
+            if (string.IsNullOrEmpty(password)) return "Enter your password.";
+            return "";
+        }
+        public static int PassphraseLength(string value) => ScalarCount(value, false);
         public static string Validate(string username, string displayName, string password, bool register)
         {
             if (!ValidUsername(username)) return "Username must have 3-20 letters, digits or underscores.";

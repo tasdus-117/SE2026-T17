@@ -13,12 +13,13 @@
 .account-tabs Button.selected { background-color: #2563EB; color: #FFFFFF; }
 .account-card Button { min-height: 44px; margin: 4px 0; border-radius: 8px; border-width: 2px; border-color: transparent; font-size: 16px; }
 .account-card Button:focus { border-color: #93C5FD; }
-.account-primary { background-color: #2563EB; color: #FFFFFF; -unity-font-style: bold; }
-.account-primary:hover { background-color: #1D4ED8; }
-.account-primary:active { background-color: #1E40AF; }
+.account-card Button.btn-primary { background-color: #2563EB; color: #FFFFFF; -unity-font-style: bold; opacity: 1; }
+.account-card Button.btn-primary:hover { background-color: #1D4ED8; }
+.account-card Button.btn-primary:active { background-color: #1E40AF; }
 .account-secondary { background-color: #1E293B; color: #F8FAFC; border-color: #64748B; }
 .account-secondary:hover { background-color: #334155; }
 .account-card Button:disabled { background-color: #334155; color: #CBD5E1; }
+.account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
 .account-card TextField { flex-direction: column; margin: 12px 0 0 0; }
 .account-card .unity-base-field__label { color: #F8FAFC; margin-bottom: 8px; min-width: 0; }
 .unity-text-field__input, .unity-base-text-field__input,
@@ -36,8 +37,8 @@
 .unity-text-field__input .unity-text-element, .unity-base-text-field__input .unity-text-element { color: #0F172A; }
 .unity-text-field__input:focus, .unity-base-text-field__input:focus { background-color: #FFFFFF; color: #0F172A; border-color: #2563EB; }
 .unity-base-text-field__input--placeholder, .unity-text-field__input--placeholder { color: #64748B; }
-.invalid .unity-text-field__input, .invalid .unity-base-text-field__input { border-color: #DC2626; }
-.account-field-error { color: #FCA5A5; white-space: normal; font-size: 14px; }
+.invalid .unity-text-field__input, .invalid .unity-base-text-field__input { border-color: #EF4444; }
+.account-field-error { color: #FCA5A5; white-space: normal; font-size: 11px; }
 .account-helper { color: #CBD5E1; white-space: normal; font-size: 14px; margin-top: 8px; }
 .account-feedback { color: #FDE68A; white-space: normal; min-height: 48px; margin: 16px 0 8px 0; }
 .account-feedback:focus { border-width: 1px; border-color: #93C5FD; }

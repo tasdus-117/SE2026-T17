@@ -75,7 +75,8 @@ namespace SmallArena.Domain
         }
         public async Task LoginAsync(string username, string password, CancellationToken cancellation = default)
         {
-            var error = AuthInputValidator.Validate(username, null, password, false);
+            // Registration policy must not prevent submitting existing credentials to the server.
+            var error = AuthInputValidator.ValidateLogin(username, password);
             if (error != "") throw new ArgumentException(error);
             Store.Clear(); var epoch = Store.Generation; var started = now();
             var body = new AuthCredentialsDto { username = username, password = password, clientFingerprint = fingerprint };

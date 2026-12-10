@@ -7,6 +7,11 @@ namespace SmallArena.Client.UI
         [SerializeField] private LobbyRoomController lobbyController = null;
         [SerializeField] private Camera characterPreviewCamera = null;
         private void Awake() => SceneNavigation.ShowMenuCursor();
+        private void Start()
+        {
+            var testRunner = System.Array.Exists(System.Environment.GetCommandLineArgs(), argument => argument == "-runTests");
+            if (AuthMenuController.RedirectUnsignedMainMenu(testRunner)) gameObject.SetActive(false);
+        }
 
         private void OnEnable()
         {

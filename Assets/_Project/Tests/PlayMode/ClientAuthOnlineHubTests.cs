@@ -140,6 +140,17 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(manager.GetComponent<ClientAccountView>(), Is.Null, "Menu/manager must never auto-attach the full form.");
                 var first = manager.gameObject.AddComponent<ClientAccountView>(); first.Bind(runtime);
                 var settings = manager.GetComponent<UIDocument>().panelSettings;
+                if (runtime.Auth == null)
+                {
+                    var root = manager.GetComponent<UIDocument>().rootVisualElement;
+                    root.Q<TextField>("AuthUsername").value = "player"; var password = root.Q<TextField>("AuthPassword"); password.value = "short";
+                    Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").enabledSelf, Is.True);
+                    yield return Until(() => root.panel != null);
+                    // This lifecycle harness has no focused AuthMenu; exercise the action directly.
+                    typeof(ClientAccountView).GetMethod("Submit", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(first, null);
+                    Assert.That(root.Q<Label>("AuthFeedback").text, Does.Contain("not configured"));
+                    Assert.That(runtime.Store.IsAuthenticated, Is.False);
+                }
                 first.enabled = false; yield return null; first.enabled = true; yield return null;
                 Assert.That(manager.GetComponent<UIDocument>().rootVisualElement.Query<VisualElement>("AccountCard").ToList().Count, Is.EqualTo(1));
                 Object.Destroy(first); yield return Until(() => manager.GetComponent<UIDocument>() == null && settings == null);
@@ -194,6 +205,8 @@ namespace SmallArena.Tests.PlayMode
             private readonly CancellationTokenSource stop = new CancellationTokenSource();
             private readonly Task pump;
             private int authenticatedActions, validIdempotencyKey;
+            private int rejectLogin;
+            public void RejectLogins() => Interlocked.Exchange(ref rejectLogin, 1);
             public int AuthenticatedActions => Volatile.Read(ref authenticatedActions);
             public bool ValidIdempotencyKey => Volatile.Read(ref validIdempotencyKey) == 1;
             public string Url { get; }
@@ -227,7 +240,8 @@ namespace SmallArena.Tests.PlayMode
                             while (read < length) { var count = await reader.ReadAsync(body, read, length - read); if (count == 0) throw new EndOfStreamException(); read += count; }
                             var room = "{\"roomId\":\"" + RoomId + "\",\"roomCode\":\"ABC234\",\"roomName\":\"Test\",\"host\":\"127.0.0.1\",\"port\":7778,\"maxPlayers\":4,\"currentPlayers\":1,\"state\":\"WaitingForPlayers\",\"protocolVersion\":5";
                             var status = 200; string json;
-                            if (path == "/v1/auth/register") { status = 201; json = Profile; }
+                            if (path == "/v1/auth/login" && Volatile.Read(ref rejectLogin) != 0) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
+                            else if (path == "/v1/auth/register") { status = 201; json = Profile; }
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
                                 json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900,\"user\":" + Profile + "}";
                             else if (path == "/v1/rooms/allocate" || path.EndsWith("/tickets"))
@@ -283,6 +297,89 @@ namespace SmallArena.Tests.PlayMode
             var deadline = Time.realtimeSinceStartup + 15;
             while (!condition() && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.That(condition(), Is.True, "Timed out waiting for auth/scene transition.");
+        }
+        [UnityTest]
+        public IEnumerator Startup_BootstrapRequiresExplicitSelection_AndUnsignedEditorMenuRedirects()
+        {
+            var runtime = ClientAccountRuntime.Ensure(manager);
+            Assert.That(runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode, Is.False);
+            runtime.Store.EnterGuestMode(); // Even a stale selection must not skip the interactive startup gate.
+            yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync("Bootstrap"); yield return null;
+            typeof(AuthMenuController).GetMethod("RouteBootstrap", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+            var destination = ClientAccountRuntime.CanCreateAccountView ? "AuthMenu" : "MainMenu";
+            yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == destination); yield return null;
+            if (!ClientAccountRuntime.CanCreateAccountView)
+            {
+                Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.False);
+                Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
+                yield break;
+            }
+            Assert.That(runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode, Is.False);
+            Object.FindAnyObjectByType<ClientAccountView>().EnterGuest();
+            yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
+            Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.False, "Explicit Guest selection is valid for this session.");
+            runtime.Store.Clear();
+            Assert.That(AuthMenuController.RedirectUnsignedMainMenu(true), Is.False, "Automated tests retain caller-owned scene routing.");
+            Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.True, "Interactive editor Play from unsigned MainMenu must enter AuthMenu.");
+            yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu");
+        }
+
+        [UnityTest]
+        public IEnumerator LiveFields_TogglePrimaryColorsAndInlineErrors_WithoutFocusLoss()
+        {
+            if (!ClientAccountRuntime.CanCreateAccountView)
+            {
+                Assert.That(AuthInputValidator.ValidateLogin("player", "short"), Is.Empty);
+                Assert.That(AuthInputValidator.Validate("player", "Player", "short", true), Is.Not.Empty);
+                Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
+                yield break;
+            }
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
+            {
+                var previousUrl = Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+                Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                try
+                {
+                    ClientAccountRuntime.Instance.ShowLogin();
+                    yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                    var accountView = Object.FindAnyObjectByType<ClientAccountView>();
+                    var root = accountView.GetComponent<UIDocument>().rootVisualElement;
+                    var user = root.Q<TextField>("AuthUsername"); var name = root.Q<TextField>("AuthDisplayName"); var password = root.Q<TextField>("AuthPassword");
+                    var button = root.Q<UnityEngine.UIElements.Button>("AuthSubmit");
+                    var userError = root.Q<Label>("AuthUsernameError"); var passwordError = root.Q<Label>("AuthPasswordError");
+                    Assert.That(user.parent.ElementAt(user.parent.IndexOf(user) + 1), Is.SameAs(userError));
+                    Assert.That(password.parent.ElementAt(password.parent.IndexOf(password) + 1), Is.SameAs(passwordError));
+                    Assert.That(button.enabledSelf, Is.False); yield return null;
+                    Assert.That(button.resolvedStyle.opacity, Is.EqualTo(.45f).Within(.01f));
+                    user.value = "player"; password.Focus(); password.value = "short";
+                    Assert.That(button.enabledSelf, Is.True, "Login readiness is nonempty credentials, not registration's minimum length.");
+                    yield return null;
+                    Assert.That(button.resolvedStyle.opacity, Is.EqualTo(1));
+                    Assert.That(button.resolvedStyle.backgroundColor.b, Is.GreaterThan(.8f));
+                    Assert.That(button.resolvedStyle.color, Is.EqualTo(Color.white));
+                    accountView.SelectMode(true); name.value = "Player"; password.value = "x";
+                    Assert.That(button.enabledSelf, Is.False); Assert.That(passwordError.text, Does.Contain("1/15"));
+                    user.value = "bad!"; password.value = new string('x', 15);
+                    Assert.That(userError.text, Is.Not.Empty); Assert.That(button.enabledSelf, Is.False);
+                    yield return null;
+                    Assert.That(userError.resolvedStyle.fontSize, Is.EqualTo(11));
+                    var border = user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor;
+                    Assert.That(border.r, Is.GreaterThan(.9f)); Assert.That(border.g, Is.LessThan(.4f));
+                    user.value = "player"; Assert.That(userError.text, Is.Empty); Assert.That(button.enabledSelf, Is.True);
+                    password.value = new string('x', 129); Assert.That(passwordError.text, Does.Contain("129/128")); Assert.That(button.enabledSelf, Is.False);
+                    password.value = new string('x', 15); Assert.That(passwordError.text, Is.Empty); Assert.That(button.enabledSelf, Is.True);
+                    accountView.SelectMode(false); password.value = "x"; password.value = "";
+                    Assert.That(passwordError.text, Does.Contain("Enter your password")); Assert.That(button.enabledSelf, Is.False);
+                    backend.RejectLogins(); password.value = "short";
+                    using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) password.SendEvent(enter);
+                    Assert.That(button.enabledSelf, Is.False);
+                    yield return Until(() => passwordError.text.Length > 0);
+                    Assert.That(root.Q<Label>("AuthFeedback").text, Is.EqualTo(passwordError.text));
+                    Assert.That(userError.text, Is.EqualTo(passwordError.text));
+                    Assert.That(ClientAccountRuntime.Instance.Store.IsAuthenticated, Is.False);
+                }
+                finally { Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
+            }
         }
         [UnityTest]
         public IEnumerator AuthMenu_GuestAndAccountSwitch_KeepTokensOnlyInRam_WithoutNetworkSingletons()

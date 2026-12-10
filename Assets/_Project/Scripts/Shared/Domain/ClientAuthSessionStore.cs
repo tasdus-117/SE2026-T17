@@ -35,7 +35,7 @@ namespace SmallArena.Domain
         private readonly object sync = new object();
         private AuthenticatedUserSession current;
         private long generation;
-        private bool guest = true;
+        private bool guest;
         public event Action Changed;
         public AuthenticatedUserSession Current { get { lock (sync) return current; } }
         public long Generation { get { lock (sync) return generation; } }

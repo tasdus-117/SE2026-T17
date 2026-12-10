@@ -32,11 +32,12 @@ namespace SmallArena.Client.UI
             return result;
         }
         private VisualElement modal, form;
-        private Label message, title, usernameError, displayError, passwordError;
+        private Label message, title, usernameError, displayError, passwordError, passwordHint;
         private TextField username, displayName, password;
         private ToolkitButton submit, loginTab, registerTab, guest;
         private CancellationTokenSource request;
         private bool register, busy, endingSession;
+        private bool usernameTouched, displayTouched, passwordTouched;
         private double retryAt;
         private int lastRetry;
         private string retryReason = "";
@@ -89,9 +90,9 @@ namespace SmallArena.Client.UI
             username = Field("Username", "AuthUsername"); displayName = Field("Display Name", "AuthDisplayName"); password = Field("Passphrase (15-128 chars)", "AuthPassword");
             password.isPasswordField = true;
             usernameError = FieldError(username); displayError = FieldError(displayName); passwordError = FieldError(password);
-            var helper = new Label("Use 15-128 characters. Spaces and paste are welcome."); helper.AddToClassList("account-helper"); form.Add(helper);
+            passwordHint = new Label(); passwordHint.AddToClassList("account-helper"); form.Add(passwordHint);
             message = new Label { name = "AuthFeedback", enableRichText = false, focusable = true }; message.AddToClassList("account-feedback"); form.Add(message);
-            submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("account-primary"); form.Add(submit);
+            submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("btn-primary"); form.Add(submit);
             var divider = new Label("or"); divider.AddToClassList("account-divider"); form.Add(divider);
             guest = Button("Continue as Guest", EnterGuest); guest.name = "AuthGuest"; guest.AddToClassList("account-secondary"); form.Add(guest);
             var guestHint = new Label("Offline / LAN / Direct Connect only. Online rooms require an account."); guestHint.AddToClassList("account-helper"); form.Add(guestHint);
@@ -103,29 +104,47 @@ namespace SmallArena.Client.UI
         private Label FieldError(TextField field)
         {
             form.Add(field);
-            var error = new Label { enableRichText = false }; error.AddToClassList("account-field-error"); form.Add(error);
-            field.RegisterCallback<FocusOutEvent>(_ => ValidateFields(field));
+            var error = new Label { name = field.name + "Error", enableRichText = false }; error.AddToClassList("account-field-error"); form.Add(error);
+            field.RegisterValueChangedCallback(_ => FieldEdited(field));
+            field.RegisterCallback<FocusOutEvent>(_ => FieldEdited(field));
             return error;
+        }
+        private void FieldEdited(TextField field)
+        {
+            if (busy) return;
+            if (field == username) usernameTouched = true;
+            else if (field == displayName) displayTouched = true;
+            else passwordTouched = true;
+            ValidateFields(false); RenderForm();
         }
         private static ToolkitButton Button(string text, Action clicked) => new ToolkitButton(clicked) { text = text };
         private static TextField Field(string label, string name) => new TextField(label) { name = name, maxLength = 256 };
         public void SelectMode(bool registration)
         {
             if (busy || !CanApply(viewGeneration)) return;
-            register = registration; password.value = ""; message.text = "";
+            register = registration; password.SetValueWithoutNotify(""); message.text = "";
+            usernameTouched = displayTouched = passwordTouched = false;
             usernameError.text = displayError.text = passwordError.text = "";
             username.RemoveFromClassList("invalid"); displayName.RemoveFromClassList("invalid"); password.RemoveFromClassList("invalid");
             RenderForm();
         }
-        private bool ValidateFields(TextField changed = null)
+        private bool FormReady => register
+            ? AuthInputValidator.Validate(username.value.Trim(), displayName.value, password.value, true).Length == 0
+            : AuthInputValidator.ValidateLogin(username.value, password.value).Length == 0;
+        private bool ValidateFields(bool showAll = true)
         {
-            var userError = AuthInputValidator.Validate(username.value.Trim(), "Player", "a valid long passphrase", false);
+            var userError = string.IsNullOrWhiteSpace(username.value) ? "Enter your username."
+                : AuthInputValidator.Validate(username.value.Trim(), "Player", "a valid long passphrase", false);
             var nameError = register ? AuthInputValidator.Validate("player", displayName.value, "a valid long passphrase", true) : "";
-            var passError = AuthInputValidator.Validate("player", "Player", password.value, false);
-            if (changed == null || changed == username) { usernameError.text = userError; username.EnableInClassList("invalid", userError.Length > 0); }
-            if (changed == null || changed == displayName) { displayError.text = nameError; displayName.EnableInClassList("invalid", nameError.Length > 0); }
-            if (changed == null || changed == password) { passwordError.text = passError; password.EnableInClassList("invalid", passError.Length > 0); }
-            return userError.Length + nameError.Length + passError.Length == 0;
+            var count = AuthInputValidator.PassphraseLength(password.value);
+            var passError = !register ? (password.value.Length == 0 ? "Enter your password." : "")
+                : count < 0 ? "Password contains invalid text."
+                : count < 15 || count > 128 ? "Password must be 15-128 characters (currently " + count + "/" + (count < 15 ? 15 : 128) + ")." : "";
+            if (showAll || usernameTouched) { usernameError.text = userError; username.EnableInClassList("invalid", userError.Length > 0); }
+            if (showAll || displayTouched) { displayError.text = nameError; displayName.EnableInClassList("invalid", nameError.Length > 0); }
+            if (showAll || passwordTouched) { passwordError.text = passError; password.EnableInClassList("invalid", passError.Length > 0); }
+            if (showAll) usernameTouched = displayTouched = passwordTouched = true;
+            return FormReady;
         }
         public void Open()
         {
@@ -138,20 +157,23 @@ namespace SmallArena.Client.UI
         {
             endingSession = runtime.Auth?.IsEndingSession == true;
             title.text = register ? "Create your account" : "Welcome back";
+            password.label = register ? "Passphrase (15-128 chars)" : "Password";
+            passwordHint.text = register ? "Use 15-128 characters. Spaces and paste are welcome." : "Enter your account password.";
             submit.text = endingSession ? "Signing out..." : busy ? "Please wait..." : register ? "Create Account" : "Sign In";
             loginTab.EnableInClassList("selected", !register); registerTab.EnableInClassList("selected", register);
             displayName.style.display = displayError.style.display = register ? DisplayStyle.Flex : DisplayStyle.None;
-            submit.SetEnabled(!busy && !endingSession && runtime.Auth != null && Time.realtimeSinceStartupAsDouble >= retryAt);
+            submit.SetEnabled(FormReady && !busy && !endingSession && Time.realtimeSinceStartupAsDouble >= retryAt);
             username.SetEnabled(!busy); displayName.SetEnabled(!busy); password.SetEnabled(!busy);
             loginTab.SetEnabled(!busy); registerTab.SetEnabled(!busy); guest.SetEnabled(!busy);
         }
         private async void Submit()
         {
-            if (!CanApply(viewGeneration) || busy || runtime.Auth == null || runtime.Auth.IsEndingSession || Time.realtimeSinceStartupAsDouble < retryAt) return;
+            if (!CanApply(viewGeneration) || busy || runtime.Auth?.IsEndingSession == true || Time.realtimeSinceStartupAsDouble < retryAt) return;
             if (!ValidateFields()) { message.text = "Please check the highlighted fields."; message.Focus(); return; }
+            if (runtime.Auth == null) { message.text = "Room service is not configured. Offline / LAN are available through Guest."; return; }
             request?.Dispose(); request = new CancellationTokenSource(); var operation = request; var generation = viewGeneration;
             busy = true; RenderForm(); message.text = "Please wait...";
-            var secret = password.value; password.value = "";
+            var secret = password.value; password.SetValueWithoutNotify("");
             try
             {
                 if (register)
@@ -171,8 +193,8 @@ namespace SmallArena.Client.UI
                 }
             }
             catch (ClientServiceException failure)
-            { if (!operation.IsCancellationRequested && CanApply(generation)) { message.text = retryReason = failure.Message; lastRetry = -1; retryAt = Time.realtimeSinceStartupAsDouble + failure.RetryAfterSeconds; } }
-            catch (ArgumentException failure) { if (!operation.IsCancellationRequested && CanApply(generation)) message.text = failure.Message; }
+            { if (!operation.IsCancellationRequested && CanApply(generation)) { ShowFieldFailure(failure.Message); lastRetry = -1; retryAt = failure.RetryAfterSeconds > 0 ? Time.realtimeSinceStartupAsDouble + failure.RetryAfterSeconds : 0; } }
+            catch (ArgumentException failure) { if (!operation.IsCancellationRequested && CanApply(generation)) ShowFieldFailure(failure.Message); }
             catch (Exception failure) when (failure is OperationCanceledException || failure is System.Net.Http.HttpRequestException)
             { if (!operation.IsCancellationRequested && CanApply(generation)) message.text = "Service unavailable or timed out. Please try again."; }
             finally
@@ -181,6 +203,13 @@ namespace SmallArena.Client.UI
                 if (request == operation) { request = null; busy = false; if (CanApply(generation)) { RenderForm(); Refresh(); } }
                 operation.Dispose();
             }
+        }
+        private void ShowFieldFailure(string reason)
+        {
+            message.text = retryReason = reason;
+            usernameTouched = passwordTouched = true;
+            usernameError.text = passwordError.text = reason;
+            username.AddToClassList("invalid"); password.AddToClassList("invalid");
         }
         public void EnterGuest()
         {
@@ -194,7 +223,7 @@ namespace SmallArena.Client.UI
         public void Close()
         {
             if (!CanApply(viewGeneration)) return;
-            CancelVisualRequest(); password.value = ""; modal.style.display = DisplayStyle.None;
+            CancelVisualRequest(); password.SetValueWithoutNotify(""); modal.style.display = DisplayStyle.None;
         }
         private void Refresh()
         {
@@ -220,7 +249,7 @@ namespace SmallArena.Client.UI
         {
             if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
             CancelVisualRequest();
-            if (password != null) password.value = "";
+            if (password != null) password.SetValueWithoutNotify("");
             if (modal != null) modal.style.display = DisplayStyle.None;
             if (document != null) { document.rootVisualElement?.Clear(); document.enabled = false; }
         }

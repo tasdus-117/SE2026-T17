@@ -44,7 +44,8 @@ namespace SmallArena.Tests.EditMode
         public void Store_IsRamOnlyAndClearsTokenReferencesAndEpoch()
         {
             var store = new ClientAuthSessionStore(); var session = Session();
-            Assert.That(store.IsGuestMode, Is.True);
+            Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+            Assert.That(store.Current, Is.Null);
             store.SetAuthenticatedSession(session); var epoch = store.Generation;
             Assert.That(store.IsAuthenticated && !store.IsGuestMode, Is.True);
             Assert.That(store.NeedsProactiveRefresh(Now.AddSeconds(841), TimeSpan.FromSeconds(60)), Is.True);
@@ -58,6 +59,19 @@ namespace SmallArena.Tests.EditMode
         [TestCase(14, false)] [TestCase(15, true)] [TestCase(128, true)] [TestCase(129, false)]
         public void Passphrase_BoundsMatchBackendUnicodeScalarPolicy(int length, bool valid)
             => Assert.That(AuthInputValidator.Validate("player", "Player", new string('x', length), true) == "", Is.EqualTo(valid));
+        [Test]
+        public async Task Login_NonemptyShortPassword_ReachesServerAndKeepsGenericError()
+        {
+            var store = new ClientAuthSessionStore(); var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now);
+            Assert.That(AuthInputValidator.ValidateLogin("player", ""), Is.Not.Empty);
+            var login = auth.LoginAsync("player", "short");
+            Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/login"));
+            http.Reply(0, 401, new AuthErrorDto { error = "invalid_credentials" });
+            try { await login; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
+            Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+            Assert.That(((AuthCredentialsDto)http.Requests[0].Body).password, Is.Null);
+        }
         [Test]
         public void InputValidation_RejectsInvalidNamesAndCountsEmojiAsOneCharacter()
         {
