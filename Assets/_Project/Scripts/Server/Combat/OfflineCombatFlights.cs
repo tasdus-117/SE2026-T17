@@ -33,7 +33,7 @@ namespace SmallArena.Server.Combat
             var item = WeaponPickup.Create(owner.PickupTemplate, origin, drop?.Kind ?? CombatPickupKind.RangedWeapon, owner.RoundObjectParent);
             if (drop.HasValue) item.ConfigureDropped(drop.Value);
             var launchSpeed = action.IsThrow ? (float)SprintRules.ThrowSpeed(sprinting) : (float)WeaponProfile.Ranged.ProjectileSpeed;
-            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * 3 : Vector3.zero);
+            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * (float)SprintRules.ThrowUpwardSpeed : Vector3.zero);
             item.ConfigureFlight(!action.IsThrow, velocity);
             var flight = new Flight { Item = item, Action = action, Velocity = velocity,
                 Expires = Time.timeAsDouble + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed),
