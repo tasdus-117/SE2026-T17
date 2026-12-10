@@ -77,8 +77,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(p.z, Is.GreaterThan(bounds.min.z + 1).And.LessThan(bounds.max.z - 1));
             Assert.That(Physics.Raycast(p + Vector3.up * 3, Vector3.down, out var hit, 5, 1 << 6), Is.True);
             Assert.That(hit.collider, Is.SameAs(floor)); Assert.That(p.y - hit.point.y, Is.EqualTo(.3f).Within(.001f));
-            Assert.That(Physics.CheckBox(new Vector3(p.x, hit.point.y + .94f, p.z), Vector3.one * .8f,
-                Quaternion.identity, (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore), Is.False);
+            Assert.That(Physics.OverlapBox(new Vector3(p.x, hit.point.y + .94f, p.z), Vector3.one * .8f,
+                Quaternion.identity, (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c != floor), Is.False);
             Func<Vector3, double> score = point => loot.LastPlayers.Count == 0 ? 0 : loot.LastPlayers.Min(player =>
                 (double)(point.x - player.x) * (point.x - player.x) + (double)(point.z - player.z) * (point.z - player.z));
             Assert.That(score(p), Is.EqualTo(loot.LastCandidates.Max(score)).Within(.001));

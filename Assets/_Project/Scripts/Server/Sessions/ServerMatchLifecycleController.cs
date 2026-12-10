@@ -26,7 +26,7 @@ namespace SmallArena.Server.Sessions
         private ArenaNetworkManager manager;
         private GameplayConfiguration configuration;
         private NetworkMatchController replicated;
-        private BoxCollider arenaFloor;
+        private Collider arenaFloor;
         private double postMatchDeadline;
         private double lastServerTime;
         private ServerCombatFlights combatFlights;
@@ -39,10 +39,10 @@ namespace SmallArena.Server.Sessions
         private readonly Dictionary<int, double> nextSpawnAttempt = new Dictionary<int, double>();
         public MatchSessionRuntime Session { get; private set; }
         public NetworkMatchController ReplicatedState => replicated;
-        public BoxCollider ArenaFloor => arenaFloor;
+        public Collider ArenaFloor => arenaFloor;
         public double ReconnectGraceSeconds => Session?.Configuration.ReconnectGraceSeconds ?? configuration?.ReconnectGraceSeconds ?? 15;
         public double PostMatchDeadline => postMatchDeadline;
-        public void Configure(GameplayConfiguration value, GameObject statePrefab, BoxCollider floor = null)
+        public void Configure(GameplayConfiguration value, GameObject statePrefab, Collider floor = null)
         {
             if (Session != null) throw new InvalidOperationException("Configure before starting a session.");
             configuration = value ?? throw new ArgumentNullException(nameof(value)); matchStatePrefab = statePrefab;
@@ -212,7 +212,7 @@ namespace SmallArena.Server.Sessions
                 var center = position + centerOffset;
                 var segment = halfHeight - radius;
                 if (Physics.OverlapCapsule(center + Vector3.up * segment, center - Vector3.up * segment, radius,
-                    (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c.gameObject != actor.gameObject)) continue;
+                    (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c.gameObject != actor.gameObject && c != arenaFloor)) continue;
                 return true;
             }
             position = default; return false;

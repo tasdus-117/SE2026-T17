@@ -93,17 +93,78 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [Test]
-        public void Floor_IsSolid16By16_WithSurfaceAtZero()
+        public void Floor_IsSolidFiveIslandMeshCollider_WithJumpGapsAndUndulatingSurface()
         {
-            var floor = Entity("Floor").GetComponent<BoxCollider>();
+            var floor = Entity("Floor").GetComponent<MeshCollider>();
             Assert.That(floor, Is.Not.Null);
+            Assert.That(floor.sharedMesh, Is.Not.Null);
+            Assert.That(Entity("Floor").GetComponent<BoxCollider>(), Is.Null);
             Assert.That(floor.enabled && !floor.isTrigger, Is.True);
             Assert.That(floor.gameObject.layer, Is.EqualTo(Layer("Environment")));
-            Near(floor.bounds.min.x, -8);
-            Near(floor.bounds.max.x, 8);
-            Near(floor.bounds.min.z, -8);
-            Near(floor.bounds.max.z, 8);
-            Near(floor.bounds.max.y, 0);
+            Near(floor.bounds.min.x, -(float)ArenaTerrain.TotalHalfExtent);
+            Near(floor.bounds.max.x, (float)ArenaTerrain.TotalHalfExtent);
+            Near(floor.bounds.min.z, -(float)ArenaTerrain.TotalHalfExtent);
+            Near(floor.bounds.max.z, (float)ArenaTerrain.TotalHalfExtent);
+            Near(floor.bounds.min.y, (float)ArenaTerrain.IslandBottomY);
+            Near(floor.bounds.max.y, (float)ArenaTerrain.Amplitude);
+            foreach (var island in ArenaTerrain.Islands)
+            {
+                var cx = (float)island.CenterX;
+                var cz = (float)island.CenterZ;
+                Assert.That(Physics.Raycast(new Vector3(cx, 5, cz), Vector3.down, out var islandHit, 10, 1 << Layer("Environment")), Is.True, $"Island ({cx},{cz}) must be solid.");
+                Assert.That(islandHit.collider, Is.SameAs(floor));
+                Assert.That(islandHit.point.y, Is.EqualTo((float)ArenaTerrain.Height(cx, cz)).Within(0.02f));
+            }
+            var gaps = new[] { new Vector2(0, 9.2f), new Vector2(0, -9.2f), new Vector2(9.2f, 0), new Vector2(-9.2f, 0) };
+            foreach (var gap in gaps)
+                Assert.That(Physics.Raycast(new Vector3(gap.x, 5, gap.y), Vector3.down, 20, 1 << Layer("Environment")), Is.False, $"Jump gap {gap} must be open void.");
+            Assert.That(Physics.Raycast(new Vector3(0, 5, 2), Vector3.down, out var peakHit, 10, 1 << Layer("Environment")), Is.True);
+            Assert.That(peakHit.collider, Is.SameAs(floor));
+            Assert.That(peakHit.point.y, Is.EqualTo((float)ArenaTerrain.Height(0, 2)).Within(0.01f));
+            Assert.That(Physics.Raycast(new Vector3(0, 5, -2), Vector3.down, out var valleyHit, 10, 1 << Layer("Environment")), Is.True);
+            Assert.That(valleyHit.collider, Is.SameAs(floor));
+            Assert.That(valleyHit.point.y, Is.EqualTo((float)ArenaTerrain.Height(0, -2)).Within(0.01f));
+            Assert.That(peakHit.point.y - valleyHit.point.y, Is.GreaterThan(0.45f));
+        }
+
+        [Test]
+        public void FloorAndObstacles_HaveGrassCliffAndTreeVisuals_WithoutExtraColliders()
+        {
+            var floor = Entity("Floor");
+            var filter = floor.GetComponent<MeshFilter>();
+            var renderer = floor.GetComponent<MeshRenderer>();
+            Assert.That(filter.sharedMesh.subMeshCount, Is.EqualTo(2));
+            Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(2));
+            var grassMat = renderer.sharedMaterials[0];
+            var cliffMat = renderer.sharedMaterials[1];
+            Assert.That(grassMat, Is.Not.Null.And.Not.SameAs(cliffMat));
+            Assert.That(grassMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(cliffMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            var grassColor = grassMat.GetColor("_BaseColor");
+            Assert.That(grassColor.g, Is.GreaterThan(grassColor.r).And.GreaterThan(grassColor.b));
+            Assert.That(grassMat.GetTexture("_BaseMap"), Is.Not.Null);
+
+            var tufts = floor.transform.Find("GrassTufts");
+            Assert.That(tufts, Is.Not.Null, "Decorative grass tufts child should be rendered on clients.");
+            Assert.That(tufts.GetComponentsInChildren<Collider>(), Is.Empty, "Grass tufts must never add colliders.");
+            Assert.That(tufts.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(0));
+            Assert.That(tufts.GetComponent<MeshRenderer>().enabled, Is.True);
+
+            var generator = Entity("ArenaObstacles").GetComponent<ArenaObstacles>();
+            var colliders = ObstacleColliders();
+            Assert.That(colliders.Length, Is.EqualTo(generator.Layout.Count), "Visual obstacle details must not add extra colliders.");
+            foreach (var collider in colliders)
+            {
+                Assert.That(collider.GetComponent<MeshRenderer>().sharedMaterial.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+                if (collider is CapsuleCollider)
+                {
+                    var canopy = collider.transform.Find("TreeCanopy");
+                    Assert.That(canopy, Is.Not.Null, "Tree obstacle must include a decorative canopy.");
+                    Assert.That(canopy.GetComponentsInChildren<Collider>(), Is.Empty, "Tree canopy must not add colliders.");
+                    Assert.That(canopy.GetComponentsInChildren<MeshRenderer>().Length, Is.GreaterThan(0));
+                }
+            }
+            Assert.That(Objects().Any(o => o.name.StartsWith("Wall")), Is.False);
         }
 
         [Test]
@@ -118,7 +179,7 @@ namespace SmallArena.Tests.PlayMode
                 if (collider.gameObject.layer != Layer("Pickup")) Assert.That(collider.enabled, Is.False, "Temporary prop colliders must never participate in gameplay.");
             }
             var obstacles = ObstacleColliders();
-            Assert.That(obstacles.Length, Is.InRange(3, 6));
+            Assert.That(obstacles.Length, Is.InRange(7, 10));
             Assert.That(obstacles.Select(item => item.GetType()).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
             for (var index = 0; index < obstacles.Length; index++)
             {
@@ -127,12 +188,14 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(obstacle.enabled && !obstacle.isTrigger, Is.True);
                 Assert.That(obstacle.gameObject.layer, Is.EqualTo(Layer("Environment")));
                 Assert.That(obstacle.GetComponent<MeshRenderer>().enabled, Is.True);
-                Assert.That(bounds.min.y, Is.EqualTo(floor.max.y).Within(Tolerance),
+                var expectedBaseY = (float)ArenaTerrain.MinHeight(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z);
+                Assert.That(bounds.min.y, Is.EqualTo(expectedBaseY).Within(Tolerance),
                     obstacle.name + " position=" + obstacle.transform.position + " size=" + bounds.size + " scale=" + obstacle.transform.localScale);
-                Assert.That(bounds.min.x, Is.GreaterThan(floor.min.x));
-                Assert.That(bounds.max.x, Is.LessThan(floor.max.x));
-                Assert.That(bounds.min.z, Is.GreaterThan(floor.min.z));
-                Assert.That(bounds.max.z, Is.LessThan(floor.max.z));
+                Assert.That(bounds.min.y, Is.LessThanOrEqualTo((float)ArenaTerrain.Height(bounds.center.x, bounds.center.z) + Tolerance));
+                Assert.That(bounds.max.y, Is.GreaterThan((float)ArenaTerrain.Height(bounds.center.x, bounds.center.z) + 0.35f));
+                Assert.That(ArenaTerrain.Islands.Any(island =>
+                    bounds.min.x > island.MinX && bounds.max.x < island.MaxX && bounds.min.z > island.MinZ && bounds.max.z < island.MaxZ),
+                    Is.True, obstacle.name + " must sit strictly inside one island.");
                 for (var other = index + 1; other < obstacles.Length; other++)
                     Assert.That(bounds.Intersects(obstacles[other].bounds), Is.False);
             }
@@ -148,6 +211,22 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(player.GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.Zero);
             Assert.That(Entity("VictoryText").GetComponent<TMPro.TMP_Text>().text, Is.EqualTo("DEFEAT!"));
             Assert.That(Entity("PlayAgainButton").activeInHierarchy, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator FallingIntoJumpGap_TriggersFallDamageDefeat()
+        {
+            var player = Entity("Player");
+            var controller = player.GetComponent<CharacterController>();
+            controller.enabled = false;
+            player.transform.position = new Vector3(9.2f, 1.0f, 0f);
+            controller.enabled = true;
+            Physics.SyncTransforms();
+            var manager = Entity("_GameManager").GetComponent<GameManager>();
+            var deadline = Time.realtimeSinceStartup + 5;
+            while (manager.CurrentState != MatchState.Defeat && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Defeat), "Falling into a jump gap must drop past FallHeight and trigger defeat.");
+            Assert.That(player.GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.Zero);
         }
 
         [TestCase(0)]
@@ -170,7 +249,7 @@ namespace SmallArena.Tests.PlayMode
             for (var seed = start; seed < start + 100; seed++)
             {
                 var layout = ArenaObstacles.CreateLayout(seed, floor, generator.ReservedBounds);
-                Assert.That(layout.Count, Is.InRange(3, 6), "seed " + seed);
+                Assert.That(layout.Count, Is.InRange(7, 10), "seed " + seed);
                 Assert.That(layout.Select(item => item.Shape).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
                 counts.Add(layout.Count);
                 foreach (var item in layout)
@@ -185,11 +264,10 @@ namespace SmallArena.Tests.PlayMode
                         Physics.SyncTransforms();
                         var actual = primitive.GetComponent<Collider>().bounds;
                         Assert.That(Vector3.Distance(actual.size, item.Size), Is.LessThan(0.002f));
-                        Near(actual.min.y, floor.max.y);
-                        Assert.That(actual.min.x, Is.GreaterThan(floor.min.x));
-                        Assert.That(actual.max.x, Is.LessThan(floor.max.x));
-                        Assert.That(actual.min.z, Is.GreaterThan(floor.min.z));
-                        Assert.That(actual.max.z, Is.LessThan(floor.max.z));
+                        Near(actual.min.y, (float)ArenaTerrain.MinHeight(actual.min.x, actual.min.z, actual.max.x, actual.max.z));
+                        Assert.That(ArenaTerrain.Islands.Any(island =>
+                            actual.min.x > island.MinX && actual.max.x < island.MaxX && actual.min.z > island.MinZ && actual.max.z < island.MaxZ),
+                            Is.True, "seed " + seed);
                         actual.Expand(ArenaObstacles.Clearance * 2 - 0.002f);
                         foreach (var reserved in generator.ReservedBounds)
                             Assert.That(actual.Intersects(reserved), Is.False, "seed " + seed);
@@ -342,10 +420,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(bounds.max.x, Is.LessThan(8));
             Assert.That(bounds.min.z, Is.GreaterThan(-8));
             Assert.That(bounds.max.z, Is.LessThan(8));
-            Assert.That(bounds.min.y, Is.EqualTo(BoundsOf("Floor").max.y).Within(skin + Tolerance));
+            var expectedSurfaceY = (float)ArenaTerrain.Height(x, z);
+            Assert.That(bounds.min.y, Is.EqualTo(expectedSurfaceY).Within(skin + Tolerance));
             Assert.That(Physics.Raycast(new Vector3(bounds.center.x, bounds.min.y + 0.1f, bounds.center.z),
                 Vector3.down, out var hit, 0.2f, LayerMask.GetMask("Environment"), QueryTriggerInteraction.Ignore), Is.True);
             Assert.That(hit.collider.gameObject.name, Is.EqualTo("Floor"));
+            Assert.That(hit.point.y, Is.EqualTo(expectedSurfaceY).Within(0.01f));
         }
 
         [Test]

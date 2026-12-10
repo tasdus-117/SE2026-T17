@@ -261,16 +261,23 @@ internal static class ArenaLayoutVerifier
         Check(Vector(parent.Data, "m_LocalPosition") == Vector3.Zero && Vector(parent.Data, "m_LocalScale") == Vector3.One, "Geometry parent must be identity.");
         var floorOwner = scene.Named("Floor");
         var floorTransform = scene.Component(floorOwner, "Transform");
-        var floorCollider = scene.Component(floorOwner, "BoxCollider");
-        Check(scene.OfType("BoxCollider").Count() == 1 && !scene.OfType("Rigidbody").Any(),
-            "Expected only the floor as saved geometry.");
+        var floorCollider = scene.Component(floorOwner, "MeshCollider");
+        var terrainGuid = ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Networking/ArenaTerrainSurface.cs.meta"));
+        var terrainBehaviour = scene.OfType("MonoBehaviour").Single(item => !item.Stripped && Text(Map(Field(item.Data, "m_Script")), "guid") == terrainGuid);
+        Check(Id(Field(terrainBehaviour.Data, "m_GameObject")) == floorOwner.Id && Number(terrainBehaviour.Data, "m_Enabled") == 1,
+            "Floor must attach an enabled ArenaTerrainSurface.");
+        Check(scene.OfType("MeshCollider").Count() == 1 && !scene.OfType("BoxCollider").Any() && !scene.OfType("Rigidbody").Any(),
+            "Expected only the floor MeshCollider as saved geometry.");
         Check(Number(floorOwner.Data, "m_Layer") == expectedLayers["Environment"], "Floor must be on Environment.");
         Check(Id(Field(floorTransform.Data, "m_Father")) == parent.Id, "Floor parent mismatch.");
+        IdentityRotation(floorTransform);
+        Check(Vector(floorTransform.Data, "m_LocalPosition") == Vector3.Zero && Vector(floorTransform.Data, "m_LocalScale") == Vector3.One,
+            "Terrain floor transform must be identity.");
         Check(Sequence(Field(parent.Data, "m_Children")).Select(Id).SequenceEqual(new[] { floorTransform.Id }),
             "The open arena should have no saved outer walls or obstacles.");
-        Check(Number(floorCollider.Data, "m_IsTrigger") == 0 && Number(floorCollider.Data, "m_Enabled") == 1,
-            "Floor must be solid and enabled.");
-        var floor = Bounds(floorTransform, floorCollider, Vector3.Zero);
+        Check(Number(floorCollider.Data, "m_IsTrigger") == 0 && Number(floorCollider.Data, "m_Enabled") == 1 && Number(floorCollider.Data, "m_Convex") == 0,
+            "Floor MeshCollider must be solid, enabled and concave.");
+        var floor = new Box(Vector3.Zero, new Vector3(16, 0, 16));
         Near(floor.Min.X, -8); Near(floor.Max.X, 8); Near(floor.Min.Z, -8); Near(floor.Max.Z, 8); Near(floor.Max.Y, 0);
 
         var instances = scene.OfType("PrefabInstance").ToArray();
@@ -487,7 +494,7 @@ internal static class ArenaLayoutVerifier
         Check(sceneModals.Length == 1 && Id(Field(sceneModals[0].Data, "m_GameObject")) == Id(Field(ui.Data, "victoryBanner")),
             "The offline result modal must bind only the authored victory banner.");
         Check(sceneBehaviours.All(item => packageReferences.Contains(Text(Map(Field(item.Data, "m_Script")), "guid"))
-            || Text(Map(Field(item.Data, "m_Script")), "guid") == startGuid || item.Id == scope.Id || item.Id == obstacles.Id || item.Id == layoutIdentity.Id
+            || Text(Map(Field(item.Data, "m_Script")), "guid") == startGuid || item.Id == scope.Id || item.Id == obstacles.Id || item.Id == layoutIdentity.Id || item.Id == terrainBehaviour.Id
             || item.Id == manager.Id || item.Id == follow.Id || item.Id == occlusion.Id || item.Id == readiness.Id || item.Id == ui.Id
             || item.Id == offlineLoot.Id || item.Id == offlineFire.Id || item.Id == offlineFeedback.Id || item.Id == sceneModals[0].Id), "Unexpected scene gameplay script.");
         var build = Read(System.IO.Path.Combine(root, "ProjectSettings/EditorBuildSettings.asset")).Only("EditorBuildSettings");

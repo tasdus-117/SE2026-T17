@@ -249,6 +249,85 @@ namespace SmallArena.Tests.EditMode
             tracker.DropOnMap("B"); Assert.That(tracker.MapItemLost(), Is.True);
             Assert.That(tracker.MapItemLost(), Is.False); Assert.That(tracker.RemainingSeconds, Is.EqualTo(30));
         }
+        [Test] public void SprintRulesRequireMovementAndScaleSpeedJumpAndThrow()
+        {
+            Assert.That(SprintRules.IsActive(false, 1, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 1e-4, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, double.NaN, 1), Is.False);
+            Assert.That(SprintRules.IsActive(true, 1, 0), Is.True);
+            Assert.That(SprintRules.IsActive(true, 0, -0.5), Is.True);
+            Assert.That(SprintRules.SpeedMultiplier, Is.GreaterThan(1));
+            Assert.That(SprintRules.JumpHeightMultiplier, Is.GreaterThan(1));
+            Assert.That(SprintRules.ThrowSpeedMultiplier, Is.GreaterThan(1));
+            Assert.That(SprintRules.ThrowSpeed(false), Is.EqualTo(SprintRules.BaseThrowSpeed));
+            Assert.That(SprintRules.ThrowSpeed(true), Is.EqualTo(SprintRules.BaseThrowSpeed * SprintRules.ThrowSpeedMultiplier).Within(1e-9));
+        }
+        [Test] public void ArenaTerrainHeightIsDeterministicZeroAtSpawnsAndGentleSlope()
+        {
+            var spawns = new[] { (0d, -4d), (0d, 4d), (-3d, 0d), (-6d, -6d), (6d, -6d), (-6d, 6d), (6d, 6d) };
+            foreach (var (sx, sz) in spawns)
+                Assert.That(ArenaTerrain.Height(sx, sz), Is.EqualTo(0d).Within(1e-6), $"Spawn ({sx}, {sz}) must sit at y=0.");
+
+            var min = double.PositiveInfinity;
+            var max = double.NegativeInfinity;
+            var maxSlope = 0d;
+            const double step = 0.25;
+            for (var x = -ArenaTerrain.HalfExtent; x <= ArenaTerrain.HalfExtent; x += step)
+                for (var z = -ArenaTerrain.HalfExtent; z <= ArenaTerrain.HalfExtent; z += step)
+                {
+                    var h = ArenaTerrain.Height(x, z);
+                    Assert.That(h, Is.EqualTo(ArenaTerrain.Height(x, z)));
+                    Assert.That(Math.Abs(h), Is.LessThanOrEqualTo(ArenaTerrain.Amplitude + 1e-9));
+                    if (h < min) min = h;
+                    if (h > max) max = h;
+                    if (x + step <= ArenaTerrain.HalfExtent && z + step <= ArenaTerrain.HalfExtent)
+                    {
+                        var dx = (ArenaTerrain.Height(x + step, z) - h) / step;
+                        var dz = (ArenaTerrain.Height(x, z + step) - h) / step;
+                        var slope = Math.Sqrt(dx * dx + dz * dz);
+                        if (slope > maxSlope) maxSlope = slope;
+                    }
+                }
+            Assert.That(max - min, Is.GreaterThanOrEqualTo(0.45));
+            Assert.That(maxSlope, Is.LessThan(0.45), "Terrain slope must stay well below CharacterController slopeLimit and loot normal threshold.");
+            var boxMin = ArenaTerrain.MinHeight(-1.5, 0.5, 1.5, 3.5);
+            Assert.That(boxMin, Is.LessThanOrEqualTo(ArenaTerrain.Height(0, 2) + 1e-6));
+            Assert.That(boxMin, Is.LessThanOrEqualTo(ArenaTerrain.Height(-1.5, 0.5) + 1e-6));
+        }
+        [Test] public void FiveIslandsAreDisjointWithPhysicsClearableJumpGaps()
+        {
+            Assert.That(ArenaTerrain.Islands.Count, Is.EqualTo(5));
+            var center = ArenaTerrain.Islands[0];
+            Assert.That(center.MinX, Is.EqualTo(-8d).Within(1e-9));
+            Assert.That(center.MaxX, Is.EqualTo(8d).Within(1e-9));
+            Assert.That(center.MinZ, Is.EqualTo(-8d).Within(1e-9));
+            Assert.That(center.MaxZ, Is.EqualTo(8d).Within(1e-9));
+
+            for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
+            {
+                var island = ArenaTerrain.Islands[i];
+                Assert.That(ArenaTerrain.ContainsHorizontal(island.CenterX, island.CenterZ), Is.True);
+                for (var j = i + 1; j < ArenaTerrain.Islands.Count; j++)
+                {
+                    var other = ArenaTerrain.Islands[j];
+                    var separated = island.MaxX < other.MinX || other.MaxX < island.MinX
+                        || island.MaxZ < other.MinZ || other.MaxZ < island.MinZ;
+                    Assert.That(separated, Is.True, $"Islands {i} and {j} must not overlap.");
+                }
+            }
+
+            var gapMidpoints = new[] { (0d, 9.2d), (0d, -9.2d), (9.2d, 0d), (-9.2d, 0d) };
+            foreach (var (gx, gz) in gapMidpoints)
+                Assert.That(ArenaTerrain.ContainsHorizontal(gx, gz), Is.False, $"Gap ({gx}, {gz}) must be open void.");
+
+            var walkJump = SprintRules.JumpDistance(5.0, 1.2, -20.0);
+            var sprintJump = SprintRules.JumpDistance(5.0 * SprintRules.SpeedMultiplier, 1.2 * SprintRules.JumpHeightMultiplier, -20.0);
+            Assert.That(ArenaTerrain.JumpGap, Is.InRange(2.2d, 2.6d));
+            Assert.That(walkJump, Is.GreaterThan(ArenaTerrain.JumpGap + 0.5d));
+            Assert.That(sprintJump, Is.GreaterThan(ArenaTerrain.JumpGap * 2.0d));
+            Assert.That(ArenaTerrain.IslandBottomY, Is.GreaterThan(-5.0d));
+        }
         private static MatchSessionRuntime Match(bool ranged = true)
         {
             var match = new MatchSessionRuntime("ballistics", new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
