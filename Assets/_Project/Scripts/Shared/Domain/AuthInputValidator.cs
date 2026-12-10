@@ -2,8 +2,24 @@ using System.Globalization;
 
 namespace SmallArena.Domain
 {
+    public readonly struct AuthFormValidation
+    {
+        public readonly string UsernameError, DisplayNameError, PasswordError;
+        public bool IsValid => UsernameError.Length == 0 && DisplayNameError.Length == 0 && PasswordError.Length == 0;
+        public AuthFormValidation(string username, string displayName, string password)
+        { UsernameError = username; DisplayNameError = displayName; PasswordError = password; }
+    }
     public static class AuthInputValidator
     {
+        public static AuthFormValidation ValidateForm(string username, string displayName, string password, bool register)
+        {
+            if (!register) return new AuthFormValidation(ValidateLogin(username, "present"), "", ValidateLogin("present", password));
+            var count = PassphraseLength(password);
+            return new AuthFormValidation(Validate(username, "Player", "a valid long passphrase", true),
+                Validate("player", displayName, "a valid long passphrase", true),
+                count < 0 ? "Password contains invalid text." : count < 15 || count > 128
+                    ? "Password must be 15-128 characters (currently " + count + "/" + (count < 15 ? 15 : 128) + ")." : "");
+        }
         public static string ValidateLogin(string username, string password)
         {
             if (string.IsNullOrWhiteSpace(username)) return "Enter your username.";

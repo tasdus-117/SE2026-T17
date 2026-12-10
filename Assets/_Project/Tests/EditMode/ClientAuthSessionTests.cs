@@ -55,6 +55,9 @@ namespace SmallArena.Tests.EditMode
             Assert.That(store.IsGuestMode && !store.IsAuthenticated && store.Generation > epoch, Is.True);
             store.SetAuthenticatedSession(Session()); session = store.Current; store.Clear();
             Assert.That(session.AccessToken, Is.Null); Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+            store.SetAuthenticatedSession(Session()); var fresh = store.Current;
+            Assert.That(store.CurrentAtGeneration(epoch), Is.Null);
+            Assert.That(store.TryClear(epoch), Is.False); Assert.That(store.Current, Is.SameAs(fresh));
         }
         [TestCase(14, false)] [TestCase(15, true)] [TestCase(128, true)] [TestCase(129, false)]
         public void Passphrase_BoundsMatchBackendUnicodeScalarPolicy(int length, bool valid)
@@ -65,7 +68,7 @@ namespace SmallArena.Tests.EditMode
             var store = new ClientAuthSessionStore(); var http = new Http();
             var auth = new AuthSessionCoordinator(store, http, () => Now);
             Assert.That(AuthInputValidator.ValidateLogin("player", ""), Is.Not.Empty);
-            var login = auth.LoginAsync("player", "short");
+            var login = auth.LoginAsync("ab", "short");
             Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/login"));
             http.Reply(0, 401, new AuthErrorDto { error = "invalid_credentials" });
             try { await login; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
@@ -165,6 +168,72 @@ namespace SmallArena.Tests.EditMode
             var register = auth.RegisterAsync("player", "Player", new string('x', 15)); http.Reply(0, 429, new AuthErrorDto { error = "rate_limited" }, 37);
             try { await register; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.RetryAfterSeconds, Is.EqualTo(37)); }
             Assert.That(((AuthRegistrationDto)http.Requests[0].Body).password, Is.Null);
+        }
+        [TestCase(900, false)] [TestCase(45, false)] [TestCase(900, true)]
+        public async Task Logout_RevokesWithCurrentProof_AndSharesInflightRefresh(int accessSeconds, bool alreadyRefreshing)
+        {
+            var store = new ClientAuthSessionStore(); var original = Session(accessSeconds); store.SetAuthenticatedSession(original);
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var refresh = alreadyRefreshing ? auth.RefreshAsync() : null;
+            var logout = auth.LogoutAsync(); Assert.That(auth.LogoutAsync(), Is.SameAs(logout));
+            Assert.That(auth.IsEndingSession, Is.True); Assert.That(store.IsAuthenticated, Is.True);
+            var index = 0;
+            if (accessSeconds < 60 || alreadyRefreshing)
+            {
+                Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/refresh"));
+                http.Reply(0, 200, Tokens()); if (refresh != null) await refresh;
+                await http.Wait(2); index = 1;
+            }
+            Assert.That(http.Requests[index].Path, Is.EqualTo("/v1/auth/logout"));
+            Assert.That(http.Requests[index].Headers["Authorization"], Is.EqualTo("Bearer " + new string(index == 0 ? 'a' : 'b', 43)));
+            http.Reply(index, 204); await logout;
+            Assert.That(store.Current, Is.Null); Assert.That(original.AccessToken, Is.Null);
+            Assert.That(auth.IsEndingSession, Is.False);
+        }
+        [TestCase(false)] [TestCase(true)]
+        public async Task Logout_BackendFailureAlwaysClearsLocalSecrets(bool transportFailure)
+        {
+            var store = new ClientAuthSessionStore(); var original = Session(); store.SetAuthenticatedSession(original);
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var logout = auth.LogoutAsync();
+            if (transportFailure) http.Requests[0].Result.SetException(new System.Net.Http.HttpRequestException());
+            else http.Reply(0, 503);
+            try { await logout; Assert.Fail(); } catch (Exception e) when (e is ClientServiceException || e is System.Net.Http.HttpRequestException) { }
+            Assert.That(store.Current, Is.Null); Assert.That(original.RefreshToken, Is.Null); Assert.That(auth.IsEndingSession, Is.False);
+        }
+        [Test]
+        public async Task Logout_TimeoutClearsStore_EvenWhenSharedRefreshNeverCompletes()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session(45));
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var logout = auth.LogoutAsync();
+            try { await logout; Assert.Fail(); } catch (OperationCanceledException) { }
+            Assert.That(store.Current, Is.Null); Assert.That(auth.IsEndingSession, Is.False);
+            store.SetAuthenticatedSession(Session()); var fresh = store.Current;
+            http.Reply(0, 200, Tokens()); await Task.Yield();
+            Assert.That(store.Current, Is.SameAs(fresh)); Assert.That(http.Requests.Count, Is.EqualTo(1));
+        }
+        [TestCase(false)] [TestCase(true)]
+        public async Task Logout_LateCompletionCannotClearNewLogin(bool pendingRefresh)
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session(pendingRefresh ? 45 : 900));
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now); var logout = auth.LogoutAsync();
+            var login = auth.LoginAsync("player", "short"); http.Reply(1, 200, Tokens()); await login;
+            var fresh = store.Current; var epoch = store.Generation;
+            http.Reply(0, pendingRefresh ? 200 : 204, pendingRefresh ? Tokens() : null);
+            try { await logout; } catch (OperationCanceledException) { }
+            Assert.That(store.Current, Is.SameAs(fresh)); Assert.That(store.Generation, Is.EqualTo(epoch));
+            Assert.That(fresh.AccessToken, Is.Not.Null); Assert.That(http.Requests.Count, Is.EqualTo(2));
+        }
+        [TestCase("", "", false, false)] [TestCase("ab", "x", false, true)]
+        [TestCase("ab", "x", true, false)] [TestCase("bad!", "a long test password", true, false)]
+        [TestCase("player", "a long test password", true, true)]
+        public void FormValidation_ModePolicyMatchesReadinessAndFieldErrors(string username, string password, bool register, bool ready)
+        {
+            var result = AuthInputValidator.ValidateForm(username, "Player", password, register);
+            Assert.That(result.IsValid, Is.EqualTo(ready));
+            Assert.That(result.IsValid, Is.EqualTo(result.UsernameError == "" && result.DisplayNameError == "" && result.PasswordError == ""));
+            Assert.That(result.IsValid, Is.EqualTo((register ? AuthInputValidator.Validate(username, "Player", password, true) : AuthInputValidator.ValidateLogin(username, password)) == ""));
         }
         [Test]
         public async Task CancelledRoomRequest_DoesNotCancelSharedRotatingRefresh()

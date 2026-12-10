@@ -355,7 +355,8 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(password.parent.ElementAt(password.parent.IndexOf(password) + 1), Is.SameAs(passwordError));
                     Assert.That(button.enabledSelf, Is.False); yield return null;
                     Assert.That(button.resolvedStyle.opacity, Is.EqualTo(.45f).Within(.01f));
-                    user.value = "player"; password.Focus(); password.value = "short";
+                    user.value = "ab"; password.Focus(); password.value = "short";
+                    Assert.That(userError.text, Is.Empty, "Login must not show registration syntax errors.");
                     Assert.That(button.enabledSelf, Is.True, "Login readiness is nonempty credentials, not registration's minimum length.");
                     yield return null;
                     Assert.That(button.resolvedStyle.opacity, Is.EqualTo(1));
@@ -412,6 +413,7 @@ namespace SmallArena.Tests.PlayMode
             var now = DateTimeOffset.UtcNow;
             runtime.Store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
             runtime.SignOutToAuth();
+            yield return Until(() => runtime.Auth?.IsEndingSession != true);
             Assert.That(runtime.Store.Current, Is.Null);
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu");
             Assert.That(runtime.Store.IsAuthenticated, Is.False);
@@ -463,6 +465,7 @@ namespace SmallArena.Tests.PlayMode
                         Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.False);
                         Assert.That(hubView.LogoutButton.gameObject.activeInHierarchy && hubView.SwitchAccountButton.gameObject.activeInHierarchy, Is.True);
                         (attempt == 0 ? hubView.LogoutButton : hubView.SwitchAccountButton).onClick.Invoke();
+                        yield return Until(() => runtime.Auth?.IsEndingSession != true);
                         Assert.That(runtime.Store.Current, Is.Null); Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null);
                         yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                     }

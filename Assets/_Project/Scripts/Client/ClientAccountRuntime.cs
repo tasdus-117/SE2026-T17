@@ -22,16 +22,21 @@ namespace SmallArena.Client
         public bool GateVisible => CanCreateAccountView && SceneManager.GetActiveScene().name == "AuthMenu";
         public void ShowLogin()
         {
-            if (CanCreateAccountView && !NetworkClient.active && !NetworkServer.active)
+            if (CanCreateAccountView && !NetworkClient.active && !NetworkServer.active && !signingOut)
             { CancelOnlineAction(); Store.Clear(); SceneManager.LoadSceneAsync("AuthMenu"); }
         }
         public async void SignOutToAuth()
         {
-            if (!CanCreateAccountView || NetworkClient.active || NetworkServer.active) return;
-            CancelOnlineAction(); var logout = Auth?.LogoutAsync(); Store.Clear();
-            _ = SceneManager.LoadSceneAsync("AuthMenu");
-            try { if (logout != null) await logout; }
+            if (!CanCreateAccountView || NetworkClient.active || NetworkServer.active || signingOut) return;
+            signingOut = true; CancelOnlineAction(); var epoch = Store.Generation;
+            try { if (Auth != null) await Auth.LogoutAsync(); else Store.Clear(); }
             catch (Exception error) when (error is ClientServiceException || error is OperationCanceledException || error is System.Net.Http.HttpRequestException) { }
+            finally
+            {
+                signingOut = false;
+                if (this != null && !Store.IsAuthenticated && !Store.IsGuestMode && Store.Generation >= epoch)
+                    _ = SceneManager.LoadSceneAsync("AuthMenu");
+            }
         }
         public void CompleteAccountSelection()
         {
@@ -41,7 +46,7 @@ namespace SmallArena.Client
         private RoomDirectoryClient rooms;
         private ArenaNetworkManager manager;
         private string configuredUrl = "";
-        private bool refreshing;
+        private bool refreshing, signingOut;
         private double nextSilentRefresh;
         private int mainThread, accountChangePending;
         public static bool CanCreateAccountView => !Application.isBatchMode && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
@@ -93,6 +98,7 @@ namespace SmallArena.Client
                 // A dedicated root can become active after the menu's OnEnable during CLI startup.
                 if (manager.IsDedicatedServer) { Unbind(); return; }
             }
+            if (signingOut || Auth?.IsEndingSession == true) return;
             var utcNow = DateTimeOffset.UtcNow;
             var session = Store.Current;
             if (session != null && utcNow >= session.RefreshExpiresAtUtc)

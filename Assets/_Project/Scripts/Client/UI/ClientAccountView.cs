@@ -121,30 +121,24 @@ namespace SmallArena.Client.UI
         private static TextField Field(string label, string name) => new TextField(label) { name = name, maxLength = 256 };
         public void SelectMode(bool registration)
         {
-            if (busy || !CanApply(viewGeneration)) return;
+            if (busy || runtime.Auth?.IsEndingSession == true || !CanApply(viewGeneration)) return;
             register = registration; password.SetValueWithoutNotify(""); message.text = "";
             usernameTouched = displayTouched = passwordTouched = false;
             usernameError.text = displayError.text = passwordError.text = "";
             username.RemoveFromClassList("invalid"); displayName.RemoveFromClassList("invalid"); password.RemoveFromClassList("invalid");
-            RenderForm();
+            ValidateFields(); RenderForm();
         }
-        private bool FormReady => register
-            ? AuthInputValidator.Validate(username.value.Trim(), displayName.value, password.value, true).Length == 0
-            : AuthInputValidator.ValidateLogin(username.value, password.value).Length == 0;
+        private AuthFormValidation Validation => AuthInputValidator.ValidateForm(username.value.Trim(), displayName.value, password.value, register);
+        private bool FormReady => Validation.IsValid;
         private bool ValidateFields(bool showAll = true)
         {
-            var userError = string.IsNullOrWhiteSpace(username.value) ? "Enter your username."
-                : AuthInputValidator.Validate(username.value.Trim(), "Player", "a valid long passphrase", false);
-            var nameError = register ? AuthInputValidator.Validate("player", displayName.value, "a valid long passphrase", true) : "";
-            var count = AuthInputValidator.PassphraseLength(password.value);
-            var passError = !register ? (password.value.Length == 0 ? "Enter your password." : "")
-                : count < 0 ? "Password contains invalid text."
-                : count < 15 || count > 128 ? "Password must be 15-128 characters (currently " + count + "/" + (count < 15 ? 15 : 128) + ")." : "";
+            var validation = Validation;
+            var userError = validation.UsernameError; var nameError = validation.DisplayNameError; var passError = validation.PasswordError;
             if (showAll || usernameTouched) { usernameError.text = userError; username.EnableInClassList("invalid", userError.Length > 0); }
             if (showAll || displayTouched) { displayError.text = nameError; displayName.EnableInClassList("invalid", nameError.Length > 0); }
             if (showAll || passwordTouched) { passwordError.text = passError; password.EnableInClassList("invalid", passError.Length > 0); }
             if (showAll) usernameTouched = displayTouched = passwordTouched = true;
-            return FormReady;
+            return validation.IsValid;
         }
         public void Open()
         {
@@ -164,7 +158,7 @@ namespace SmallArena.Client.UI
             displayName.style.display = displayError.style.display = register ? DisplayStyle.Flex : DisplayStyle.None;
             submit.SetEnabled(FormReady && !busy && !endingSession && Time.realtimeSinceStartupAsDouble >= retryAt);
             username.SetEnabled(!busy); displayName.SetEnabled(!busy); password.SetEnabled(!busy);
-            loginTab.SetEnabled(!busy); registerTab.SetEnabled(!busy); guest.SetEnabled(!busy);
+            loginTab.SetEnabled(!busy && !endingSession); registerTab.SetEnabled(!busy && !endingSession); guest.SetEnabled(!busy && !endingSession);
         }
         private async void Submit()
         {
@@ -213,7 +207,7 @@ namespace SmallArena.Client.UI
         }
         public void EnterGuest()
         {
-            if (!CanApply(viewGeneration) || busy) return;
+            if (!CanApply(viewGeneration) || busy || runtime.Auth?.IsEndingSession == true) return;
             runtime.CancelOnlineAction(); runtime.Store.EnterGuestMode(); runtime.CompleteAccountSelection();
         }
         private void CancelVisualRequest()

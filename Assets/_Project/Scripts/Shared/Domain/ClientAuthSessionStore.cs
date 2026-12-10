@@ -38,6 +38,8 @@ namespace SmallArena.Domain
         private bool guest;
         public event Action Changed;
         public AuthenticatedUserSession Current { get { lock (sync) return current; } }
+        public AuthenticatedUserSession CurrentAtGeneration(long expectedGeneration)
+        { lock (sync) return generation == expectedGeneration ? current : null; }
         public long Generation { get { lock (sync) return generation; } }
         public bool IsAuthenticated { get { lock (sync) return current != null; } }
         public bool IsGuestMode { get { lock (sync) return guest; } }
@@ -60,6 +62,15 @@ namespace SmallArena.Domain
         }
         public void EnterGuestMode() => Reset(true);
         public void Clear() => Reset(false);
+        public bool TryClear(long expectedGeneration)
+        {
+            lock (sync)
+            {
+                if (generation != expectedGeneration) return false;
+                current?.ClearSecrets(); current = null; guest = false; generation++;
+            }
+            Changed?.Invoke(); return true;
+        }
         private void Reset(bool asGuest)
         {
             lock (sync) { current?.ClearSecrets(); current = null; guest = asGuest; generation++; }
