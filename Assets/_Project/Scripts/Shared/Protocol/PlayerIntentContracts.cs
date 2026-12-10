@@ -21,4 +21,9 @@ namespace SmallArena.Protocol
     {
         bool IsMovementReady { get; }
     }
+
+    public interface ISprintStateSource
+    {
+        bool IsSprinting { get; }
+    }
 }

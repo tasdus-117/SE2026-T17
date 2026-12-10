@@ -49,6 +49,15 @@
                                          "processors":  "",
                                          "interactions":  "Press(behavior=0)",
                                          "initialStateCheck":  false
+                                     },
+                                     {
+                                         "name":  "Sprint",
+                                         "type":  "Button",
+                                         "id":  "c8a4b2e1-7d3f-4e9a-8b5c-1f2e3d4c5b6a",
+                                         "expectedControlType":  "Button",
+                                         "processors":  "",
+                                         "interactions":  "",
+                                         "initialStateCheck":  false
                                      }
                                  ],
                      "bindings":  [
@@ -159,6 +168,28 @@
                                           "processors":  "",
                                           "groups":  "Keyboard",
                                           "action":  "Throw",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
+                                      {
+                                          "name":  "",
+                                          "id":  "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f51",
+                                          "path":  "\u003cKeyboard\u003e/leftShift",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "Keyboard",
+                                          "action":  "Sprint",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
+                                      {
+                                          "name":  "",
+                                          "id":  "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a62",
+                                          "path":  "\u003cKeyboard\u003e/rightShift",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "Keyboard",
+                                          "action":  "Sprint",
                                           "isComposite":  false,
                                           "isPartOfComposite":  false
                                       }

@@ -161,7 +161,7 @@ namespace SmallArena.Tests.PlayMode
         {
             SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             AssertMove(0, 1);
-            Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
+            Assert.That(EnabledGameplayActions(), Is.EqualTo(6));
 
             if (disableObject) owner.SetActive(false);
             else handler.enabled = false;
@@ -209,7 +209,7 @@ namespace SmallArena.Tests.PlayMode
                 handler.enabled = false;
                 Assert.That(EnabledGameplayActions(), Is.EqualTo(0));
                 handler.enabled = true;
-                Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
+                Assert.That(EnabledGameplayActions(), Is.EqualTo(6));
                 owner.SendMessage("Update"); // Observe neutral input before accepting a fresh press.
                 SetKeys(Key.J);
                 Assert.That(handler.ConsumePunchPressed(), Is.True);
@@ -246,7 +246,7 @@ namespace SmallArena.Tests.PlayMode
                 AssertNoButtons();
                 Assert.That(other.MoveInput, Is.EqualTo(Vector2.up));
                 Assert.That(other.ConsumePunchPressed(), Is.True);
-                Assert.That(EnabledGameplayActions(), Is.EqualTo(5));
+                Assert.That(EnabledGameplayActions(), Is.EqualTo(6));
             }
             finally { Object.DestroyImmediate(otherOwner); }
         }
@@ -547,6 +547,44 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(invalidations, Is.EqualTo(1));
             }
             finally { Object.DestroyImmediate(healthOwner); }
+        }
+
+        [TestCase(Key.LeftShift)]
+        [TestCase(Key.RightShift)]
+        public void ShiftKeys_ReportSprintHeld_AndReleaseClearsIt(Key shiftKey)
+        {
+            Assert.That(handler.SprintHeld, Is.False);
+            SetKeys(shiftKey);
+            Assert.That(handler.SprintHeld, Is.True);
+            SetKeys(shiftKey, Key.W);
+            Assert.That(handler.SprintHeld, Is.True);
+            SetKeys(Key.W);
+            Assert.That(handler.SprintHeld, Is.False);
+        }
+
+        [Test]
+        public void SprintHeld_ClearsOnFocusLossMenuAndGameplayBlock_AndWaitsForNeutral()
+        {
+            SetKeys(Key.LeftShift, Key.W);
+            Assert.That(handler.SprintHeld, Is.True);
+            owner.SendMessage("OnApplicationFocus", false, SendMessageOptions.DontRequireReceiver);
+            Assert.That(handler.SprintHeld, Is.False);
+            owner.SendMessage("OnApplicationFocus", true, SendMessageOptions.DontRequireReceiver);
+            owner.SendMessage("Update");
+            Assert.That(handler.SprintHeld, Is.False, "Held Shift across focus loss must wait for neutral release.");
+            SetKeys();
+            owner.SendMessage("Update");
+            SetKeys(Key.RightShift);
+            Assert.That(handler.SprintHeld, Is.True);
+            handler.SetMenuInputBlocked(true);
+            Assert.That(handler.SprintHeld, Is.False);
+            handler.SetMenuInputBlocked(false);
+            SetKeys();
+            owner.SendMessage("Update");
+            SetKeys(Key.LeftShift);
+            Assert.That(handler.SprintHeld, Is.True);
+            ((SmallArena.Domain.IMatchGameplayParticipant)(object)handler).SetGameplayAllowed(false);
+            Assert.That(handler.SprintHeld, Is.False);
         }
 
         private void ReplaceSource(string json, bool activate = true)

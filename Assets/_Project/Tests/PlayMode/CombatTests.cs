@@ -482,6 +482,39 @@ namespace SmallArena.Tests.PlayMode
             finally { SceneManager.UnloadSceneAsync(arena); }
         }
 
+        [UnityTest]
+        public IEnumerator OfflineSprintThrow_LaunchesWeaponFasterThanNormalThrow()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
+            floor.transform.position = new Vector3(1000f, -0.5f, 1000f); floor.transform.localScale = new Vector3(40f, 1f, 40f);
+            Physics.SyncTransforms();
+            var controller = player.GetComponent<PlayerController>();
+            controller.enabled = true;
+            controller.SetGameplayAllowed(true);
+            try
+            {
+                yield return null;
+                Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
+                Assert.That(combat.TryThrow(0, -1), Is.True);
+                var normalThrow = WeaponPickup.ActivePickups.Last(p => p.IsRuntimeSpawned && !p.IsBullet);
+                var normalHorizontalSpeed = new Vector2(normalThrow.VelocityX, normalThrow.VelocityZ).magnitude;
+                Assert.That(normalHorizontalSpeed, Is.EqualTo((float)SprintRules.BaseThrowSpeed).Within(0.05f));
+
+                yield return new WaitForSeconds(1.05f);
+                Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
+                SetKeys(Key.W, Key.LeftShift);
+                yield return null;
+                Assert.That(controller.IsSprinting, Is.True);
+                Assert.That(combat.TryThrow(0, -1), Is.True);
+                var sprintThrow = WeaponPickup.ActivePickups.Last(p => p.IsRuntimeSpawned && !p.IsBullet);
+                var sprintHorizontalSpeed = new Vector2(sprintThrow.VelocityX, sprintThrow.VelocityZ).magnitude;
+                Assert.That(sprintHorizontalSpeed, Is.EqualTo((float)SprintRules.ThrowSpeed(true)).Within(0.05f));
+                Assert.That(sprintHorizontalSpeed, Is.GreaterThan(normalHorizontalSpeed));
+                SetKeys();
+            }
+            finally { Object.Destroy(floor); }
+        }
+
         private static IEnumerator WaitForHealthChange(Health target)
         {
             var deadline = Time.timeAsDouble + 1;

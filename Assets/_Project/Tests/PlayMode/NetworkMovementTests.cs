@@ -112,10 +112,10 @@ namespace SmallArena.Tests.PlayMode
 
         // Invoke the woven Command wrapper, not the server receiver: this exercises real Mirror serialization,
         // LocalConnection delivery and requiresAuthority checks with deliberately hostile client payloads.
-        private uint Send(Vector2 move, uint jump = 0)
+        private uint Send(Vector2 move, uint jump = 0, bool sprint = false)
         {
             var sent = sequence++;
-            Command.Invoke(bridge, new object[] { new MovementInput { Sequence = sent, MoveX = move.x, MoveZ = move.y, JumpSequence = jump } });
+            Command.Invoke(bridge, new object[] { new MovementInput { Sequence = sent, MoveX = move.x, MoveZ = move.y, JumpSequence = jump, Sprint = sprint } });
             return sent;
         }
 
@@ -287,10 +287,10 @@ namespace SmallArena.Tests.PlayMode
 
         // Drive the actual motor synchronously with controlled trusted server time. This avoids
         // frame scheduling deciding which side of the exact timeout boundary is exercised.
-        private void ReceiveDirect(uint inputSequence, Vector2 intent, uint jump = 0)
+        private void ReceiveDirect(uint inputSequence, Vector2 intent, uint jump = 0, bool sprint = false)
             => typeof(ServerPlayerMovement).GetMethod("ReceiveInput", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(simulation, new object[] { new MovementInput
-                    { Sequence = inputSequence, MoveX = intent.x, MoveZ = intent.y, JumpSequence = jump } });
+                    { Sequence = inputSequence, MoveX = intent.x, MoveZ = intent.y, JumpSequence = jump, Sprint = sprint } });
 
         private void StepAt(double now)
             => typeof(ServerPlayerMovement).GetMethod("Simulate", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -659,6 +659,71 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(replica.GetComponent<CharacterController>().enabled, Is.False);
             Assert.That(wall.GetComponent<Renderer>().shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly));
             Assert.That(wall.GetComponent<Collider>().enabled, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator SprintIntent_IncreasesServerSpeedJumpHeightAndDistance_WhileIdleNeverSprints()
+        {
+            yield return StartHost();
+            var character = player.GetComponent<CharacterController>();
+            Assert.That(character.isGrounded, Is.True);
+
+            // Idle + Sprint must not count as sprinting or jump higher.
+            ReceiveDirect(sequence++, Vector2.zero, 1, sprint: true);
+            SetMotorField("lastInputTime", 10d);
+            StepAt(10d);
+            Assert.That(simulation.IsSprinting, Is.False);
+            var idleJumpSpeed = Mathf.Sqrt(2f * ServerPlayerMovement.JumpHeight * Mathf.Abs(ServerPlayerMovement.Gravity)) + ServerPlayerMovement.Gravity * Time.fixedDeltaTime;
+            Assert.That(simulation.VerticalVelocity, Is.EqualTo(idleJumpSpeed).Within(0.01f));
+
+            // Let character settle back on ground.
+            for (var frame = 0; frame < 60; frame++) yield return new WaitForFixedUpdate();
+            Assert.That(character.isGrounded, Is.True);
+
+            // Moving + Sprint advances at server MoveSpeed * SpeedMultiplier.
+            var startPos = player.transform.position;
+            ReceiveDirect(sequence++, Vector2.up, 1, sprint: true);
+            SetMotorField("lastInputTime", 20d);
+            StepAt(20d);
+            Assert.That(simulation.IsSprinting, Is.True);
+            var expectedStep = ServerPlayerMovement.MoveSpeed * (float)SmallArena.Domain.SprintRules.SpeedMultiplier * Time.fixedDeltaTime;
+            Assert.That(player.transform.position.z - startPos.z, Is.EqualTo(expectedStep).Within(0.002f));
+
+            // Sprint + Jump reaches higher peak and greater horizontal distance than walk jump.
+            var jumpStart = player.transform.position;
+            var sent = Send(Vector2.up, 2, sprint: true);
+            yield return Until(() => simulation.LastAcceptedSequence == sent && simulation.VerticalVelocity > 0);
+            var peak = player.transform.position.y;
+            for (var frame = 0; frame < 65; frame++)
+            {
+                Send(Vector2.up, 2, sprint: true);
+                yield return new WaitForFixedUpdate();
+                peak = Mathf.Max(peak, player.transform.position.y);
+            }
+            var expectedHeight = ServerPlayerMovement.JumpHeight * (float)SmallArena.Domain.SprintRules.JumpHeightMultiplier;
+            Assert.That(peak - jumpStart.y, Is.InRange(expectedHeight - 0.15f, expectedHeight + 0.1f));
+            Assert.That(player.transform.position.z - jumpStart.z, Is.GreaterThan(5f));
+        }
+
+        [UnityTest]
+        public IEnumerator SprintIntent_ResetsOnTimeoutAndClearRuntimeInput()
+        {
+            yield return StartHost();
+            ReceiveDirect(sequence++, Vector2.right, 0, sprint: true);
+            SetMotorField("lastInputTime", 10d);
+            StepAt(10d);
+            Assert.That(simulation.IsSprinting, Is.True);
+
+            StepAt(10d + ServerPlayerMovement.InputTimeout + 0.01d);
+            Assert.That(simulation.IsSprinting, Is.False);
+
+            ReceiveDirect(sequence++, Vector2.right, 0, sprint: true);
+            SetMotorField("lastInputTime", 20d);
+            StepAt(20d);
+            Assert.That(simulation.IsSprinting, Is.True);
+
+            simulation.ClearRuntimeInput();
+            Assert.That(simulation.IsSprinting, Is.False);
         }
     }
 }
