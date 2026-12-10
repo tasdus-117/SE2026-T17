@@ -45,43 +45,23 @@ namespace SmallArena.Client.UI
         public int RowCount => activeRows;
         public DirectConnectPanel DirectConnect { get; private set; }
         public Button SignInButton { get; private set; }
-        public Button LogoutButton { get; private set; }
-        public Button SwitchAccountButton { get; private set; }
-        private GameObject accountActions;
         public void EnsureAccountUi()
         {
-            if (accountActions != null) return;
-            // The Hub owns these controls; its inactive panel keeps the MainMenu completely clear.
-            accountActions = new GameObject("HubAccountActions", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-            accountActions.transform.SetParent(panel.transform, false);
-            var rect = (RectTransform)accountActions.transform;
+            if (SignInButton != null) return;
+            SignInButton = Instantiate(hostButton, panel.transform);
+            SignInButton.name = "Sign In / Register";
+            SignInButton.onClick = new Button.ButtonClickedEvent();
+            SignInButton.transform.localScale = Vector3.one;
+            var rect = (RectTransform)SignInButton.transform;
             rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
-            rect.anchoredPosition = new Vector2(-84, -84); rect.sizeDelta = new Vector2(860, 78);
-            var layout = accountActions.GetComponent<HorizontalLayoutGroup>();
-            layout.childAlignment = TextAnchor.MiddleRight; layout.spacing = 12;
-            layout.childControlWidth = layout.childControlHeight = true;
-            layout.childForceExpandWidth = false; layout.childForceExpandHeight = true;
-            SignInButton = AccountButton("Sign In / Register", 330);
-            LogoutButton = AccountButton("Logout", 180);
-            SwitchAccountButton = AccountButton("Switch Account", 270);
-        }
-        private Button AccountButton(string title, float width)
-        {
-            var button = Instantiate(hostButton, accountActions.transform);
-            button.name = title; button.onClick = new Button.ButtonClickedEvent();
-            button.transform.localScale = Vector3.one; button.gameObject.SetActive(true);
-            var label = button.GetComponentInChildren<TMP_Text>(true); label.text = title; label.fontSize = 26;
-            var layout = button.GetComponent<LayoutElement>();
-            if (layout == null) layout = button.gameObject.AddComponent<LayoutElement>();
-            layout.preferredWidth = width;
-            PocketArenaStyle.Button(button); return button;
+            rect.anchoredPosition = new Vector2(-84, -84); rect.sizeDelta = new Vector2(330, 78);
+            var label = SignInButton.GetComponentInChildren<TMP_Text>(true); label.text = "Sign In / Register"; label.fontSize = 26;
+            PocketArenaStyle.Button(SignInButton);
         }
         public void RenderAccount(bool available, bool authenticated, bool interactable)
         {
-            EnsureAccountUi(); accountActions.SetActive(available);
-            SignInButton.gameObject.SetActive(!authenticated);
-            LogoutButton.gameObject.SetActive(authenticated); SwitchAccountButton.gameObject.SetActive(authenticated);
-            SignInButton.interactable = LogoutButton.interactable = SwitchAccountButton.interactable = interactable;
+            EnsureAccountUi(); SignInButton.gameObject.SetActive(available && !authenticated);
+            SignInButton.interactable = interactable;
         }
         public void EnsureDirectConnectUi()
         { if (DirectConnect == null) DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton); }
@@ -97,8 +77,8 @@ namespace SmallArena.Client.UI
             if (displayedOnline == online) return;
             displayedOnline = online;
             PocketArenaStyle.Button(lanButton, !online); PocketArenaStyle.Button(onlineButton, online);
-            if (lanButton != null) lanButton.GetComponentInChildren<TMP_Text>().text = online ? "LAN" : "LAN  /  Selected";
-            if (onlineButton != null) onlineButton.GetComponentInChildren<TMP_Text>().text = online ? "Online  /  Selected" : "Online";
+            if (lanButton != null) lanButton.GetComponentInChildren<TMP_Text>().text = "LAN";
+            if (onlineButton != null) onlineButton.GetComponentInChildren<TMP_Text>().text = "Online";
             if (modeText != null) modeText.text = online ? "Dedicated room service" : "Play on the same local network.";
             if (actionHint != null) actionHint.text = online ? "Create or join a dedicated room." : "On the same local network.";
             if (listTitle != null) listTitle.text = online ? "Online rooms" : "Public LAN rooms";

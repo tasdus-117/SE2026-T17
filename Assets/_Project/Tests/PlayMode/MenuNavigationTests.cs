@@ -75,13 +75,14 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(canvas.GetComponent<CanvasScaler>().referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
             Assert.That(canvas.GetComponent<GraphicRaycaster>().enabled, Is.True);
             Assert.That(canvas.GetComponentsInChildren<Button>().Select(button => button.name),
-                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "ExitButton" }));
+                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "LogoutButton" }));
             Assert.That(ButtonNamed("SinglePlayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("MultiplayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("TutorialButton").interactable, Is.False);
             Assert.That(ButtonNamed("TutorialButton").gameObject.activeInHierarchy, Is.False, "Unimplemented actions stay out of player navigation.");
-            Assert.That(ButtonNamed("ExitButton").interactable, Is.True);
-            Assert.That(ButtonNamed("ExitButton").onClick.GetPersistentMethodName(0), Is.EqualTo("OnExitClicked"));
+            Assert.That(ButtonNamed("LogoutButton").interactable, Is.True);
+            Assert.That(ButtonNamed("LogoutButton").GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Logout"));
+            Assert.That(ButtonNamed("LogoutButton").onClick.GetPersistentMethodName(0), Is.EqualTo("OnLogoutClicked"));
             Assert.That(EventSystem.current.currentInputModule, Is.TypeOf<InputSystemUIInputModule>());
             Assert.That(Object.FindObjectsByType<EventSystem>().Length, Is.EqualTo(1));
             AssertMenuCursor();

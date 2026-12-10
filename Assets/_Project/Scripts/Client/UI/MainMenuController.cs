@@ -37,12 +37,7 @@ namespace SmallArena.Client.UI
 
         public void OnTutorialClicked() => Debug.Log("Tutorial Coming Soon");
 
-        public void OnExitClicked()
-        {
-            Application.Quit();
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#endif
-        }
+        public void OnLogoutClicked()
+            => (ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu())?.SignOutToAuth();
     }
 }

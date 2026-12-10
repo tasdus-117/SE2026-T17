@@ -166,7 +166,7 @@ namespace SmallArena.Tools
             var tutorial = Find(menu, "TutorialButton"); if (tutorial != null) tutorial.gameObject.SetActive(false);
             ButtonAt(Find(menu, "SinglePlayerButton").GetComponent<Button>(), 116, 543, 621, 78, true);
             ButtonAt(Find(menu, "MultiplayerButton").GetComponent<Button>(), 116, 645, 621, 78);
-            ButtonAt(Find(menu, "ExitButton").GetComponent<Button>(), 116, 747, 621, 78);
+            ButtonAt(Find(menu, "LogoutButton").GetComponent<Button>(), 116, 747, 621, 78);
             var spotlight = Panel(menu, "CharacterSpotlight", 997, 168, 850, 798, PocketArenaStyle.Surface);
             Label(spotlight, "Caption", "SMALL CAST. BIG SCUFFLES.", 72, 40, 700, 60, 28).color = PocketArenaStyle.Muted;
             MenuCharacters(spotlight);
@@ -249,7 +249,7 @@ namespace SmallArena.Tools
             Label(panel, "HubDescription", "Choose a connection. Find your next round.", 87, 170, 1650, 65, 32).color = PocketArenaStyle.Muted;
             var preview = view.CharacterPreviewSlot; preview.gameObject.SetActive(false);
             Panel(panel, "ModeBackground", 84, 255, 1752, 96, PocketArenaStyle.Surface).SetAsFirstSibling();
-            var lan = NewButton(panel, "LanModeButton", "LAN / Selected", 96, 264, 285);
+            var lan = NewButton(panel, "LanModeButton", "LAN", 96, 264, 285);
             var online = NewButton(panel, "OnlineModeButton", "Online", 396, 264, 345);
             Bind(view, "lanButton", lan); Bind(view, "onlineButton", online);
             Bind(view, "modeText", Label(panel, "ModeDescription", "Play on the same local network.", 790, 270, 980, 70, 28));

@@ -224,7 +224,9 @@ namespace SmallArena.Tests.PlayMode
             public string RoomId { get; } = Guid.NewGuid().ToString("N");
             private string displayName = "Player";
             private int profileUpdates;
+            private int logoutRequests;
             public int ProfileUpdates => Volatile.Read(ref profileUpdates);
+            public int LogoutRequests => Volatile.Read(ref logoutRequests);
             private string Profile => JsonUtility.ToJson(new AuthProfileDto { id = new string('u', 43), username = "player", displayName = Volatile.Read(ref displayName) });
             public LoopbackAuthBackend()
             {
@@ -258,6 +260,11 @@ namespace SmallArena.Tests.PlayMode
                             else if (path == "/v1/auth/register") { status = 201; json = Profile; }
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
                                 json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900,\"user\":" + Profile + "}";
+                            else if (path == "/v1/auth/logout")
+                            {
+                                if (bearer != "Bearer " + new string('a', 43) && bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
+                                else { Interlocked.Increment(ref logoutRequests); status = 204; json = ""; }
+                            }
                             else if (path == "/v1/auth/display-name")
                             {
                                 if (bearer != "Bearer " + new string('a', 43) && bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
@@ -442,7 +449,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator HubAccountActions_StayInsideHub_AndRouteSignInLogoutAndSwitchBackToAuth()
+        public IEnumerator HubKeepsSignInOnly_AndMainMenuLogoutClearsGuestAndAuthenticatedSessionsWithoutQuit()
         {
             using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
             {
@@ -457,11 +464,21 @@ namespace SmallArena.Tests.PlayMode
                     var hubView = hub.GetComponent<MultiplayerHubView>();
                     Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
                     Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.False);
-                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "ExitButton" })
+                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "LogoutButton" })
                         Assert.That(GameObject.Find(name).GetComponent<UnityEngine.UI.Button>().IsInteractable(), Is.True, name);
-                    Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); hub.SelectOnline();
+                    Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+                    hub.SelectLan();
+                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
+                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
+                    var lanColor = hubView.LanButton.colors.normalColor;
+                    Assert.That(lanColor, Is.Not.EqualTo(hubView.OnlineButton.colors.normalColor));
+                    hub.SelectOnline();
+                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
+                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
+                    Assert.That(hubView.OnlineButton.colors.normalColor, Is.EqualTo(lanColor));
+                    AssertNoHubLogout(hubView);
                     Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.True);
-                    Assert.That(hubView.SignInButton.transform.parent.parent.name, Is.EqualTo("MultiplayerHub"));
+                    Assert.That(hubView.SignInButton.transform.parent.name, Is.EqualTo("MultiplayerHub"));
                     Assert.That(hubView.HostButton.interactable, Is.False);
                     if (!ClientAccountRuntime.CanCreateAccountView)
                     {
@@ -480,20 +497,42 @@ namespace SmallArena.Tests.PlayMode
                         manager = (ArenaNetworkManager)NetworkManager.singleton;
                         manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
                         var now = DateTimeOffset.UtcNow;
-                        var session = new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8));
-                        runtime.Store.SetAuthenticatedSession(session);
+                        var session = attempt == 1 ? new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)) : null;
+                        if (session != null) runtime.Store.SetAuthenticatedSession(session);
                         Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); yield return null;
                         hubView = Object.FindAnyObjectByType<MultiplayerHubView>();
-                        Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.False);
-                        Assert.That(hubView.LogoutButton.gameObject.activeInHierarchy && hubView.SwitchAccountButton.gameObject.activeInHierarchy, Is.True);
-                        (attempt == 0 ? hubView.LogoutButton : hubView.SwitchAccountButton).onClick.Invoke();
-                        yield return Until(() => runtime.Auth?.IsEndingSession != true);
-                        Assert.That(runtime.Store.Current, Is.Null); Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null);
-                        yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                        Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.EqualTo(attempt == 0));
+                        AssertNoHubLogout(hubView);
+                        Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
+                        var logout = GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>();
+                        var quitRequested = false; Action quitting = () => quitRequested = true;
+                        Application.quitting += quitting;
+                        try
+                        {
+                            logout.onClick.Invoke();
+                            yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                            Assert.That(runtime.Auth.IsEndingSession, Is.False);
+                            Assert.That(runtime.Store.Current, Is.Null); Assert.That(runtime.Store.IsGuestMode, Is.False);
+                            if (attempt == 1) { Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null); }
+                            Assert.That(backend.LogoutRequests, Is.EqualTo(attempt));
+                            Assert.That(quitRequested, Is.False); Assert.That(Application.isPlaying, Is.True);
+                        }
+                        finally { Application.quitting -= quitting; }
                     }
                     Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
                 }
                 finally { Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
+            }
+        }
+
+        private static void AssertNoHubLogout(MultiplayerHubView view)
+        {
+            var panel = view.SignInButton.transform.parent;
+            Assert.That(panel.Find("HubAccountActions"), Is.Null);
+            foreach (var button in panel.GetComponentsInChildren<UnityEngine.UI.Button>(true))
+            {
+                var label = button.GetComponentInChildren<TMPro.TMP_Text>(true)?.text;
+                Assert.That(label, Is.Not.EqualTo("Logout")); Assert.That(label, Is.Not.EqualTo("Switch Account"));
             }
         }
 
