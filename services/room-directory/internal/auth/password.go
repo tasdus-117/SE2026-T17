@@ -35,8 +35,11 @@ func validPassword(password string) bool {
 	return utf8.ValidString(password) && n >= 15 && n <= 128 && !commonPasswords[strings.ToLower(strings.TrimSpace(password))]
 }
 func validDisplayName(name string) bool {
+	return validDisplayNameLength(name, 20)
+}
+func validDisplayNameLength(name string, maximum int) bool {
 	n := utf8.RuneCountInString(name)
-	if !utf8.ValidString(name) || n < 2 || n > 20 {
+	if !utf8.ValidString(name) || n < 2 || n > maximum {
 		return false
 	}
 	for _, r := range name {

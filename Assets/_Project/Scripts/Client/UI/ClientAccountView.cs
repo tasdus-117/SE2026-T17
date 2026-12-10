@@ -4,7 +4,6 @@ using Mirror;
 using SmallArena.Domain;
 using UnityEngine;
 using UnityEngine.UIElements;
-using UnityEngine.TextCore.Text;
 using ToolkitButton = UnityEngine.UIElements.Button;
 
 namespace SmallArena.Client.UI
@@ -14,30 +13,20 @@ namespace SmallArena.Client.UI
     {
         private ClientAccountRuntime runtime;
         private UIDocument document;
-        private PanelSettings settings;
-        private PanelTextSettings textSettings;
-        [Serializable] private sealed class DefaultFontBinding { public FontAsset m_DefaultFontAsset; }
-        private FontAsset fontAsset;
+        private AccountPanelResources panel;
         private int mainThread, refreshPending, viewGeneration;
         private bool disposed;
         private void Awake() => mainThread = Thread.CurrentThread.ManagedThreadId;
         private void QueueRefresh() => Interlocked.Exchange(ref refreshPending, 1);
         private bool CanApply(int generation) => Thread.CurrentThread.ManagedThreadId == mainThread
             && this != null && !disposed && isActiveAndEnabled && generation == viewGeneration && document != null;
-        private static PanelTextSettings CreateTextSettings(FontAsset defaultFont)
-        {
-            var result = ScriptableObject.CreateInstance<PanelTextSettings>();
-            // Unity 6000.6 ATG still reads this serialized default; its C# setter is obsolete.
-            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(new DefaultFontBinding { m_DefaultFontAsset = defaultFont }), result);
-            return result;
-        }
         private VisualElement modal, form;
-        private Label message, title, usernameError, displayError, passwordError, passwordHint;
-        private TextField username, displayName, password;
+        private Label message, title, usernameError, passwordError, passwordHint;
+        private TextField username, password;
         private ToolkitButton submit, loginTab, registerTab, guest;
         private CancellationTokenSource request;
         private bool register, busy, endingSession;
-        private bool usernameTouched, displayTouched, passwordTouched;
+        private bool usernameTouched, passwordTouched;
         private double retryAt;
         private int lastRetry;
         private string retryReason = "";
@@ -56,46 +45,32 @@ namespace SmallArena.Client.UI
         }
         private void Build()
         {
-            if (settings == null)
-            {
-                // Text jobs must receive a prepared FontAsset, never lazily resolve Font.GetDefault on a worker.
-                var theme = Resources.Load<ThemeStyleSheet>("UI/AccountTheme");
-                var sourceFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                if (theme == null || sourceFont == null) throw new InvalidOperationException("Account UI requires its theme and default font.");
-                // Built-in LegacyRuntime has no embedded font face; resolve its OS fallback explicitly.
-                fontAsset = FontAsset.CreateFontAsset(sourceFont.fontNames[0], "Regular");
-                if (fontAsset == null) throw new InvalidOperationException("Account UI requires an available system font.");
-                fontAsset.TryAddCharacters("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,!?-_/():", out _);
-                textSettings = CreateTextSettings(fontAsset);
-                settings = ScriptableObject.CreateInstance<PanelSettings>();
-                settings.themeStyleSheet = theme; settings.textSettings = textSettings;
-                settings.sortingOrder = 900;
-                settings.scaleMode = PanelScaleMode.ScaleWithScreenSize; settings.referenceResolution = new Vector2Int(1920, 1080);
-            }
+            if (panel == null) panel = new AccountPanelResources(900);
             if (document == null) document = gameObject.AddComponent<UIDocument>();
-            document.enabled = true; document.panelSettings = settings;
+            document.enabled = true; document.panelSettings = panel.Settings;
             var root = document.rootVisualElement; root.pickingMode = PickingMode.Ignore;
             root.style.flexGrow = 1; root.style.color = Color.white;
-            root.style.unityFontDefinition = FontDefinition.FromSDFFont(fontAsset);
+            root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("account-root");
-            var scroll = new ScrollView(ScrollViewMode.Vertical); scroll.AddToClassList("account-scroll"); root.Add(scroll);
-            modal = new VisualElement { name = "AccountGate" }; modal.AddToClassList("account-screen"); scroll.Add(modal);
-            form = new VisualElement { name = "AccountCard" }; form.AddToClassList("account-card"); modal.Add(form);
+            modal = new VisualElement { name = "AccountGate" }; modal.AddToClassList("account-screen"); root.Add(modal);
+            var left = new ScrollView(ScrollViewMode.Vertical) { name = "AuthPanel" }; left.AddToClassList("account-panel"); modal.Add(left);
+            form = new VisualElement { name = "AccountCard" }; form.AddToClassList("account-card"); left.Add(form);
             var brand = new Label("SMALL ARENA"); brand.AddToClassList("account-brand"); form.Add(brand);
             var subtitle = new Label("Account & Online Access"); subtitle.AddToClassList("account-subtitle"); form.Add(subtitle);
             var tabs = new VisualElement(); tabs.AddToClassList("account-tabs"); form.Add(tabs);
-            loginTab = Button("Login", () => SelectMode(false)); registerTab = Button("Register", () => SelectMode(true));
+            loginTab = Button("Sign In", () => SelectMode(false)); registerTab = Button("Create Account", () => SelectMode(true));
             tabs.Add(loginTab); tabs.Add(registerTab);
             title = new Label(); title.AddToClassList("account-title"); form.Add(title);
-            username = Field("Username", "AuthUsername"); displayName = Field("Display Name", "AuthDisplayName"); password = Field("Passphrase (15-128 chars)", "AuthPassword");
+            username = Field("Username", "AuthUsername"); password = Field("Password", "AuthPassword");
             password.isPasswordField = true;
-            usernameError = FieldError(username); displayError = FieldError(displayName); passwordError = FieldError(password);
+            usernameError = FieldError(username); passwordError = FieldError(password);
             passwordHint = new Label(); passwordHint.AddToClassList("account-helper"); form.Add(passwordHint);
             message = new Label { name = "AuthFeedback", enableRichText = false, focusable = true }; message.AddToClassList("account-feedback"); form.Add(message);
             submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("btn-primary"); form.Add(submit);
             var divider = new Label("or"); divider.AddToClassList("account-divider"); form.Add(divider);
             guest = Button("Continue as Guest", EnterGuest); guest.name = "AuthGuest"; guest.AddToClassList("account-secondary"); form.Add(guest);
             var guestHint = new Label("Offline / LAN / Direct Connect only. Online rooms require an account."); guestHint.AddToClassList("account-helper"); form.Add(guestHint);
+            BuildShowcase();
             modal.RegisterCallback<KeyDownEvent>(e =>
             {
                 if (e.keyCode == KeyCode.Return && !busy) { Submit(); e.StopPropagation(); }
@@ -109,11 +84,31 @@ namespace SmallArena.Client.UI
             field.RegisterCallback<FocusOutEvent>(_ => FieldEdited(field));
             return error;
         }
+        private void BuildShowcase()
+        {
+            var stage = new VisualElement { name = "AuthShowcase", pickingMode = PickingMode.Ignore };
+            stage.AddToClassList("auth-showcase"); modal.Add(stage);
+            stage.RegisterCallback<GeometryChangedEvent>(e => stage.EnableInClassList("compact", e.newRect.width < 1100));
+            var grid = new VisualElement(); grid.AddToClassList("showcase-grid"); stage.Add(grid);
+            for (var i = 1; i <= 4; i++)
+            {
+                var line = new VisualElement(); line.AddToClassList("showcase-line"); line.style.top = Length.Percent(i * 20); grid.Add(line);
+                var column = new VisualElement(); column.AddToClassList("showcase-column"); column.style.left = Length.Percent(i * 20); grid.Add(column);
+            }
+            var heading = new VisualElement(); heading.AddToClassList("showcase-heading"); stage.Add(heading);
+            var kicker = new Label("SMALL CAST. BIG SCUFFLES."); kicker.AddToClassList("showcase-kicker"); heading.Add(kicker);
+            var headline = new Label("A LITTLE\nARENA.\nA LOT OF CHAOS."); headline.AddToClassList("showcase-title"); heading.Add(headline);
+            var scene = new VisualElement { name = "ShowcaseHero" }; scene.AddToClassList("showcase-hero"); stage.Add(scene);
+            foreach (var part in new[] { "halo", "platform", "shadow", "bean", "eye-left", "eye-right", "shine" })
+            { var shape = new VisualElement { pickingMode = PickingMode.Ignore }; shape.AddToClassList("hero-" + part); scene.Add(shape); }
+            var footer = new Label("Quick rounds. Real rivals. Your arena."); footer.AddToClassList("showcase-footer"); stage.Add(footer);
+            var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Directory configured" : "Offline / LAN available"));
+            status.AddToClassList("showcase-status"); stage.Add(status);
+        }
         private void FieldEdited(TextField field)
         {
             if (busy) return;
             if (field == username) usernameTouched = true;
-            else if (field == displayName) displayTouched = true;
             else passwordTouched = true;
             ValidateFields(false); RenderForm();
         }
@@ -123,21 +118,20 @@ namespace SmallArena.Client.UI
         {
             if (busy || runtime.Auth?.IsEndingSession == true || !CanApply(viewGeneration)) return;
             register = registration; password.SetValueWithoutNotify(""); message.text = "";
-            usernameTouched = displayTouched = passwordTouched = false;
-            usernameError.text = displayError.text = passwordError.text = "";
-            username.RemoveFromClassList("invalid"); displayName.RemoveFromClassList("invalid"); password.RemoveFromClassList("invalid");
+            usernameTouched = passwordTouched = false;
+            usernameError.text = passwordError.text = "";
+            username.RemoveFromClassList("invalid"); password.RemoveFromClassList("invalid");
             ValidateFields(); RenderForm();
         }
-        private AuthFormValidation Validation => AuthInputValidator.ValidateForm(username.value.Trim(), displayName.value, password.value, register);
+        private AuthFormValidation Validation => AuthInputValidator.ValidateForm(username.value.Trim(), password.value, register);
         private bool FormReady => Validation.IsValid;
         private bool ValidateFields(bool showAll = true)
         {
             var validation = Validation;
-            var userError = validation.UsernameError; var nameError = validation.DisplayNameError; var passError = validation.PasswordError;
+            var userError = validation.UsernameError; var passError = validation.PasswordError;
             if (showAll || usernameTouched) { usernameError.text = userError; username.EnableInClassList("invalid", userError.Length > 0); }
-            if (showAll || displayTouched) { displayError.text = nameError; displayName.EnableInClassList("invalid", nameError.Length > 0); }
             if (showAll || passwordTouched) { passwordError.text = passError; password.EnableInClassList("invalid", passError.Length > 0); }
-            if (showAll) usernameTouched = displayTouched = passwordTouched = true;
+            if (showAll) usernameTouched = passwordTouched = true;
             return validation.IsValid;
         }
         public void Open()
@@ -150,14 +144,13 @@ namespace SmallArena.Client.UI
         private void RenderForm()
         {
             endingSession = runtime.Auth?.IsEndingSession == true;
-            title.text = register ? "Create your account" : "Welcome back";
-            password.label = register ? "Passphrase (15-128 chars)" : "Password";
-            passwordHint.text = register ? "Use 15-128 characters. Spaces and paste are welcome." : "Enter your account password.";
+            title.text = register ? "Create Account" : "Sign In";
+            password.label = "Password";
+            passwordHint.text = register ? "Password must have 15-128 characters. Spaces and paste are welcome." : "Enter your account password.";
             submit.text = endingSession ? "Signing out..." : busy ? "Please wait..." : register ? "Create Account" : "Sign In";
             loginTab.EnableInClassList("selected", !register); registerTab.EnableInClassList("selected", register);
-            displayName.style.display = displayError.style.display = register ? DisplayStyle.Flex : DisplayStyle.None;
             submit.SetEnabled(FormReady && !busy && !endingSession && Time.realtimeSinceStartupAsDouble >= retryAt);
-            username.SetEnabled(!busy); displayName.SetEnabled(!busy); password.SetEnabled(!busy);
+            username.SetEnabled(!busy); password.SetEnabled(!busy);
             loginTab.SetEnabled(!busy && !endingSession); registerTab.SetEnabled(!busy && !endingSession); guest.SetEnabled(!busy && !endingSession);
         }
         private async void Submit()
@@ -172,7 +165,7 @@ namespace SmallArena.Client.UI
             {
                 if (register)
                 {
-                    await runtime.Auth.RegisterAsync(username.value.Trim(), displayName.value, secret, operation.Token);
+                    await runtime.Auth.RegisterAsync(username.value.Trim(), secret, operation.Token);
                     if (operation.IsCancellationRequested || !CanApply(generation)) return;
                     register = false; RenderForm();
                     await runtime.Auth.LoginAsync(username.value.Trim(), secret, operation.Token);
@@ -253,14 +246,7 @@ namespace SmallArena.Client.UI
             if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
             CancelVisualRequest();
             if (document != null) { document.rootVisualElement?.Clear(); document.enabled = false; document.panelSettings = null; Destroy(document); }
-            if (settings != null) Destroy(settings);
-            if (textSettings != null) Destroy(textSettings);
-            if (fontAsset != null)
-            {
-                if (fontAsset.material != null) Destroy(fontAsset.material);
-                if (fontAsset.atlasTextures != null) foreach (var atlas in fontAsset.atlasTextures) if (atlas != null) Destroy(atlas);
-                Destroy(fontAsset);
-            }
+            panel?.Dispose(); panel = null;
         }
     }
 }

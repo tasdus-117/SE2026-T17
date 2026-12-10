@@ -20,6 +20,7 @@ var (
 	ErrConflict     = errors.New("username_unavailable")
 	ErrUnauthorized = errors.New("invalid_credentials")
 	ErrOverloaded   = errors.New("auth_busy")
+	ErrDisplayName  = errors.New("invalid_display_name")
 )
 
 type User = identity.User
@@ -61,6 +62,9 @@ func validToken(raw string) bool {
 
 func (s *Service) Register(ctx context.Context, username, displayName, password string) (User, error) {
 	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = username
+	}
 	if !usernamePattern.MatchString(username) || !validDisplayName(displayName) || !validPassword(password) {
 		return User{}, ErrInvalidInput
 	}

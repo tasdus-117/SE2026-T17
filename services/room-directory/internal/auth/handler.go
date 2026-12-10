@@ -23,6 +23,9 @@ func fail(w http.ResponseWriter, err error) {
 	status := 500
 	code := "internal_error"
 	switch {
+	case errors.Is(err, ErrDisplayName):
+		status = 400
+		code = "invalid_display_name"
 	case errors.Is(err, ErrInvalidInput):
 		status = 400
 		code = err.Error()
@@ -85,6 +88,30 @@ func (s *Service) limited(w http.ResponseWriter, r *http.Request, username strin
 	return true
 }
 func (s *Service) Mount(m *http.ServeMux) {
+	m.HandleFunc("PATCH /v1/auth/display-name", func(w http.ResponseWriter, r *http.Request) {
+		u, err := s.AuthenticateAccessToken(r.Context(), bearer(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if wait := s.throttle.allowProfile(remoteIP(r), u.ID, s.now()); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+			reply(w, 429, map[string]string{"error": "rate_limited"})
+			return
+		}
+		var b struct {
+			DisplayName string `json:"displayName"`
+		}
+		if !decode(w, r, &b) {
+			return
+		}
+		u, err = s.UpdateDisplayName(r.Context(), bearer(r), b.DisplayName)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, 200, map[string]string{"userId": u.ID, "username": u.Username, "displayName": u.DisplayName})
+	})
 	m.HandleFunc("POST /v1/auth/register", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Username    string `json:"username"`

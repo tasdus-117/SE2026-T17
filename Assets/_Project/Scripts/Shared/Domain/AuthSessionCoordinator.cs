@@ -30,7 +30,8 @@ namespace SmallArena.Domain
             if (code == "active_room_quota") return "A room or reservation is already active. Leave the room or wait up to 30s before retrying.";
             if (code == "username_unavailable") return "Username is already in use.";
             if (status == 429) return "Too many attempts. Please wait before retrying.";
-            if (status == 400 || status == 422) return "Check the fields and use an uncommon 15-128 character passphrase.";
+            if (code == "invalid_display_name") return "Display name must have 2-24 printable characters.";
+            if (status == 400 || status == 422) return "Check the fields and use an uncommon 15-128 character password.";
             if (status == 409) return "Room or account state changed. Refresh and try again.";
             if (status == 404) return "Room not found. Check the room code.";
             return "Service unavailable. Check your connection and try again.";
@@ -41,6 +42,8 @@ namespace SmallArena.Domain
     [Serializable] public sealed class AuthCredentialsDto { public string username, password, clientFingerprint; }
     [Serializable] public sealed class AuthRegistrationDto { public string username, displayName, password; }
     [Serializable] public sealed class AuthRefreshDto { public string refreshToken; }
+    [Serializable] public sealed class DisplayNameRequest { public string displayName; }
+    [Serializable] public sealed class DisplayNameResponse { public string userId, username, displayName; }
     [Serializable] public sealed class AuthErrorDto { public string error, code; }
     [Serializable] public sealed class DirectoryProtocolRequest { public int protocolVersion = 5; }
     [Serializable] public sealed class DirectoryTicketDto { public string ticket; public int expiresInSeconds; public ulong allocationGeneration; public DirectoryRoomDto room; }
@@ -70,10 +73,12 @@ namespace SmallArena.Domain
         {
             var error = AuthInputValidator.Validate(username, displayName, password, true);
             if (error != "") throw new ArgumentException(error);
-            var body = new AuthRegistrationDto { username = username, displayName = displayName.Trim(), password = password };
+            var body = new AuthRegistrationDto { username = username, displayName = displayName?.Trim(), password = password };
             try { Check(await Http.SendAsync("POST", "/v1/auth/register", body, Headers(), cancellation)); }
             finally { body.password = null; }
         }
+        public Task RegisterAsync(string username, string password, CancellationToken cancellation = default)
+            => RegisterAsync(username, null, password, cancellation);
         public async Task LoginAsync(string username, string password, CancellationToken cancellation = default)
         {
             // Registration policy must not prevent submitting existing credentials to the server.
@@ -119,6 +124,7 @@ namespace SmallArena.Domain
             var session = Store.CurrentAtGeneration(epoch); var started = now();
             if (session == null || started >= session.RefreshExpiresAtUtc) { Store.TryClear(epoch); throw new ClientServiceException(401, "session_expired"); }
             var body = new AuthRefreshDto { refreshToken = session.RefreshToken };
+            var profileRevision = Store.ProfileRevision;
             try
             {
                 // A caller cancelling a room request must not cancel a rotating refresh shared by other requests.
@@ -126,7 +132,7 @@ namespace SmallArena.Domain
                 Check(response);
                 if (epoch != Store.Generation) throw new OperationCanceledException();
                 var replacement = Session(response.Body, started, session.AbsoluteExpiresAtUtc);
-                if (replacement.UserId != session.UserId || !Store.TryReplace(epoch, replacement)) throw new OperationCanceledException();
+                if (replacement.UserId != session.UserId || !Store.TryReplace(epoch, replacement, profileRevision)) throw new OperationCanceledException();
             }
             catch
             {
@@ -166,6 +172,18 @@ namespace SmallArena.Domain
         {
             var response = await SendAuthenticatedAsync("GET", "/v1/auth/me", null, cancellation: cancellation);
             return Http.Read<AuthProfileDto>(response.Body);
+        }
+        public async Task UpdateDisplayNameAsync(string newDisplayName, CancellationToken cancellation = default)
+        {
+            var error = AuthInputValidator.ValidateDisplayName(newDisplayName);
+            if (error.Length != 0) throw new ArgumentException(error);
+            var epoch = Store.Generation;
+            var response = await SendAtGenerationAsync(epoch, "PATCH", "/v1/auth/display-name",
+                new DisplayNameRequest { displayName = newDisplayName.Trim() }, null, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            var profile = Http.Read<DisplayNameResponse>(response.Body);
+            if (profile == null) throw new ClientServiceException(503, "invalid_auth_response");
+            if (!Store.TryUpdateProfile(epoch, profile.userId, profile.username, profile.displayName)) throw new OperationCanceledException();
         }
         public Task LogoutAsync(CancellationToken cancellation = default)
         {

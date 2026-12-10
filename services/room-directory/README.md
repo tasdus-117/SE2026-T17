@@ -65,17 +65,19 @@ Auth là control plane độc lập; M5.4-B bên dưới yêu cầu user token t
 
 | Route | JSON / quyền | Kết quả |
 |---|---|---|
-| POST /v1/auth/register | `username`, `displayName`, `password` | 201 `{id,username,displayName}`; trùng username 409 |
+| POST /v1/auth/register | `username`, `password`; `displayName` optional (blank defaults to username) | 201 `{id,username,displayName}`; trùng username 409 |
 | POST /v1/auth/login | `username`, `password`, optional `clientFingerprint` | 200 `{accessToken,refreshToken,expiresInSeconds,user}` |
 | POST /v1/auth/refresh | `refreshToken` | 200 token pair mới; reuse token đã dùng thu hồi toàn session |
 | POST /v1/auth/logout | Bearer access token; body rỗng hoặc `{}` | 204, thu hồi session và xóa access tokens |
+| PATCH /v1/auth/display-name | Bearer access token; `{displayName}` (trimmed, 2–24 printable characters) | 200 `{userId,username,displayName}`; 400 invalid, 401 unauthenticated, 429 rate limit |
 | GET /v1/auth/me | Bearer access token | 200 `{id,username,displayName}` |
 
 Lỗi auth dùng `{"error":"..."}`; unknown user/wrong password cùng 401 `invalid_credentials`. JSON tối đa 8192 byte, cấm unknown/trailing fields, phản hồi `no-store`. Tokens là 32-byte CSPRNG Base64URL; DB chỉ giữ SHA-256, không ghi token/password vào log. `clientFingerprint` chỉ metadata, không phải bằng chứng xác thực.
 
 - `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); parent đã có phải 0700 hoặc startup từ chối. Windows `Chmod` không thiết lập NTFS ACL. `data/`, `*.db`, `*.db-wal`, `*.db-shm` được ignore trong service; không commit DB, không đặt vào share/public directory.
-- `AUTH_ARGON2_MEMORY_KIB=32768`, `AUTH_ARGON2_TIME=2`, `AUTH_ARGON2_THREADS=2`; salt 16 byte, key 32 byte, PHC Argon2id v19. Username ASCII 3–20; displayName trim/printable 2–20 rune; password 15–128 rune + denylist nhúng, không ép composition.
+- `AUTH_ARGON2_MEMORY_KIB=32768`, `AUTH_ARGON2_TIME=2`, `AUTH_ARGON2_THREADS=2`; salt 16 byte, key 32 byte, PHC Argon2id v19. Username ASCII 3–20; displayName tùy chọn khi register: trim/printable 2–20 rune; profile update 2–24 rune; password 15–128 rune + denylist nhúng, không ép composition.
 - `AUTH_MAX_HASH_CONCURRENCY=2`, `AUTH_HASH_QUEUE_SIZE=16`; hàng đợi chờ tối đa 3s, quá tải trả 503 + Retry-After. Config bị giới hạn CPU/memory, tổng Argon2 memory tối đa 512 MiB.
+- Profile updates: 10/user/phút và 30/IP/phút, `429 Retry-After`; không đổi token/session, tên mới được đọc khi cấp admission ticket tiếp theo.
 - Login 5/IP/phút, register 3/IP/giờ, exponential backoff 1–32s theo IP + normalized username; maps giới hạn 8192 entries và expiry. Chỉ dùng peer `RemoteAddr`, **không tin** X-Forwarded-For. Sau reverse proxy, các client dùng chung IP quota cho đến khi có trusted-proxy policy; thêm edge limits khi triển khai. Limits là process-local, không tự chia sẻ giữa replica.
 - Access 15 phút; refresh idle 60 phút, session tuyệt đối 8 giờ. Refresh atomic rotation cập nhật activity; `/me` không kéo dài refresh window. Token cũ được giữ đến hết session để phát hiện replay. Cleanup mỗi phút, dừng theo server context; DB đóng sau HTTP drain.
 - Docker có `/data` private thuộc UID 65532, `AUTH_DB_PATH=/data/smallarena.db`. **Mount persistent volume** tại `/data` (quyền UID 65532); không mount thì dữ liệu mất khi thay container. Scratch/static build không cần CGO; Go race tests vẫn cần C compiler.

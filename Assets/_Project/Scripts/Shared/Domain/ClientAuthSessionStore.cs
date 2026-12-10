@@ -6,7 +6,7 @@ namespace SmallArena.Domain
     {
         public string UserId { get; }
         public string Username { get; }
-        public string DisplayName { get; }
+        public string DisplayName { get; private set; }
         public string AccessToken { get; private set; }
         public string RefreshToken { get; private set; }
         public DateTimeOffset AccessExpiresAtUtc { get; }
@@ -27,6 +27,7 @@ namespace SmallArena.Domain
             return true;
         }
         internal void ClearSecrets() { AccessToken = RefreshToken = null; }
+        internal void SetDisplayName(string value) { DisplayName = value; }
     }
 
     /// <summary>Process memory only. Epoch changes fence login/refresh and room responses after account changes.</summary>
@@ -35,12 +36,14 @@ namespace SmallArena.Domain
         private readonly object sync = new object();
         private AuthenticatedUserSession current;
         private long generation;
+        private long profileRevision;
         private bool guest;
         public event Action Changed;
         public AuthenticatedUserSession Current { get { lock (sync) return current; } }
         public AuthenticatedUserSession CurrentAtGeneration(long expectedGeneration)
         { lock (sync) return generation == expectedGeneration ? current : null; }
         public long Generation { get { lock (sync) return generation; } }
+        public long ProfileRevision { get { lock (sync) return profileRevision; } }
         public bool IsAuthenticated { get { lock (sync) return current != null; } }
         public bool IsGuestMode { get { lock (sync) return guest; } }
         public bool NeedsProactiveRefresh(DateTimeOffset utcNow, TimeSpan leadWindow)
@@ -51,12 +54,23 @@ namespace SmallArena.Domain
             lock (sync) { current?.ClearSecrets(); current = session; guest = false; generation++; }
             Changed?.Invoke();
         }
-        public bool TryReplace(long expectedGeneration, AuthenticatedUserSession session)
+        public bool TryReplace(long expectedGeneration, AuthenticatedUserSession session, long? expectedProfileRevision = null)
         {
             lock (sync)
             {
                 if (generation != expectedGeneration || current == null) { session.ClearSecrets(); return false; }
+                if (expectedProfileRevision.HasValue && profileRevision != expectedProfileRevision.Value) session.SetDisplayName(current.DisplayName);
                 current.ClearSecrets(); current = session;
+            }
+            Changed?.Invoke(); return true;
+        }
+        public bool TryUpdateProfile(long expectedGeneration, string userId, string username, string displayName)
+        {
+            if (displayName == null || displayName != displayName.Trim() || AuthInputValidator.ValidateDisplayName(displayName).Length != 0) return false;
+            lock (sync)
+            {
+                if (generation != expectedGeneration || current == null || current.UserId != userId || current.Username != username) return false;
+                current.SetDisplayName(displayName); profileRevision++;
             }
             Changed?.Invoke(); return true;
         }

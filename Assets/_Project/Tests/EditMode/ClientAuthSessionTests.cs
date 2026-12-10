@@ -230,9 +230,9 @@ namespace SmallArena.Tests.EditMode
         [TestCase("player", "a long test password", true, true)]
         public void FormValidation_ModePolicyMatchesReadinessAndFieldErrors(string username, string password, bool register, bool ready)
         {
-            var result = AuthInputValidator.ValidateForm(username, "Player", password, register);
+            var result = AuthInputValidator.ValidateForm(username, password, register);
             Assert.That(result.IsValid, Is.EqualTo(ready));
-            Assert.That(result.IsValid, Is.EqualTo(result.UsernameError == "" && result.DisplayNameError == "" && result.PasswordError == ""));
+            Assert.That(result.IsValid, Is.EqualTo(result.UsernameError == "" && result.PasswordError == ""));
             Assert.That(result.IsValid, Is.EqualTo((register ? AuthInputValidator.Validate(username, "Player", password, true) : AuthInputValidator.ValidateLogin(username, password)) == ""));
         }
         [Test]
@@ -249,6 +249,70 @@ namespace SmallArena.Tests.EditMode
                 Assert.That(store.IsAuthenticated, Is.True); Assert.That(http.Requests.Count, Is.EqualTo(1));
                 Assert.That(store.Current.RefreshToken, Is.EqualTo(new string('s', 43)));
             }
+        }
+        [Test]
+        public async Task RegisterWithoutDisplayName_OnlyNeedsUsernameAndPassword()
+        {
+            var http = new Http(); var auth = new AuthSessionCoordinator(new ClientAuthSessionStore(), http, () => Now);
+            var register = auth.RegisterAsync("player", new string('x', 15));
+            var body = (AuthRegistrationDto)http.Requests[0].Body;
+            Assert.That(body.displayName, Is.Null); http.Reply(0, 201, Tokens().user); await register;
+            Assert.That(body.password, Is.Null);
+        }
+        [TestCase(1, false)] [TestCase(2, true)] [TestCase(24, true)] [TestCase(25, false)]
+        public void DisplayNameValidation_UsesSameProfileAndAdmissionLimit(int length, bool valid)
+        {
+            var name = new string('n', length);
+            Assert.That(AuthInputValidator.ValidateDisplayName(name) == "", Is.EqualTo(valid));
+            Assert.That(AuthInputValidator.IsValidProfile(new string('u',43), "player", name), Is.EqualTo(valid));
+            if (valid) Assert.DoesNotThrow(() => new VerifiedPlayerIdentity(new string('u',43), "player", name, new string('s',43)));
+            Assert.That(AuthInputValidator.ValidateDisplayName("bad\nname"), Is.Not.Empty);
+        }
+        [Test]
+        public async Task ProfileUpdate_RefreshesBearerAndKeepsTokenExpiryAndSessionGeneration()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session(45)); var epoch = store.Generation;
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var update = auth.UpdateDisplayNameAsync(" New Name ");
+            Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/refresh")); http.Reply(0, 200, Tokens()); await http.Wait(2);
+            Assert.That(http.Requests[1].Method, Is.EqualTo("PATCH")); Assert.That(http.Requests[1].Path, Is.EqualTo("/v1/auth/display-name"));
+            Assert.That(http.Requests[1].Headers["Authorization"], Is.EqualTo("Bearer " + new string('b',43)));
+            Assert.That(((DisplayNameRequest)http.Requests[1].Body).displayName, Is.EqualTo("New Name"));
+            http.Reply(1, 200, new DisplayNameResponse { userId = new string('u',43), username = "player", displayName = "New Name" }); await update;
+            Assert.That(store.Current.DisplayName, Is.EqualTo("New Name")); Assert.That(store.Generation, Is.EqualTo(epoch));
+            Assert.That(store.Current.RefreshToken, Is.EqualTo(new string('s',43))); Assert.That(store.Current.AccessExpiresAtUtc, Is.EqualTo(Now.AddMinutes(15)));
+        }
+        [Test]
+        public async Task ProfileUpdate401_RetriesOnceWithRotatedProof()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session());
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var update = auth.UpdateDisplayNameAsync("New Name"); http.Reply(0, 401); await http.Wait(2);
+            Assert.That(http.Requests[1].Path, Is.EqualTo("/v1/auth/refresh")); http.Reply(1, 200, Tokens()); await http.Wait(3);
+            Assert.That(http.Requests[2].Headers["Authorization"], Is.EqualTo("Bearer " + new string('b',43)));
+            http.Reply(2, 200, new DisplayNameResponse { userId = new string('u',43), username = "player", displayName = "New Name" }); await update;
+            Assert.That(http.Requests.Count, Is.EqualTo(3)); Assert.That(store.Current.DisplayName, Is.EqualTo("New Name"));
+        }
+        [TestCase(false)] [TestCase(true)]
+        public async Task ProfileUpdate_LateResponseCannotChangeLogoutOrNewLogin(bool relogin)
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session());
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var update = auth.UpdateDisplayNameAsync("Old Name"); store.Clear();
+            if (relogin) store.SetAuthenticatedSession(Session());
+            http.Reply(0, 200, new DisplayNameResponse { userId = new string('u',43), username = "player", displayName = "Old Name" });
+            try { await update; Assert.Fail(); } catch (OperationCanceledException) { }
+            Assert.That(store.Current?.DisplayName, Is.EqualTo(relogin ? "Player" : null));
+        }
+        [Test]
+        public async Task ProfileUpdate_DuringRefreshIsNotRevertedByOlderProfileSnapshot()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session());
+            var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var refresh = auth.RefreshAsync(); var update = auth.UpdateDisplayNameAsync("New Name");
+            http.Reply(1, 200, new DisplayNameResponse { userId = new string('u',43), username = "player", displayName = "New Name" }); await update;
+            http.Reply(0, 200, Tokens()); await refresh;
+            Assert.That(store.Current.DisplayName, Is.EqualTo("New Name")); Assert.That(store.Current.RefreshToken, Is.EqualTo(new string('s',43)));
         }
         [Test]
         public async Task RefreshFromPreviousLogin_CannotOverwriteNewSessionOrBlockItsRefresh()
