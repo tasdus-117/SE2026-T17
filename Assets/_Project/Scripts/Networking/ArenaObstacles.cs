@@ -112,7 +112,7 @@ namespace SmallArena.Networking
         public static List<ArenaObstacle> CreateLayout(int seed, Bounds surface, IReadOnlyList<Bounds> reservations)
         {
             var random = new System.Random(seed);
-            var centerCount = random.Next(3, 7);
+            var centerCount = random.Next(4, 8);
             var shapes = new[] { PrimitiveType.Cube, PrimitiveType.Sphere, PrimitiveType.Capsule };
             var firstShape = random.Next(3);
             var result = new List<ArenaObstacle>();
@@ -124,28 +124,35 @@ namespace SmallArena.Networking
             }
             for (var islandIndex = 1; islandIndex < SmallArena.Domain.ArenaTerrain.Islands.Count; islandIndex++)
             {
-                var shape = shapes[random.Next(3)];
-                PlaceOnIsland(SmallArena.Domain.ArenaTerrain.Islands[islandIndex], shape, random, reservations, result);
+                var island = SmallArena.Domain.ArenaTerrain.Islands[islandIndex];
+                for (var n = 0; n < 2; n++)
+                {
+                    var shape = shapes[random.Next(3)];
+                    PlaceOnIsland(island, shape, random, reservations, result);
+                }
             }
             return result;
         }
 
-        private static void PlaceOnIsland(SmallArena.Domain.ArenaTerrain.IslandRect island, PrimitiveType shape,
+        private static void PlaceOnIsland(SmallArena.Domain.ArenaTerrain.IslandShape island, PrimitiveType shape,
             System.Random random, IReadOnlyList<Bounds> reservations, List<ArenaObstacle> result)
         {
             var diameter = 0.9f + (float)random.NextDouble() * 1.1f;
             var height = shape == PrimitiveType.Sphere ? diameter : shape == PrimitiveType.Capsule
                 ? diameter * (1.2f + (float)random.NextDouble()) : 1f + (float)random.NextDouble() * 1.8f;
             var size = new Vector3(diameter, height, shape == PrimitiveType.Cube ? 0.9f + (float)random.NextDouble() * 1.1f : diameter);
+            var halfX = size.x * 0.5f;
+            var halfZ = size.z * 0.5f;
             var availableX = (float)island.SizeX - size.x - 2 * Clearance;
             var availableZ = (float)island.SizeZ - size.z - 2 * Clearance;
             for (var attempt = 0; attempt < 4096; attempt++)
             {
                 if (availableX <= 0 || availableZ <= 0) break;
-                var x = (float)island.CenterX + ((float)random.NextDouble() - 0.5f) * availableX;
-                var z = (float)island.CenterZ + ((float)random.NextDouble() - 0.5f) * availableZ;
+                var x = (float)island.MinX + halfX + Clearance + (float)random.NextDouble() * availableX;
+                var z = (float)island.MinZ + halfZ + Clearance + (float)random.NextDouble() * availableZ;
+                if (!island.ContainsFootprint(x - halfX, z - halfZ, x + halfX, z + halfZ, Clearance)) continue;
                 var baseY = (float)SmallArena.Domain.ArenaTerrain.MinHeight(
-                    x - size.x * 0.5f, z - size.z * 0.5f, x + size.x * 0.5f, z + size.z * 0.5f);
+                    x - halfX, z - halfZ, x + halfX, z + halfZ);
                 var candidate = new ArenaObstacle { Shape = shape, Position = new Vector3(x, baseY + height * 0.5f, z), Size = size };
                 var padded = candidate.Bounds;
                 padded.Expand(Clearance * 2);

@@ -4,13 +4,13 @@ using UnityEngine;
 
 namespace SmallArena.Networking
 {
-    /// <summary>Builds the deterministic 5-island Arena_MVP MeshCollider surface on both server and client.</summary>
+    /// <summary>Builds the deterministic 5-island organic Arena_MVP MeshCollider surface on both server and client.</summary>
     [DefaultExecutionOrder(-200)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(MeshCollider))]
     public sealed class ArenaTerrainSurface : MonoBehaviour
     {
-        private const float BottomInset = 0.25f;
+        private const float BottomInset = 0.45f;
         private Mesh generatedMesh;
 #if !UNITY_SERVER
         private Mesh tuftsMesh;
@@ -40,10 +40,10 @@ namespace SmallArena.Networking
 
         public static Mesh BuildMesh()
         {
-            var vertices = new List<Vector3>(3200);
-            var uvs = new List<Vector2>(3200);
-            var topTriangles = new List<int>(12000);
-            var cliffTriangles = new List<int>(4000);
+            var vertices = new List<Vector3>(4200);
+            var uvs = new List<Vector2>(4200);
+            var topTriangles = new List<int>(22000);
+            var cliffTriangles = new List<int>(3600);
 
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
                 AppendIsland(ArenaTerrain.Islands[i], vertices, uvs, topTriangles, cliffTriangles);
@@ -59,126 +59,114 @@ namespace SmallArena.Networking
             return mesh;
         }
 
-        private static void AppendIsland(ArenaTerrain.IslandRect island, List<Vector3> vertices, List<Vector2> uvs,
+        private static void AppendIsland(ArenaTerrain.IslandShape island, List<Vector3> vertices, List<Vector2> uvs,
             List<int> topTriangles, List<int> cliffTriangles)
         {
-            var segX = island.SegmentsX;
-            var segZ = island.SegmentsZ;
-            var strideX = segX + 1;
-            var strideZ = segZ + 1;
-            var topStart = vertices.Count;
+            var rings = island.RadialRings;
+            var segs = island.AngularSegments;
+            var cx = island.CenterX;
+            var cz = island.CenterZ;
 
-            for (var iz = 0; iz < strideZ; iz++)
+            // Concentric polar top surface (submesh 0: grass) with upward +Y normals.
+            var centerIdx = vertices.Count;
+            vertices.Add(new Vector3((float)cx, (float)island.HeightAt(cx, cz), (float)cz));
+            uvs.Add(new Vector2((float)(cx * 0.25), (float)(cz * 0.25)));
+
+            var ringStart = vertices.Count;
+            for (var ring = 1; ring <= rings; ring++)
             {
-                var z = island.MinZ + island.SizeZ * iz / segZ;
-                for (var ix = 0; ix < strideX; ix++)
+                var frac = ring / (double)rings;
+                for (var s = 0; s < segs; s++)
                 {
-                    var x = island.MinX + island.SizeX * ix / segX;
-                    vertices.Add(new Vector3((float)x, (float)ArenaTerrain.Height(x, z), (float)z));
+                    var theta = s * 2.0 * System.Math.PI / segs;
+                    var r = island.RadiusAt(theta) * frac;
+                    var x = cx + r * System.Math.Cos(theta);
+                    var z = cz + r * System.Math.Sin(theta);
+                    vertices.Add(new Vector3((float)x, (float)island.HeightAt(x, z), (float)z));
                     uvs.Add(new Vector2((float)(x * 0.25), (float)(z * 0.25)));
                 }
             }
 
-            for (var iz = 0; iz < segZ; iz++)
+            // Inner fan around center vertex.
+            for (var s = 0; s < segs; s++)
             {
-                for (var ix = 0; ix < segX; ix++)
+                var curr = ringStart + s;
+                var next = ringStart + (s + 1) % segs;
+                topTriangles.Add(centerIdx); topTriangles.Add(next); topTriangles.Add(curr);
+            }
+
+            // Concentric quads between adjacent rings.
+            for (var ring = 0; ring < rings - 1; ring++)
+            {
+                var innerBase = ringStart + ring * segs;
+                var outerBase = innerBase + segs;
+                for (var s = 0; s < segs; s++)
                 {
-                    var v00 = topStart + iz * strideX + ix;
-                    var v10 = v00 + 1;
-                    var v01 = v00 + strideX;
-                    var v11 = v01 + 1;
-                    topTriangles.Add(v00); topTriangles.Add(v01); topTriangles.Add(v11);
-                    topTriangles.Add(v00); topTriangles.Add(v11); topTriangles.Add(v10);
+                    var sNext = (s + 1) % segs;
+                    var i0 = innerBase + s;
+                    var i1 = innerBase + sNext;
+                    var o0 = outerBase + s;
+                    var o1 = outerBase + sNext;
+                    topTriangles.Add(i0); topTriangles.Add(i1); topTriangles.Add(o1);
+                    topTriangles.Add(i0); topTriangles.Add(o1); topTriangles.Add(o0);
                 }
             }
 
+            // Curved cliff side wall (submesh 1: rock) with unshared seam vertices for clean normals and continuous UV.
             var botY = (float)ArenaTerrain.IslandBottomY;
-            var botMinX = (float)island.MinX + BottomInset;
-            var botMaxX = (float)island.MaxX - BottomInset;
-            var botMinZ = (float)island.MinZ + BottomInset;
-            var botMaxZ = (float)island.MaxZ - BottomInset;
-
-            AppendWallX(island, island.MaxZ, botMaxZ, botMinX, botMaxX, botY, outwardPositiveZ: true, vertices, uvs, cliffTriangles);
-            AppendWallX(island, island.MinZ, botMinZ, botMinX, botMaxX, botY, outwardPositiveZ: false, vertices, uvs, cliffTriangles);
-            AppendWallZ(island, island.MaxX, botMaxX, botMinZ, botMaxZ, botY, outwardPositiveX: true, vertices, uvs, cliffTriangles);
-            AppendWallZ(island, island.MinX, botMinX, botMinZ, botMaxZ, botY, outwardPositiveX: false, vertices, uvs, cliffTriangles);
-
-            var b00 = vertices.Count;
-            vertices.Add(new Vector3(botMinX, botY, botMinZ)); uvs.Add(new Vector2(0, 0));
-            vertices.Add(new Vector3(botMaxX, botY, botMinZ)); uvs.Add(new Vector2(1, 0));
-            vertices.Add(new Vector3(botMaxX, botY, botMaxZ)); uvs.Add(new Vector2(1, 1));
-            vertices.Add(new Vector3(botMinX, botY, botMaxZ)); uvs.Add(new Vector2(0, 1));
-            cliffTriangles.Add(b00); cliffTriangles.Add(b00 + 1); cliffTriangles.Add(b00 + 2);
-            cliffTriangles.Add(b00); cliffTriangles.Add(b00 + 2); cliffTriangles.Add(b00 + 3);
-        }
-
-        private static void AppendWallX(ArenaTerrain.IslandRect island, double edgeZ, float botZ,
-            float botMinX, float botMaxX, float botY, bool outwardPositiveZ,
-            List<Vector3> vertices, List<Vector2> uvs, List<int> triangles)
-        {
-            var segX = island.SegmentsX;
-            var start = vertices.Count;
-            for (var ix = 0; ix <= segX; ix++)
+            var wallStart = vertices.Count;
+            var arcLen = 0f;
+            var prevEdge = Vector2.zero;
+            for (var s = 0; s <= segs; s++)
             {
-                var t = ix / (double)segX;
-                var x = island.MinX + island.SizeX * t;
-                var bx = botMinX + (botMaxX - botMinX) * (float)t;
-                var topY = (float)ArenaTerrain.Height(x, edgeZ);
-                var u = (float)(x * 0.25);
-                vertices.Add(new Vector3((float)x, topY, (float)edgeZ)); uvs.Add(new Vector2(u, topY * 0.4f));
-                vertices.Add(new Vector3(bx, botY, botZ)); uvs.Add(new Vector2(u, botY * 0.4f));
+                var idx = s % segs;
+                var theta = idx * 2.0 * System.Math.PI / segs;
+                var cos = System.Math.Cos(theta);
+                var sin = System.Math.Sin(theta);
+                var rTop = island.RadiusAt(theta);
+                var rBot = System.Math.Max(0.5, rTop - BottomInset);
+                var tx = cx + rTop * cos;
+                var tz = cz + rTop * sin;
+                var topY = (float)island.HeightAt(tx, tz);
+                var edge2D = new Vector2((float)tx, (float)tz);
+                if (s > 0) arcLen += Vector2.Distance(prevEdge, edge2D);
+                prevEdge = edge2D;
+
+                var u = arcLen * 0.25f;
+                vertices.Add(new Vector3((float)tx, topY, (float)tz));
+                uvs.Add(new Vector2(u, topY * 0.4f));
+                vertices.Add(new Vector3((float)(cx + rBot * cos), botY, (float)(cz + rBot * sin)));
+                uvs.Add(new Vector2(u, botY * 0.4f));
             }
-            for (var ix = 0; ix < segX; ix++)
+            for (var s = 0; s < segs; s++)
             {
-                var top0 = start + ix * 2;
+                var top0 = wallStart + s * 2;
                 var bot0 = top0 + 1;
                 var top1 = top0 + 2;
                 var bot1 = top0 + 3;
-                if (outwardPositiveZ)
-                {
-                    triangles.Add(top0); triangles.Add(bot1); triangles.Add(top1);
-                    triangles.Add(top0); triangles.Add(bot0); triangles.Add(bot1);
-                }
-                else
-                {
-                    triangles.Add(top0); triangles.Add(top1); triangles.Add(bot1);
-                    triangles.Add(top0); triangles.Add(bot1); triangles.Add(bot0);
-                }
+                cliffTriangles.Add(top0); cliffTriangles.Add(top1); cliffTriangles.Add(bot1);
+                cliffTriangles.Add(top0); cliffTriangles.Add(bot1); cliffTriangles.Add(bot0);
             }
-        }
 
-        private static void AppendWallZ(ArenaTerrain.IslandRect island, double edgeX, float botX,
-            float botMinZ, float botMaxZ, float botY, bool outwardPositiveX,
-            List<Vector3> vertices, List<Vector2> uvs, List<int> triangles)
-        {
-            var segZ = island.SegmentsZ;
-            var start = vertices.Count;
-            for (var iz = 0; iz <= segZ; iz++)
+            // Watertight bottom cap fan facing -Y.
+            var botCenter = vertices.Count;
+            vertices.Add(new Vector3((float)cx, botY, (float)cz));
+            uvs.Add(new Vector2(0.5f, 0.5f));
+            var botRingStart = vertices.Count;
+            for (var s = 0; s < segs; s++)
             {
-                var t = iz / (double)segZ;
-                var z = island.MinZ + island.SizeZ * t;
-                var bz = botMinZ + (botMaxZ - botMinZ) * (float)t;
-                var topY = (float)ArenaTerrain.Height(edgeX, z);
-                var u = (float)(z * 0.25);
-                vertices.Add(new Vector3((float)edgeX, topY, (float)z)); uvs.Add(new Vector2(u, topY * 0.4f));
-                vertices.Add(new Vector3(botX, botY, bz)); uvs.Add(new Vector2(u, botY * 0.4f));
+                var theta = s * 2.0 * System.Math.PI / segs;
+                var rBot = System.Math.Max(0.5, island.RadiusAt(theta) - BottomInset);
+                var bx = cx + rBot * System.Math.Cos(theta);
+                var bz = cz + rBot * System.Math.Sin(theta);
+                vertices.Add(new Vector3((float)bx, botY, (float)bz));
+                uvs.Add(new Vector2((float)(bx * 0.1), (float)(bz * 0.1)));
             }
-            for (var iz = 0; iz < segZ; iz++)
+            for (var s = 0; s < segs; s++)
             {
-                var top0 = start + iz * 2;
-                var bot0 = top0 + 1;
-                var top1 = top0 + 2;
-                var bot1 = top0 + 3;
-                if (outwardPositiveX)
-                {
-                    triangles.Add(top0); triangles.Add(top1); triangles.Add(bot1);
-                    triangles.Add(top0); triangles.Add(bot1); triangles.Add(bot0);
-                }
-                else
-                {
-                    triangles.Add(top0); triangles.Add(bot1); triangles.Add(top1);
-                    triangles.Add(top0); triangles.Add(bot0); triangles.Add(bot1);
-                }
+                var curr = botRingStart + s;
+                var next = botRingStart + (s + 1) % segs;
+                cliffTriangles.Add(botCenter); cliffTriangles.Add(curr); cliffTriangles.Add(next);
             }
         }
 
@@ -304,24 +292,27 @@ namespace SmallArena.Networking
         private static Mesh BuildGrassTuftsMesh()
         {
             var rng = new System.Random(17052026);
-            var vertices = new List<Vector3>(2400);
-            var normals = new List<Vector3>(2400);
-            var triangles = new List<int>(2400);
-            const float margin = 0.65f;
+            var vertices = new List<Vector3>(3600);
+            var normals = new List<Vector3>(3600);
+            var triangles = new List<int>(3600);
+            const double margin = 0.85;
 
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
                 var island = ArenaTerrain.Islands[i];
-                var tuftCount = i == 0 ? 40 : 14;
-                for (var t = 0; t < tuftCount; t++)
+                var targetCount = i == 0 ? 56 : 22;
+                var placed = 0;
+                for (var attempt = 0; attempt < targetCount * 8 && placed < targetCount; attempt++)
                 {
-                    var x = (float)(island.MinX + margin + rng.NextDouble() * (island.SizeX - 2 * margin));
-                    var z = (float)(island.MinZ + margin + rng.NextDouble() * (island.SizeZ - 2 * margin));
-                    var baseY = (float)ArenaTerrain.Height(x, z) - 0.02f;
+                    var x = island.MinX + rng.NextDouble() * island.SizeX;
+                    var z = island.MinZ + rng.NextDouble() * island.SizeZ;
+                    if (!island.Contains(x, z, margin)) continue;
+                    placed++;
+                    var baseY = (float)island.HeightAt(x, z) - 0.02f;
                     var h = 0.18f + (float)rng.NextDouble() * 0.13f;
                     var w = 0.08f + (float)rng.NextDouble() * 0.04f;
                     var angle = (float)(rng.NextDouble() * System.Math.PI);
-                    var root = new Vector3(x, baseY, z);
+                    var root = new Vector3((float)x, baseY, (float)z);
                     AppendBlade(root, w, h, angle, vertices, normals, triangles);
                     AppendBlade(root, w, h * 0.88f, angle + 1.047f, vertices, normals, triangles);
                     AppendBlade(root, w * 0.9f, h * 0.78f, angle + 2.094f, vertices, normals, triangles);

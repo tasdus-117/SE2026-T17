@@ -24,23 +24,23 @@ namespace SmallArena.Server.Combat
             var actors = new LootPoint[players.Count];
             for (var i = 0; i < players.Count; i++) actors[i] = new LootPoint(players[i].x, players[i].z);
 
-            var useFiveIslands = bounds.size.x >= (float)(ArenaTerrain.TotalHalfExtent * 2 - 0.5)
-                && bounds.size.z >= (float)(ArenaTerrain.TotalHalfExtent * 2 - 0.5);
+            var useFiveIslands = bounds.size.x >= (float)(ArenaTerrain.BoundsMaxX - ArenaTerrain.BoundsMinX - 1.0)
+                && bounds.size.z >= (float)(ArenaTerrain.BoundsMaxZ - ArenaTerrain.BoundsMinZ - 1.0);
             if (useFiveIslands)
             {
                 for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
                 {
                     var island = ArenaTerrain.Islands[i];
-                    var rows = i == 0 ? 4 : 2;
-                    var cols = i == 0 ? 4 : 2;
+                    var rows = i == 0 ? 5 : 3;
+                    var cols = i == 0 ? 5 : 3;
                     SampleRegion(floor, bounds, (float)island.MinX, (float)island.SizeX, (float)island.MinZ, (float)island.SizeZ,
-                        rows, cols, actors, pickups, rng, spots, points);
+                        rows, cols, island, actors, pickups, rng, spots, points);
                 }
             }
             else
             {
                 SampleRegion(floor, bounds, bounds.min.x, bounds.size.x, bounds.min.z, bounds.size.z,
-                    4, 6, actors, pickups, rng, spots, points);
+                    4, 6, null, actors, pickups, rng, spots, points);
             }
 
             candidates = spots.ToArray();
@@ -50,7 +50,7 @@ namespace SmallArena.Server.Combat
         }
 
         private static void SampleRegion(Collider floor, Bounds floorBounds, float minX, float sizeX, float minZ, float sizeZ,
-            int rows, int cols, LootPoint[] actors, IReadOnlyList<Vector3> pickups, System.Random rng,
+            int rows, int cols, ArenaTerrain.IslandShape island, LootPoint[] actors, IReadOnlyList<Vector3> pickups, System.Random rng,
             List<Vector3> spots, List<LootPoint> points)
         {
             if (sizeX <= 2 * WallMargin || sizeZ <= 2 * WallMargin) return;
@@ -59,6 +59,7 @@ namespace SmallArena.Server.Combat
                 {
                     var x = minX + WallMargin + (float)((col + .15 + .7 * rng.NextDouble()) / cols) * (sizeX - 2 * WallMargin);
                     var z = minZ + WallMargin + (float)((row + .15 + .7 * rng.NextDouble()) / rows) * (sizeZ - 2 * WallMargin);
+                    if (island != null && !island.Contains(x, z, WallMargin)) continue;
                     if (!Physics.Raycast(new Vector3(x, floorBounds.max.y + 10, z), Vector3.down, out var hit,
                         floorBounds.size.y + 11, 1 << 6, QueryTriggerInteraction.Ignore) || hit.collider != floor || hit.normal.y < .9f) continue;
                     var overlapCount = Physics.OverlapBoxNonAlloc(new Vector3(x, hit.point.y + Clearance + .04f, z), Vector3.one * Clearance,
