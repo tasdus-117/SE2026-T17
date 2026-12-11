@@ -90,3 +90,37 @@ func (t *throttle) result(ip, username string, failed bool, now time.Time) {
 	a.expires = now.Add(time.Hour)
 	t.accounts[key] = a
 }
+
+func (t *throttle) allowProfile(ip, user string, now time.Time) time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !now.Before(t.nextSweep) {
+		prune(t.ips, now)
+		prune(t.accounts, now)
+		t.nextSweep = now.Add(time.Minute)
+	}
+	keys := []string{"profile-user:" + user, "profile-ip:" + ip}
+	limits := []int{10, 30}
+	for i, key := range keys {
+		b, exists := t.ips[key]
+		if exists && !now.Before(b.expires) {
+			delete(t.ips, key)
+			b, exists = attempt{}, false
+		}
+		if !exists && len(t.ips) >= 8190 {
+			return time.Minute
+		}
+		if b.count >= limits[i] {
+			return b.expires.Sub(now)
+		}
+	}
+	for _, key := range keys {
+		b := t.ips[key]
+		if b.count == 0 {
+			b.expires = now.Add(time.Minute)
+		}
+		b.count++
+		t.ips[key] = b
+	}
+	return 0
+}

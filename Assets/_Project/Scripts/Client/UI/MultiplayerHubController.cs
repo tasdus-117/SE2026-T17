@@ -30,7 +30,6 @@ namespace SmallArena.Client.UI
                 account != null && ClientAccountRuntime.CanCreateAccountView && !transportConnecting);
         }
         private void SignIn() { if (!transportConnecting && account != null) account.ShowLogin(); }
-        private void SignOut() { if (!transportConnecting && account != null) account.SignOutToAuth(); }
         private void AccountChanged()
         {
             RenderAccount();
@@ -55,8 +54,6 @@ namespace SmallArena.Client.UI
             view.EnsureDirectConnectUi();
             view.EnsureAccountUi();
             view.SignInButton.onClick.AddListener(SignIn);
-            view.LogoutButton.onClick.AddListener(SignOut);
-            view.SwitchAccountButton.onClick.AddListener(SignOut);
             RenderAccount();
             view.DirectConnect.JoinRequested += JoinDirect;
             view.HostButton.onClick.AddListener(Host);
@@ -114,8 +111,6 @@ namespace SmallArena.Client.UI
             if (view != null)
             {
                 if (view.SignInButton != null) view.SignInButton.onClick.RemoveListener(SignIn);
-                if (view.LogoutButton != null) view.LogoutButton.onClick.RemoveListener(SignOut);
-                if (view.SwitchAccountButton != null) view.SwitchAccountButton.onClick.RemoveListener(SignOut);
                 if (view.DirectConnect != null) view.DirectConnect.JoinRequested -= JoinDirect;
                 view.HostButton.onClick.RemoveListener(Host);
                 view.JoinCodeButton.onClick.RemoveListener(JoinCode);

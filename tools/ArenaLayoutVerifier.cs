@@ -530,7 +530,7 @@ internal static class ArenaLayoutVerifier
         var menuCanvasObject = mainMenu.Named("MainMenuCanvas");
         Check(Id(Field(menuController.Data, "m_GameObject")) == menuCanvasObject.Id && Number(mainMenu.Component(menuCanvasObject, "Canvas").Data, "m_RenderMode") == 0,
             "Main menu controller and overlay Canvas must be wired.");
-        foreach (var buttonName in new[] { "SinglePlayerButton", "MultiplayerButton", "TutorialButton", "ExitButton" })
+        foreach (var buttonName in new[] { "SinglePlayerButton", "MultiplayerButton", "TutorialButton", "LogoutButton" })
         {
             var owner = mainMenu.Named(buttonName);
             var button = mainMenu.OfType("MonoBehaviour").Single(item => Id(Field(item.Data, "m_GameObject")) == owner.Id && Text(Map(Field(item.Data, "m_Script")), "guid") == buttonGuid);
@@ -540,7 +540,7 @@ internal static class ArenaLayoutVerifier
             {
                 var calls = Sequence(Field(Map(Field(Map(Field(button.Data, "m_OnClick")), "m_PersistentCalls")), "m_Calls")).Select(Map).ToArray();
                 Check(calls.Length == 1 && Id(Field(calls[0], "m_Target")) == menuController.Id, "Menu button callback target is incorrect.");
-                var method = buttonName == "SinglePlayerButton" ? "OnSinglePlayerClicked" : buttonName == "MultiplayerButton" ? "OnMultiplayerClicked" : "OnExitClicked";
+                var method = buttonName == "SinglePlayerButton" ? "OnSinglePlayerClicked" : buttonName == "MultiplayerButton" ? "OnMultiplayerClicked" : "OnLogoutClicked";
                 Check(Text(calls[0], "m_MethodName") == method, "Menu button callback method is incorrect.");
             }
         }

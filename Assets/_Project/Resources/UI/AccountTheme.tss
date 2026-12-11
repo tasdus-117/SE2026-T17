@@ -1,17 +1,17 @@
 @import url("unity-theme://default");
 
 .account-root { background-color: #0B1120; color: #F8FAFC; font-size: 16px; }
-.account-scroll { flex-grow: 1; }
-.account-scroll > .unity-scroll-view__content-viewport > .unity-scroll-view__content-container { flex-grow: 1; }
-.account-screen { flex-grow: 1; align-items: center; justify-content: center; padding: 24px; }
-.account-card { width: 100%; max-width: 460px; padding: 28px; background-color: #111827; border-radius: 16px; border-width: 1px; border-color: #1E293B; }
-.account-brand { font-size: 28px; -unity-font-style: bold; letter-spacing: 2px; margin-bottom: 8px; }
-.account-subtitle { color: #CBD5E1; margin-bottom: 24px; }
-.account-title { font-size: 24px; -unity-font-style: bold; margin-top: 16px; margin-bottom: 8px; }
+.account-screen { flex-grow: 1; flex-direction: row; }
+.account-panel { width: 380px; min-width: 380px; max-width: 380px; background-color: #14171F; border-right-width: 1px; border-right-color: #334155; }
+.account-panel > .unity-scroll-view__content-viewport > .unity-scroll-view__content-container { flex-grow: 1; }
+.account-card { flex-grow: 1; flex-shrink: 0; padding: 16px 32px; justify-content: center; }
+.account-brand { font-size: 26px; -unity-font-style: bold; letter-spacing: 2px; margin-bottom: 8px; }
+.account-subtitle { color: #CBD5E1; font-size: 13px; margin-bottom: 12px; }
+.account-title { font-size: 24px; -unity-font-style: bold; margin-top: 8px; margin-bottom: 8px; }
 .account-tabs { flex-direction: row; }
-.account-tabs Button { flex-grow: 1; background-color: #1E293B; color: #CBD5E1; }
-.account-tabs Button.selected { background-color: #2563EB; color: #FFFFFF; }
-.account-card Button { min-height: 44px; margin: 4px 0; border-radius: 8px; border-width: 2px; border-color: transparent; font-size: 16px; }
+.account-tabs Button { flex-grow: 1; background-color: #1E293B; color: #CBD5E1; font-size: 13px; }
+.account-tabs Button.selected { background-color: #263B56; color: #FFFFFF; border-bottom-color: #60A5FA; }
+.account-card Button { min-height: 44px; margin: 4px 0; border-radius: 6px; border-width: 2px; border-color: transparent; font-size: 15px; }
 .account-card Button:focus { border-color: #93C5FD; }
 .account-card Button.btn-primary { background-color: #2563EB; color: #FFFFFF; -unity-font-style: bold; opacity: 1; }
 .account-card Button.btn-primary:hover { background-color: #1D4ED8; }
@@ -20,26 +20,60 @@
 .account-secondary:hover { background-color: #334155; }
 .account-card Button:disabled { background-color: #334155; color: #CBD5E1; }
 .account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
-.account-card TextField { flex-direction: column; margin: 12px 0 0 0; }
-.account-card .unity-base-field__label { color: #F8FAFC; margin-bottom: 8px; min-width: 0; }
+.account-card TextField { flex-direction: column; margin: 8px 0 0 0; }
+.unity-base-field__label { color: #F8FAFC; margin-bottom: 6px; min-width: 0; }
 .unity-text-field__input, .unity-base-text-field__input,
 .unity-text-field__input:hover, .unity-base-text-field__input:hover,
 .unity-text-field__input:disabled, .unity-base-text-field__input:disabled {
-    background-color: #F8FAFC;
-    color: #0F172A;
+    background-color: #202733; color: #F8FAFC;
     -unity-text-outline-width: 0;
-    --unity-cursor-color: #0F172A;
-    --unity-selection-color: rgba(37, 99, 235, 0.25);
-    border-width: 1.5px; border-color: #CBD5E1; border-radius: 8px;
-    min-height: 44px; padding: 8px 12px;
-    opacity: 1;
+    --unity-cursor-color: #F8FAFC;
+    --unity-selection-color: rgba(96, 165, 250, 0.35);
+    border-width: 1.5px; border-color: #64748B; border-radius: 6px;
+    min-height: 44px; padding: 8px 12px; opacity: 1;
 }
-.unity-text-field__input .unity-text-element, .unity-base-text-field__input .unity-text-element { color: #0F172A; }
-.unity-text-field__input:focus, .unity-base-text-field__input:focus { background-color: #FFFFFF; color: #0F172A; border-color: #2563EB; }
-.unity-base-text-field__input--placeholder, .unity-text-field__input--placeholder { color: #64748B; }
+.unity-text-field__input .unity-text-element, .unity-base-text-field__input .unity-text-element { color: #F8FAFC; }
+.unity-text-field__input:focus, .unity-base-text-field__input:focus { background-color: #263448; color: #F8FAFC; border-color: #93C5FD; }
+.unity-base-text-field__input--placeholder, .unity-text-field__input--placeholder { color: #CBD5E1; }
 .invalid .unity-text-field__input, .invalid .unity-base-text-field__input { border-color: #EF4444; }
-.account-field-error { color: #FCA5A5; white-space: normal; font-size: 11px; }
-.account-helper { color: #CBD5E1; white-space: normal; font-size: 14px; margin-top: 8px; }
-.account-feedback { color: #FDE68A; white-space: normal; min-height: 48px; margin: 16px 0 8px 0; }
+.account-field-error { color: #FCA5A5; white-space: normal; font-size: 11px; min-height: 13px; }
+.account-helper { color: #CBD5E1; white-space: normal; font-size: 12px; margin-top: 6px; }
+.account-feedback { color: #FDE68A; white-space: normal; min-height: 28px; margin: 8px 0; font-size: 13px; }
 .account-feedback:focus { border-width: 1px; border-color: #93C5FD; }
-.account-divider { color: #CBD5E1; -unity-text-align: middle-center; margin: 8px 0; }
+.account-divider { color: #CBD5E1; -unity-text-align: middle-center; margin: 2px 0; }
+.auth-showcase { flex-grow: 1; min-height: 0; padding: 32px 40px; background-color: #0C1824; overflow: hidden; }
+.showcase-grid { position: absolute; top: 32px; bottom: 32px; left: 32px; right: 32px; border-width: 1px; border-color: #243849; border-radius: 12px; }
+.showcase-line { position: absolute; left: 0; right: 0; height: 1px; background-color: #162B39; }
+.showcase-column { position: absolute; top: 0; bottom: 0; width: 1px; background-color: #162B39; }
+.showcase-heading { flex-shrink: 0; }
+.showcase-kicker { color: #A7DCCF; font-size: 13px; -unity-font-style: bold; letter-spacing: 3px; }
+.showcase-title { color: #F8FAFC; font-size: 64px; -unity-font-style: bold; margin-top: 12px; }
+.showcase-art-area { flex-grow: 1; min-height: 0; margin: 16px 0; overflow: hidden; }
+.showcase-hero { position: absolute; right: 0; bottom: 0; width: 420px; height: 440px; transform-origin: right bottom; }
+.hero-halo { position: absolute; left: -48px; top: -40px; width: 480px; height: 480px; border-radius: 240px; background-color: #122C36; border-width: 1px; border-color: #26505A; }
+.hero-platform { position: absolute; left: 0; bottom: 0; width: 420px; height: 88px; border-radius: 44px; background-color: #263D48; border-width: 2px; border-color: #3E6570; }
+.hero-shadow { position: absolute; left: 70px; bottom: 24px; width: 280px; height: 44px; border-radius: 30px; background-color: #0A141E; }
+.hero-bean { position: absolute; left: 86px; top: 42px; width: 248px; height: 330px; border-radius: 124px; background-color: #8FD1C2; border-left-width: 16px; border-bottom-width: 16px; border-color: #4F8D86; }
+.hero-eye-left, .hero-eye-right { position: absolute; top: 150px; width: 19px; height: 34px; border-radius: 12px; background-color: #141E29; }
+.hero-eye-left { left: 158px; } .hero-eye-right { left: 236px; }
+.hero-shine { position: absolute; left: 129px; top: 77px; width: 44px; height: 22px; border-radius: 16px; background-color: #CAEADF; }
+.showcase-bottom { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; flex-shrink: 0; }
+.showcase-footer { color: #CBD5E1; font-size: 13px; margin: 6px 16px 6px 0; }
+.showcase-status { color: #CBD5E1; background-color: #141F2D; border-width: 1px; border-color: #334155; border-radius: 16px; padding: 8px 12px; font-size: 12px; }
+.profile-root { color: #F8FAFC; }
+.profile-nameplate { position: absolute; padding: 10px 14px; border-radius: 14px; background-color: rgba(15,23,42,0.9); border-width: 1px; border-color: #64748B; }
+.profile-nameplate TextField { flex-direction: column; margin: 0; }
+.profile-nameplate .unity-base-field__label { font-size: 11px; color: #CBD5E1; margin-bottom: 4px; }
+.profile-nameplate .unity-text-field__input { min-height: 36px; padding: 4px 10px; -unity-text-align: middle-center; -unity-font-style: bold; font-size: 18px; background-color: #0F172A; }
+.profile-feedback { font-size: 11px; min-height: 13px; color: #A7F3D0; white-space: normal; }
+
+.account-panel .unity-scroller--vertical { width: 6px; min-width: 6px; max-width: 6px; margin: 0; padding: 0; border-width: 0; background-color: rgba(15, 23, 42, 0.25); }
+.account-panel .unity-scroller--vertical #unity-low-button,
+.account-panel .unity-scroller--vertical #unity-high-button { display: none; width: 0; height: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; border-width: 0; }
+.account-panel .unity-scroller--vertical .unity-slider { width: 6px; min-width: 0; margin: 0; padding: 0; border-width: 0; background-color: transparent; }
+.account-panel .unity-scroller--vertical #unity-tracker { left: 0; right: 0; width: 6px; border-width: 0; border-radius: 3px; background-color: rgba(15, 23, 42, 0.25); }
+.account-panel .unity-scroller--vertical #unity-dragger-border { border-width: 0; background-color: transparent; }
+.account-panel .unity-scroller--vertical #unity-dragger { left: 1px; right: 1px; width: 4px; min-width: 4px; border-width: 0; border-radius: 3px; background-color: rgba(148, 163, 184, 0.35); }
+.account-panel .unity-scroller--vertical #unity-dragger:hover { background-color: rgba(148, 163, 184, 0.65); }
+.account-panel .unity-scroller--vertical #unity-dragger:active,
+.account-panel .unity-scroller--vertical .unity-slider:active #unity-dragger { background-color: #38BDF8; }

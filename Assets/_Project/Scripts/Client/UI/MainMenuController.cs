@@ -10,7 +10,9 @@ namespace SmallArena.Client.UI
         private void Start()
         {
             var testRunner = System.Array.Exists(System.Environment.GetCommandLineArgs(), argument => argument == "-runTests");
-            if (AuthMenuController.RedirectUnsignedMainMenu(testRunner)) gameObject.SetActive(false);
+            if (AuthMenuController.RedirectUnsignedMainMenu(testRunner)) { gameObject.SetActive(false); return; }
+            if (ClientAccountRuntime.CanCreateAccountView && GetComponent<MainMenuProfileView>() == null)
+                gameObject.AddComponent<MainMenuProfileView>();
         }
 
         private void OnEnable()
@@ -35,12 +37,7 @@ namespace SmallArena.Client.UI
 
         public void OnTutorialClicked() => Debug.Log("Tutorial Coming Soon");
 
-        public void OnExitClicked()
-        {
-            Application.Quit();
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#endif
-        }
+        public void OnLogoutClicked()
+            => (ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu())?.SignOutToAuth();
     }
 }

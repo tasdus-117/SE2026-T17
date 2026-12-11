@@ -32,7 +32,7 @@ namespace SmallArena.Domain
                     || category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator) return false;
                 if (char.IsHighSurrogate(value[i])) i++;
             }
-            return count >= 2 && count <= 20;
+            return count >= 2 && count <= 24;
         }
     }
     public static class TicketAdmissionPolicy

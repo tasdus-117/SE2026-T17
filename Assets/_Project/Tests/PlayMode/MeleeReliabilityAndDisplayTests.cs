@@ -120,7 +120,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator F11_RequestsHalfNativeWindow_ThenNativeBorderless_WithoutChangingCursor()
+        public IEnumerator F11_RequestsComfortableWindow_ThenNativeBorderless_WithoutChangingCursor()
         {
             var display = Object.FindAnyObjectByType<ScreenDisplayController>();
             if (display == null) display = Track(new GameObject("Resolution test")).AddComponent<ScreenDisplayController>();
@@ -128,8 +128,9 @@ namespace SmallArena.Tests.PlayMode
             var visible = Cursor.visible; var locked = Cursor.lockState;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F11)); yield return null;
             Assert.That(display.LastRequestedMode, Is.EqualTo(FullScreenMode.Windowed));
-            Assert.That(display.LastRequestedResolution, Is.EqualTo(new Vector2Int(
-                Mathf.Max(1, Display.main.systemWidth / 2), Mathf.Max(1, Display.main.systemHeight / 2))));
+            var width = Mathf.Max(1, Display.main.systemWidth); var height = Mathf.Max(1, Display.main.systemHeight);
+            Assert.That(display.LastRequestedResolution.x, Is.InRange(Mathf.Min(1280, width), width));
+            Assert.That(display.LastRequestedResolution.y, Is.InRange(Mathf.Min(720, height), height));
             InputSystem.QueueStateEvent(keyboard, new KeyboardState()); yield return null;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F11)); yield return null;
             Assert.That(display.LastRequestedMode, Is.EqualTo(FullScreenMode.FullScreenWindow));

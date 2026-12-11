@@ -26,6 +26,12 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class ClientAuthOnlineHubTests : LobbyTestFixture
     {
+        [TestCase(1920,1080,1440,810)] [TestCase(2560,1440,1920,1080)]
+        [TestCase(1366,768,1280,720)] [TestCase(1280,720,1280,720)]
+        [TestCase(1024,600,1024,600)] [TestCase(0,0,1,1)]
+        public void WindowedSize_UsesThreeQuarterWorkAreaWithSafeMinimumAndMonitorClamp(int width, int height, int expectedWidth, int expectedHeight)
+            => Assert.That(ScreenDisplayController.WindowedResolutionFor(width, height), Is.EqualTo(new Vector2Int(expectedWidth, expectedHeight)));
+
         [Test]
         public void AuthStartup_InteractiveOnly_PreservesHeadlessAndEveryAutomatedRole()
         {
@@ -117,7 +123,9 @@ namespace SmallArena.Tests.PlayMode
             PanelTextSettings settings = null;
             try
             {
-                var create = typeof(ClientAccountView).GetMethod("CreateTextSettings", BindingFlags.Static | BindingFlags.NonPublic);
+                var resources = typeof(ClientAccountView).Assembly.GetType("SmallArena.Client.UI.AccountPanelResources", true);
+                var create = resources.GetMethod("CreateTextSettings", BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.That(create, Is.Not.Null);
                 settings = (PanelTextSettings)create.Invoke(null, new object[] { font });
                 Assert.That(JsonUtility.FromJson<FontBinding>(JsonUtility.ToJson(settings)).m_DefaultFontAsset, Is.SameAs(font));
                 Assert.That(manager.GetComponent<UIDocument>() == null || ClientAccountRuntime.CanCreateAccountView, Is.True);
@@ -214,7 +222,12 @@ namespace SmallArena.Tests.PlayMode
             public bool ValidIdempotencyKey => Volatile.Read(ref validIdempotencyKey) == 1;
             public string Url { get; }
             public string RoomId { get; } = Guid.NewGuid().ToString("N");
-            private static readonly string Profile = "{\"id\":\"" + new string('u', 43) + "\",\"username\":\"player\",\"displayName\":\"Player\"}";
+            private string displayName = "Player";
+            private int profileUpdates;
+            private int logoutRequests;
+            public int ProfileUpdates => Volatile.Read(ref profileUpdates);
+            public int LogoutRequests => Volatile.Read(ref logoutRequests);
+            private string Profile => JsonUtility.ToJson(new AuthProfileDto { id = new string('u', 43), username = "player", displayName = Volatile.Read(ref displayName) });
             public LoopbackAuthBackend()
             {
                 listener.Start(); Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -247,6 +260,21 @@ namespace SmallArena.Tests.PlayMode
                             else if (path == "/v1/auth/register") { status = 201; json = Profile; }
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
                                 json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900,\"user\":" + Profile + "}";
+                            else if (path == "/v1/auth/logout")
+                            {
+                                if (bearer != "Bearer " + new string('a', 43) && bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
+                                else { Interlocked.Increment(ref logoutRequests); status = 204; json = ""; }
+                            }
+                            else if (path == "/v1/auth/display-name")
+                            {
+                                if (bearer != "Bearer " + new string('a', 43) && bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
+                                else
+                                {
+                                    var update = JsonUtility.FromJson<DisplayNameRequest>(new string(body));
+                                    Volatile.Write(ref displayName, update.displayName); Interlocked.Increment(ref profileUpdates);
+                                    json = JsonUtility.ToJson(new DisplayNameResponse { userId = new string('u', 43), username = "player", displayName = update.displayName });
+                                }
+                            }
                             else if (path == "/v1/rooms/allocate" || path.EndsWith("/tickets"))
                             {
                                 if (bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"code\":\"unauthorized\"}"; }
@@ -348,7 +376,8 @@ namespace SmallArena.Tests.PlayMode
                     yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                     var accountView = Object.FindAnyObjectByType<ClientAccountView>();
                     var root = accountView.GetComponent<UIDocument>().rootVisualElement;
-                    var user = root.Q<TextField>("AuthUsername"); var name = root.Q<TextField>("AuthDisplayName"); var password = root.Q<TextField>("AuthPassword");
+                    Assert.That(root.Q<TextField>("AuthDisplayName"), Is.Null);
+                    var user = root.Q<TextField>("AuthUsername"); var password = root.Q<TextField>("AuthPassword");
                     var button = root.Q<UnityEngine.UIElements.Button>("AuthSubmit");
                     var userError = root.Q<Label>("AuthUsernameError"); var passwordError = root.Q<Label>("AuthPasswordError");
                     Assert.That(user.parent.ElementAt(user.parent.IndexOf(user) + 1), Is.SameAs(userError));
@@ -362,7 +391,7 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(button.resolvedStyle.opacity, Is.EqualTo(1));
                     Assert.That(button.resolvedStyle.backgroundColor.b, Is.GreaterThan(.8f));
                     Assert.That(button.resolvedStyle.color, Is.EqualTo(Color.white));
-                    accountView.SelectMode(true); name.value = "Player"; password.value = "x";
+                    accountView.SelectMode(true); password.value = "x";
                     Assert.That(button.enabledSelf, Is.False); Assert.That(passwordError.text, Does.Contain("1/15"));
                     user.value = "bad!"; password.value = new string('x', 15);
                     Assert.That(userError.text, Is.Not.Empty); Assert.That(button.enabledSelf, Is.False);
@@ -420,7 +449,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator HubAccountActions_StayInsideHub_AndRouteSignInLogoutAndSwitchBackToAuth()
+        public IEnumerator HubKeepsSignInOnly_AndMainMenuLogoutClearsGuestAndAuthenticatedSessionsWithoutQuit()
         {
             using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
             {
@@ -435,11 +464,21 @@ namespace SmallArena.Tests.PlayMode
                     var hubView = hub.GetComponent<MultiplayerHubView>();
                     Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
                     Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.False);
-                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "ExitButton" })
+                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "LogoutButton" })
                         Assert.That(GameObject.Find(name).GetComponent<UnityEngine.UI.Button>().IsInteractable(), Is.True, name);
-                    Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); hub.SelectOnline();
+                    Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+                    hub.SelectLan();
+                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
+                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
+                    var lanColor = hubView.LanButton.colors.normalColor;
+                    Assert.That(lanColor, Is.Not.EqualTo(hubView.OnlineButton.colors.normalColor));
+                    hub.SelectOnline();
+                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
+                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
+                    Assert.That(hubView.OnlineButton.colors.normalColor, Is.EqualTo(lanColor));
+                    AssertNoHubLogout(hubView);
                     Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.True);
-                    Assert.That(hubView.SignInButton.transform.parent.parent.name, Is.EqualTo("MultiplayerHub"));
+                    Assert.That(hubView.SignInButton.transform.parent.name, Is.EqualTo("MultiplayerHub"));
                     Assert.That(hubView.HostButton.interactable, Is.False);
                     if (!ClientAccountRuntime.CanCreateAccountView)
                     {
@@ -458,16 +497,27 @@ namespace SmallArena.Tests.PlayMode
                         manager = (ArenaNetworkManager)NetworkManager.singleton;
                         manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
                         var now = DateTimeOffset.UtcNow;
-                        var session = new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8));
-                        runtime.Store.SetAuthenticatedSession(session);
+                        var session = attempt == 1 ? new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)) : null;
+                        if (session != null) runtime.Store.SetAuthenticatedSession(session);
                         Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); yield return null;
                         hubView = Object.FindAnyObjectByType<MultiplayerHubView>();
-                        Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.False);
-                        Assert.That(hubView.LogoutButton.gameObject.activeInHierarchy && hubView.SwitchAccountButton.gameObject.activeInHierarchy, Is.True);
-                        (attempt == 0 ? hubView.LogoutButton : hubView.SwitchAccountButton).onClick.Invoke();
-                        yield return Until(() => runtime.Auth?.IsEndingSession != true);
-                        Assert.That(runtime.Store.Current, Is.Null); Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null);
-                        yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                        Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.EqualTo(attempt == 0));
+                        AssertNoHubLogout(hubView);
+                        Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
+                        var logout = GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>();
+                        var quitRequested = false; Action quitting = () => quitRequested = true;
+                        Application.quitting += quitting;
+                        try
+                        {
+                            logout.onClick.Invoke();
+                            yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                            Assert.That(runtime.Auth.IsEndingSession, Is.False);
+                            Assert.That(runtime.Store.Current, Is.Null); Assert.That(runtime.Store.IsGuestMode, Is.False);
+                            if (attempt == 1) { Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null); }
+                            Assert.That(backend.LogoutRequests, Is.EqualTo(attempt));
+                            Assert.That(quitRequested, Is.False); Assert.That(Application.isPlaying, Is.True);
+                        }
+                        finally { Application.quitting -= quitting; }
                     }
                     Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
                 }
@@ -475,6 +525,57 @@ namespace SmallArena.Tests.PlayMode
             }
         }
 
+        private static void AssertNoHubLogout(MultiplayerHubView view)
+        {
+            var panel = view.SignInButton.transform.parent;
+            Assert.That(panel.Find("HubAccountActions"), Is.Null);
+            foreach (var button in panel.GetComponentsInChildren<UnityEngine.UI.Button>(true))
+            {
+                var label = button.GetComponentInChildren<TMPro.TMP_Text>(true)?.text;
+                Assert.That(label, Is.Not.EqualTo("Logout")); Assert.That(label, Is.Not.EqualTo("Switch Account"));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MainMenu_NameplateInitializesValidatesAndSavesVerifiedProfile_WithoutHeadlessVisuals()
+        {
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
+            {
+                manager.ConfigureOnlineDirectory(backend.Url);
+                var runtime = ClientAccountRuntime.Ensure(manager);
+                var login = runtime.Auth.LoginAsync("player", "a long test password");
+                yield return Until(() => login.IsCompleted); login.GetAwaiter().GetResult();
+                if (!ClientAccountRuntime.CanCreateAccountView)
+                {
+                    Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
+                    var update = runtime.Auth.UpdateDisplayNameAsync("New Name");
+                    yield return Until(() => update.IsCompleted); update.GetAwaiter().GetResult();
+                    Assert.That(runtime.Store.Current.DisplayName, Is.EqualTo("New Name"));
+                    Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null); yield break;
+                }
+                yield return Until(() => Object.FindAnyObjectByType<MainMenuProfileView>()?.GetComponent<UIDocument>() != null);
+                var view = Object.FindAnyObjectByType<MainMenuProfileView>(); var root = view.GetComponent<UIDocument>().rootVisualElement;
+                var field = root.Q<TextField>("MainMenuDisplayName");
+                yield return Until(() => field.value == "Player");
+                Assert.That(field.isReadOnly, Is.False); Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
+                field.value = "x"; view.Save();
+                Assert.That(root.Q<Label>("DisplayNameFeedback").text, Does.Contain("2-24")); Assert.That(backend.ProfileUpdates, Is.Zero);
+                field.value = new string('N',24);
+                using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) field.SendEvent(enter);
+                view.Save(); // A concurrent focus-out/Enter must not duplicate a profile write.
+                yield return Until(() => runtime.Store.Current.DisplayName == new string('N',24)); yield return null;
+                Assert.That(backend.ProfileUpdates, Is.EqualTo(1)); Assert.That(root.Q<Label>("DisplayNameFeedback").text, Is.EqualTo("Saved"));
+                var artwork = view.GetComponentsInChildren<UnityEngine.UI.RawImage>(true);
+                var target = Array.Find(artwork, image => image.name == "CharacterArtwork"); var corners = new Vector3[4];
+                target.rectTransform.GetWorldCorners(corners);
+                var top = RectTransformUtility.WorldToScreenPoint(null, corners[1]);
+                var bound = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(top.x, Screen.height-top.y));
+                Assert.That(root.Q<VisualElement>("CharacterNameplate").worldBound.yMax, Is.LessThanOrEqualTo(bound.y + 4));
+                runtime.Store.EnterGuestMode(); yield return null;
+                Assert.That(field.value, Is.EqualTo("Guest")); Assert.That(field.isReadOnly, Is.True);
+                view.Save(); Assert.That(backend.ProfileUpdates, Is.EqualTo(1));
+            }
+        }
         [UnityTest]
         public IEnumerator AuthMenu_LoginAndRegister_UseReadableInputs_AndReturnToMainMenu()
         {
@@ -483,7 +584,7 @@ namespace SmallArena.Tests.PlayMode
                 if (!ClientAccountRuntime.CanCreateAccountView)
                 {
                     manager.ConfigureOnlineDirectory(backend.Url); var runtime = ClientAccountRuntime.Ensure(manager);
-                    var registration = runtime.Auth.RegisterAsync("player", "Player", "a long test passphrase");
+                    var registration = runtime.Auth.RegisterAsync("player", "a long test passphrase");
                     yield return Until(() => registration.IsCompleted); registration.GetAwaiter().GetResult();
                     var login = runtime.Auth.LoginAsync("player", "a long test passphrase");
                     yield return Until(() => login.IsCompleted); login.GetAwaiter().GetResult();
@@ -501,13 +602,53 @@ namespace SmallArena.Tests.PlayMode
                         var accountView = Object.FindAnyObjectByType<ClientAccountView>(); accountView.SelectMode(register);
                         var root = accountView.GetComponent<UIDocument>().rootVisualElement;
                         root.Q<TextField>("AuthUsername").value = "player";
-                        root.Q<TextField>("AuthDisplayName").value = "Player";
+                        Assert.That(root.Q<TextField>("AuthDisplayName"), Is.Null);
+                        Assert.That(root.Q<TextField>("AuthPassword").label, Is.EqualTo("Password"));
+                        foreach (var size in new[] { new Vector2(1280,720), new Vector2(1920,1080), new Vector2(1024,576), new Vector2(1280,420) })
+                        {
+                            root.style.width = size.x; root.style.height = size.y;
+                            yield return null; yield return null; yield return null;
+                            var left = root.Q<ScrollView>("AuthPanel"); var stage = root.Q<VisualElement>("AuthShowcase");
+                            Assert.That(left.worldBound.width, Is.EqualTo(380).Within(1));
+                            Assert.That(stage.worldBound.width, Is.EqualTo(size.x - 380).Within(1));
+                            Assert.That(stage.worldBound.xMin, Is.GreaterThanOrEqualTo(left.worldBound.xMax - 1));
+                            Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").worldBound.xMax, Is.LessThanOrEqualTo(left.worldBound.xMax));
+                            var area = root.Q<VisualElement>("ShowcaseArtArea"); var hero = root.Q<VisualElement>("ShowcaseHero");
+                            Assert.That(area.worldBound.yMin, Is.GreaterThanOrEqualTo(root.Q<VisualElement>("ShowcaseHeading").worldBound.yMax));
+                            foreach (var part in hero.Children())
+                            {
+                                Assert.That(part.worldBound.yMin, Is.GreaterThanOrEqualTo(area.worldBound.yMin - 1), part.name + " top");
+                                Assert.That(part.worldBound.yMax, Is.LessThanOrEqualTo(area.worldBound.yMax + 1), part.name + " bottom");
+                                Assert.That(part.worldBound.xMin, Is.GreaterThanOrEqualTo(area.worldBound.xMin - 1), part.name + " left");
+                                Assert.That(part.worldBound.xMax, Is.LessThanOrEqualTo(area.worldBound.xMax + 1), part.name + " right");
+                            }
+                            if (size.y >= 720)
+                            {
+                                Assert.That(left.verticalScroller.highValue, Is.LessThanOrEqualTo(1), "All form controls fit at 720p/1080p.");
+                                Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthGuest").worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax));
+                            }
+                            if (size.y == 420)
+                            {
+                                var scroller = left.verticalScroller;
+                                Assert.That(scroller.highValue, Is.GreaterThan(0));
+                                Assert.That(scroller.resolvedStyle.width, Is.EqualTo(6).Within(.1f));
+                                Assert.That(scroller.Q<VisualElement>("unity-low-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                                Assert.That(scroller.Q<VisualElement>("unity-high-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                                var dragger = scroller.Q<VisualElement>("unity-dragger");
+                                Assert.That(dragger.resolvedStyle.backgroundColor.a, Is.EqualTo(.35f).Within(.01f));
+                                Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(3).Within(.1f));
+                                var guest = root.Q<UnityEngine.UIElements.Button>("AuthGuest"); left.ScrollTo(guest); yield return null;
+                                Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
+                                left.scrollOffset = Vector2.zero;
+                            }
+                        }
+                        root.style.width = StyleKeyword.Null; root.style.height = StyleKeyword.Null;
                         var passphrase = root.Q<TextField>("AuthPassword"); passphrase.value = "a long test passphrase";
                         yield return null; yield return null;
                         var input = passphrase.Q<VisualElement>(className: "unity-text-field__input");
                         var color = input.resolvedStyle.color; var surface = input.resolvedStyle.backgroundColor;
-                        Assert.That(color.r < .2f && color.g < .2f && color.b < .25f, Is.True);
-                        Assert.That(surface.r > .9f && surface.g > .9f && surface.b > .9f, Is.True);
+                        Assert.That(color.r > .9f && color.g > .9f && color.b > .9f, Is.True);
+                        Assert.That(surface.r < .2f && surface.g < .25f && surface.b < .35f, Is.True);
                         Assert.That(passphrase.isPasswordField, Is.True);
                         using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) passphrase.SendEvent(enter);
                         Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").enabledSelf, Is.False);
@@ -520,6 +661,7 @@ namespace SmallArena.Tests.PlayMode
                 finally { Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
             }
         }
+
     }
 
 }
