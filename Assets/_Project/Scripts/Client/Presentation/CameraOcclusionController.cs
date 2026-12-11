@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using SmallArena.Networking;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -90,7 +92,10 @@ namespace SmallArena.Client.Presentation
                 var collider = hits[index].collider;
                 if (!hitRenderers.TryGetValue(collider, out var renderers))
                 {
-                    renderers = collider.GetComponentsInChildren<Renderer>();
+                    // Never hide the arena ground mesh or its grass tufts when low rays graze hills or crater rims.
+                    renderers = collider.TryGetComponent<ArenaTerrainSurface>(out _)
+                        ? Array.Empty<Renderer>()
+                        : collider.GetComponentsInChildren<Renderer>();
                     hitRenderers.Add(collider, renderers);
                 }
                 foreach (var renderer in renderers)

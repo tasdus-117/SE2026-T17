@@ -180,6 +180,46 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator UndulatingTerrainSurface_IsNeverHiddenByLowPitchOcclusionRay()
+        {
+            var crater = SmallArena.Domain.ArenaTerrain.Islands[2];
+            var groundY = (float)crater.HeightAt(crater.CenterX, crater.CenterZ);
+            var capsule = target.AddComponent<CapsuleCollider>();
+            capsule.height = 2f;
+            capsule.radius = 0.5f;
+            target.transform.position = new Vector3((float)crater.CenterX, groundY + 1f, (float)crater.CenterZ);
+
+            var terrainObject = new GameObject("TerrainUnderTest", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider), typeof(SmallArena.Networking.ArenaTerrainSurface));
+            try
+            {
+                terrainObject.layer = LayerMask.NameToLayer("Environment");
+                var surface = terrainObject.GetComponent<SmallArena.Networking.ArenaTerrainSurface>();
+                surface.EnsureBuilt();
+
+                var occlusion = cameraObject.AddComponent<CameraOcclusionController>();
+                typeof(CameraOcclusionController).GetField("occlusionLayers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .SetValue(occlusion, (LayerMask)(1 << LayerMask.NameToLayer("Environment")));
+                // Place camera low behind the crater rim so the lower capsule ray genuinely intersects the terrain MeshCollider.
+                follow.enabled = false;
+                cameraObject.transform.position = new Vector3((float)crater.CenterX, groundY + 0.35f, (float)crater.CenterZ - 7f);
+                Physics.SyncTransforms();
+
+                var footSample = capsule.bounds.center - Vector3.up * capsule.bounds.extents.y * 0.95f;
+                var toCam = cameraObject.transform.position - footSample;
+                Assert.That(Physics.Raycast(footSample, toCam.normalized, out var hit, toCam.magnitude,
+                    1 << LayerMask.NameToLayer("Environment"), QueryTriggerInteraction.Ignore), Is.True, "Expected low ray to intersect crater rim.");
+                Assert.That(hit.collider, Is.SameAs(terrainObject.GetComponent<MeshCollider>()));
+
+                yield return null;
+                Assert.That(terrainObject.GetComponent<MeshRenderer>().shadowCastingMode, Is.EqualTo(ShadowCastingMode.On));
+                var tufts = terrainObject.transform.Find("GrassTufts");
+                Assert.That(tufts, Is.Not.Null);
+                Assert.That(tufts.GetComponent<MeshRenderer>().shadowCastingMode, Is.EqualTo(ShadowCastingMode.Off));
+            }
+            finally { Object.DestroyImmediate(terrainObject); }
+        }
+
+        [UnityTest]
         public IEnumerator ArenaCamera_IsWired_AndKeepsCapsuleVisibleAtEdgesAndJumpHeight()
         {
             yield return SceneManager.LoadSceneAsync("Arena_MVP", LoadSceneMode.Additive);
@@ -248,6 +288,7 @@ namespace SmallArena.Tests.PlayMode
                 foreach (var hit in Physics.RaycastAll(sample, camera.transform.position - sample,
                     Vector3.Distance(sample, camera.transform.position), 1 << LayerMask.NameToLayer("Environment"), QueryTriggerInteraction.Ignore))
                 {
+                    if (hit.collider.TryGetComponent<SmallArena.Networking.ArenaTerrainSurface>(out _)) continue;
                     foreach (var renderer in hit.collider.GetComponentsInChildren<Renderer>())
                         Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), hit.collider.name + "/" + renderer.name);
                 }
