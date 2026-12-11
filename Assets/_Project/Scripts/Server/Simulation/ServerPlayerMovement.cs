@@ -24,6 +24,7 @@ namespace SmallArena.Server.Simulation
         private Vector2 move;
         private float verticalVelocity;
         private bool pendingJump;
+        private bool sprintIntent;
         private bool hasInput;
         private bool hasSequence;
         private uint lastSequence;
@@ -36,6 +37,7 @@ namespace SmallArena.Server.Simulation
         public uint LastAcceptedSequence => lastSequence;
         public Vector2 AcceptedMove => move;
         public float VerticalVelocity => verticalVelocity;
+        public bool IsSprinting { get; private set; }
 
         private void Awake()
         {
@@ -78,7 +80,8 @@ namespace SmallArena.Server.Simulation
         {
             move = Vector2.zero;
             verticalVelocity = 0f;
-            pendingJump = hasInput = false;
+            pendingJump = sprintIntent = hasInput = false;
+            IsSprinting = false;
             lastInputTime = 0d;
             impulse.Clear();
             // Temporary revocation must not reopen either replay watermark.
@@ -106,6 +109,7 @@ namespace SmallArena.Server.Simulation
             if (health != null && health.IsLifecycleBound && input.LifeId != health.LifeId) return;
             if (!MovementInputValidator.TryClamp(input.MoveX, input.MoveZ, out var accepted)) return;
             move = accepted;
+            sprintIntent = input.Sprint;
             lastSequence = input.Sequence;
             lastInputTime = NetworkTime.localTime;
             hasInput = true;
@@ -132,16 +136,19 @@ namespace SmallArena.Server.Simulation
             if (health != null && health.IsLifecycleBound && !health.CanAct && !retainedBody) { ClearRuntimeInput(); return; }
             if (health != null && !health.CanAct)
             {
-                if (retainedBody) { move = Vector2.zero; pendingJump = hasInput = false; lastInputTime = 0; }
+                if (retainedBody) { move = Vector2.zero; pendingJump = sprintIntent = hasInput = false; IsSprinting = false; lastInputTime = 0; }
                 else ClearIntent();
             }
             var fresh = hasInput && serverTime - lastInputTime <= (health?.InputTimeoutSeconds ?? InputTimeout);
             var direction = fresh ? move : Vector2.zero;
+            var sprinting = fresh && SmallArena.Domain.SprintRules.IsActive(sprintIntent, direction.x, direction.y);
+            IsSprinting = sprinting;
             var jump = fresh && pendingJump;
             pendingJump = false;
             var grounded = character.isGrounded;
             if (grounded && verticalVelocity < 0f) verticalVelocity = GroundedVelocity;
-            if (grounded && jump) verticalVelocity = Mathf.Sqrt(2f * JumpHeight * Mathf.Abs(Gravity));
+            var jumpHeight = sprinting ? JumpHeight * (float)SmallArena.Domain.SprintRules.JumpHeightMultiplier : JumpHeight;
+            if (grounded && jump) verticalVelocity = Mathf.Sqrt(2f * jumpHeight * Mathf.Abs(Gravity));
             // Only the trusted server fixed delta advances position, once per physics tick.
             verticalVelocity += Gravity * Time.fixedDeltaTime;
             if (direction.sqrMagnitude > .000001f)
@@ -150,7 +157,8 @@ namespace SmallArena.Server.Simulation
                 if (combat != null) combat.PublishMovementFacing(heading);
                 else transform.rotation = Quaternion.LookRotation(heading);
             }
-            var speed = (float)(health?.MovementSpeed ?? MoveSpeed);
+            var baseSpeed = (float)(health?.MovementSpeed ?? MoveSpeed);
+            var speed = sprinting ? baseSpeed * (float)SmallArena.Domain.SprintRules.SpeedMultiplier : baseSpeed;
             var velocity = new Vector3(direction.x * speed, verticalVelocity, direction.y * speed);
             var push = impulse.Step(serverTime, Time.fixedDeltaTime);
             var collisions = character.Move(velocity * Time.fixedDeltaTime + new Vector3((float)push.X, 0, (float)push.Z));

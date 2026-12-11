@@ -119,6 +119,107 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ObstacleWithColliderlessChildRenderers_HidesAndRestoresRootAndChildren()
+        {
+            var capsule = target.AddComponent<CapsuleCollider>();
+            var occlusion = cameraObject.AddComponent<CameraOcclusionController>();
+            typeof(CameraOcclusionController).GetField("occlusionLayers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(occlusion, (LayerMask)(1 << LayerMask.NameToLayer("Environment")));
+            Physics.SyncTransforms();
+
+            var obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                obstacle.name = "ObstacleRoot";
+                obstacle.layer = LayerMask.NameToLayer("Environment");
+
+                var canopy = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                canopy.name = "TreeCanopy";
+                Object.DestroyImmediate(canopy.GetComponent<Collider>());
+                canopy.layer = 0;
+                canopy.transform.SetParent(obstacle.transform, false);
+
+                var buttress = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                buttress.name = "RockButtress";
+                Object.DestroyImmediate(buttress.GetComponent<Collider>());
+                buttress.layer = 0;
+                buttress.transform.SetParent(obstacle.transform, false);
+
+                var renderers = new[]
+                {
+                    obstacle.GetComponent<Renderer>(),
+                    canopy.GetComponent<Renderer>(),
+                    buttress.GetComponent<Renderer>()
+                };
+                var blockingPosition = Vector3.Lerp(capsule.bounds.center, cameraObject.transform.position, 0.5f);
+
+                obstacle.transform.position = blockingPosition;
+                Physics.SyncTransforms();
+                yield return null;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), renderer.name);
+                Assert.That(obstacle.GetComponent<Collider>().enabled, Is.True);
+
+                obstacle.transform.position = new Vector3(20f, 0f, 0f);
+                Physics.SyncTransforms();
+                yield return null;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.On), renderer.name);
+
+                obstacle.transform.position = blockingPosition;
+                Physics.SyncTransforms();
+                yield return null;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), renderer.name);
+
+                occlusion.enabled = false;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.On), renderer.name);
+            }
+            finally { Object.DestroyImmediate(obstacle); }
+        }
+
+        [UnityTest]
+        public IEnumerator UndulatingTerrainSurface_IsNeverHiddenByLowPitchOcclusionRay()
+        {
+            var crater = SmallArena.Domain.ArenaTerrain.Islands[2];
+            var groundY = (float)crater.HeightAt(crater.CenterX, crater.CenterZ);
+            var capsule = target.AddComponent<CapsuleCollider>();
+            capsule.height = 2f;
+            capsule.radius = 0.5f;
+            target.transform.position = new Vector3((float)crater.CenterX, groundY + 1f, (float)crater.CenterZ);
+
+            var terrainObject = new GameObject("TerrainUnderTest", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider), typeof(SmallArena.Networking.ArenaTerrainSurface));
+            try
+            {
+                terrainObject.layer = LayerMask.NameToLayer("Environment");
+                var surface = terrainObject.GetComponent<SmallArena.Networking.ArenaTerrainSurface>();
+                surface.EnsureBuilt();
+
+                var occlusion = cameraObject.AddComponent<CameraOcclusionController>();
+                typeof(CameraOcclusionController).GetField("occlusionLayers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .SetValue(occlusion, (LayerMask)(1 << LayerMask.NameToLayer("Environment")));
+                // Place camera low behind the crater rim so the lower capsule ray genuinely intersects the terrain MeshCollider.
+                follow.enabled = false;
+                cameraObject.transform.position = new Vector3((float)crater.CenterX, groundY + 0.35f, (float)crater.CenterZ - 7f);
+                Physics.SyncTransforms();
+
+                var footSample = capsule.bounds.center - Vector3.up * capsule.bounds.extents.y * 0.95f;
+                var toCam = cameraObject.transform.position - footSample;
+                Assert.That(Physics.Raycast(footSample, toCam.normalized, out var hit, toCam.magnitude,
+                    1 << LayerMask.NameToLayer("Environment"), QueryTriggerInteraction.Ignore), Is.True, "Expected low ray to intersect crater rim.");
+                Assert.That(hit.collider, Is.SameAs(terrainObject.GetComponent<MeshCollider>()));
+
+                yield return null;
+                Assert.That(terrainObject.GetComponent<MeshRenderer>().shadowCastingMode, Is.EqualTo(ShadowCastingMode.On));
+                var tufts = terrainObject.transform.Find("GrassTufts");
+                Assert.That(tufts, Is.Not.Null);
+                Assert.That(tufts.GetComponent<MeshRenderer>().shadowCastingMode, Is.EqualTo(ShadowCastingMode.Off));
+            }
+            finally { Object.DestroyImmediate(terrainObject); }
+        }
+
+        [UnityTest]
         public IEnumerator ArenaCamera_IsWired_AndKeepsCapsuleVisibleAtEdgesAndJumpHeight()
         {
             yield return SceneManager.LoadSceneAsync("Arena_MVP", LoadSceneMode.Additive);
@@ -187,11 +288,174 @@ namespace SmallArena.Tests.PlayMode
                 foreach (var hit in Physics.RaycastAll(sample, camera.transform.position - sample,
                     Vector3.Distance(sample, camera.transform.position), 1 << LayerMask.NameToLayer("Environment"), QueryTriggerInteraction.Ignore))
                 {
-                    var renderer = hit.collider.GetComponent<Renderer>();
-                    if (renderer != null) Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), hit.collider.name);
+                    if (hit.collider.TryGetComponent<SmallArena.Networking.ArenaTerrainSurface>(out _)) continue;
+                    foreach (var renderer in hit.collider.GetComponentsInChildren<Renderer>())
+                        Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), hit.collider.name + "/" + renderer.name);
                 }
             }
             Assert.That(Mathf.Abs(Mathf.DeltaAngle(camera.transform.eulerAngles.y, 0f)), Is.LessThan(0.001f));
         }
     }
+
+#if UNITY_EDITOR
+    public sealed class SprintScreenFxTests : UnityEngine.InputSystem.InputTestFixture
+    {
+        private UnityEngine.InputSystem.Keyboard keyboard;
+        private GameObject floor;
+        private GameObject player;
+        private GameObject cameraObject;
+        private Camera cam;
+        private ThirdPersonCameraController follow;
+        private float previousCaptureDelta;
+
+        public override void Setup()
+        {
+            base.Setup();
+            previousCaptureDelta = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            UnityEngine.InputSystem.InputSystem.settings.updateMode = UnityEngine.InputSystem.InputSettings.UpdateMode.ProcessEventsInDynamicUpdate;
+            keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = new Vector3(1200f, -0.5f, 1200f);
+            floor.transform.localScale = new Vector3(80f, 1f, 80f);
+            cameraObject = new GameObject("Sprint FX test camera");
+            cam = cameraObject.AddComponent<Camera>();
+            cam.fieldOfView = 60f;
+            follow = cameraObject.AddComponent<ThirdPersonCameraController>();
+            Physics.SyncTransforms();
+        }
+
+        public override void TearDown()
+        {
+            try
+            {
+                if (player != null) Object.DestroyImmediate(player);
+                if (cameraObject != null) Object.DestroyImmediate(cameraObject);
+                if (floor != null) Object.DestroyImmediate(floor);
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCaptureDelta;
+                base.TearDown();
+            }
+        }
+
+        private void SetKeys(params UnityEngine.InputSystem.Key[] keys)
+        {
+            UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(keys));
+            UnityEngine.InputSystem.InputSystem.Update();
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineLocalSprint_RaisesFovAndSpeedLines_AndClearsOnIdlePauseStopAndDisable()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Characters/Player.prefab");
+            player = OfflinePlayerFixture.Instantiate(prefab, new Vector3(1200f, 1f, 1200f), Quaternion.identity);
+            follow.SetTarget(player.transform);
+            var fx = cameraObject.GetComponent<SmallArena.Client.UI.SprintSpeedFx>();
+            Assert.That(fx, Is.Not.Null);
+            Assert.That(fx.SortingOrder, Is.GreaterThanOrEqualTo(0).And.LessThan(30));
+            Assert.That(fx.HasRaycastTarget, Is.False);
+
+            // Allow one neutral frame after enable so PlayerInputHandler clears requireNeutral.
+            SetKeys();
+            yield return null;
+
+            // Idle + Shift must NOT trigger speed-lines or FOV boost.
+            SetKeys(UnityEngine.InputSystem.Key.LeftShift);
+            for (var i = 0; i < 15; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.False);
+            Assert.That(cam.fieldOfView, Is.EqualTo(60f).Within(0.05f));
+
+            // Moving + Shift activates speed-lines and smooth FOV boost.
+            SetKeys(UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.LeftShift);
+            for (var i = 0; i < 25; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.True);
+            Assert.That(fx.Intensity, Is.GreaterThan(0.5f));
+            Assert.That(cam.fieldOfView, Is.GreaterThan(63f));
+
+            // Opening pause menu blocks gameplay input and smoothly clears FX + FOV.
+            var input = player.GetComponent<SmallArena.Input.PlayerInputHandler>();
+            input.SetMenuInputBlocked(true);
+            for (var i = 0; i < 40; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.False);
+            Assert.That(fx.Intensity, Is.LessThan(0.01f));
+            Assert.That(cam.fieldOfView, Is.EqualTo(60f).Within(0.2f));
+
+            // Resume + neutral release + sprint again, then stop sprinting by releasing Shift.
+            input.SetMenuInputBlocked(false);
+            SetKeys();
+            yield return null;
+            SetKeys(UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.RightShift);
+            for (var i = 0; i < 25; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.True);
+            Assert.That(cam.fieldOfView, Is.GreaterThan(63f));
+
+            SetKeys(UnityEngine.InputSystem.Key.W);
+            for (var i = 0; i < 40; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.False);
+            Assert.That(cam.fieldOfView, Is.EqualTo(60f).Within(0.2f));
+
+            // Teardown / disable resets immediately.
+            SetKeys(UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.LeftShift);
+            for (var i = 0; i < 20; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.True);
+            follow.enabled = false;
+            Assert.That(fx.IsVisible, Is.False);
+            Assert.That(fx.Intensity, Is.Zero);
+            Assert.That(cam.fieldOfView, Is.EqualTo(60f).Within(0.01f));
+            SetKeys();
+        }
+
+        [UnityTest]
+        public IEnumerator RemotePlayer_NeverActivatesLocalSprintFxOrFovBoost()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Characters/Player.prefab");
+            player = Object.Instantiate(prefab, new Vector3(1200f, 1f, 1200f), Quaternion.identity);
+            var identity = player.GetComponent<Mirror.NetworkIdentity>();
+            typeof(Mirror.NetworkIdentity).GetProperty("isLocalPlayer").SetValue(identity, false);
+            follow.SetTarget(player.transform);
+            var fx = cameraObject.GetComponent<SmallArena.Client.UI.SprintSpeedFx>();
+            SetKeys(UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.LeftShift);
+            for (var i = 0; i < 20; i++) yield return null;
+            Assert.That(follow.Target, Is.Null);
+            Assert.That(fx.IsVisible, Is.False);
+            Assert.That(cam.fieldOfView, Is.EqualTo(60f).Within(0.01f));
+            SetKeys();
+        }
+
+        [UnityTest]
+        public IEnumerator OnlineLocalPlayer_SprintActivatesFx_AndDeathClearsIt()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Characters/Player.prefab");
+            player = Object.Instantiate(prefab, new Vector3(1200f, 1f, 1200f), Quaternion.identity);
+            var identity = player.GetComponent<Mirror.NetworkIdentity>();
+            typeof(Mirror.NetworkIdentity).GetProperty("isLocalPlayer").SetValue(identity, true);
+            typeof(Mirror.NetworkIdentity).GetProperty("isClient").SetValue(identity, true);
+            // Re-enable input handler now that isLocalPlayer is true.
+            var input = player.GetComponent<SmallArena.Input.PlayerInputHandler>();
+            input.enabled = false;
+            input.enabled = true;
+            follow.SetTarget(player.transform);
+            var fx = cameraObject.GetComponent<SmallArena.Client.UI.SprintSpeedFx>();
+
+            SetKeys();
+            yield return null;
+            SetKeys(UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.LeftShift);
+            for (var i = 0; i < 25; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.True);
+            Assert.That(cam.fieldOfView, Is.GreaterThan(63f));
+
+            // Simulate death / inability to act on NetworkHealth.
+            var health = player.GetComponent<SmallArena.Networking.NetworkHealth>();
+            typeof(SmallArena.Networking.NetworkHealth).GetField("result", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(health, SmallArena.Networking.PlayerMatchResult.Defeat);
+            for (var i = 0; i < 40; i++) yield return null;
+            Assert.That(fx.IsVisible, Is.False);
+            Assert.That(cam.fieldOfView, Is.EqualTo(60f).Within(0.2f));
+            SetKeys();
+        }
+    }
+#endif
 }

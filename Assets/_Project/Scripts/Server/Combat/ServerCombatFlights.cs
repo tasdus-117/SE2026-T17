@@ -41,7 +41,11 @@ namespace SmallArena.Server.Combat
             if (muzzleCheck.Contact) origin = new Vector3(muzzleCheck.X, muzzleCheck.Y, muzzleCheck.Z);
             var item = Object.Instantiate(spawner.LootPrefab, origin, Quaternion.identity).GetComponent<NetworkLootItem>();
             item.ConfigureKind(drop?.Kind ?? CombatPickupKind.RangedWeapon);
-            var velocity = direction * (action.IsThrow ? 10 : (float)WeaponProfile.Ranged.ProjectileSpeed) + (action.IsThrow ? Vector3.up * 3 : Vector3.zero);
+            var sprinting = action.IsThrow && attacker != null
+                && attacker.TryGetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>(out var movement)
+                && movement.IsSprinting;
+            var launchSpeed = action.IsThrow ? (float)SprintRules.ThrowSpeed(sprinting) : (float)WeaponProfile.Ranged.ProjectileSpeed;
+            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * (float)SprintRules.ThrowUpwardSpeed : Vector3.zero);
             item.ConfigureFlight(!action.IsThrow, action.SessionId, attacker.netId, action.Sequence, drop?.Ammo ?? 0, drop?.Durability ?? 0, drop?.NextAttackAt ?? 0, velocity);
             var now = NetworkTime.time;
             var flight = new Flight { Item = item, Attacker = attacker, Action = action, Velocity = velocity,

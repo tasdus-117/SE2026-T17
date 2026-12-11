@@ -175,6 +175,53 @@ namespace SmallArena.Tests.PlayMode
             finally { SceneManager.UnloadSceneAsync(scene); }
         }
 
+        [UnityTest]
+        public IEnumerator OfflineSprint_IncreasesSpeedJumpHeightAndDistance_AndIdleShiftDoesNotSprint()
+        {
+            yield return WaitForGround();
+            var controller = player.GetComponent<PlayerController>();
+
+            // Idle + Shift must not be sprinting.
+            SetKeys(Key.LeftShift);
+            yield return null;
+            Assert.That(controller.IsSprinting, Is.False);
+
+            // Moving + Shift moves at moveSpeed * SpeedMultiplier.
+            SetKeys(Key.W, Key.LeftShift);
+            var start = player.transform.position;
+            var elapsed = 0f;
+            for (var frame = 0; frame < 12; frame++) { yield return null; elapsed += Time.deltaTime; }
+            Assert.That(controller.IsSprinting, Is.True);
+            var sprintSpeed = (player.transform.position.z - start.z) / elapsed;
+            Assert.That(sprintSpeed, Is.EqualTo(5f * (float)SmallArena.Domain.SprintRules.SpeedMultiplier).Within(0.15f));
+
+            // Releasing Shift returns immediately to walk speed.
+            SetKeys(Key.W);
+            var walkStart = player.transform.position;
+            var walkElapsed = 0f;
+            for (var frame = 0; frame < 12; frame++) { yield return null; walkElapsed += Time.deltaTime; }
+            Assert.That(controller.IsSprinting, Is.False);
+            Assert.That((player.transform.position.z - walkStart.z) / walkElapsed, Is.EqualTo(5f).Within(0.15f));
+
+            // Sprint + Jump jumps higher and farther than normal jump.
+            var jumpStart = player.transform.position;
+            var peak = jumpStart.y;
+            SetKeys(Key.W, Key.RightShift, Key.Space);
+            yield return null;
+            SetKeys(Key.W, Key.RightShift);
+            var airTime = 0f;
+            while (!character.isGrounded && airTime < 3f)
+            {
+                peak = Mathf.Max(peak, player.transform.position.y);
+                yield return null;
+                airTime += Time.deltaTime;
+            }
+            var expectedHeight = 1.2f * (float)SmallArena.Domain.SprintRules.JumpHeightMultiplier;
+            Assert.That(peak - jumpStart.y, Is.InRange(expectedHeight - 0.15f, expectedHeight + 0.1f));
+            Assert.That(player.transform.position.z - jumpStart.z, Is.GreaterThan(4.5f));
+            SetKeys();
+        }
+
         private IEnumerator WaitForGround()
         {
             var elapsed = 0f;

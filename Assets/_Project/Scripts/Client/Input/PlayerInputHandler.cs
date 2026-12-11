@@ -24,6 +24,7 @@ namespace SmallArena.Input
         private InputAction punch;
         private InputAction interact;
         private InputAction throwWeapon;
+        private InputAction sprint;
         private bool throwPressed;
         private bool jumpPressed;
         private bool punchPressed;
@@ -53,6 +54,7 @@ namespace SmallArena.Input
         private bool LifecycleAllowsInput => !requireNeutral && GameplayContextAllowsInput;
         public Vector2 MoveInput { get => LifecycleAllowsInput ? moveInput : Vector2.zero; private set => moveInput = value; }
         public Vector2 WorldMoveInput => CameraAim.Move(MoveInput, AimCamera);
+        public bool SprintHeld => CanCollectGameplayInput && sprint != null && sprint.IsPressed();
         public Vector2 LookInput => CanCollectGameplayInput && Mouse.current != null && !PointerOverUI()
             ? Mouse.current.delta.ReadValue() : Vector2.zero;
         private Camera AimCamera { get { if (aimCamera == null) aimCamera = Camera.main; return aimCamera; } }
@@ -240,6 +242,7 @@ namespace SmallArena.Input
             punch = gameplay?.FindAction("Punch");
             interact = gameplay?.FindAction("Interact");
             throwWeapon = gameplay?.FindAction("Throw");
+            sprint = gameplay?.FindAction("Sprint");
             if (move == null || move.type != InputActionType.Value || move.expectedControlType != "Vector2"
                 || jump == null || jump.type != InputActionType.Button
                 || punch == null || punch.type != InputActionType.Button
@@ -256,6 +259,7 @@ namespace SmallArena.Input
             punch.wantsInitialStateCheck = false;
             interact.wantsInitialStateCheck = false;
             if (throwWeapon != null) throwWeapon.wantsInitialStateCheck = false;
+            if (sprint != null) sprint.wantsInitialStateCheck = false;
             return true;
         }
 
@@ -288,7 +292,7 @@ namespace SmallArena.Input
             if (!requireNeutral || gameplay == null || !gameplay.enabled) return;
             if (HasHeldControl(move) || HasHeldControl(jump) || HasHeldControl(punch) || HasHeldControl(interact)
                 || Mouse.current != null && Mouse.current.leftButton.isPressed) return;
-            if (HasHeldControl(throwWeapon)) return;
+            if (HasHeldControl(throwWeapon) || HasHeldControl(sprint)) return;
             requireNeutral = false; ClearInput();
         }
         private static bool HasHeldControl(InputAction action)

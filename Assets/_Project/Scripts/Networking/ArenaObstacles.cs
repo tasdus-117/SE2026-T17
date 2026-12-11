@@ -21,9 +21,18 @@ namespace SmallArena.Networking
     {
         public const float FallHeight = -5f;
         public const float Clearance = 0.35f;
-        [SerializeField] private BoxCollider floor = null;
+        [SerializeField] private Collider floor = null;
 #if !UNITY_SERVER
         [SerializeField] private Material material = null;
+        private Material rockMaterial;
+        private Material rockAccentMaterial;
+        private Material barkMaterial;
+        private Material foliageMaterial;
+        private Material foliageLightMaterial;
+        private Mesh trunkMesh;
+        private Mesh boulderMesh;
+        private Mesh cliffRockMesh;
+        private static Mesh cachedSphereMesh;
 #endif
         [SerializeField] private GameObject[] reservedSpawns = new GameObject[0];
         private readonly SyncList<ArenaObstacle> networkLayout = new SyncList<ArenaObstacle>();
@@ -34,7 +43,7 @@ namespace SmallArena.Networking
         private List<ArenaObstacle> offlineLayout = new List<ArenaObstacle>();
         public IReadOnlyList<ArenaObstacle> Layout => NetworkServer.active || NetworkClient.active ? networkLayout : offlineLayout;
         public IReadOnlyList<Bounds> ReservedBounds => GetReservations();
-        public BoxCollider FloorCollider => floor;
+        public Collider FloorCollider => floor;
 
         private void Awake()
         {
@@ -51,6 +60,7 @@ namespace SmallArena.Networking
 
         private void Generate(bool networked)
         {
+            if (floor != null && floor.TryGetComponent<ArenaTerrainSurface>(out var terrain)) terrain.EnsureBuilt();
             obstacleSeed = Guid.NewGuid().GetHashCode(); hasObstacleSeed = true;
             var generated = CreateLayout(obstacleSeed, ColliderBounds(floor, floor.transform.position), GetReservations());
             if (networked) foreach (var obstacle in generated) networkLayout.Add(obstacle);
@@ -85,6 +95,8 @@ namespace SmallArena.Networking
             else if (collider is BoxCollider box) { center = box.center; size = box.size; }
             else if (collider is CapsuleCollider capsule)
             { center = capsule.center; size = Vector3.one * capsule.radius * 2; size[capsule.direction] = Mathf.Max(capsule.height, capsule.radius * 2); }
+            else if (collider is MeshCollider meshCollider && meshCollider.sharedMesh != null)
+            { var meshBounds = meshCollider.sharedMesh.bounds; center = meshBounds.center; size = meshBounds.size; }
             else throw new InvalidOperationException("Unsupported spawn collider: " + collider);
             var scale = collider.transform.lossyScale;
             size = Vector3.Scale(size, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
@@ -100,38 +112,62 @@ namespace SmallArena.Networking
         public static List<ArenaObstacle> CreateLayout(int seed, Bounds surface, IReadOnlyList<Bounds> reservations)
         {
             var random = new System.Random(seed);
-            var count = random.Next(3, 7);
+            var centerCount = random.Next(4, 8);
             var shapes = new[] { PrimitiveType.Cube, PrimitiveType.Sphere, PrimitiveType.Capsule };
             var firstShape = random.Next(3);
             var result = new List<ArenaObstacle>();
-            for (var index = 0; index < count; index++)
+            var centerIsland = SmallArena.Domain.ArenaTerrain.Islands[0];
+            for (var index = 0; index < centerCount; index++)
             {
                 var shape = shapes[index == 0 ? firstShape : index == 1 ? (firstShape + random.Next(1, 3)) % 3 : random.Next(3)];
-                var diameter = 0.9f + (float)random.NextDouble() * 1.1f;
-                var height = shape == PrimitiveType.Sphere ? diameter : shape == PrimitiveType.Capsule
-                    ? diameter * (1.2f + (float)random.NextDouble()) : 1f + (float)random.NextDouble() * 1.8f;
-                var size = new Vector3(diameter, height, shape == PrimitiveType.Cube ? 0.9f + (float)random.NextDouble() * 1.1f : diameter);
-                var placed = false;
-                for (var attempt = 0; attempt < 4096; attempt++)
+                PlaceOnIsland(centerIsland, shape, random, reservations, result);
+            }
+            for (var islandIndex = 1; islandIndex < SmallArena.Domain.ArenaTerrain.Islands.Count; islandIndex++)
+            {
+                var island = SmallArena.Domain.ArenaTerrain.Islands[islandIndex];
+                for (var n = 0; n < 2; n++)
                 {
-                    var available = surface.size - size - Vector3.one * (2 * Clearance);
-                    if (available.x <= 0 || available.z <= 0) break;
-                    var position = new Vector3(surface.center.x + ((float)random.NextDouble() - 0.5f) * available.x,
-                        surface.max.y + height * 0.5f, surface.center.z + ((float)random.NextDouble() - 0.5f) * available.z);
-                    var candidate = new ArenaObstacle { Shape = shape, Position = position, Size = size };
-                    var padded = candidate.Bounds;
-                    padded.Expand(Clearance * 2);
-                    var blocked = false;
-                    foreach (var reserved in reservations)
-                        if (OverlapsHorizontal(padded, reserved)) { blocked = true; break; }
-                    foreach (var previous in result)
-                        if (OverlapsHorizontal(padded, previous.Bounds)) { blocked = true; break; }
-                    if (blocked) continue;
-                    result.Add(candidate); placed = true; break;
+                    var shape = shapes[random.Next(3)];
+                    PlaceOnIsland(island, shape, random, reservations, result);
                 }
-                if (!placed) throw new InvalidOperationException("Arena cannot fit the requested obstacles with spawn clearance.");
             }
             return result;
+        }
+
+        private static void PlaceOnIsland(SmallArena.Domain.ArenaTerrain.IslandShape island, PrimitiveType shape,
+            System.Random random, IReadOnlyList<Bounds> reservations, List<ArenaObstacle> result)
+        {
+            var diameter = shape == PrimitiveType.Capsule
+                ? 0.55f + (float)random.NextDouble() * 0.35f
+                : 0.9f + (float)random.NextDouble() * 1.1f;
+            var height = shape == PrimitiveType.Sphere ? diameter : shape == PrimitiveType.Capsule
+                ? 1.8f + (float)random.NextDouble() * 1.2f : 1f + (float)random.NextDouble() * 1.8f;
+            var size = new Vector3(diameter, height, shape == PrimitiveType.Cube ? 0.9f + (float)random.NextDouble() * 1.1f : diameter);
+            var halfX = size.x * 0.5f;
+            var halfZ = size.z * 0.5f;
+            var availableX = (float)island.SizeX - size.x - 2 * Clearance;
+            var availableZ = (float)island.SizeZ - size.z - 2 * Clearance;
+            for (var attempt = 0; attempt < 4096; attempt++)
+            {
+                if (availableX <= 0 || availableZ <= 0) break;
+                var x = (float)island.MinX + halfX + Clearance + (float)random.NextDouble() * availableX;
+                var z = (float)island.MinZ + halfZ + Clearance + (float)random.NextDouble() * availableZ;
+                if (!island.ContainsFootprint(x - halfX, z - halfZ, x + halfX, z + halfZ, Clearance)) continue;
+                var baseY = (float)SmallArena.Domain.ArenaTerrain.MinHeight(
+                    x - halfX, z - halfZ, x + halfX, z + halfZ);
+                var candidate = new ArenaObstacle { Shape = shape, Position = new Vector3(x, baseY + height * 0.5f, z), Size = size };
+                var padded = candidate.Bounds;
+                padded.Expand(Clearance * 2);
+                var blocked = false;
+                foreach (var reserved in reservations)
+                    if (OverlapsHorizontal(padded, reserved)) { blocked = true; break; }
+                foreach (var previous in result)
+                    if (OverlapsHorizontal(padded, previous.Bounds)) { blocked = true; break; }
+                if (blocked) continue;
+                result.Add(candidate);
+                return;
+            }
+            throw new InvalidOperationException("Arena cannot fit the requested obstacles with spawn clearance.");
         }
 
         private static bool OverlapsHorizontal(Bounds a, Bounds b) =>
@@ -163,10 +199,231 @@ namespace SmallArena.Networking
                 root.transform.localScale = obstacle.Shape == PrimitiveType.Capsule
                     ? new Vector3(obstacle.Size.x, obstacle.Size.y / 2, obstacle.Size.z) : obstacle.Size;
 #if !UNITY_SERVER
-                root.GetComponent<Renderer>().sharedMaterial = material;
+                ApplyObstacleVisual(root, obstacle);
 #endif
             }
             Physics.SyncTransforms();
         }
+
+#if !UNITY_SERVER
+        private void EnsureObstacleMaterials()
+        {
+            if (rockMaterial != null) return;
+            rockMaterial = MakeObstacleMaterial("ObstacleRock", new Color(0.50f, 0.49f, 0.45f, 1f), 0.08f);
+            rockAccentMaterial = MakeObstacleMaterial("ObstacleRockAccent", new Color(0.38f, 0.39f, 0.36f, 1f), 0.06f);
+            barkMaterial = MakeObstacleMaterial("ObstacleTreeBark", new Color(0.42f, 0.27f, 0.15f, 1f), 0.06f);
+            foliageMaterial = MakeObstacleMaterial("ObstacleTreeFoliage", new Color(0.18f, 0.50f, 0.20f, 1f), 0.12f);
+            foliageLightMaterial = MakeObstacleMaterial("ObstacleTreeFoliageLight", new Color(0.28f, 0.62f, 0.25f, 1f), 0.14f);
+            trunkMesh = BuildTrunkMesh();
+            boulderMesh = BuildFacetedRockMesh(isPillar: false);
+            cliffRockMesh = BuildFacetedRockMesh(isPillar: true);
+        }
+
+        private Material MakeObstacleMaterial(string matName, Color color, float smoothness)
+        {
+            var mat = material != null
+                ? new Material(material)
+                : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            mat.name = matName;
+            mat.SetColor("_BaseColor", color);
+            mat.SetColor("_Color", color);
+            mat.SetFloat("_Smoothness", smoothness);
+            return mat;
+        }
+
+        private static Mesh SharedPrimitiveMesh(PrimitiveType primitive, ref Mesh cache)
+        {
+            if (cache != null) return cache;
+            var temp = GameObject.CreatePrimitive(primitive);
+            cache = temp.GetComponent<MeshFilter>().sharedMesh;
+            DestroyImmediate(temp);
+            return cache;
+        }
+
+        private static Mesh BuildTrunkMesh()
+        {
+            const int sides = 10;
+            // Local capsule space spans y in [-1, 1]; taper from flared roots to slender upper trunk.
+            var rings = new[]
+            {
+                (-1.00f, 0.46f),
+                (-0.72f, 0.43f),
+                ( 0.15f, 0.40f),
+                ( 0.92f, 0.34f)
+            };
+            var verts = new List<Vector3>(rings.Length * (sides + 1) + sides + 2);
+            var tris = new List<int>((rings.Length - 1) * sides * 6 + sides * 3);
+            for (var r = 0; r < rings.Length; r++)
+            {
+                var (y, radius) = rings[r];
+                for (var s = 0; s <= sides; s++)
+                {
+                    var a = s * Mathf.PI * 2f / sides;
+                    var flare = r == 0 ? 1f + 0.08f * Mathf.Cos(a * 5f) : 1f;
+                    verts.Add(new Vector3(Mathf.Cos(a) * radius * flare, y, Mathf.Sin(a) * radius * flare));
+                }
+            }
+            var stride = sides + 1;
+            for (var r = 0; r < rings.Length - 1; r++)
+            {
+                for (var s = 0; s < sides; s++)
+                {
+                    var v00 = r * stride + s;
+                    var v10 = v00 + 1;
+                    var v01 = v00 + stride;
+                    var v11 = v01 + 1;
+                    // Outward winding around +Y cylinder axis.
+                    tris.Add(v00); tris.Add(v01); tris.Add(v10);
+                    tris.Add(v10); tris.Add(v01); tris.Add(v11);
+                }
+            }
+            var topCenter = verts.Count;
+            var topY = rings[rings.Length - 1].Item1;
+            var topR = rings[rings.Length - 1].Item2;
+            verts.Add(new Vector3(0f, topY, 0f));
+            var ringStart = verts.Count;
+            for (var s = 0; s <= sides; s++)
+            {
+                var a = s * Mathf.PI * 2f / sides;
+                verts.Add(new Vector3(Mathf.Cos(a) * topR, topY, Mathf.Sin(a) * topR));
+            }
+            for (var s = 0; s < sides; s++)
+            {
+                tris.Add(topCenter); tris.Add(ringStart + s + 1); tris.Add(ringStart + s);
+            }
+            var mesh = new Mesh { name = "ObstacleTrunkMesh" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static Mesh BuildFacetedRockMesh(bool isPillar)
+        {
+            const int slices = 8;
+            var rings = isPillar
+                ? new[] { (-0.50f, 0.50f), (-0.15f, 0.48f), (0.30f, 0.43f), (0.50f, 0.30f) }
+                : new[] { (-0.48f, 0.24f), (-0.20f, 0.48f), (0.18f, 0.46f), (0.48f, 0.22f) };
+            var grid = new Vector3[rings.Length, slices];
+            for (var r = 0; r < rings.Length; r++)
+            {
+                var (y, radius) = rings[r];
+                for (var s = 0; s < slices; s++)
+                {
+                    var a = (s + (r % 2) * 0.35f) * Mathf.PI * 2f / slices;
+                    var jitter = 0.88f + 0.20f * Mathf.Abs(Mathf.Sin(a * 3f + r * 1.7f));
+                    var rad = radius * jitter;
+                    grid[r, s] = new Vector3(Mathf.Cos(a) * rad, y, Mathf.Sin(a) * rad);
+                }
+            }
+            // Flat-shaded triangles (unshared vertices) give crisp stylized rock facets.
+            var verts = new List<Vector3>(300);
+            var tris = new List<int>(300);
+            void AddTri(Vector3 p0, Vector3 p1, Vector3 p2)
+            {
+                var i = verts.Count;
+                verts.Add(p0); verts.Add(p1); verts.Add(p2);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            }
+            for (var r = 0; r < rings.Length - 1; r++)
+            {
+                for (var s = 0; s < slices; s++)
+                {
+                    var next = (s + 1) % slices;
+                    var a = grid[r, s];
+                    var b = grid[r, next];
+                    var c = grid[r + 1, s];
+                    var d = grid[r + 1, next];
+                    AddTri(a, c, b);
+                    AddTri(b, c, d);
+                }
+            }
+            var topPole = new Vector3(0f, 0.50f, 0f);
+            var botPole = new Vector3(0f, -0.50f, 0f);
+            for (var s = 0; s < slices; s++)
+            {
+                var next = (s + 1) % slices;
+                AddTri(topPole, grid[rings.Length - 1, next], grid[rings.Length - 1, s]);
+                AddTri(botPole, grid[0, s], grid[0, next]);
+            }
+            var mesh = new Mesh { name = isPillar ? "ObstacleCliffMesh" : "ObstacleBoulderMesh" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void ApplyObstacleVisual(GameObject root, ArenaObstacle obstacle)
+        {
+            EnsureObstacleMaterials();
+            var filter = root.GetComponent<MeshFilter>();
+            var renderer = root.GetComponent<MeshRenderer>();
+            var s = root.transform.localScale;
+            var invScale = new Vector3(1f / Mathf.Max(0.01f, s.x), 1f / Mathf.Max(0.01f, s.y), 1f / Mathf.Max(0.01f, s.z));
+
+            if (obstacle.Shape == PrimitiveType.Capsule)
+            {
+                filter.sharedMesh = trunkMesh;
+                renderer.sharedMaterial = barkMaterial;
+                // Decorative tree canopy: compensated to world meters so foliage puffs stay round and proportional.
+                var canopy = new GameObject("TreeCanopy");
+                canopy.layer = 0;
+                canopy.transform.SetParent(root.transform, false);
+                canopy.transform.localScale = invScale;
+                var sphereMesh = SharedPrimitiveMesh(PrimitiveType.Sphere, ref cachedSphereMesh);
+                var crownY = obstacle.Size.y * 0.44f;
+                var r = Mathf.Clamp(obstacle.Size.x * 0.72f, 0.85f, 1.35f);
+                AddVisualPart(canopy.transform, "CrownMain", sphereMesh, foliageMaterial,
+                    new Vector3(0f, crownY + r * 0.28f, 0f), new Vector3(r * 1.25f, r * 1.05f, r * 1.25f));
+                for (var b = 0; b < 3; b++)
+                {
+                    var ang = b * Mathf.PI * 2f / 3f + 0.4f;
+                    AddVisualPart(canopy.transform, "CrownSide" + b, sphereMesh, foliageMaterial,
+                        new Vector3(Mathf.Cos(ang) * r * 0.46f, crownY + r * 0.14f, Mathf.Sin(ang) * r * 0.46f),
+                        new Vector3(r * 0.90f, r * 0.78f, r * 0.90f));
+                }
+                AddVisualPart(canopy.transform, "CrownTop", sphereMesh, foliageLightMaterial,
+                    new Vector3(r * 0.06f, crownY + r * 0.62f, -r * 0.05f), new Vector3(r * 0.86f, r * 0.76f, r * 0.86f));
+                return;
+            }
+
+            filter.sharedMesh = obstacle.Shape == PrimitiveType.Sphere ? boulderMesh : cliffRockMesh;
+            renderer.sharedMaterial = rockMaterial;
+            var detail = new GameObject("RockDetail");
+            detail.layer = 0;
+            detail.transform.SetParent(root.transform, false);
+            detail.transform.localScale = invScale;
+            var baseY = -obstacle.Size.y * 0.5f;
+            var sideScale = Mathf.Min(obstacle.Size.x, obstacle.Size.z) * 0.55f;
+            AddVisualPart(detail.transform, "RockButtress", boulderMesh, rockAccentMaterial,
+                new Vector3(obstacle.Size.x * 0.30f, baseY + sideScale * 0.42f, -obstacle.Size.z * 0.22f),
+                new Vector3(sideScale, sideScale * 0.85f, sideScale * 0.9f));
+        }
+
+        private static void AddVisualPart(Transform parent, string name, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale)
+        {
+            var part = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+            part.layer = 0;
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = localPos;
+            part.transform.localScale = localScale;
+            part.GetComponent<MeshFilter>().sharedMesh = mesh;
+            part.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        }
+
+        private void OnDestroy()
+        {
+            if (rockMaterial != null) { Destroy(rockMaterial); rockMaterial = null; }
+            if (rockAccentMaterial != null) { Destroy(rockAccentMaterial); rockAccentMaterial = null; }
+            if (barkMaterial != null) { Destroy(barkMaterial); barkMaterial = null; }
+            if (foliageMaterial != null) { Destroy(foliageMaterial); foliageMaterial = null; }
+            if (foliageLightMaterial != null) { Destroy(foliageLightMaterial); foliageLightMaterial = null; }
+            if (trunkMesh != null) { Destroy(trunkMesh); trunkMesh = null; }
+            if (boulderMesh != null) { Destroy(boulderMesh); boulderMesh = null; }
+            if (cliffRockMesh != null) { Destroy(cliffRockMesh); cliffRockMesh = null; }
+        }
+#endif
     }
 }

@@ -249,6 +249,141 @@ namespace SmallArena.Tests.EditMode
             tracker.DropOnMap("B"); Assert.That(tracker.MapItemLost(), Is.True);
             Assert.That(tracker.MapItemLost(), Is.False); Assert.That(tracker.RemainingSeconds, Is.EqualTo(30));
         }
+        [Test] public void SprintRulesRequireMovementAndScaleSpeedJumpAndThrow()
+        {
+            Assert.That(SprintRules.IsActive(false, 1, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 1e-4, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0.002, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0.49, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0.5, 0), Is.True);
+            Assert.That(SprintRules.IsActive(true, double.NaN, 1), Is.False);
+            Assert.That(SprintRules.IsActive(true, 1, 0), Is.True);
+            Assert.That(SprintRules.IsActive(true, 0, -0.5), Is.True);
+            Assert.That(SprintRules.SpeedMultiplier, Is.GreaterThan(1));
+            Assert.That(SprintRules.JumpHeightMultiplier, Is.GreaterThan(1));
+            Assert.That(SprintRules.ThrowSpeedMultiplier, Is.GreaterThan(1));
+            Assert.That(SprintRules.ThrowSpeed(false), Is.EqualTo(SprintRules.BaseThrowSpeed));
+            Assert.That(SprintRules.ThrowSpeed(true), Is.EqualTo(SprintRules.BaseThrowSpeed * SprintRules.ThrowSpeedMultiplier).Within(1e-9));
+        }
+        [Test] public void ArenaTerrainHeightIsDeterministicZeroAtSpawnsAndGentleSlope()
+        {
+            var spawns = new[] { (0d, -4d), (0d, 4d), (-3d, 0d), (-6d, -6d), (6d, -6d), (-6d, 6d), (6d, 6d) };
+            var center = ArenaTerrain.Islands[0];
+            foreach (var (sx, sz) in spawns)
+            {
+                Assert.That(center.Contains(sx, sz, 1.5), Is.True, $"Spawn ({sx}, {sz}) must sit safely inside center island.");
+                Assert.That(ArenaTerrain.Height(sx, sz), Is.EqualTo(0d).Within(1e-6), $"Spawn ({sx}, {sz}) must sit at y=0.");
+            }
+
+            var islandPeaks = new double[ArenaTerrain.Islands.Count];
+            var islandValleys = new double[ArenaTerrain.Islands.Count];
+            var islandRanges = new double[ArenaTerrain.Islands.Count];
+            var maxSlope = 0d;
+            const double step = 0.35;
+
+            for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
+            {
+                var island = ArenaTerrain.Islands[i];
+                var min = double.PositiveInfinity;
+                var max = double.NegativeInfinity;
+                var gentleCount = 0;
+                var insideCount = 0;
+                for (var x = island.MinX; x <= island.MaxX; x += step)
+                    for (var z = island.MinZ; z <= island.MaxZ; z += step)
+                    {
+                        if (!island.Contains(x, z)) continue;
+                        insideCount++;
+                        var h = ArenaTerrain.Height(x, z);
+                        Assert.That(h, Is.EqualTo(island.HeightAt(x, z)).Within(1e-9));
+                        if (h < min) min = h;
+                        if (h > max) max = h;
+                        if (island.Contains(x + step, z) && island.Contains(x, z + step))
+                        {
+                            var dx = (ArenaTerrain.Height(x + step, z) - h) / step;
+                            var dz = (ArenaTerrain.Height(x, z + step) - h) / step;
+                            var slope = Math.Sqrt(dx * dx + dz * dz);
+                            if (slope > maxSlope) maxSlope = slope;
+                            if (slope < 0.42) gentleCount++;
+                        }
+                    }
+                Assert.That(insideCount, Is.GreaterThan(200), $"Island {i} must have expanded playable area.");
+                Assert.That(gentleCount, Is.GreaterThan(insideCount / 2), $"Island {i} must retain ample gentle ground for loot normal.y >= 0.9.");
+                islandPeaks[i] = max;
+                islandValleys[i] = min;
+                islandRanges[i] = max - min;
+                Assert.That(islandRanges[i], Is.GreaterThanOrEqualTo(0.45), $"Island {i} must have noticeable relief.");
+            }
+
+            Assert.That(maxSlope, Is.LessThan(0.45), "Terrain slope across all islands must stay well below CharacterController slopeLimit.");
+            // Verify distinct relief kinds and noticeably different vertical profiles across islands.
+            var distinctKinds = new System.Collections.Generic.HashSet<IslandReliefKind>();
+            foreach (var island in ArenaTerrain.Islands) distinctKinds.Add(island.Relief);
+            Assert.That(distinctKinds.Count, Is.EqualTo(ArenaTerrain.Islands.Count));
+            Assert.That(islandPeaks[1], Is.GreaterThan(islandPeaks[0] + 0.35), "North twin hills must rise higher than the center meadow.");
+            Assert.That(islandValleys[2], Is.LessThan(islandValleys[0] - 0.15), "South crater bowl must dip lower than the center meadow.");
+            Assert.That(islandPeaks[4], Is.GreaterThan(islandPeaks[0] + 0.35), "West stepped plateau must rise above the center meadow.");
+
+            var boxMin = ArenaTerrain.MinHeight(-1.5, 0.5, 1.5, 3.5);
+            Assert.That(boxMin, Is.LessThanOrEqualTo(ArenaTerrain.Height(0, 2) + 1e-6));
+            Assert.That(boxMin, Is.LessThanOrEqualTo(ArenaTerrain.Height(-1.5, 0.5) + 1e-6));
+        }
+        [Test] public void FiveOrganicIslandsAreNonRectangularExpandedAndHaveClearableJumpGaps()
+        {
+            Assert.That(ArenaTerrain.Islands.Count, Is.EqualTo(5));
+            Assert.That(ArenaTerrain.TotalHalfExtent, Is.GreaterThan(22.0), "Expanded arena must exceed the old 18.4m extent.");
+
+            // Each island must be non-rectangular: bounding-box corners lie outside its real contour and RadiusAt varies.
+            var totalArea = 0d;
+            for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
+            {
+                var island = ArenaTerrain.Islands[i];
+                Assert.That(ArenaTerrain.ContainsHorizontal(island.CenterX, island.CenterZ), Is.True);
+                var minR = double.PositiveInfinity;
+                var maxR = double.NegativeInfinity;
+                var areaSum = 0d;
+                const int samples = 180;
+                for (var s = 0; s < samples; s++)
+                {
+                    var theta = s * 2.0 * Math.PI / samples;
+                    var r = island.RadiusAt(theta);
+                    if (r < minR) minR = r;
+                    if (r > maxR) maxR = r;
+                    areaSum += 0.5 * r * r * (2.0 * Math.PI / samples);
+                }
+                totalArea += areaSum;
+                Assert.That(maxR - minR, Is.GreaterThan(1.5), $"Island {i} must have organic non-circular/non-square radius variation.");
+                var cornersOutside = 0;
+                if (!island.Contains(island.MinX + 0.1, island.MinZ + 0.1)) cornersOutside++;
+                if (!island.Contains(island.MaxX - 0.1, island.MinZ + 0.1)) cornersOutside++;
+                if (!island.Contains(island.MinX + 0.1, island.MaxZ - 0.1)) cornersOutside++;
+                if (!island.Contains(island.MaxX - 0.1, island.MaxZ - 0.1)) cornersOutside++;
+                Assert.That(cornersOutside, Is.GreaterThanOrEqualTo(3), $"Island {i} must not be a rectangle.");
+            }
+            Assert.That(totalArea, Is.GreaterThan(850.0), "Total playable area must be expanded substantially beyond the old 576 m^2.");
+
+            // Verify exact pairwise boundary gaps: center-to-satellite within [2.2, 2.6]m, no islands overlap.
+            var center = ArenaTerrain.Islands[0];
+            for (var i = 1; i < ArenaTerrain.Islands.Count; i++)
+            {
+                var sat = ArenaTerrain.Islands[i];
+                var minGap = ArenaTerrain.MinimumBoundaryDistance(center, sat);
+                Assert.That(minGap, Is.InRange(2.2, 2.6), $"Gap between center and island {i} must stay clearable.");
+                for (var j = i + 1; j < ArenaTerrain.Islands.Count; j++)
+                    Assert.That(ArenaTerrain.MinimumBoundaryDistance(sat, ArenaTerrain.Islands[j]), Is.GreaterThan(2.0), $"Satellite islands {i} and {j} must not overlap.");
+            }
+
+            Assert.That(ArenaTerrain.GapMidpoints.Count, Is.EqualTo(4));
+            foreach (var gap in ArenaTerrain.GapMidpoints)
+                Assert.That(ArenaTerrain.ContainsHorizontal(gap.X, gap.Z), Is.False, $"Gap ({gap.X}, {gap.Z}) must be open void.");
+
+            var walkJump = SprintRules.JumpDistance(5.0, 1.2, -20.0);
+            var sprintJump = SprintRules.JumpDistance(5.0 * SprintRules.SpeedMultiplier, 1.2 * SprintRules.JumpHeightMultiplier, -20.0);
+            Assert.That(ArenaTerrain.JumpGap, Is.InRange(2.2d, 2.6d));
+            Assert.That(walkJump, Is.GreaterThan(ArenaTerrain.JumpGap + 0.5d));
+            Assert.That(sprintJump, Is.GreaterThan(ArenaTerrain.JumpGap * 2.0d));
+            Assert.That(ArenaTerrain.IslandBottomY, Is.GreaterThan(-5.0d));
+        }
         private static MatchSessionRuntime Match(bool ranged = true)
         {
             var match = new MatchSessionRuntime("ballistics", new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,

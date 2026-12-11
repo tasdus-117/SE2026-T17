@@ -23,6 +23,7 @@ namespace SmallArena.Player
         private double nextAttackAt, poseUntil;
         private ulong sequence;
         private ICombatInputSource inputSource;
+        private ISprintStateSource sprintSource;
         private NetworkIdentity netIdentity;
         private Health health;
         private CombatLoadout loadout = CombatLoadout.Empty;
@@ -94,6 +95,7 @@ namespace SmallArena.Player
                 foreach (var component in GetComponents<MonoBehaviour>())
                     if (component is ICombatInputSource) { inputHandler = component; break; }
             inputSource = inputHandler as ICombatInputSource;
+            sprintSource = GetComponent<ISprintStateSource>();
         }
         private void Update()
         {
@@ -196,7 +198,8 @@ namespace SmallArena.Player
             var origin = transform.position + new Vector3(0, .25f, 0) - Vector3.Cross(Vector3.up, direction) * .42f + direction * .65f;
             var action = CreateAction(old.Mode, origin, origin + direction * 10, 1, true);
             action.Kind = old.Kind;
-            flights.Launch(action, direction, drop); AttackExecuted?.Invoke(action); return true;
+            var sprinting = sprintSource != null && sprintSource.IsSprinting;
+            flights.Launch(action, direction, drop, sprinting); AttackExecuted?.Invoke(action); return true;
         }
         private AttackExecutedEvent CreateAction(WeaponMode weapon, Vector3 origin, Vector3 end, int damage, bool isThrow) => new AttackExecutedEvent
         {

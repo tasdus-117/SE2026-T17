@@ -10,7 +10,7 @@ namespace SmallArena.Client
     /// <summary>Local character locomotion from input intent; no combat or match rules.</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(CharacterController), typeof(PlayerInputHandler))]
-    public sealed class PlayerController : MonoBehaviour, IMovementReadiness, IMatchEndParticipant, IMatchGameplayParticipant
+    public sealed class PlayerController : MonoBehaviour, IMovementReadiness, IMatchEndParticipant, IMatchGameplayParticipant, ISprintStateSource
     {
         [SerializeField] private CharacterController characterController;
         [SerializeField] private PlayerInputHandler inputHandler;
@@ -31,16 +31,17 @@ namespace SmallArena.Client
 
         public bool IsMovementReady => isActiveAndEnabled && characterController != null
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;
+        public bool IsSprinting { get; private set; }
 
-        public void EndMatch() => enabled = false;
-        public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) { verticalVelocity = 0; impulse.Clear(); } }
+        public void EndMatch() { IsSprinting = false; enabled = false; }
+        public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) { IsSprinting = false; verticalVelocity = 0; impulse.Clear(); } }
 
         private void Reset() => BindComponents();
 
         private void Awake() => BindComponents();
 
-        private void OnEnable() { verticalVelocity = 0f; impulse.Clear(); if (motionSource != null) motionSource.ImpulseAccepted += AcceptImpulse; }
-        private void OnDisable() { if (motionSource != null) motionSource.ImpulseAccepted -= AcceptImpulse; impulse.Clear(); }
+        private void OnEnable() { IsSprinting = false; verticalVelocity = 0f; impulse.Clear(); if (motionSource != null) motionSource.ImpulseAccepted += AcceptImpulse; }
+        private void OnDisable() { IsSprinting = false; if (motionSource != null) motionSource.ImpulseAccepted -= AcceptImpulse; impulse.Clear(); }
 
         private void BindComponents()
         {
@@ -56,25 +57,30 @@ namespace SmallArena.Client
         {
             if (netIdentity != null)
             {
+                IsSprinting = false;
                 if (netIdentity.isLocalPlayer && networkMovement != null)
-                    networkMovement.SubmitInput(inputHandler.WorldMoveInput, inputHandler.ConsumeJumpPressed());
+                    networkMovement.SubmitInput(inputHandler.WorldMoveInput, inputHandler.ConsumeJumpPressed(), inputHandler.SprintHeld);
                 return;
             }
             // Keep input/readiness initialized, but discard jump intent while startup is blocked.
-            if (!gameplayAllowed) { inputHandler.ConsumeJumpPressed(); return; }
+            if (!gameplayAllowed) { IsSprinting = false; inputHandler.ConsumeJumpPressed(); return; }
             var moveInput = inputHandler.WorldMoveInput;
-            var moveDir = new Vector3(moveInput.x, 0f, moveInput.y) * moveSpeed;
+            var sprinting = SprintRules.IsActive(inputHandler.SprintHeld, moveInput.x, moveInput.y);
+            IsSprinting = sprinting;
+            var speed = sprinting ? moveSpeed * (float)SprintRules.SpeedMultiplier : moveSpeed;
+            var moveDir = new Vector3(moveInput.x, 0f, moveInput.y) * speed;
             if (moveDir.sqrMagnitude > .000001f && (combatPresentation == null || !combatPresentation.AttackPoseActive))
                 transform.rotation = Quaternion.LookRotation(moveDir);
 
             // Consume even in the air: an ignored press must not jump on landing.
             var jumpPressed = inputHandler.ConsumeJumpPressed();
-            if (!characterController.enabled) return;
+            if (!characterController.enabled) { IsSprinting = false; return; }
 
             var grounded = characterController.isGrounded;
             if (grounded && verticalVelocity < 0f) verticalVelocity = groundedGravity;
+            var effectiveJumpHeight = sprinting ? jumpHeight * (float)SprintRules.JumpHeightMultiplier : jumpHeight;
             if (grounded && jumpPressed)
-                verticalVelocity = Mathf.Sqrt(2f * jumpHeight * Mathf.Abs(gravity));
+                verticalVelocity = Mathf.Sqrt(2f * effectiveJumpHeight * Mathf.Abs(gravity));
 
             verticalVelocity += gravity * Time.deltaTime;
             var motion = (moveDir + Vector3.up * verticalVelocity) * Time.deltaTime;

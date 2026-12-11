@@ -1,5 +1,11 @@
 # Khung tài liệu giao thức
 
+## Arena islands & sprint — protocol 7
+
+`ReconnectProtocol.Version` is bumped `6 -> 7` because `MovementInput` adds `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v6 peers are rejected at the admission and reconnect handshake.
+
+Server-authoritative sprint (`SprintRules.IsActive`) requires `|move|^2 >= 0.25` (`|move| >= 0.5`) so idle and sub-threshold analog/crafted inputs never activate sprint speed, jump, or throw scaling. `SprintRules.ThrowUpwardSpeed` is `3.5` for terrain-rise clearance across the 5-island arena.
+
 ## Expressive combat — approved extension, protocol 6
 
 The expressive-combat implementation extends the existing weapon and reconnect

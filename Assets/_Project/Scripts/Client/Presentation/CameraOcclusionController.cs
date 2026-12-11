@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using SmallArena.Networking;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -23,7 +25,7 @@ namespace SmallArena.Client.Presentation
         private readonly HashSet<Renderer> obstructing = new HashSet<Renderer>();
         private readonly List<Renderer> restored = new List<Renderer>();
         private RaycastHit[] hits = new RaycastHit[32];
-        private readonly Dictionary<Collider, Renderer> hitRenderers = new Dictionary<Collider, Renderer>();
+        private readonly Dictionary<Collider, Renderer[]> hitRenderers = new Dictionary<Collider, Renderer[]>();
 
         private void Awake() => follow = GetComponent<ThirdPersonCameraController>();
 
@@ -88,15 +90,21 @@ namespace SmallArena.Client.Presentation
             for (var index = 0; index < count; index++)
             {
                 var collider = hits[index].collider;
-                if (!hitRenderers.TryGetValue(collider, out var renderer))
+                if (!hitRenderers.TryGetValue(collider, out var renderers))
                 {
-                    renderer = collider.GetComponent<Renderer>();
-                    hitRenderers.Add(collider, renderer);
+                    // Never hide the arena ground mesh or its grass tufts when low rays graze hills or crater rims.
+                    renderers = collider.TryGetComponent<ArenaTerrainSurface>(out _)
+                        ? Array.Empty<Renderer>()
+                        : collider.GetComponentsInChildren<Renderer>();
+                    hitRenderers.Add(collider, renderers);
                 }
-                if (renderer == null) continue;
-                obstructing.Add(renderer);
-                if (!hidden.ContainsKey(renderer)) hidden.Add(renderer, renderer.shadowCastingMode);
-                renderer.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+                foreach (var renderer in renderers)
+                {
+                    if (renderer == null) continue;
+                    obstructing.Add(renderer);
+                    if (!hidden.ContainsKey(renderer)) hidden.Add(renderer, renderer.shadowCastingMode);
+                    renderer.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+                }
             }
         }
 

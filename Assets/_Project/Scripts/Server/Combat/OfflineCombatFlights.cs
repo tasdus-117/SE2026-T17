@@ -23,7 +23,7 @@ namespace SmallArena.Server.Combat
         private readonly List<Flight> flights = new List<Flight>(64);
         public OfflineCombatFlights(CombatController owner) { this.owner = owner; }
         public bool CanLaunch => flights.Count < Ballistics.MaximumRoundObjects;
-        public void Launch(AttackExecutedEvent action, Vector3 direction, CombatWeaponDrop? drop)
+        public void Launch(AttackExecutedEvent action, Vector3 direction, CombatWeaponDrop? drop, bool sprinting = false)
         {
             var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
             var chest = owner.transform.position + new Vector3(0, .25f, 0);
@@ -32,8 +32,8 @@ namespace SmallArena.Server.Combat
             if (muzzle.Contact) origin = muzzle.Point;
             var item = WeaponPickup.Create(owner.PickupTemplate, origin, drop?.Kind ?? CombatPickupKind.RangedWeapon, owner.RoundObjectParent);
             if (drop.HasValue) item.ConfigureDropped(drop.Value);
-            var velocity = direction * (action.IsThrow ? 10 : (float)WeaponProfile.Ranged.ProjectileSpeed)
-                + (action.IsThrow ? Vector3.up * 3 : Vector3.zero);
+            var launchSpeed = action.IsThrow ? (float)SprintRules.ThrowSpeed(sprinting) : (float)WeaponProfile.Ranged.ProjectileSpeed;
+            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * (float)SprintRules.ThrowUpwardSpeed : Vector3.zero);
             item.ConfigureFlight(!action.IsThrow, velocity);
             var flight = new Flight { Item = item, Action = action, Velocity = velocity,
                 Expires = Time.timeAsDouble + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed),

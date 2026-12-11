@@ -1015,6 +1015,41 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => target.Ammunition == 10 && shooter.CurrentHealth == 8);
             Assert.That(NetworkServer.connections[5].identity, Is.SameAs(actor));
         }
+
+        [UnityTest] public IEnumerator OnlineSprintThrow_UsesServerSprintStateToLaunchWeaponFaster()
+        {
+            yield return Live(); Arrange();
+            var controller = shooter.GetComponent<PlayerController>();
+            var wasEnabled = controller.enabled;
+            controller.enabled = false;
+            try
+            {
+                Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 5, 0)), Is.True);
+                var combat = shooter.GetComponent<NetworkCombat>();
+                combat.RequestFacing(Vector3.back);
+                combat.RequestThrow();
+                yield return Until(() => Dropped() != null);
+                var normalDrop = Dropped();
+                var normalSpeed = new Vector2(normalDrop.VelocityX, normalDrop.VelocityZ).magnitude;
+                Assert.That(normalSpeed, Is.EqualTo((float)SprintRules.BaseThrowSpeed).Within(0.1f));
+                NetworkServer.Destroy(normalDrop.gameObject);
+                yield return Until(() => Dropped() == null);
+
+                yield return new WaitForSeconds(1.05f);
+                Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 5, 0)), Is.True);
+                var movement = shooter.GetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>();
+                var netMove = shooter.GetComponent<NetworkMovement>();
+                yield return Until(() => { netMove.SubmitInput(Vector2.down, false, sprint: true); return movement.IsSprinting; });
+                combat.RequestFacing(Vector3.back);
+                combat.RequestThrow();
+                yield return Until(() => Dropped() != null);
+                var sprintDrop = Dropped();
+                var sprintSpeed = new Vector2(sprintDrop.VelocityX, sprintDrop.VelocityZ).magnitude;
+                Assert.That(sprintSpeed, Is.EqualTo((float)SprintRules.ThrowSpeed(true)).Within(0.1f));
+                Assert.That(sprintSpeed, Is.GreaterThan(normalSpeed));
+            }
+            finally { if (controller != null) controller.enabled = wasEnabled; }
+        }
     }
 }
 #endif
