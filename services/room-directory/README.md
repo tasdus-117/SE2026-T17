@@ -18,7 +18,7 @@ $env:ROOM_DIRECTORY_AUTH_TOKEN = [Net.NetworkCredential]::new('', $secret).Passw
 go run ./cmd/room-directory
 ```
 
-Bind mặc định `:8080`, đổi bằng `ROOM_DIRECTORY_ADDR`. `ROOM_DIRECTORY_AUTH_TOKEN` bật Bearer authentication cho mọi API quản trị; dedicated server dùng cùng secret qua `SMALLARENA_DIRECTORY_TOKEN`. Không ghi secret thật vào log/history. Nếu token trống, API quản trị mở: chỉ dùng loopback/mạng tin cậy khi phát triển.
+Bind mặc định `127.0.0.1:8080`, đổi bằng `ROOM_DIRECTORY_ADDR`. `ROOM_DIRECTORY_AUTH_TOKEN` bật Bearer authentication cho mọi API quản trị; dedicated server dùng cùng secret qua `SMALLARENA_DIRECTORY_TOKEN`. Không ghi secret thật vào log/history. Nếu token trống, chỉ các API quản trị legacy ở loopback-dev giữ semantics mở; `/v1/internal/*` luôn fail-closed. Non-loopback cần HTTPS reverse proxy được allowlist và management token.
 
 Windows với TDM-GCC thiếu synchronization symbols khi link race runtime: đặt `$env:CGO_LDFLAGS='-lsynchronization'` cho lệnh test. Linux không cần workaround này.
 
@@ -112,3 +112,12 @@ Errors vẫn là Directory `{"code":"..."}`: 401 `unauthorized`/`invalid_ticket`
 Unity client cũ không gửi user Bearer/ticket; không dùng management token để lách. Guest Offline/LAN và Direct Dedicated dev có sẵn; production Guest fail-closed cần C/D/E. Identity ticket là snapshot lúc issue, logout sau issue không tự thu hồi ticket trong cửa sổ 30s.
 
 Xem [README gốc](../../README.md) và [Security ADR](../../docs/architecture/m5-4-security-auth-adr.md). Không thay kết quả test lịch sử bằng mô tả contract này.
+
+## M5.4-E — HTTPS reverse proxy boundary
+
+- Public/LAN client Directory URL phải HTTPS; HTTP chỉ loopback dev. Backend Go không tự terminate TLS.
+- Non-loopback `ROOM_DIRECTORY_ADDR` yêu cầu `ROOM_DIRECTORY_TRUSTED_PROXIES` (comma-separated exact IP/CIDR, cấm `/0`) và `ROOM_DIRECTORY_AUTH_TOKEN`; lỗi cấu hình được từ chối trước khi mở DB/listener.
+- Proxy phải overwrite `X-Forwarded-Proto: https` và `X-Forwarded-For: <single client IP>`. Chỉ peer thuộc allowlist được tin; duplicate/comma chains bị từ chối. Client IP đã xác minh cấp cho rate limiter; header từ peer khác không đổi identity.
+- Host-local deployment: bind `127.0.0.1:18080`, allowlist `127.0.0.1/32,::1/128`; HTTPS frontend chuyển private HTTP upstream. Container deployment phải set bind và proxy allowlist rõ ràng, không publish port8080 ra public. Upstream off-host cần TLS/mTLS/tunnel.
+- `/healthz` cho phép private HTTP readiness; auth và internal calls không đi qua insecure public HTTP. Internal bearer luôn bắt buộc kể cả local. `nosniff`, `no-store`, CSP và referrer policy áp dụng cả lỗi; HSTS trên HTTPS/trusted proxy.
+- Không đặt password/token thật vào log, URL hoặc commit. Xem [SEC-ADR-02 và M6 contract](../../docs/architecture/m5-4-security-auth-adr.md). Encrypted KCP/server identity và VPS/WAN acceptance vẫn là release blockers M6.

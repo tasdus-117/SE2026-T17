@@ -1,130 +1,110 @@
 # M5.4 — Security-First Auth và User System (SEC-ADR-01–07)
 
-Ngày đối chiếu: **10/12/2026**. Đây là các quyết định kiến trúc theo scope M5.4; trạng thái code và acceptance được tách riêng. Không thay luật combat, 7 asmdef, Directory REST v5, RoomOwnerClaim v2 hoặc ReconnectProtocol v6.
+Baseline: `main` **f05f814**, merge PR #89 (M5.4-D3), đối chiếu ngày **11/12/2026**. M5.4-E là implementation/security gate local trên nhánh `feat/m5-4e-transport-hardening-and-security-gate`; chưa đồng nghĩa branch đã merge hoặc VPS/WAN đã nghiệm thu.
 
 ## Trạng thái và nguồn chuẩn
 
-| Phần | Source đã xác minh | Trạng thái |
+| Phần | Trạng thái implementation | Nguồn chính |
 |---|---|---|
-| M5-03/M5-01–02 | Dedicated boot/build seam, leader, HTTP directory | Đã có trên main; không đồng nghĩa Linux/VPS/WAN nghiệm thu |
-| M5.4-A | `origin/main` `b6af25886545931b4aee8d6644c55454fec802f8`, merge PR #82 | Auth/SQLite đã merge |
-| M5.4-B | [Source b75d2ac](https://github.com/tasdus-117/SE2026-T17/tree/b75d2ac005d0088b440b5a9208f825a6b3161fbc/services/room-directory), nhánh `feat/m5-4b-authenticated-allocation-tickets` | Đã triển khai trên nhánh; **chưa có trên origin/main tại lần fetch này** |
-| M5.4-C/D/E | Ticket → Mirror, client auth UX, transport/VPS hardening | Chờ triển khai và review/acceptance |
+| M5.4-A | Hoàn tất, đã merge | `services/room-directory/internal/auth/`: SQLite, Argon2id, opaque sessions |
+| M5.4-B | Hoàn tất, đã merge | `internal/directory/{allocation,tickets}.go`: quota, generation, single-use proof |
+| M5.4-C | Hoàn tất, đã merge | `ArenaTicketAdmission`, `TicketConsumptionClient`, `ServerLobbyController`, `ServerReconnectController` |
+| M5.4-D/D2/D3 | Hoàn tất, đã merge | RAM-only `ClientAuthSessionStore`, `AuthSessionCoordinator`, `ClientAccountRuntime`, AuthMenu/MainMenu/profile UX |
+| M5.4-E | Hoàn tất implementation và security gate local PASS; chưa merge | `DirectoryTransportPolicy`, `internal/httpapi/security.go`, `M5_4E_SecurityAcceptanceTests` |
+| M6 deployment acceptance | **PENDING / public WAN release BLOCKED** | Chứng chỉ/reverse proxy thực tế, encrypted KCP + server identity, Linux/VPS, impairment, rotation/drain/rollback |
 
-Không ghi M5.4-B đã merge chỉ từ context hoặc kết quả test nhánh. Trên main hiện tại chưa có `internal/directory/allocation.go`/`tickets.go`; các mô tả B bên dưới thuộc revision nhánh đã ghi. [M5-00](m5-dedicated-server-cd.md) là spec/audit lịch sử, gồm giới hạn “account/database ngoài scope” của thời điểm đó; M5.4 bổ sung phạm vi này, không sửa lại evidence lịch sử.
+[M5-00](m5-dedicated-server-cd.md) giữ vai trò spec/audit lịch sử. Những giới hạn cũ về chưa có account/database trong M5-00 không mô tả implementation hiện tại. Lệnh runtime: [README gốc](../../README.md), [Go service](../../services/room-directory/README.md).
 
-Nguồn A: `services/room-directory/internal/auth/{config,store,migrate,password,throttle,service,handler}.go`, `migrations/001_init_auth.sql`, `cmd/room-directory/main.go`. Nguồn B: `internal/directory/{allocation,tickets,directory}.go`, `internal/identity/user.go`, thay đổi `auth.Service.AuthenticateAccessToken`. Nguồn Unity: `ArenaDedicatedServer`, `ArenaLaunchOptions`, `DirectoryConnectionOptions`, `ArenaNetworkManager`, `ServerReconnectController`. Lệnh runtime và env: [README gốc](../../README.md), [Go README](../../services/room-directory/README.md).
-
-## Trust boundaries và invariants
+## Trust boundary và invariants
 
 ```mermaid
 flowchart LR
-    C["Unity Client — D: user tokens chỉ trong RAM"]
-    subgraph Go["Go modular monolith control plane"]
-        A["Auth HTTP API"]
-        S[("SQLite WAL — users/auth sessions/hash verifiers")]
-        D["Directory HTTP API"]
-        R["RAM Registry — rooms/quota/tickets"]
-        A --> S
-        D -. "authenticate trước Registry lock" .-> A
-        D --> R
-    end
-    U["Unity Dedicated — C: consume ticket, giữ identity claims"]
-    C <-->|"HTTPS public; HTTP chỉ loopback dev"| A
-    C <-->|"HTTPS allocate / joiner ticket"| D
-    C -->|"ticket qua game admission; encrypted WAN yêu cầu ở E"| U
-    U -->|"HTTPS management Bearer / internal consume"| D
+    C[Unity Client: tokens chỉ trong RAM] -->|HTTPS public / HTTP loopback dev| P[HTTPS reverse proxy]
+    P -->|private upstream + header được overwrite| G[Go Auth + Directory]
+    G --> S[(SQLite WAL)]
+    G --> R[RAM Registry: rooms / quotas / tickets]
+    C -->|single-use ticket / encrypted WAN game transport required| U[Unity Dedicated]
+    U -->|HTTPS management bearer / ticket consume| P
 ```
 
-- Game state vẫn do Unity server quyết định. Go quản lý account/auth session và quyền vào room, không tính damage/HP/score hay chạy physics.
-- Shared.Domain/Shared.Protocol thuần C#, không thêm asmdef; Go packages không thay Unity assembly graph. Networking/Server không tham chiếu ngược Client/UI.
-- User access/refresh token, management token, owner proof và reconnect token là **bốn loại credential khác nhau**; không dùng thay nhau. `UserID`, `AuthSessionID`, `RoomInstanceId`, `PlayerSessionId` và `BindingGeneration` cũng không phải cùng identity/epoch.
-- **Policy D:** client giữ user tokens trong RAM, không PlayerPrefs, file, URL, clipboard, log hoặc serialized asset. Hiện Unity chưa có user-token holder/login UI; đây là acceptance requirement cho D, không phải tính năng đã kiểm chứng.
-- Dedicated không nhận password hash hay user access/refresh token. C chỉ chuyển admission ticket tới Go, nhận identity đã xác minh; management secret riêng cấp cho server và không phát cho client.
+- Giữ 7 asmdef; Shared.Domain/Protocol thuần C#. Game state, combat và authority vẫn do Unity server quyết định.
+- User access/refresh token, management secret, owner proof và reconnect token là các credential riêng. Không dùng RoomCode, DisplayName hoặc connection ID làm bằng chứng account.
+- Client không giữ management secret; Dedicated không nhận user access/refresh token hay password/hash. Secret không vào source, asset, PlayerPrefs, disk token cache hoặc log.
+- Go authenticate SQLite **trước** registry mutex; không chạy SQL/Argon2 trong registry lock. HTTP session không quyết định HP/score hoặc thay thế retained game session.
 
-## SEC-ADR-01 — HTTP Auth tách Mirror/KCP admission
+## SEC-ADR-01 — Admission ticket tách khỏi HTTP login
 
-**Quyết định:** đăng nhập HTTPS không tự tạo Mirror connection/authority. Client xin quyền room bằng access token, nhận ticket 32-byte CSPRNG (43 ký tự Base64URL), single-use, tối đa **30s**, bound `(UserID, AuthSessionID, RoomID, AllocationGeneration, ProtocolVersion=5)`.
+`POST /v1/rooms/allocate` và `POST /v1/rooms/{roomId}/tickets` yêu cầu user Bearer. Ticket opaque CSPRNG32 byte/43 Base64URL, TTL **30s**, bound `(UserID, AuthSessionID, RoomID, AllocationGeneration, ProtocolVersion=5)`; registry giữ hash SHA-256.
 
-**B đã triển khai trên nhánh:**
+Dedicated gọi `POST /v1/internal/tickets/consume` bằng management Bearer, body `{ticket,roomId,allocationGeneration,protocolVersion,admissionAttemptId}`. Consume atomic, từ chối replay/expired/cross-room/stale generation; trả `{userId,username,displayName,authSessionId}` đã xác minh. Body strict JSON tối đa8192 bytes. Admission timeout5s và connection/attempt/generation fencing ngăn commit response muộn.
 
-| Endpoint | Credential / body | Kết quả |
-|---|---|---|
-| `POST /v1/rooms/allocate` | User Bearer; `{"protocolVersion":5}`, optional `Idempotency-Key` | Room/ownerKey + `admissionTicket`, `allocationGeneration`, `expiresInSeconds`, `leaseExpiresInSeconds` |
-| `POST /v1/rooms/{roomId}/tickets` | User Bearer; `{"protocolVersion":5}` | 201 `{ticket,expiresInSeconds,allocationGeneration,room}` |
-| `POST /v1/internal/tickets/consume` | Management Bearer; `{ticket,roomId,allocationGeneration,protocolVersion}` | 200 `{userId,username,displayName,authSessionId}` |
+Directory retry proof được mã hóa trong RAM; idempotency không biến ticket đã dùng thành proof mới. `releasedAdmissions` heartbeat dùng hash/generation/attempt receipt để không giải phóng nhầm admission khi replay bị từ chối. Ticket identity là snapshot khi issue; logout không tự thu hồi ticket chưa dùng trong TTL30s hiện tại.
 
-Consume dưới một Registry transaction/lock: hash tồn tại, còn TTL, đúng room/generation/protocol, room active/đủ slot và user chưa admitted → xóa ticket, ghi membership → trả claims. Replay 401/409, wrong binding 409. Request strict JSON, max8192 bytes, response no-store. Endpoint consume mới **fail-closed nếu management secret trống**; các management route cũ vẫn giữ dev semantics.
+## SEC-ADR-02 — HTTPS, trusted proxy và game transport
 
-Ticket store giữ SHA-256 + claims. Retry cần cùng proof chưa dùng nên có **bản sao AES-GCM encrypted trong RAM** của lease, key RAM riêng per process; không lưu plaintext retry proof vào SQLite/log. Ticket/registry/quota không survive restart. Identity trong ticket là snapshot khi issue; logout sau issuance không tự thu hồi proof đã issue trong cửa sổ tối đa 30s hiện tại.
+**Unity:** `DirectoryTransportPolicy.Validate` được dùng qua `DirectoryConnectionOptions.Read` bởi client auth, directory browser/reporter và ticket-consumption HTTP client. HTTP chỉ cho hostname `localhost` hoặc IP loopback (IPv4/IPv6); mọi domain/IP public hoặc LAN khác bắt buộc HTTPS. Không DNS-resolve để đoán loopback. Reject malformed URL, userinfo, path/query/fragment, whitespace/control/backslash. Không có cờ bỏ qua HTTPS. URL sai bị từ chối trước HTTP/credential transmission. Redirect bị tắt; TLS dùng certificate validation mặc định của platform, không trust-all callback.
 
-**C còn phải làm:** gửi ticket từ client qua admission envelope, consume server-to-server trước roster/spawn/leader claim; map claims vào participant, giữ phòng 4 người và binding/life fences. Không tin `displayName`, `userId`, generation do client tự khai. Không dùng `connection.isAuthenticated` hoặc RoomCode như bằng chứng account. Cần xử lý consume thành công nhưng Mirror admission thất bại và đồng bộ user departure; không retry consume như thao tác idempotent.
+**Go:** mặc định `ROOM_DIRECTORY_ADDR=127.0.0.1:8080`. Backend Go vẫn HTTP, **không tự terminate TLS**. Bind non-loopback chỉ được phép khi cấu hình cả `ROOM_DIRECTORY_TRUSTED_PROXIES` (IP/CIDR cụ thể, cấm wildcard `/0`) và `ROOM_DIRECTORY_AUTH_TOKEN`. Startup validate trước khi mở SQLite/listener.
 
-## SEC-ADR-02 — Transport security
+- Proxy mode: chỉ peer trong allowlist được gửi đúng một `X-Forwarded-Proto: https` và đúng một `X-Forwarded-For` chứa một IP hợp lệ. Cấm chuỗi comma/duplicate headers. Proxy phải overwrite, không append header do client gửi.
+- Chỉ sau xác minh proxy mới chuyển IP đã xác minh vào `RemoteAddr` cho rate limits. Header forwarded từ peer khác bị bỏ qua; HTTP không thuộc loopback-dev/trusted-HTTPS-proxy bị từ chối403 trước handler/body. Không dùng mọi XFF như peer identity.
+- `/v1/internal/*` fail-closed401 nếu management secret thiếu/sai, kể cả loopback. `/healthz` cho phép private HTTP readiness, không chứa auth/room state. Management register/heartbeat cũ chỉ giữ dev-open semantics trong loopback mode không secret.
+- Middleware đặt `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'; frame-ancestors 'none'`; HSTS khi TLS/trusted HTTPS. Error HTTP là code cố định, không lộ SQL/DB paths/credentials.
 
-**Quyết định:** public Auth/Directory/internal consume phải qua HTTPS; plaintext HTTP chỉ dùng loopback dev. Unity `DirectoryConnectionOptions.Read` đã từ chối public HTTP URL, userinfo/path/query/fragment. Go `main.go` vẫn dùng TCP/HTTP, **chưa tự terminate TLS**; reverse proxy/certificate là deployment requirement ở E.
+**Game WAN chưa được chứng nhận:** HTTPS control plane không mã hóa Mirror/KCP. Prefab KCP hiện tại chưa được task này chuyển sang encrypted transport/pinned server identity. **Không public WAN gameplay** trước khi M6 hoàn tất encrypted game transport, admission/reconnect proof capture/replay review và network budgets. Không tuyên bố SEC-ADR-02 public deployment đã PASS chỉ từ local HTTP tests.
 
-HTTPS Directory không mã hóa KCP. Trước public WAN cần encrypted game transport, xác thực/pin server identity và bảo vệ management endpoint; không coi RoomCode/token ngắn hạn là encryption. Đánh giá wrapper EncryptionTransport hiện có trước khi chọn cấu hình, không mặc định đã bật trên prefab. Không mở internal consume công khai thiếu secret, không bật trust mọi forwarded headers. Client không được mang management secret để “sửa” 401.
+### Contract VPS reverse proxy cho M6
 
-**E còn phải kiểm chứng:** TLS/cert rotation, encrypted KCP và server identity, trusted-proxy IP/rate budget, secret provisioning/drain/rollback, Linux/VPS và impairment acceptance. Không thêm flag hay hứa public endpoint khi chưa triển khai.
+1. Client/Dedicated dùng origin `https://directory.example.com`, certificate chain hợp lệ (TLS1.2+), không public HTTP credential endpoints. Rotation có readiness/rollback; không log Authorization/body auth/ticket.
+2. Go upstream chỉ loopback cùng host hoặc private container bridge; không publish backend port8080 ra Internet. Upstream off-host cần TLS/mTLS hoặc encrypted tunnel, không dựa vào LAN plaintext.
+3. Cấp management secret qua deployment secret store cho Go và Dedicated, không đưa vào Unity client. Allowlist proxy IP cụ thể; firewall chặn direct backend. `/v1/internal/` cần thêm network/IP ACL tại proxy và vẫn bắt buộc Bearer.
+4. Proxy phải đặt lại header, ví dụ trong location proxy HTTPS:
 
-## SEC-ADR-03 — HTTP session lifecycle độc lập GameSession
+```nginx
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header Forwarded "";
+proxy_pass http://127.0.0.1:18080;
+```
 
-**A đã merge:** access token opaque CSPRNG32 byte, TTL **15 phút**; refresh token opaque, idle **60 phút**, session tuyệt đối **8 giờ**. SQLite chỉ lưu SHA-256 token hashes. Refresh rotation atomic: token cũ `consumed_at`, token mới `replaced_by`, cùng family/session; dùng lại proof đã consume thu hồi session và xóa access tokens. Logout thu hồi session, `/me` kiểm active user/session/TTL. `/me` không kéo dài idle window; refresh có cập nhật activity. Cleanup mỗi phút gắn server context, giữ consumed proofs đến hết session để phát hiện replay.
+Go cùng host cấu hình `ROOM_DIRECTORY_ADDR=127.0.0.1:18080`, `ROOM_DIRECTORY_TRUSTED_PROXIES=127.0.0.1/32,::1/128` và management secret. Không bật wildcard proxy trust. Sau CDN, chỉ dùng real-IP rewriting khi đã allowlist CDN; backend không tự parse/trust chuỗi proxy tùy ý. Cloudflare HTTP proxy không proxy raw KCP UDP.
 
-`AuthSessionID` là identifier, không phải bearer token. `RetainedSessionTracker` là game-session RAM khác, dùng `PlayerSessionId`, reconnect proof, grace15s, `BindingGeneration`, baseline ACK/commit. HTTP refresh thất bại không được client tự sửa authoritative HP/score hoặc lấy lại authority cũ. D khóa các thao tác Online mới khi hết auth; C/D phải giữ reconnect/game-session contract thay vì dùng access token làm reconnect proof. Không tự động phá trận hiện tại chỉ vì UI cần đăng nhập lại.
+## SEC-ADR-03 — RAM-only tokens, rotation và session generations
 
-## SEC-ADR-04 — Password và bounded hashing
+Access opaque32 byte TTL15m; refresh idle60m/absolute8h, chỉ hash trong SQLite. Atomic refresh rotation và family-reuse revocation giữ nguyên. Client single-flight refresh với lead60s; `ClientAuthSessionStore.Generation` fencing giữ late response không đổi/xóa phiên mới. Logout bounded5s, chờ/join refresh trước revocation, local cleanup trong finally; backend outage không được treo UI hoặc tái sử dụng refresh proof cũ.
 
-**A đã merge:** username ASCII `[a-zA-Z0-9_]` 3–20; displayName trim, 2–20 printable/non-control rune; password UTF-8 **15–128 rune**, không ép composition, denylist common passwords nhúng. Argon2id PHC v19: salt CSPRNG16 byte, mặc định `m=32768 KiB,t=2,p=2`, hash32 byte.
+Profile revision độc lập token generation: PATCH tên không reset tokens/expiry, refresh đến muộn không kéo tên đã lưu về giá trị cũ. HTTP auth expiry không tự ngắt trận hoặc bỏ qua ReconnectProtocol6, grace15s, BindingGeneration và baseline ACK/commit (reliable sender cap8192 bytes).
 
-- Env: `AUTH_ARGON2_MEMORY_KIB`, `AUTH_ARGON2_TIME`, `AUTH_ARGON2_THREADS`, `AUTH_MAX_HASH_CONCURRENCY=2`, `AUTH_HASH_QUEUE_SIZE=16`; config có upper bounds, tổng Argon2 memory tối đa512MiB.
-- Semaphore + queue hữu hạn, chờ tối đa3s; quá tải 503 `auth_busy` + `Retry-After`. Không spawn goroutine hash vô hạn.
-- Login **5/IP/phút**, register **3/IP/giờ**; backoff progressive **1–32s** theo `(peer IP, normalized username)` trước hash. Maps hữu hạn/TTL; policy hiện process-local, không chia sẻ replica.
-- Unknown user vẫn chạy dummy Argon2 verification; wrong password/unknown user cùng 401 `invalid_credentials`. Không tuyên bố latency tuyệt đối bằng nhau chỉ từ unit test.
-- Chỉ dùng `RemoteAddr`; X-Forwarded-For chưa được tin. Sau proxy, quota có thể gom về IP proxy cho đến khi E thêm trusted-proxy policy.
+## SEC-ADR-04 — Password, profile và bounded resource usage
 
-## SEC-ADR-05 — SQLite và lock isolation
+Username ASCII3–20; password **15–128 Unicode scalars**, không ép composition, embedded common-password denylist. Argon2id PHCv19 salt16 byte, mặc định m32768KiB/t2/p2/key32. Login policy không chặn gửi existing credentials ngắn trước generic server verification.
 
-**A đã merge:** `modernc.org/sqlite` pure-Go; default `AUTH_DB_PATH=./data/smallarena.db`, migrations nhúng/versioned trong `schema_migrations`; bảng users, auth_sessions, refresh_tokens, access_tokens và FK cascade/indexes. WAL, busy_timeout5000, foreign_keysON, một DB connection; transaction ngắn, data values parameterized, không hash trong transaction.
+Register có thể bỏ displayName (mặc định username); field legacy được cung cấp giữ trim/printable2–20. `PATCH /v1/auth/display-name` cần user Bearer, trim/printable2–24, SQLite authoritative; profile/ticket validators thống nhất24.
 
-Parent POSIX phải **0700**, DB **0600**; parent đã tồn tại không private bị từ chối, không hạ check để test pass. Windows Chmod không thay NTFS ACL. DB/WAL/SHM/data không commit; Docker UID65532 cần private persistent volume `/data`, không mount thì thay container mất accounts. Graceful shutdown dừng worker và HTTP drain trước Close DB.
+Hash semaphore/queue mặc định2/16, wait≤3s, saturation503 Retry-After; IP/account limits trước hashing và dummy verification cho unknown user. Login5/IP/phút, register3/IP/giờ; profile10/user/phút và30/IP/phút. Maps/TTL hữu hạn; limits process-local. XFF chỉ ảnh hưởng peer identity qua middleware trusted-proxy ở SEC-ADR-02.
 
-Directory chỉ biết authenticator/verified identity seam. **B authenticate SQLite trước Registry lock**; Registry chỉ thao tác RAM, không query DB/Argon2 dưới mutex. Không thêm room/account data vào cùng Registry transaction để né lock ordering.
+## SEC-ADR-05 — SQLite và secret isolation
 
-## SEC-ADR-06 — Quota, retries và authoritative identity
+Pure-Go modernc SQLite, WAL/busy_timeout5000/foreign_keysON; migrations versioned, một DB connection, parameterized queries, transaction ngắn. Parent POSIX0700/DB0600; parent đã có không private bị từ chối, không nới permission checks. Windows Chmod không thay NTFS ACL. DB/WAL/SHM không commit. POSIX permission branches cần Linux execution trong M6; Windows pass không phải chứng nhận Unix permissions.
 
-**B đã triển khai trên nhánh:** mỗi UserID giữ tối đa **1** room, gồm owner reservation, joiner ticket pending, membership đã consume. Reservation **30s**; abandoned proof hết hạn giải phóng quota chưa active. Idle pool không cấp joiner ticket để bỏ qua owner allocation; pending joiner tickets tính capacity4.
+Cleanup worker theo server context, HTTP drain trước close DB. Dedicated chỉ giữ verified game identity, không giữ password/user HTTP bearer. Secret rotation/restart/quota reconciliation thực tế là deployment acceptance M6.
 
-`Idempotency-Key` optional, 1–128 printable ASCII, scoped UserID, cache tối đa60s; retry cùng auth session chia sẻ pending ACK và cùng proof chưa dùng, không reserve thêm server hoặc gia hạn lease. Sau consume/cleanup hoặc đổi auth session không tái cấp admission bằng retry. `AllocationGeneration` uint64 do registry tăng cho lease mới, không tái dùng khi remove/re-register cùng room ID trong process. OwnerKey/HB/ACK giữ tương thích; fields expiry cũ giữ lại, không tự đổi Directory v5 thành Reconnect v6.
+## SEC-ADR-06 — Quota, allocation fencing và verified identity
 
-DELETE, TTL, heartbeat Idle/Waiting zero players/unleased xóa memberships/tickets/quota/retry cache. Maps giới hạn2048 tickets/4096 retry entries; quá tải503. **Giới hạn B:** reporter chưa gửi danh sách user departure; quota active giữ đến room cleanup, không đoán identity từ giảm count. Restart/multi-replica presence/quota reconciliation chưa có. C/E phải chốt trước public acceptance.
+User tối đa1 room, gồm reservation/pending ticket/active membership; reservation30s. `Idempotency-Key` scoped user/auth-session, TTL60s, không allocate server thứ hai khi retry cùng proof chưa dùng. Generation tăng khi lease mới; room delete/TTL/reset và released-admission receipts cleanup quota/tickets. Restart/multi-replica reconciliation chưa được nghiệm thu.
 
-**Identity:** A sở hữu UserID và DisplayName trong users; B trả verified claims. C phải bind chúng vào room/participant và server snapshots; D hiển thị snapshot, không gán quyền Leader bằng account name. Hiện lobby Unity vẫn có game identity/labels riêng; chưa tuyên bố Auth DisplayName đã đồng bộ HUD.
+`ServerLobbyController` dùng claims từ backend, không tin tên/ID client. Duplicate UserID bị từ chối; retained session bind verified UserID ngoài reconnect proof và BindingGeneration. Tên profile mới được backend đọc khi issue ticket tiếp theo, không dùng DisplayName để cấp Leader.
 
-## SEC-ADR-07 — Guest và Direct Connect
+## SEC-ADR-07 — Guest và Dedicated fail-closed
 
-| Topology | Policy đích | Tình trạng source Unity hiện tại |
-|---|---|---|
-| Offline | Guest local, không gọi Online allocation | Luồng offline hiện hữu |
-| LAN Listen Host | Guest LAN, lobby/governance như cũ | Luồng LAN hiện hữu, không dùng user auth |
-| Direct Dedicated dev được admin cho phép | Guest chỉ trong cấu hình dev được kiểm soát | Direct Host + Port đã có; chưa có production auth/Guest guard |
-| Production Dedicated, kể cả Direct IP | **Fail-closed** nếu thiếu/invalid ticket/identity | C còn phải enforce, không được suy từ UI chọn Online/LAN |
+Offline/LAN Listen Host giữ Guest. Production Dedicated mặc định `AllowGuest=false`, cả Direct IP cũng phải có ticket hợp lệ. Chỉ server admin cấu hình `--allow-guest` / `SMALLARENA_ALLOW_GUEST` để cho phép Guest dev; client không thể tự bật policy này. Directory URL/token thiếu hoặc HTTP error không fallback Guest.
 
-Direct Connect là cách chọn endpoint, **không phải** quyền Guest và không phải bằng chứng room là dev. Dedicated topology tách discovery origin (`Lan`/`Online`). Không có flag `--allow-guests`/production-auth flag được đặc tả là đã tồn tại; C/D/E phải bổ sung và review config thật trước khi viết lệnh sử dụng. CLI `--arena-*` compatibility/fixtures phải được bảo toàn và không thành production bypass.
+AuthMenu/MainMenu/Hub giữ Guest Online gating, CLI/headless không cần login tương tác và không được tự có Online authority. MainMenu Logout gọi bounded revocation/cleanup rồi AuthMenu, không quit app. Quyền Leader là room governance, không suy từ account name hoặc GUI chọn mode.
 
-## Ownership và acceptance gates
+## Ownership và security acceptance gate
 
-| Owner | Bàn giao / điều kiện |
-|---|---|
-| TV1 @xzviett | Go backend/persistence/quota/ticket lifecycle; Mirror binding/presence, transport/security, VPS/operations và test evidence theo SHA |
-| TV3 @tasdus-117 | Login/Register/Guest UX, RAM-only tokens, refresh/logout, Hub error/cancel/retry; không đưa server credential vào client |
-| TV2 @HoangLong205 | GameRules/combat không đổi bởi auth; phối hợp test lifecycle/identity/reconnect, không đổi tuning để làm acceptance pass |
-
-- A: migrations/persistence, policy, bounded overload, rotation/reuse/logout/expiry, race tests và CGO0 build.
-- B: 401/no authority trước auth, quota/idempotency concurrency, single consume winner, TTL/generation/wrong-room/protocol fences, room cleanup; auth ngoài mutex.
-- C: production Dedicated từ chối Guest/invalid proof; verified identity trước roster/spawn/leader; lỗi admission sau consume được cleanup, departure/rematch/reconnect không rò quota hoặc stale binding.
-- D: login/register lỗi rõ ràng, token RAM-only, refresh/logout/cancel không late-response join; Guest không gọi Online allocator, không fallback LAN im lặng khi auth lỗi.
-- E: TLS/encrypted WAN, proxy/rate/secret isolation, restart/drain, Linux/VPS/impairment và nhiều client thật cùng SHA. Local Go race tests không thay chứng nhận WAN.
-
-PR docs này chỉ đối chiếu source/links/UTF-8/diff; không chạy Go/Unity/build/deploy và không tạo evidence runtime mới. Team review/sign-off C/D/E và public acceptance vẫn PENDING.
+- TV1: Go/Auth/SQLite/network security, admission/reconnect và deployment contract; TV3: auth/profile UX; TV2: gameplay giữ nguyên.
+- Go: `go test -race ./...` gồm `internal/httpapi/security_test.go`, auth no-store/rate/error tests, actual single-use/cross-room/expired ticket tests và existing SQLite/rotation/concurrency tests.
+- Unity: strict7/7 assemblies; chỉ filter `M5_4E_SecurityAcceptanceTests` cho EditMode và PlayMode. URL validation không gửi HTTP trước rejection; Dedicated missing/replayed/expired proof fail-closed và valid proof bind backend identity.
+- Gate local PASS không thay full CI regression hoặc M6 cert/VPS/encrypted-KCP/Linux/impairment acceptance. Không giảm CI thresholds, không thêm Ignore/skip để đạt gate.
+- Kết quả local 11/12/2026: Go race **51 top-level tests / 91 test-subtest nodes**, 0 failed; Unity filter EditMode **19/19**, PlayMode **2/2**, 0 failed/inconclusive/skipped và XML gate PASS. Strict compile **7/7**, scaffold và layout **7.901 assertions** PASS. Windows TDM-GCC dùng `go test -race -ldflags=-linkmode=external -json ./...` để tránh lỗi native loader; không đổi cấu hình CI/Linux.

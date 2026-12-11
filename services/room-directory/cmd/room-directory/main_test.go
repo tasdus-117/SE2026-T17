@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +14,21 @@ import (
 
 	"smallarena/room-directory/internal/auth"
 	"smallarena/room-directory/internal/directory"
+	"smallarena/room-directory/internal/httpapi"
 )
+
+func TestM54EUnsafeBindFailsBeforeOpeningDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "auth.db")
+	t.Setenv("AUTH_DB_PATH", path)
+	t.Setenv("ROOM_DIRECTORY_TRUSTED_PROXIES", "")
+	t.Setenv("ROOM_DIRECTORY_AUTH_TOKEN", "")
+	if run("0.0.0.0:0") == nil {
+		t.Fatal("unsafe bind accepted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("database touched before transport validation", err)
+	}
+}
 
 func TestCombinedRoutesAndGracefulShutdown(t *testing.T) {
 	c := auth.DefaultConfig()
@@ -36,7 +51,16 @@ func TestCombinedRoutesAndGracefulShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, l, directory.New("management-only", nil, 0, 0), service) }()
+	transport, err := httpapi.LoadConfig(l.Addr().String(), func(key string) string {
+		if key == "ROOM_DIRECTORY_AUTH_TOKEN" {
+			return "management-only"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- serve(ctx, l, directory.New("management-only", nil, 0, 0), service, transport) }()
 	client := http.Client{Timeout: time.Second}
 	root := "http://" + l.Addr().String()
 	for path, want := range map[string]int{"/healthz": 200, "/v1/rooms": 200, "/v1/auth/me": 401} {
@@ -48,6 +72,9 @@ func TestCombinedRoutesAndGracefulShutdown(t *testing.T) {
 		r.Body.Close()
 		if r.StatusCode != want {
 			t.Fatal(path, r.StatusCode)
+		}
+		if r.Header.Get("X-Content-Type-Options") != "nosniff" || r.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal("security headers missing")
 		}
 	}
 	r, err := client.Post(root+"/v1/rooms/register", "application/json", strings.NewReader(`{}`))
