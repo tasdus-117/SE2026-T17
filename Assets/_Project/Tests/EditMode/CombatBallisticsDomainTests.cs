@@ -254,6 +254,9 @@ namespace SmallArena.Tests.EditMode
             Assert.That(SprintRules.IsActive(false, 1, 0), Is.False);
             Assert.That(SprintRules.IsActive(true, 0, 0), Is.False);
             Assert.That(SprintRules.IsActive(true, 1e-4, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0.002, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0.49, 0), Is.False);
+            Assert.That(SprintRules.IsActive(true, 0.5, 0), Is.True);
             Assert.That(SprintRules.IsActive(true, double.NaN, 1), Is.False);
             Assert.That(SprintRules.IsActive(true, 1, 0), Is.True);
             Assert.That(SprintRules.IsActive(true, 0, -0.5), Is.True);

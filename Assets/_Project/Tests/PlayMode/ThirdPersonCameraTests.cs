@@ -119,6 +119,67 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ObstacleWithColliderlessChildRenderers_HidesAndRestoresRootAndChildren()
+        {
+            var capsule = target.AddComponent<CapsuleCollider>();
+            var occlusion = cameraObject.AddComponent<CameraOcclusionController>();
+            typeof(CameraOcclusionController).GetField("occlusionLayers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(occlusion, (LayerMask)(1 << LayerMask.NameToLayer("Environment")));
+            Physics.SyncTransforms();
+
+            var obstacle = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                obstacle.name = "ObstacleRoot";
+                obstacle.layer = LayerMask.NameToLayer("Environment");
+
+                var canopy = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                canopy.name = "TreeCanopy";
+                Object.DestroyImmediate(canopy.GetComponent<Collider>());
+                canopy.layer = 0;
+                canopy.transform.SetParent(obstacle.transform, false);
+
+                var buttress = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                buttress.name = "RockButtress";
+                Object.DestroyImmediate(buttress.GetComponent<Collider>());
+                buttress.layer = 0;
+                buttress.transform.SetParent(obstacle.transform, false);
+
+                var renderers = new[]
+                {
+                    obstacle.GetComponent<Renderer>(),
+                    canopy.GetComponent<Renderer>(),
+                    buttress.GetComponent<Renderer>()
+                };
+                var blockingPosition = Vector3.Lerp(capsule.bounds.center, cameraObject.transform.position, 0.5f);
+
+                obstacle.transform.position = blockingPosition;
+                Physics.SyncTransforms();
+                yield return null;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), renderer.name);
+                Assert.That(obstacle.GetComponent<Collider>().enabled, Is.True);
+
+                obstacle.transform.position = new Vector3(20f, 0f, 0f);
+                Physics.SyncTransforms();
+                yield return null;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.On), renderer.name);
+
+                obstacle.transform.position = blockingPosition;
+                Physics.SyncTransforms();
+                yield return null;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), renderer.name);
+
+                occlusion.enabled = false;
+                foreach (var renderer in renderers)
+                    Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.On), renderer.name);
+            }
+            finally { Object.DestroyImmediate(obstacle); }
+        }
+
+        [UnityTest]
         public IEnumerator ArenaCamera_IsWired_AndKeepsCapsuleVisibleAtEdgesAndJumpHeight()
         {
             yield return SceneManager.LoadSceneAsync("Arena_MVP", LoadSceneMode.Additive);
@@ -187,8 +248,8 @@ namespace SmallArena.Tests.PlayMode
                 foreach (var hit in Physics.RaycastAll(sample, camera.transform.position - sample,
                     Vector3.Distance(sample, camera.transform.position), 1 << LayerMask.NameToLayer("Environment"), QueryTriggerInteraction.Ignore))
                 {
-                    var renderer = hit.collider.GetComponent<Renderer>();
-                    if (renderer != null) Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), hit.collider.name);
+                    foreach (var renderer in hit.collider.GetComponentsInChildren<Renderer>())
+                        Assert.That(renderer.shadowCastingMode, Is.EqualTo(ShadowCastingMode.ShadowsOnly), hit.collider.name + "/" + renderer.name);
                 }
             }
             Assert.That(Mathf.Abs(Mathf.DeltaAngle(camera.transform.eulerAngles.y, 0f)), Is.LessThan(0.001f));

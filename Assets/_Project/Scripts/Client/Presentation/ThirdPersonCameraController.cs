@@ -138,6 +138,7 @@ namespace SmallArena.Client.Presentation
             if (targetIdentity != null)
             {
                 if (!targetIdentity.isLocalPlayer) return false;
+                if (NetworkClient.active && !NetworkClient.ready) return false;
                 if (targetHealth != null && !targetHealth.CanAct) return false;
                 var move = input.MoveInput;
                 return SprintRules.IsActive(input.SprintHeld, move.x, move.y);
@@ -154,7 +155,7 @@ namespace SmallArena.Client.Presentation
                 cachedCamera.fieldOfView = Mathf.SmoothDamp(cachedCamera.fieldOfView, desiredFov, ref fovVelocity, FovSmoothTime);
             }
 #if !UNITY_SERVER
-            if (sprintFx != null) sprintFx.SetSprinting(sprinting, Time.deltaTime);
+            if (sprintFx != null && sprintFx.isActiveAndEnabled) sprintFx.SetSprinting(sprinting, Time.deltaTime);
 #endif
         }
 

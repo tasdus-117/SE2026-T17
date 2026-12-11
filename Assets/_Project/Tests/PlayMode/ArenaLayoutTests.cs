@@ -182,8 +182,10 @@ namespace SmallArena.Tests.PlayMode
                 if (collider is CapsuleCollider)
                 {
                     var trunkRenderer = collider.GetComponent<MeshRenderer>();
-                    Assert.That(trunkRenderer.bounds.size.x, Is.LessThan(collider.bounds.size.x * 0.75f),
-                        "Tree trunk visual should be slender compared to the full capsule collider.");
+                    Assert.That(collider.bounds.size.x, Is.InRange(0.50f, 0.95f),
+                        "Tree capsule collider should stay slender so trunks do not form wide barriers.");
+                    Assert.That(trunkRenderer.bounds.size.x, Is.InRange(collider.bounds.size.x * 0.78f, collider.bounds.size.x * 1.02f),
+                        "Tree trunk visual width should closely match its CapsuleCollider.");
                     var canopy = collider.transform.Find("TreeCanopy");
                     Assert.That(canopy, Is.Not.Null, "Tree obstacle must include a decorative canopy.");
                     Assert.That(canopy.GetComponentsInChildren<Collider>(), Is.Empty, "Tree canopy must not add colliders.");

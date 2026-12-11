@@ -2,7 +2,7 @@ using SmallArena.Domain;
 
 namespace SmallArena.Protocol
 {
-    public static class ReconnectProtocol { public const int Version = 6; public const int MaximumSnapshotBytes = 256 * 1024; }
+    public static class ReconnectProtocol { public const int Version = 7; public const int MaximumSnapshotBytes = 256 * 1024; }
     public struct SessionCredentialAssignedMessage
     {
         public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, Host, UserId;

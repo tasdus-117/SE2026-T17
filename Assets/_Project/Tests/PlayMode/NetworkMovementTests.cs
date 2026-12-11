@@ -725,6 +725,28 @@ namespace SmallArena.Tests.PlayMode
             simulation.ClearRuntimeInput();
             Assert.That(simulation.IsSprinting, Is.False);
         }
+
+        [Test]
+        public void MovementInputWireChange_BumpsReconnectProtocolVersionToSeven()
+            => Assert.That(ReconnectProtocol.Version, Is.EqualTo(7));
+
+        [UnityTest]
+        public IEnumerator SprintIntent_NearZeroMoveInput_NeverActivatesSprintOrBoostsJumpHeight()
+        {
+            yield return StartHost();
+            var character = player.GetComponent<CharacterController>();
+            Assert.That(character.isGrounded, Is.True);
+
+            ReceiveDirect(sequence++, new Vector2(0.002f, 0f), 1, sprint: true);
+            SetMotorField("lastInputTime", 10d);
+            StepAt(10d);
+
+            Assert.That(simulation.IsSprinting, Is.False);
+            var walkJumpSpeed = Mathf.Sqrt(2f * ServerPlayerMovement.JumpHeight * Mathf.Abs(ServerPlayerMovement.Gravity)) + ServerPlayerMovement.Gravity * Time.fixedDeltaTime;
+            var sprintJumpSpeed = Mathf.Sqrt(2f * ServerPlayerMovement.JumpHeight * (float)SmallArena.Domain.SprintRules.JumpHeightMultiplier * Mathf.Abs(ServerPlayerMovement.Gravity)) + ServerPlayerMovement.Gravity * Time.fixedDeltaTime;
+            Assert.That(simulation.VerticalVelocity, Is.EqualTo(walkJumpSpeed).Within(0.01f));
+            Assert.That(simulation.VerticalVelocity, Is.LessThan(sprintJumpSpeed - 0.5f));
+        }
     }
 }
 #endif

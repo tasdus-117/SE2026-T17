@@ -277,8 +277,10 @@ internal static class ArenaLayoutVerifier
             "The open arena should have no saved outer walls or obstacles.");
         Check(Number(floorCollider.Data, "m_IsTrigger") == 0 && Number(floorCollider.Data, "m_Enabled") == 1 && Number(floorCollider.Data, "m_Convex") == 0,
             "Floor MeshCollider must be solid, enabled and concave.");
-        var floor = new Box(Vector3.Zero, new Vector3(16, 0, 16));
-        Near(floor.Min.X, -8); Near(floor.Max.X, 8); Near(floor.Min.Z, -8); Near(floor.Max.Z, 8); Near(floor.Max.Y, 0);
+        var terrainRules = File.ReadAllText(System.IO.Path.Combine(prefix, "Scripts/Shared/Domain/ArenaTerrain.cs"));
+        Check(Regex.IsMatch(terrainRules, @"JumpGap\s*=\s*2\.4\b"), "Arena terrain must preserve the 2.4m jump gap.");
+        Check(Regex.IsMatch(terrainRules, @"Islands\s*=\s*new\[\]\s*\{\s*center,\s*north,\s*south,\s*east,\s*west\s*\}"), "Arena terrain must define all five islands.");
+        var centerSpawnZone = new Box(Vector3.Zero, new Vector3(16, 0, 16));
 
         var instances = scene.OfType("PrefabInstance").ToArray();
         Check(instances.Length == 5, "Expected three gameplay prefabs, in-game menu and network HUD.");
@@ -355,8 +357,8 @@ internal static class ArenaLayoutVerifier
             var collider = prefab.Records.Values.Single(item => item.Type == "CharacterController" || item.Type == "CapsuleCollider" || item.Type == "BoxCollider");
             var box = Bounds(transform, collider, position);
             entityBoxes[name] = box;
-            Check(box.Min.X > floor.Min.X && box.Max.X < floor.Max.X && box.Min.Z > floor.Min.Z && box.Max.Z < floor.Max.Z, "Spawn outside playable area: " + name);
-            Near(box.Min.Y, floor.Max.Y);
+            Check(box.Min.X > centerSpawnZone.Min.X && box.Max.X < centerSpawnZone.Max.X && box.Min.Z > centerSpawnZone.Min.Z && box.Max.Z < centerSpawnZone.Max.Z, "Spawn outside playable area: " + name);
+            Near(box.Min.Y, centerSpawnZone.Max.Y);
         }
         var offlineLoot = scene.OfType("MonoBehaviour").Single(item => !item.Stripped && Text(Map(Field(item.Data, "m_Script")), "guid")
             == ReadGuid(System.IO.Path.Combine(prefix, "Scripts/Server/Combat/OfflineLootRespawnController.cs.meta")));

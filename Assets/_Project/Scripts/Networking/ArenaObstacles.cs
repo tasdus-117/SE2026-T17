@@ -137,9 +137,11 @@ namespace SmallArena.Networking
         private static void PlaceOnIsland(SmallArena.Domain.ArenaTerrain.IslandShape island, PrimitiveType shape,
             System.Random random, IReadOnlyList<Bounds> reservations, List<ArenaObstacle> result)
         {
-            var diameter = 0.9f + (float)random.NextDouble() * 1.1f;
+            var diameter = shape == PrimitiveType.Capsule
+                ? 0.55f + (float)random.NextDouble() * 0.35f
+                : 0.9f + (float)random.NextDouble() * 1.1f;
             var height = shape == PrimitiveType.Sphere ? diameter : shape == PrimitiveType.Capsule
-                ? diameter * (1.2f + (float)random.NextDouble()) : 1f + (float)random.NextDouble() * 1.8f;
+                ? 1.8f + (float)random.NextDouble() * 1.2f : 1f + (float)random.NextDouble() * 1.8f;
             var size = new Vector3(diameter, height, shape == PrimitiveType.Cube ? 0.9f + (float)random.NextDouble() * 1.1f : diameter);
             var halfX = size.x * 0.5f;
             var halfZ = size.z * 0.5f;
@@ -244,10 +246,10 @@ namespace SmallArena.Networking
             // Local capsule space spans y in [-1, 1]; taper from flared roots to slender upper trunk.
             var rings = new[]
             {
-                (-1.00f, 0.28f),
-                (-0.72f, 0.21f),
-                ( 0.15f, 0.18f),
-                ( 0.92f, 0.14f)
+                (-1.00f, 0.46f),
+                (-0.72f, 0.43f),
+                ( 0.15f, 0.40f),
+                ( 0.92f, 0.34f)
             };
             var verts = new List<Vector3>(rings.Length * (sides + 1) + sides + 2);
             var tris = new List<int>((rings.Length - 1) * sides * 6 + sides * 3);
@@ -257,7 +259,7 @@ namespace SmallArena.Networking
                 for (var s = 0; s <= sides; s++)
                 {
                     var a = s * Mathf.PI * 2f / sides;
-                    var flare = r == 0 ? 1f + 0.14f * Mathf.Cos(a * 5f) : 1f;
+                    var flare = r == 0 ? 1f + 0.08f * Mathf.Cos(a * 5f) : 1f;
                     verts.Add(new Vector3(Mathf.Cos(a) * radius * flare, y, Mathf.Sin(a) * radius * flare));
                 }
             }
@@ -337,7 +339,7 @@ namespace SmallArena.Networking
                     AddTri(b, c, d);
                 }
             }
-            var topPole = new Vector3(0f, isPillar ? 0.50f : 0.50f, 0f);
+            var topPole = new Vector3(0f, 0.50f, 0f);
             var botPole = new Vector3(0f, -0.50f, 0f);
             for (var s = 0; s < slices; s++)
             {

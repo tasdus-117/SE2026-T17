@@ -11,14 +11,14 @@ namespace SmallArena.Domain
         public const double BaseThrowSpeed = 10.0;
         // Modest vertical lift keeps 6m weapon throws from skimming under targets standing on gentle terrain rises.
         public const double ThrowUpwardSpeed = 3.5;
-        public const double MinimumMoveSquared = 0.000001;
+        public const double MinimumMoveSquared = 0.25;
 
         public static bool IsActive(bool sprintHeld, double moveX, double moveZ)
         {
             if (!sprintHeld) return false;
             if (double.IsNaN(moveX) || double.IsInfinity(moveX) || double.IsNaN(moveZ) || double.IsInfinity(moveZ))
                 return false;
-            return moveX * moveX + moveZ * moveZ > MinimumMoveSquared;
+            return moveX * moveX + moveZ * moveZ >= MinimumMoveSquared;
         }
 
         public static double ThrowSpeed(bool sprinting)
