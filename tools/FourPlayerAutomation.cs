@@ -215,7 +215,7 @@ namespace SmallArena.Client.Verification
                 winner = state != null ? state.WinnerParticipantId : "", fault = fault ?? "", sequence = ++sample, command = lastCommand,
                 roomCode = manager != null ? manager.CurrentRoomCode : "",
                 entryProbe = entered ? "entered" : "singleton=" + (NetworkManager.singleton != null)
-                    + ";roots=" + string.Join(",", FindObjectsByType<ArenaNetworkManager>(FindObjectsInactive.Include, FindObjectsSortMode.None).Select(m => m.name + ":" + m.gameObject.activeInHierarchy + ":" + m.enabled))
+                    + ";roots=" + string.Join(",", FindObjectsByType<ArenaNetworkManager>(FindObjectsInactive.Include).Select(m => m.name + ":" + m.gameObject.activeInHierarchy + ":" + m.enabled))
                     + ";menu=" + (FindAnyObjectByType<MainMenuController>() != null) + ";hub=" + (FindAnyObjectByType<MultiplayerHubView>() != null),
                 // Full event history is in combat JSONL; keep frequent snapshots bounded.
                 loot = items, freshSpawns = freshSpawns.Values.OrderBy(l => l.firstSeen).ToArray(), actionCount = actions.Count,
