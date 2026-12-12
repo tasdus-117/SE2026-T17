@@ -55,32 +55,27 @@ namespace SmallArena.Tests.PlayMode
             { paths.Add(path); reply(200, "{\"rooms\":[]}"); return () => { }; });
             yield return null;
             OpenPanel(); var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
-            if (ClientAccountRuntime.CanCreateAccountView)
-            {
-                Assert.That(hub.GetComponent<MultiplayerHubView>().HostButton.interactable, Is.True);
-                hub.SelectOnline();
-                Assert.That(hub.GetComponent<MultiplayerHubView>().SignInButton.gameObject.activeInHierarchy, Is.True);
-                Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
-                hub.GetComponent<MultiplayerHubView>().SignInButton.onClick.Invoke();
-                yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu"
-                    && Object.FindAnyObjectByType<ClientAccountView>() != null);
-                var document = Object.FindAnyObjectByType<UIDocument>();
-                Assert.That(document.panelSettings.themeStyleSheet, Is.Not.Null);
-                Assert.That(document.rootVisualElement.Query<TextField>().ToList().Exists(field => field.isPasswordField), Is.True);
-                Assert.That(paths.Contains("/v1/rooms/allocate"), Is.False);
-                Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
-                yield break;
-            }
             hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
+            ClientAuthOnlineHubTests_SceneFlows.AssertNoHubAuthButtons(screen);
             Assert.That(screen.HostButton.interactable || screen.JoinCodeButton.interactable, Is.False);
             Assert.That(screen.StatusText, Does.Contain("Sign in"));
-            AssertNoAccountVisuals();
+            Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
             screen.HostButton.onClick.Invoke(); screen.JoinCodeButton.onClick.Invoke();
             Assert.That(paths.Contains("/v1/rooms/allocate"), Is.False);
-            manager.GetComponent<ClientAccountView>()?.Close(); hub.SelectLan();
+            hub.SelectLan();
             Assert.That(screen.HostButton.interactable && screen.JoinCodeButton.interactable, Is.True);
             Assert.That(screen.DirectConnect, Is.Not.Null);
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            if (!ClientAccountRuntime.CanCreateAccountView) { AssertNoAccountVisuals(); yield break; }
+            Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
+            GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu"
+                && Object.FindAnyObjectByType<ClientAccountView>() != null);
+            var document = Object.FindAnyObjectByType<UIDocument>();
+            Assert.That(document.panelSettings.themeStyleSheet, Is.Not.Null);
+            Assert.That(document.rootVisualElement.Query<TextField>().ToList().Exists(field => field.isPasswordField), Is.True);
+            Assert.That(paths.Contains("/v1/rooms/allocate"), Is.False);
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
         }
         [UnityTest]
@@ -438,7 +433,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(runtime.Store.IsGuestMode, Is.True);
             Assert.That(Object.FindAnyObjectByType<ClientAccountView>(), Is.Null);
             Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
-            Assert.That(Object.FindAnyObjectByType<MultiplayerHubView>().SignInButton.gameObject.activeInHierarchy, Is.False);
+            AssertNoHubAuthButtons(Object.FindAnyObjectByType<MultiplayerHubView>());
             var now = DateTimeOffset.UtcNow;
             runtime.Store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('u', 43), "player", "Player", new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
             runtime.SignOutToAuth();
@@ -449,7 +444,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator HubKeepsSignInOnly_AndMainMenuLogoutClearsGuestAndAuthenticatedSessionsWithoutQuit()
+        public IEnumerator HubHasNoAuthButtons_AndMainMenuLogoutClearsGuestAndAuthenticatedSessionsWithoutQuit()
         {
             using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
             {
@@ -463,8 +458,8 @@ namespace SmallArena.Tests.PlayMode
                     var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
                     var hubView = hub.GetComponent<MultiplayerHubView>();
                     Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
-                    Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.False);
-                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "LogoutButton" })
+                    AssertNoHubAuthButtons(hubView);
+                    foreach (var name in new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" })
                         Assert.That(GameObject.Find(name).GetComponent<UnityEngine.UI.Button>().IsInteractable(), Is.True, name);
                     Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
                     hub.SelectLan();
@@ -476,18 +471,17 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
                     Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
                     Assert.That(hubView.OnlineButton.colors.normalColor, Is.EqualTo(lanColor));
-                    AssertNoHubLogout(hubView);
-                    Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.True);
-                    Assert.That(hubView.SignInButton.transform.parent.name, Is.EqualTo("MultiplayerHub"));
+                    AssertNoHubAuthButtons(hubView);
                     Assert.That(hubView.HostButton.interactable, Is.False);
+                    Assert.That(hubView.StatusText, Does.Contain("Sign in"));
                     if (!ClientAccountRuntime.CanCreateAccountView)
                     {
-                        Assert.That(hubView.SignInButton.interactable, Is.False);
                         Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
                         Assert.That(runtime.Store.IsGuestMode, Is.True);
                         yield break;
                     }
-                    hubView.SignInButton.onClick.Invoke();
+                    Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
+                    GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                     Assert.That(runtime.Store.IsGuestMode || runtime.Store.IsAuthenticated, Is.False);
                     yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                     for (var attempt = 0; attempt < 2; attempt++)
@@ -501,8 +495,7 @@ namespace SmallArena.Tests.PlayMode
                         if (session != null) runtime.Store.SetAuthenticatedSession(session);
                         Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked(); yield return null;
                         hubView = Object.FindAnyObjectByType<MultiplayerHubView>();
-                        Assert.That(hubView.SignInButton.gameObject.activeSelf, Is.EqualTo(attempt == 0));
-                        AssertNoHubLogout(hubView);
+                        AssertNoHubAuthButtons(hubView);
                         Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
                         var logout = GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>();
                         var quitRequested = false; Action quitting = () => quitRequested = true;
@@ -525,14 +518,15 @@ namespace SmallArena.Tests.PlayMode
             }
         }
 
-        private static void AssertNoHubLogout(MultiplayerHubView view)
+        internal static void AssertNoHubAuthButtons(MultiplayerHubView view)
         {
-            var panel = view.SignInButton.transform.parent;
+            var panel = view.HostButton.transform.parent;
             Assert.That(panel.Find("HubAccountActions"), Is.Null);
             foreach (var button in panel.GetComponentsInChildren<UnityEngine.UI.Button>(true))
             {
                 var label = button.GetComponentInChildren<TMPro.TMP_Text>(true)?.text;
                 Assert.That(label, Is.Not.EqualTo("Logout")); Assert.That(label, Is.Not.EqualTo("Switch Account"));
+                Assert.That(label, Is.Not.EqualTo("Sign In / Register")); Assert.That(label, Is.Not.EqualTo("Sign In"));
             }
         }
 
@@ -570,7 +564,10 @@ namespace SmallArena.Tests.PlayMode
                 target.rectTransform.GetWorldCorners(corners);
                 var top = RectTransformUtility.WorldToScreenPoint(null, corners[1]);
                 var bound = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(top.x, Screen.height-top.y));
-                Assert.That(root.Q<VisualElement>("CharacterNameplate").worldBound.yMax, Is.LessThanOrEqualTo(bound.y + 4));
+                var plate = root.Q<VisualElement>("CharacterNameplate");
+                Assert.That(plate.ClassListContains("sa-pill"), Is.False);
+                Assert.That(plate.Q(className: "sa-player-dot"), Is.Null);
+                Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(bound.y + 4));
                 runtime.Store.EnterGuestMode(); yield return null;
                 Assert.That(field.value, Is.EqualTo("Guest")); Assert.That(field.isReadOnly, Is.True);
                 view.Save(); Assert.That(backend.ProfileUpdates, Is.EqualTo(1));

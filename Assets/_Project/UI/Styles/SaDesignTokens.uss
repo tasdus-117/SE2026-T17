@@ -16,6 +16,7 @@
     --sa-text-muted: #CBD5E1;
     --sa-ink: #0C101A;
     --sa-border: #64748B;
+    --sa-border-subtle: rgba(148, 163, 184, 0.25);
     --sa-space-1: 4px;
     --sa-space-2: 8px;
     --sa-space-3: 16px;

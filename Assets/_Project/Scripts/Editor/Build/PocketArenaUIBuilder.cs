@@ -179,9 +179,9 @@ namespace SmallArena.Tools
             TextAt(menu, "Hint", 116, 870, 770, 72, 28, "Solo vs bot  /  Up to 4 players");
             var accent = Find(menu, "Accent"); if (accent != null) accent.gameObject.SetActive(false);
             var tutorial = Find(menu, "TutorialButton"); if (tutorial != null) tutorial.gameObject.SetActive(false);
-            ButtonAt(Find(menu, "SinglePlayerButton").GetComponent<Button>(), 116, 543, 621, 78, true);
-            ButtonAt(Find(menu, "MultiplayerButton").GetComponent<Button>(), 116, 645, 621, 78);
-            ButtonAt(Find(menu, "LogoutButton").GetComponent<Button>(), 116, 747, 621, 78);
+            ButtonAt(Find(menu, "SinglePlayerButton").GetComponent<Button>(), 120, 500, 480, 76);
+            ButtonAt(Find(menu, "MultiplayerButton").GetComponent<Button>(), 120, 592, 480, 76);
+            ButtonAt(Find(menu, "LogoutButton").GetComponent<Button>(), 120, 776, 480, 76);
             var spotlight = Panel(menu, "CharacterSpotlight", 997, 168, 850, 798, PocketArenaStyle.Surface);
             Label(spotlight, "Caption", "SMALL CAST. BIG SCUFFLES.", 72, 40, 700, 60, 28).color = PocketArenaStyle.Muted;
             MenuCharacters(spotlight);
@@ -255,7 +255,7 @@ namespace SmallArena.Tools
             Bind(spotlight.GetComponentInParent<MainMenuController>(), "characterPreviewCamera", camera);
             var artwork = spotlight.Find("CharacterArtwork");
             if (artwork == null) { artwork = new GameObject("CharacterArtwork", typeof(RectTransform), typeof(RawImage)).transform; artwork.SetParent(spotlight, false); }
-            Rect(artwork, 50, 150, 750, 600); artwork.GetComponent<RawImage>().texture = texture; artwork.GetComponent<RawImage>().raycastTarget = false;
+            Rect(artwork, 230, 200, 560, 448); artwork.GetComponent<RawImage>().texture = texture; artwork.GetComponent<RawImage>().raycastTarget = false;
         }
         private static void Hub(LobbyRoomView lobby)
         {

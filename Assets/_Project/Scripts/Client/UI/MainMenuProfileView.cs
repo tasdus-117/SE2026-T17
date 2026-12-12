@@ -47,8 +47,6 @@ namespace SmallArena.Client.UI
             root.style.flexGrow = 1; root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("profile-root");
             plate = new VisualElement { name = "CharacterNameplate" }; plate.AddToClassList("profile-nameplate"); root.Add(plate);
-            plate.AddToClassList("sa-pill");
-            var dot = new VisualElement(); dot.AddToClassList("sa-player-dot"); dot.pickingMode = PickingMode.Ignore; plate.Add(dot);
             nameField = new TextField("Display name") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
             plate.Add(nameField);
             feedback = new Label { name = "DisplayNameFeedback", enableRichText = false }; feedback.AddToClassList("profile-feedback"); plate.Add(feedback);
@@ -82,9 +80,9 @@ namespace SmallArena.Client.UI
             var left = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[1]);
             var right = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[2]);
             var top = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2((left.x + right.x) * .5f, Screen.height - left.y));
-            var width = Mathf.Min(360, Mathf.Max(220, right.x - left.x - 24));
+            var width = Mathf.Clamp(right.x - left.x - 24, 200f, 240f);
             var height = plate.layout.height;
-            if (float.IsNaN(height) || height <= 0) height = 112;
+            if (float.IsNaN(height) || height <= 0) height = 84;
             plate.style.width = width; plate.style.left = top.x - width * .5f; plate.style.top = Mathf.Max(8, top.y - height - 8);
         }
         public async void Save()

@@ -44,25 +44,6 @@ namespace SmallArena.Client.UI
         public string StatusText => statusText.text;
         public int RowCount => activeRows;
         public DirectConnectPanel DirectConnect { get; private set; }
-        public Button SignInButton { get; private set; }
-        public void EnsureAccountUi()
-        {
-            if (SignInButton != null) return;
-            SignInButton = Instantiate(hostButton, panel.transform);
-            SignInButton.name = "Sign In / Register";
-            SignInButton.onClick = new Button.ButtonClickedEvent();
-            SignInButton.transform.localScale = Vector3.one;
-            var rect = (RectTransform)SignInButton.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
-            rect.anchoredPosition = new Vector2(-84, -84); rect.sizeDelta = new Vector2(330, 78);
-            var label = SignInButton.GetComponentInChildren<TMP_Text>(true); label.text = "Sign In / Register"; label.fontSize = 26;
-            PocketArenaStyle.Button(SignInButton);
-        }
-        public void RenderAccount(bool available, bool authenticated, bool interactable)
-        {
-            EnsureAccountUi(); SignInButton.gameObject.SetActive(available && !authenticated);
-            SignInButton.interactable = interactable;
-        }
         public void EnsureDirectConnectUi()
         { if (DirectConnect == null) DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton); }
         private void Awake() => roomScroll = roomList.GetComponentInParent<ScrollRect>(true);
@@ -89,7 +70,7 @@ namespace SmallArena.Client.UI
         {
             ShowOnlineUnavailable();
             statusText.text = "Sign in for Online rooms. Guest can use Offline, LAN and Direct Connect.";
-            emptyText.text = "Online rooms require an account. Use Sign In / Register in this Hub or choose LAN.";
+            emptyText.text = "Online rooms require an account. Return to Main Menu and Logout to sign in, or choose LAN.";
             DirectConnect?.Render(false, statusText.text);
         }
         public void ShowOnlineUnavailable()

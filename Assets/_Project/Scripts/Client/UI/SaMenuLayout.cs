@@ -22,45 +22,31 @@ namespace SmallArena.Client.UI
                 settings.GetComponentInChildren<TMP_Text>(true).text = "Settings";
             }
             if (Application.isPlaying && settings.onClick.GetPersistentEventCount() == 0) settings.onClick.AddListener(controller.OnSettingsClicked);
-            Place(Find(root, "SinglePlayerButton"), 1310, 900, 480, 78, true);
-            Place(Find(root, "MultiplayerButton"), 116, 720, 480, 78);
-            Place(settings.transform, 116, 810, 480, 78);
-            Place(logout.transform, 116, 900, 480, 78);
-            var title = Find(root, "Title"); if (title != null) Rect(title, 115, 164, 600, 250);
-            var subtitle = Find(root, "Subtitle"); if (subtitle != null) Rect(subtitle, 116, 430, 650, 64);
+            Place(Find(root, "SinglePlayerButton"), 120, 500, 480, 76);
+            Place(Find(root, "MultiplayerButton"), 120, 592, 480, 76);
+            Place(settings.transform, 120, 684, 480, 76);
+            Place(logout.transform, 120, 776, 480, 76);
+            var title = Find(root, "Title"); if (title != null) Rect(title, 120, 136, 620, 236);
+            var subtitle = Find(root, "Subtitle"); if (subtitle != null) Rect(subtitle, 120, 392, 620, 56);
             var spotlight = Find(root, "CharacterSpotlight");
             if (spotlight != null)
             {
-                Rect(spotlight, 720, 168, 1070, 700);
+                Rect(spotlight, 780, 140, 1020, 760);
                 var image = spotlight.GetComponent<Image>(); if (image != null) { image.color = Color.clear; image.raycastTarget = false; }
+                var artwork = spotlight.Find("CharacterArtwork");
+                if (artwork != null) Rect(artwork, 230, 200, 560, 448);
             }
             var oldHint = Find(root, "Hint"); if (oldHint != null) oldHint.gameObject.SetActive(false);
             var navigation = Find(root, "NavigationHint"); if (navigation != null) navigation.gameObject.SetActive(false);
             var badge = Find(root, "ArenaModeSummary");
-            if (badge == null)
-            {
-                badge = new GameObject("ArenaModeSummary", typeof(RectTransform), typeof(Image)).transform;
-                badge.SetParent(logout.transform.parent, false);
-                var image = badge.GetComponent<Image>(); image.sprite = PocketArenaStyle.Rounded; image.type = Image.Type.Sliced;
-                image.color = PocketArenaStyle.Surface; image.raycastTarget = false;
-                var label = Object.Instantiate(logout.GetComponentInChildren<TMP_Text>(true), badge);
-                label.name = "Label"; label.text = "5-Island Arena  /  Solo + Multiplayer";
-                label.fontSize = 24; label.alignment = TextAlignmentOptions.Center; label.color = new Color32(127, 209, 174, 255);
-                var rect = label.rectTransform; rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one;
-                rect.offsetMin = new Vector2(16, 4); rect.offsetMax = new Vector2(-16, -4);
-            }
-            Rect(badge, 116, 64, 650, 56);
+            if (badge != null) { if (Application.isPlaying) Object.Destroy(badge.gameObject); else Object.DestroyImmediate(badge.gameObject); }
         }
-        private static void Place(Transform target, float x, float y, float w, float h, bool play = false)
+        private static void Place(Transform target, float x, float y, float w, float h)
         {
             if (target == null) return;
-            Rect(target, x, y, w, h); var button = target.GetComponent<Button>(); PocketArenaStyle.SaButton(button, play);
-            if (play)
-            {
-                var colors = button.colors; colors.normalColor = new Color32(34, 197, 94, 255);
-                colors.highlightedColor = new Color32(74, 222, 128, 255); colors.selectedColor = colors.highlightedColor;
-                colors.pressedColor = new Color32(22, 163, 74, 255); button.colors = colors;
-            }
+            Rect(target, x, y, w, h); var button = target.GetComponent<Button>(); PocketArenaStyle.SaButton(button);
+            var label = button?.GetComponentInChildren<TMP_Text>(true);
+            if (label != null) label.fontStyle = FontStyles.Normal;
         }
         private static void Rect(Transform transform, float x, float y, float width, float height)
         {

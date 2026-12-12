@@ -76,6 +76,16 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(canvas.GetComponent<GraphicRaycaster>().enabled, Is.True);
             Assert.That(canvas.GetComponentsInChildren<Button>().Select(button => button.name),
                 Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" }));
+            Assert.That(canvas.GetComponentsInChildren<Transform>(true).Any(t => t.name == "ArenaModeSummary"), Is.False);
+            var orderedButtons = new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" }.Select(ButtonNamed).ToArray();
+            for (var i = 0; i < orderedButtons.Length; i++)
+            {
+                var rect = (RectTransform)orderedButtons[i].transform;
+                Assert.That(rect.anchoredPosition.x, Is.EqualTo(((RectTransform)orderedButtons[0].transform).anchoredPosition.x));
+                Assert.That(rect.sizeDelta, Is.EqualTo(((RectTransform)orderedButtons[0].transform).sizeDelta));
+                Assert.That(orderedButtons[i].colors.normalColor, Is.EqualTo(orderedButtons[0].colors.normalColor));
+                if (i > 0) Assert.That(rect.anchoredPosition.y, Is.LessThan(((RectTransform)orderedButtons[i - 1].transform).anchoredPosition.y));
+            }
             Assert.That(ButtonNamed("SinglePlayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("MultiplayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("TutorialButton").interactable, Is.False);
