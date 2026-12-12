@@ -3,6 +3,13 @@
 ## 1. Phạm vi & Bối cảnh Dự án
 Tài liệu này quy định tiêu chuẩn review Pull Request cho dự án **Small Arena** (`Unity 6000.6.8f1`, `Mirror` + `KCP`, `Windows x64 Mono`).
 
+### Baseline hiện hành — sau PR #88 / #90 (12/12/2026)
+
+- `main@9b41173ec0607adaad5018a418435592b9f675ed` chứa Arena Islands & Sprint (#88, merge `bd3e0124422ceef971f7302d6178829d93035440`) và M5.4-E (#90). Auth/MainMenu/M5.4-A–E đã merge ở mức implementation; không tự đóng nghiệm thu VPS/WAN.
+- Arena production có 5 đảo relief hữu cơ (Center/North/South/East/West), gap 2,4 m, 12–15 obstacles; `ArenaTerrain` thuần C#, `ArenaTerrainSurface` giữ MeshCollider trên `UNITY_SERVER` và tách visuals. `SprintRules` dùng chung Online authority/Offline; Left/Right Shift tăng speed ×1,6, jump height ×1,35, throw speed ×1,5; upward throw 3,5 m/s, chưa có stamina. `SprintSpeedFx`/FOV chỉ local presentation.
+- **ReconnectProtocol.Version = 7**: `MovementInput` theo thứ tự `Sequence, MoveX, MoveZ, JumpSequence, Sprint, LifeId, BindingGeneration`. Client và Dedicated phải rebuild cùng revision/protocol; admission/reconnect từ chối v6. Không đồng nhất gameplay protocol với Directory REST v5 / `/v1/*` hoặc RoomOwnerClaim v2.
+- Nguồn thông số, QA gaps và debt đã xác nhận: [baseline PR #88](docs/testing/arena-islands-sprint-baseline.md). Các luật M3 bên dưới là invariant không được tự đổi ngoài scope; chúng không thay thế profile weapon/arena mới đã được duyệt.
+
 Tập trung phát hiện các lỗi thực tế do PR gây ra hoặc làm lộ ra liên quan đến:
 - Tính đúng đắn của chức năng và nguy cơ hồi quy (regression) trên các mốc M1–M4.
 - Ranh giới kiến trúc 7 assembly và hướng phụ thuộc.

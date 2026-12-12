@@ -1,5 +1,7 @@
 # Four-player acceptance oracle — post-PR60 / PREP-03
 
+> **12-Dec-2026 baseline notice:** PR #88/#90 are merged on main `9b41173`: gameplay reconnect is **7**, five organic islands/gap2.4m/12–15 obstacles and Shift Sprint are active alongside M5.4 Auth/Transport. Directory REST5 is independent. The dated v6 applicability notice and oracle/evidence below remain historical. Use [current source/QA/debt](arena-islands-sprint-baseline.md); rebuild matching Client/UNITY_SERVER and refresh harness expectations before claiming a new four-player acceptance run.
+
 > **06-Dec-2026 applicability notice (TV2-006):** PREP-03's literals below predate
 > expressive combat #68. Current reconnect is **v6**, equipped melee is slipper or
 > broom with scheduled contact, and ranged is the fish gun. Do not use the old

@@ -2,25 +2,25 @@
 
 Arena 3D góc nhìn thứ ba, tối đa **4 người/phòng**, dùng **Unity 6000.6.8f1**, **Mirror 96.0.1 + KCP Transport**, URP, New Input System và TextMeshPro/uGUI. Server quyết định vị trí, sát thương, HP, pickup, vòng đời và thời gian trận; client gửi ý định và hiển thị trạng thái được đồng bộ.
 
-Baseline kiểm tra tài liệu ngày 10/12/2026: `origin/main` **`b6af25886545931b4aee8d6644c55454fec802f8`** (PR #82/M5.4-A). M1–M4, dedicated boot/leadership, HTTP directory, Direct Connect Host + Port và Go Auth/SQLite đã tích hợp. [Expressive combat](docs/testing/expressive-combat.md) mô tả bộ vũ khí hiện hành; [single weapon/offline/orbit](docs/testing/single-weapon-orbit.md) giữ evidence PR #60. [M5.4 Security ADR](docs/architecture/m5-4-security-auth-adr.md) phân biệt code trên main, M5.4-B đã triển khai trên nhánh và C/D/E còn chờ. Implemented không đồng nghĩa đã nghiệm thu LAN/visual/Internet trên cùng SHA/build.
+Baseline kiểm tra tài liệu ngày **12/12/2026**: `origin/main` **`9b41173ec0607adaad5018a418435592b9f675ed`**, gồm **Arena Islands & Sprint PR #88** (`bd3e0124422ceef971f7302d6178829d93035440`) và **M5.4-E PR #90**. M1–M4, dedicated boot/leadership, HTTP directory, Direct Connect Host + Port, Go Auth/SQLite, verified admission và AuthMenu/MainMenu đã tích hợp. [Baseline arena/Sprint, QA và debt](docs/testing/arena-islands-sprint-baseline.md) đối chiếu source hiện hành; [expressive combat](docs/testing/expressive-combat.md) giữ tuning weapon, [PR #60](docs/testing/single-weapon-orbit.md) giữ evidence lịch sử. [Security ADR](docs/architecture/m5-4-security-auth-adr.md) phân biệt implementation đã merge với nghiệm thu Linux/VPS/TLS/encrypted KCP còn mở. Không suy source đã merge thành smoke LAN/visual/Internet đã PASS trên cùng build.
 
 ## 1. Tính năng và trạng thái hiện tại
 
 | Phần | Hành vi đã triển khai |
 |---|---|
 | Lobby M2 + Hub M4 | MainMenu → MultiplayerHub → LobbyRoom; LAN discovery/public list, Join Code, Direct Connect Host + Port và Copy Code. Bốn slot đồng bộ; Leader Start khi ≥2 người và tất cả Ready (LAN Listen Host là Leader). Người thứ 5 bị từ chối, kể cả slot đang giữ trong reconnect grace. Dedicated creator rời không đóng server, quyền Leader chuyển người còn lại. |
-| Di chuyển và camera | Mouse orbit; WASD theo camera forward/right trên XZ, tối đa 5 m/s; Space nhảy khi grounded. Server clamp intent và mô phỏng CharacterController theo FixedUpdate; client không quyết định pose. Nhìn quanh khi đứng yên không tự xoay actor. |
+| Di chuyển và camera | Mouse orbit; WASD theo camera forward/right trên XZ; Space nhảy grounded. Giữ **Left/Right Shift** + move magnitude ≥0,5 để Sprint: speed **5 → 8 m/s (×1,6)**, jump height **1,2 → 1,62 m (×1,35)**; chưa có stamina. Server clamp intent và mô phỏng CharacterController theo FixedUpdate; Offline dùng chung SprintRules. Local FOV +7° smooth 0,12s và speed lines chỉ presentation; terrain không bị camera occlusion ẩn. |
 | HP và single-weapon loadout | **10 HP**; Unarmed, Slipper, Broom, FishGun theo bảng profile dưới đây. Một slot; Slipper/Broom 12 uses, FishGun 12 rounds. Accepted miss vẫn tiêu hao resource; melee hết use mất weapon, FishGun rỗng vẫn chiếm slot. Không reload, reserve ammo, ammo pickup hoặc Q toggle. |
 | Aim/held-fire | Giữ **LMB**, aim ngang theo tâm màn hình/camera yaw; pitch chỉ đổi góc nhìn. Multiplayer qua `IShotIntentSink` → reliable owner Command → life/phase/generation/baseline ACK/sequence/age ≤0,25 s/cooldown/aim gate. FishGun projectile **24 m/s**, range **30 m**, swept collision server chặn cover. J là fresh attack legacy; không dùng J để chứng nhận đường LMB/projectile. Click UI không attack; Esc mở menu và nhả cursor. |
 | Pickup, throw và replenishment | **E** trong 1,5 m, claim atomic phía server; đang cầm weapon thì không nhặt weapon thứ hai. **G** ném weapon, contact damage 1 tối đa một lần; nhặt lại giữ ammo/durability/cooldown. Production ranged lần lượt thử spawn **Slipper → FishGun → Broom**, theo placement an toàn; sau đó pool ba loại bổ sung mỗi 30 s khi dưới **4 world weapon pickups**, tính cả dropped weapons, không tính bullet. Không đảm bảo cả ba xuất hiện cùng frame. Melee-only giữ lease carrier-loss riêng. |
 | Fair Weapon Respawn | Server xét 24 candidate trên đúng sàn, tránh cover/tường/player, biên sàn 1 m và clearance 0,9 m; chọn **Maximin** khoảng cách X/Z tới người Alive gần nhất. Không có điểm an toàn thì chờ/retry; Ended hủy pending respawn. |
 | Match Lifecycle M3.1 + audit | `WaitingForPlayers → Countdown → InProgress → Ended`; binding **Connection–Session–Participant–Life**, clock `MM:SS` đồng bộ. Mặc định spawn grace 10 s, countdown 3 s, trận 180 s; chỉ InProgress + Alive được di chuyển/đánh/nhặt/chịu fall damage. Peer chưa spawn quá hạn bị loại; trước FIGHT còn dưới 2 người hợp lệ thì abort về Lobby, không tạo winner/score. |
 | Chết và hồi sinh | Mặc định respawn sau 3 s tại marker an toàn, đầy HP/base damage và life ID mới; từ chối command của mạng sống cũ. `ArenaNetworkTransform` teleport đồng bộ physics, xóa interpolation cũ và giữ lịch sử delta compression để sửa TH2. Có cấu hình stocks hữu hạn; mặc định vô hạn. |
-| Arena TV3 | `Arena_MVP`: sàn mở 16×16 m, 3–6 vật cản Cube/Sphere/Capsule sinh theo server và đồng bộ collider layout qua SyncList. Falling dưới Y=-5 gây chết trên server; spawn tránh cover và mép sàn. |
+| Arena TV3 | `Arena_MVP`: **5 đảo relief procedural** Center/North/South/East/West, gap **2,4 m**, **12–15 obstacles** seeded/server SyncList; shared deterministic geometry và non-convex MeshCollider ở cả Client/UNITY_SERVER. Visual grass/cliff/tree/rock tách khỏi server physics. Falling dưới Y=-5 gây chết; spawn/loot raycast theo mặt terrain thật, không giả định y=0. |
 | Score và kết quả M3.2 | Server ghi Kills/Deaths/actual DamageDealt; sort Kills DESC → Deaths ASC → Damage DESC → SlotIndex ASC. Đạt 5 kills, hết giờ hoặc finite-life kết thúc sẽ chốt Rank 1/Winner. Giữ Tab xem bảng điểm, kill feed fade sau 4 s, result VICTORY / DEFEAT — Rank #X. |
 | HUD và điều hướng | HUD HP/damage, overhead health, clock/phase/respawn; Escape mở menu, Resume hoặc Leave Match với teardown Host/Client. Room mode Ended đợi 10 s hoặc Host Return to Lobby: giữ connection/slot, reset Ready, bắt đầu round mới với điểm 0. |
 | Hiển thị và offline | F11: FullScreenWindow native ↔ Windowed **nửa chiều rộng/cao** màn hình. Single Player dùng chung finite loadout, projectile/throw, placement/replenishment và HUD qua offline adapters; giữ Bot, readiness, Victory/Defeat và replay, không khởi động Mirror. |
-| Retained-session reconnect M4.3 | **ReconnectProtocol v6**, unexpected disconnect giữ participant/score/LifeId/body trong grace mặc định **15 s**. Token CSPRNG + verifier, `BindingGeneration` fencing; baseline snapshot/ACK và server commit xong mới mở movement/fire. Token này khác HTTP access/refresh token; voluntary Leave cleanup ngay, không host migration hoặc phục hồi credential sau process restart. |
+| Retained-session reconnect M4.3 | **ReconnectProtocol v7**, unexpected disconnect giữ participant/score/LifeId/body trong grace mặc định **15 s**. Token CSPRNG + verifier, `BindingGeneration` fencing; baseline snapshot/ACK và server commit xong mới mở movement/fire. Reset cả held Sprint; token này khác HTTP access/refresh token. Voluntary Leave cleanup ngay, không host migration hoặc phục hồi credential sau process restart. |
 | Offline readiness | Initializing/readiness Fail khóa movement/jump/attack/pickup; input vẫn khởi tạo. GameManager cấp quyền sau Playing; readiness probe kiểm technical readiness độc lập để tránh vòng phụ thuộc. |
 | Authoritative presentation TV3 | `IPlayerPresentationSource` map HP/life/buff/cooldown/K/D/Damage/Rank/clock/phase/result/rejection từ state replicated; HUD bind thật qua PlayerPresentationBinding. Context/revision và feedback reset khi respawn/despawn/round/Lobby; không dự đoán HP hoặc hit. |
 
@@ -35,6 +35,10 @@ Profile thực thi từ `Assets/_Project/Scripts/Shared/Domain/CombatBallistics.
 
 Tên `ClubDurability`, `DamageBuff` và `RangedWeapon` còn trong code để tương thích; không phải ba weapon bổ sung. `DamageBuff` pickup map Slipper, `RangedWeapon` map FishGun. Server runtime tạo snapshot `GameplayConfiguration` phù hợp arena 10 HP/1 DMG; default model TV2 100 HP/25 damage không phải tuning arena.
 
+Weapon throw **G** có horizontal speed **10 m/s** thường / **15 m/s** khi server xác nhận Sprint (×1,5); cả hai dùng `ThrowUpwardSpeed = 3,5 m/s`. Không nhân tốc độ projectile FishGun. `SprintRules.IsActive` yêu cầu move hữu hạn, magnitude ≥0,5; đứng yên giữ Shift không boost move/jump/throw.
+
+**Binary compatibility:** rebuild Windows Client và Windows/Linux **UNITY_SERVER cùng source/Protocol 7**; v6 peers bị từ chối ở lobby admission/reconnect. Wire `MovementInput`: `Sequence, MoveX, MoveZ, JumpSequence, Sprint, LifeId, BindingGeneration`. Đây không phải Directory REST v5 / RoomOwnerClaim v2 / HTTP `/v1/*`; không đổi HTTP `protocolVersion` thành 7. [Checklist trước triển khai](docs/testing/arena-islands-sprint-baseline.md#qa-01--trạng-thái-và-smoke-trước-triển-khai) gồm LAN discovery/Direct, Online admission, Auth/Directory, reconnect retention và terrain/Sprint parity; docs task chưa chạy lại smoke.
+
 Dedicated build target/boot và HTTP directory đã có; không suy ra Linux/VPS/WAN đã nghiệm thu. Không có NAT relay, host migration hoặc client prediction/reconciliation. PREP-02/03 đã tích hợp code, PREP-04 vẫn cần nghiệm thu nhiều PC. Các báo cáo M3/PR #60 giữ giá trị lịch sử theo SHA riêng.
 
 ## 2. Kiến trúc và thư mục
@@ -43,7 +47,7 @@ Có đúng **7 asmdef của nhóm**: năm production và hai test. `SmallArena.C
 
 ```text
 Assets/_Project/
-|-- Scenes/                 MainMenu.unity, Bootstrap.unity, Arena_MVP.unity
+|-- Scenes/                 Bootstrap.unity, AuthMenu.unity, MainMenu.unity, Arena_MVP.unity
 |-- Scripts/
 |   |-- Shared/
 |   |   |-- Domain/         SmallArena.Shared.Domain.asmdef
@@ -127,7 +131,7 @@ Commit mã, asset + `.meta`, `Packages/`, `ProjectSettings/` và tài liệu. Kh
 ### Single Player
 
 1. Mở `Assets/_Project/Scenes/MainMenu.unity`, nhấn Play → **Single Player**.
-2. Chuột orbit camera; WASD theo camera yaw, Space nhảy grounded. Giữ LMB attack theo hướng ngang tâm màn hình; E nhặt Slipper/Broom/FishGun, G ném. HP 10; profile trong bảng trên. Không có Q/reload/ammo pickup; FishGun rỗng phải ném bỏ trước khi nhặt weapon khác.
+2. Chuột orbit camera; WASD theo camera yaw, Space nhảy grounded; Left/Right Shift + WASD Sprint (speed ×1,6, jump height ×1,35). Giữ LMB attack theo hướng ngang tâm màn hình; E nhặt Slipper/Broom/FishGun, G ném (Sprint throw ×1,5; upward3,5 m/s cho mọi throw). HP 10; profile trong bảng trên. Không có Q/reload/ammo pickup; FishGun rỗng phải ném bỏ trước khi nhặt weapon khác.
 3. Bot chết → Victory; rơi void → Defeat. Dùng Play Again hoặc Main Menu; Escape mở menu/Resume/Leave Match. Tutorial hiện vẫn Coming Soon.
 
 ### Hai client: Editor + Standalone
@@ -139,7 +143,7 @@ Commit mã, asset + `.meta`, `Packages/`, `ProjectSettings/` và tài liệu. Kh
 5. Sau FIGHT, nhả rồi giữ LMB, xoay camera để aim ngang tâm màn hình. E nhặt, G ném; Slipper/Broom 12 uses hoặc FishGun 12 rounds, cooldown/range theo profile ở trên. Miss vẫn tiêu hao resource; throw/recovery không refill/reset deadline. Pool Slipper/FishGun/Broom replenish dưới cap4 mỗi30s theo placement Maximin. Chết mất loadout, respawn mặc định3s với10HP/unarmed. Xem [expressive combat](docs/testing/expressive-combat.md).
 6. Giữ Tab xem Kills/Deaths/Damage và trạng thái; nhả để ẩn. Lethal hit hiện kill feed hai bên. Đạt 5 kills hoặc hết giờ: input khóa, hiện VICTORY / DEFEAT và bảng xếp hạng theo bốn khóa.
 7. Đợi 10 s hoặc Leader bấm Return to Lobby: về phòng cũ, giữ slot nhưng Not Ready; round mới reset điểm/feed. Escape → Leave Match dọn phiên. LAN Listen Host rời đóng room; client rời Dedicated chỉ rời phiên của mình, Leader được chuyển cho người còn lại.
-8. Unexpected client disconnect: overlay retry/leave trong grace15s. Reconnect v6 giữ session/resource, reset held input; chỉ resume khi baseline ACK/commit hoàn tất. Hai build phải cùng protocol. Voluntary Leave không giữ grace; Listen Host dừng không thể migrate server sang client.
+8. Unexpected client disconnect: overlay retry/leave trong grace15s. Reconnect v7 giữ session/resource, reset held move/fire/Shift; chỉ resume khi baseline ACK/commit hoàn tất. Client và server rebuild cùng source/protocol7. Voluntary Leave không giữ grace; Listen Host dừng không thể migrate server sang client.
 
 Chi tiết: [M1 nhiều client](docs/testing/m1-multi-client-testing.md), [lobby governance](docs/testing/m2-lobby-governance.md), [M3.1/TH2](docs/testing/m3.1-match-lifecycle.md), [Fair Weapon Respawn](docs/testing/weapon-respawn-fair-spawn.md), [M3.2 score và rematch](docs/testing/m3.2-scoreboard-and-win-loop.md).
 
@@ -211,7 +215,7 @@ Remove-Item Env:SMALLARENA_DEDICATED_SERVER -ErrorAction SilentlyContinue
 
 Client URL: **CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > `StreamingAssets/ClientDirectory.json` > Online unavailable**. JSON chỉ chứa public URL: `{"directoryUrl":"https://directory.example.com"}` (thay bằng URL triển khai thật); source file ở `Assets/StreamingAssets/ClientDirectory.json`, player file ở `SmallArena_Data/StreamingAssets/ClientDirectory.json`. Không đặt secret, user tokens hoặc owner proof vào file. HTTP chỉ được client validator chấp nhận trên loopback. Env có mặt với giá trị rỗng tắt fallback; hành vi gán env rỗng phụ thuộc PowerShell/OS, không dùng nó thay việc kiểm tra config.
 
-Trên main `b6af258`, Hub chưa có login/Bearer và allocator Go vẫn là đường M5-03 public. Sau khi dùng service M5.4-B, client cũ Create/Join theo đường ticket chưa được nối sẽ bị chặn/thiếu admission; **không** đưa management token vào client để lách lỗi. HTTP auth/allocation có thể kiểm riêng bằng API; end-to-end login → ticket → Mirror chờ C/D. Guest-only-for-LAN/Direct là policy tương lai, chưa phải production guard đã bật.
+Trên baseline `9b41173`, AuthMenu Login/Register/Guest → MainMenu và authenticated Online allocate/join-ticket → Mirror admission đã có. Client giữ access/refresh tokens trong RAM, không dùng management token; Dedicated lấy verified UserID/DisplayName từ ticket consume. Guest chơi Offline/LAN; Direct production Dedicated mặc định `AllowGuest=false` vẫn cần ticket, chỉ dev server bật `--allow-guest` rõ ràng mới cho Guest. M5.4-E yêu cầu HTTPS non-loopback và trusted reverse proxy cho Go backend non-loopback; KCP gameplay chưa mã hóa nên public WAN vẫn bị chặn. End-to-end smoke **cùng build Protocol7** còn cần chạy theo checklist.
 
 ### Lộ trình M5 và trạng thái xác minh
 
@@ -219,10 +223,11 @@ Trên main `b6af258`, Hub chưa có login/Bearer và allocator Go vẫn là đư
 |---|---|---|
 | M5-03 | Go HTTP directory, reporter, Online Hub | Đã có trên main |
 | M5.4-A | Go Auth, SQLite, tokens/hash limits | Đã merge PR #82 trên main `b6af258` |
-| M5.4-B | Authenticated allocation, quota, single-use tickets | Source đã commit trên nhánh `feat/m5-4b-authenticated-allocation-tickets` tại `b75d2ac`; chưa thấy merge vào origin/main |
-| M5.4-C | Mirror server ticket admission, identity/presence mapping | Chờ triển khai; giữ GameRules/leader/reconnect |
-| M5.4-D | Login/Register, RAM-only tokens, Guest/Online UI | Chờ triển khai; reuse Hub/browser ports |
-| M5.4-E | Encrypted gameplay, trusted proxy/rate limits, VPS/TLS/acceptance | Chờ triển khai/đo kiểm; không suy từ local tests |
+| M5.4-B | Authenticated allocation, quota, single-use tickets | Đã merge; không đổi Directory REST v5 |
+| M5.4-C | Mirror server ticket admission, identity/presence mapping | Đã merge; Dedicated Guest mặc định fail-closed |
+| M5.4-D/D2/D3 | Login/Register, RAM-only tokens, AuthMenu/MainMenu/profile UX | Đã merge; D3 PR #89 |
+| Arena Islands & Sprint (PR #88) | 5 đảo, shared SprintRules, ReconnectProtocol7 | Đã merge `bd3e012`; không tạo milestone mới hoặc tự đóng acceptance |
+| M5.4-E | HTTPS control-plane guard, trusted proxy/internal token/security gate | Đã merge PR #90; **không** chứng nhận encrypted KCP/VPS/WAN |
 
 Chi tiết quyết định và acceptance gates: [SEC-ADR-01–07](docs/architecture/m5-4-security-auth-adr.md). Số test dưới đây là evidence lịch sử, không phải kết quả chạy lại trong PR này.
 

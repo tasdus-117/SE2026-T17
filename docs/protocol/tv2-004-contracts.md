@@ -1,6 +1,8 @@
 # TV2-004: input, shot, result and presentation contracts
 
-Current expressive-combat extension: [protocol 6](protocol.md) adds distinct slipper,
+Current baseline `main@9b41173` (12-Dec-2026): [protocol 7](protocol.md) includes PR #88 Sprint on the five-island terrain and merged M5.4 Auth/Transport hardening. Movement wire order is `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`; admission/resume reject v6. This is independent of Directory REST5 / RoomOwnerClaim2 / HTTP `/v1/*`.
+
+Server-authoritative `SprintRules.IsActive` requires fresh, finite, clamped movement magnitude ≥0.5; speed×1.6, jump-height×1.35, horizontal throw10→15 m/s, upward3.5 m/s for both throws (no FishGun projectile boost). Focus/pause/reconnect/lifecycle invalidation requires neutral release including Shift; stale life/binding and unacked baseline cannot act, timeout0.25s disables Sprint. See [source and QA](../testing/arena-islands-sprint-baseline.md). The expressive-combat extension retains distinct slipper,
 broom and fish-gun identity and scheduled equipped-melee contact. The approved
 slipper/broom tuning supersedes historical equipped-club timing/range below;
 unarmed M3 defaults and existing ownership/life/binding/ACK gates are retained.
@@ -24,7 +26,7 @@ Acceptance spends one round and the shared cooldown; HP/score and correlated
 impact confirmation wait for contact (or terminal miss/cover). One flight can
 confirm and damage only once. See the [FR/AC/TC-204 matrix and fresh receipts](../testing/tv2-006-results.md).
 Legacy raycast criteria/tests below remain historical traceability, not an
-alternative production ranged pipeline. Reconnect remains protocol **6**.
+alternative production ranged pipeline. Reconnect is now protocol **7**; the expressive-combat bump to6 is historical.
 
 ## Integrated FR-203 contract — 28-Nov-2026
 

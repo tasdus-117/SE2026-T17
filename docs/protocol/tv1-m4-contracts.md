@@ -1,9 +1,8 @@
 # M4.0 — Room Directory/Code và Retained-Session Reconnect
 
-Current expressive-combat extension: reconnect version **6**, explicit weapon
-kind/pending-contact state, and the original absolute protection deadline. Matching
-rebuilt binaries are required. See [current protocol](protocol.md); the historical
-M4 proposal below does not override this approved equipped-melee change.
+Hiện hành tại `main@9b41173` (12/12/2026): **ReconnectProtocol.Version=7**, PR #88 Arena Islands & Sprint đã merge cùng M5.4-A–E. Giữ explicit weapon kind/pending-contact state, absolute protection deadline, grace15s, BindingGeneration và baseline ACK/commit. Client/Dedicated phải rebuild cùng revision; v6 bị từ chối ở admission/resume. Directory REST protocolVersion5 / RoomOwnerClaim2 / `/v1/*` độc lập gameplay7.
+
+`MovementInput` wire: `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`. Server `SprintRules.IsActive` dùng input finite/clamped/fresh, magnitude≥0,5; Shift không tự cấp speed. Focus loss/pause/reconnect/life/binding reset khóa input và đợi neutral release; timeout0,25s tắt Sprint. Speed×1,6/jump-height×1,35/throw×1,5 và upward3,5 m/s áp dụng qua shared rules. [Protocol hiện hành](protocol.md), [baseline/source/QA](../testing/arena-islands-sprint-baseline.md) có thông số và reset semantics; đề xuất M4 lịch sử dưới đây không override implementation.
 
 > **DRAFT — đề xuất kỹ thuật để TV1/TV2/TV3 review, chưa được ký duyệt hoặc triển khai.** Tài liệu được viết trên `main` **`5fb5df93003ee72deece21c6d7e215e2615bc569`**, nhánh `feat/tv1-m4-contracts`, ngày 28/11/2026. Các tên DTO/interface/message mới bên dưới là hợp đồng đề xuất, không phải API C# đã tồn tại. Không dùng tài liệu này để đánh dấu M4 hoặc nghiệm thu M3 đã hoàn thành.
 

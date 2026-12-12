@@ -1,6 +1,6 @@
 # M5.4 — Security-First Auth và User System (SEC-ADR-01–07)
 
-Baseline: `main` **f05f814**, merge PR #89 (M5.4-D3), đối chiếu ngày **11/12/2026**. M5.4-E là implementation/security gate local trên nhánh `feat/m5-4e-transport-hardening-and-security-gate`; chưa đồng nghĩa branch đã merge hoặc VPS/WAN đã nghiệm thu.
+Baseline: `main` **9b41173ec0607adaad5018a418435592b9f675ed**, đối chiếu ngày **12/12/2026**, chứa PR #88 Arena Islands & Sprint (`bd3e012`), PR #89 M5.4-D3 và PR #90 M5.4-E. A–E đã merge ở mức implementation, không đồng nghĩa VPS/WAN/encrypted KCP đã nghiệm thu. [Baseline/QA/debt PR #88](../testing/arena-islands-sprint-baseline.md) xác nhận gameplay ReconnectProtocol7; Directory REST5 / RoomOwnerClaim2 / HTTP `/v1/*` giữ hợp đồng độc lập.
 
 ## Trạng thái và nguồn chuẩn
 
@@ -10,7 +10,7 @@ Baseline: `main` **f05f814**, merge PR #89 (M5.4-D3), đối chiếu ngày **11/
 | M5.4-B | Hoàn tất, đã merge | `internal/directory/{allocation,tickets}.go`: quota, generation, single-use proof |
 | M5.4-C | Hoàn tất, đã merge | `ArenaTicketAdmission`, `TicketConsumptionClient`, `ServerLobbyController`, `ServerReconnectController` |
 | M5.4-D/D2/D3 | Hoàn tất, đã merge | RAM-only `ClientAuthSessionStore`, `AuthSessionCoordinator`, `ClientAccountRuntime`, AuthMenu/MainMenu/profile UX |
-| M5.4-E | Hoàn tất implementation và security gate local PASS; chưa merge | `DirectoryTransportPolicy`, `internal/httpapi/security.go`, `M5_4E_SecurityAcceptanceTests` |
+| M5.4-E | Đã merge PR #90; evidence local trước merge được giữ cuối trang, chưa chứng nhận deployment | `DirectoryTransportPolicy`, `internal/httpapi/security.go`, `M5_4E_SecurityAcceptanceTests` |
 | M6 deployment acceptance | **PENDING / public WAN release BLOCKED** | Chứng chỉ/reverse proxy thực tế, encrypted KCP + server identity, Linux/VPS, impairment, rotation/drain/rollback |
 
 [M5-00](m5-dedicated-server-cd.md) giữ vai trò spec/audit lịch sử. Những giới hạn cũ về chưa có account/database trong M5-00 không mô tả implementation hiện tại. Lệnh runtime: [README gốc](../../README.md), [Go service](../../services/room-directory/README.md).
@@ -73,7 +73,7 @@ Go cùng host cấu hình `ROOM_DIRECTORY_ADDR=127.0.0.1:18080`, `ROOM_DIRECTORY
 
 Access opaque32 byte TTL15m; refresh idle60m/absolute8h, chỉ hash trong SQLite. Atomic refresh rotation và family-reuse revocation giữ nguyên. Client single-flight refresh với lead60s; `ClientAuthSessionStore.Generation` fencing giữ late response không đổi/xóa phiên mới. Logout bounded5s, chờ/join refresh trước revocation, local cleanup trong finally; backend outage không được treo UI hoặc tái sử dụng refresh proof cũ.
 
-Profile revision độc lập token generation: PATCH tên không reset tokens/expiry, refresh đến muộn không kéo tên đã lưu về giá trị cũ. HTTP auth expiry không tự ngắt trận hoặc bỏ qua ReconnectProtocol6, grace15s, BindingGeneration và baseline ACK/commit (reliable sender cap8192 bytes).
+Profile revision độc lập token generation: PATCH tên không reset tokens/expiry, refresh đến muộn không kéo tên đã lưu về giá trị cũ. HTTP auth expiry không tự ngắt trận hoặc bỏ qua **ReconnectProtocol7**, grace15s, BindingGeneration và baseline ACK/commit (reliable sender cap8192 bytes). Wire movement có Sprint trước LifeId/BindingGeneration; v6 peers bị reject ở admission/resume. HTTP/ticket protocolVersion vẫn5, không gán theo gameplay7.
 
 ## SEC-ADR-04 — Password, profile và bounded resource usage
 

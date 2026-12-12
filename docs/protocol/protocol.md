@@ -2,11 +2,13 @@
 
 ## Arena islands & sprint — protocol 7
 
+Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version7 độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; không đổi payload HTTP thành7.
+
 `ReconnectProtocol.Version` is bumped `6 -> 7` because `MovementInput` adds `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v6 peers are rejected at the admission and reconnect handshake.
 
 Server-authoritative sprint (`SprintRules.IsActive`) requires `|move|^2 >= 0.25` (`|move| >= 0.5`) so idle and sub-threshold analog/crafted inputs never activate sprint speed, jump, or throw scaling. `SprintRules.ThrowUpwardSpeed` is `3.5` for terrain-rise clearance across the 5-island arena.
 
-## Expressive combat — approved extension, protocol 6
+## Expressive combat — approved extension, lịch sử bump protocol 6
 
 The expressive-combat implementation extends the existing weapon and reconnect
 contracts. `WeaponMode` numeric values remain unchanged. `WeaponKind` is explicit:
@@ -14,8 +16,9 @@ Unarmed=0, Slipper=1, FishGun=2, Broom=3. Existing serialized DamageBuff pickup=
 intentionally presents/equips the slipper; RangedWeapon=1 remains ranged;
 Ammo=2 remains unsupported; Broom pickup=3 is appended.
 
-ReconnectProtocol.Version is 6 (previously 5). Rebuild matching client/server
-binaries: the participant baseline now includes exact weapon kind and a pending
+The expressive-combat extension previously bumped protocol 5 to 6; the active
+ReconnectProtocol.Version is now **7** after PR #88. Rebuild matching client/server
+binaries: the participant baseline includes exact weapon kind and a pending
 melee action; attack/impact events include kind and absolute contact time. Mirror
 spawn state replicates the same state and NetworkHealth's protection deadline.
 Existing version rejection and baseline ACK barriers remain mandatory.
@@ -67,9 +70,13 @@ Mirror Command `NetworkMovement.CmdSubmitMovement` đi Client → Server trên k
 | Sequence | uint | Tick input tăng theo gói gửi; bỏ lặp/đến muộn bằng so sánh serial uint có wrap, không dùng để cấp thêm thời gian mô phỏng |
 | MoveX, MoveZ | float | Trục thế giới X/Z; phải hữu hạn; server clamp độ dài ≤ 1, giữ magnitude analog dưới 1 |
 | JumpSequence | uint | Bộ đếm cạnh Space; heartbeat lặp lại giá trị, server chỉ tiêu thụ cạnh mới và chỉ nhảy khi grounded |
+| Sprint | bool | Ý định giữ Left/Right Shift; nằm ngay trước LifeId. Server chỉ bật Sprint khi input fresh, move đã clamp có magnitude ≥0,5 và actor được phép hành động |
 | LifeId | long | Thế hệ sống hiện hành; server đối chiếu NetworkHealth.LifeId khi lifecycle đã bind; gói đời cũ bị từ chối |
+| BindingGeneration | uint | Fence binding hiện hành và baseline ACK/commit; gói binding cũ/unacked bị từ chối |
 
-Client gửi tối đa 60 heartbeat/giây theo clock cục bộ. Server chỉ cập nhật ý định mới nhất; physics chạy bằng fixed delta của server với tốc độ ngang tối đa 5 m/s. NaN/Infinity hoặc sequence không mới bị bỏ và không gia hạn timeout; input quá 0,25 giây không còn tạo chuyển động ngang. Không có client delta, tốc độ, vị trí hoặc rotation trong payload.
+Thứ tự wire chính xác: `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration` ([source](../../Assets/_Project/Scripts/Shared/Protocol/MovementInput.cs)). Client gửi tối đa60 heartbeat/giây theo clock cục bộ. Server bridge kiểm binding; `ServerPlayerMovement.ReceiveInput` kiểm life/sequence/finite/clamp, rồi `Simulate` dùng `SprintRules.IsActive` với input còn fresh. Physics chỉ chạy fixed delta server: base5 m/s, Sprint8 m/s; jump height1,2→1,62 m. Không có client delta, tốc độ, vị trí hoặc rotation trong payload.
+
+NaN/Infinity, old sequence/life không gia hạn timeout; quá0,25s không còn move/Sprint active. Focus loss/pause/menu disable/clear input; reconnect/lifecycle change và authority revoke/despawn reset + neutral-release barrier bao gồm Shift. Server binding reset/retained lock/disable clear intent; sau resume vẫn đợi baseline ACK/server commit. Chi tiết [input lifecycle/source](../testing/arena-islands-sprint-baseline.md#doc-03--protocol-và-input-lifecycle). Normal/Sprint throw dùng10/15 m/s ngang và cùng upward3,5 m/s; FishGun projectile không đổi.
 
 State position/rotation đi Server → mọi client quan sát, gồm owner, bằng NetworkTransformReliable cấu hình ServerToClient; không thêm RPC snapshot trùng lặp. Xem [thiết kế movement](../architecture/tv1.2-server-movement.md).
 
