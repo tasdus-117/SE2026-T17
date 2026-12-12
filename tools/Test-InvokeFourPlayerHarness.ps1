@@ -48,6 +48,29 @@ Check 'timeout tie cannot reverse slot ranks' { $f = TimeoutFrame; $f.scores[1].
 Check 'timeout no-combat ledger must remain zero' { $f = TimeoutFrame; $f.scores[2].damage = 1; Assert-FourPlayerTimeoutTie $f } $true
 Check 'timeout freezes client controls' { $f = TimeoutFrame; $f.actors[3].canAct = $true; Assert-FourPlayerTimeoutTie $f } $true
 Check 'timeout requires four observer actors' { $f = TimeoutFrame; $f.actors = @($f.actors[0..2]); Assert-FourPlayerTimeoutTie $f } $true
+function TimeoutSamples {
+    return @(@{server=$true;session='round';phase='InProgress';now=100.2;clock=179.8},@{server=$true;session='round';phase='Ended';now=280.1;clock=0})
+}
+Check '180s timeout duration within sampling tolerance accepted' { $s=TimeoutSamples; Assert-FourPlayerTimeoutDuration $s[0] $s[1] }
+Check 'shortened configured match cannot pass timeout oracle' { $s=TimeoutSamples; $s[0].clock=29.8; $s[1].now=130; Assert-FourPlayerTimeoutDuration $s[0] $s[1] } $true
+Check 'early terminal state cannot pass timeout oracle' { $s=TimeoutSamples; $s[1].now=130; Assert-FourPlayerTimeoutDuration $s[0] $s[1] } $true
+Check 'late terminal state outside tolerance rejected' { $s=TimeoutSamples; $s[1].now=283; Assert-FourPlayerTimeoutDuration $s[0] $s[1] } $true
+Check 'timeout measurement cannot cross sessions' { $s=TimeoutSamples; $s[1].session='other'; Assert-FourPlayerTimeoutDuration $s[0] $s[1] } $true
+Check 'nonfinite timeout timestamps rejected' { $s=TimeoutSamples; $s[1].now=[double]::NaN; Assert-FourPlayerTimeoutDuration $s[0] $s[1] } $true
+Check 'timeout measurement requires authoritative host' { $s=TimeoutSamples; $s[0].server=$false; Assert-FourPlayerTimeoutDuration $s[0] $s[1] } $true
+function RetainedFlightSamples {
+    $before=@{slot=1;netId=20;life=1;generation=1}
+    $launch=@{session='round';actor=10;sequence=7;life=1;generation=1}
+    $f=@{server=$true;session='round';actions=@();actors=@(@{slot=1;netId=20;life=1;generation=1;hp=10;bindingReady=$false});scores=@(@{slot=1;connected=$false});loot=@(@{bullet=$true;actor=10;sequence=7})}
+    return @($f,$launch,$before)
+}
+Check 'retained target and matching in-flight bullet establish ordering' { $s=RetainedFlightSamples; if(-not(Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2])){throw 'Missing checkpoint'} }
+Check 'still-connected target does not establish retained-flight ordering' { $s=RetainedFlightSamples; $s[0].scores[0].connected=$true; if(Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2]){throw 'False positive'} }
+Check 'ready old binding does not establish retained-flight ordering' { $s=RetainedFlightSamples; $s[0].actors[0].bindingReady=$true; if(Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2]){throw 'False positive'} }
+Check 'different bullet cannot establish ordering' { $s=RetainedFlightSamples; $s[0].loot[0].sequence=8; if(Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2]){throw 'False positive'} }
+Check 'new-life body cannot establish old-life ordering' { $s=RetainedFlightSamples; $s[0].actors[0].life=2; if(Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2]){throw 'False positive'} }
+Check 'already-impacted flight is inconclusive, never accepted' { $s=RetainedFlightSamples; $s[0].actions=@(@{impact=$true;actor=10;sequence=7;life=1;generation=1}); Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2] } $true
+Check 'non-authoritative reconnect checkpoint rejected' { $s=RetainedFlightSamples; $s[0].server=$false; Test-FourPlayerRetainedFlightCheckpoint $s[0] $s[1] $s[2] } $true
 Check 'four matching observers' { Assert-FourPlayerConvergence (Frames) }
 Check 'three observers rejected' { Assert-FourPlayerConvergence @((Frames)[0..2]) } $true
 Check 'wrong phase rejected' { $f = Frames; $f[2].phase = 'Countdown'; Assert-FourPlayerConvergence $f } $true

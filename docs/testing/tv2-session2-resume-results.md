@@ -6,6 +6,14 @@ This supersedes the licensing blocker in [the first attempt](tv2-session2-result
 the production network root before hosting. Four-player acceptance remains blocked.**
 No TV2-013 final handoff, merge, issue closure or owner approval.
 
+Post-review runner correction: the timeout wait has its own190s watchdog and validates the
+literal180s using same-session authoritative initial/terminal clock samples with explicit.75s
+observation tolerance. Reconnect requires the server's original binding disconnected/not-ready,
+same healthy body/life and matching projectile still in flight; an already observed impact
+makes ordering **INCONCLUSIVE**, never a pass. Fourteen new regressions bring the harness
+suite to **87/87pass** (`harness-review-fixes.log`). The modes remain process-unvalidated
+because the independently reproduced missing-root startup still blocks them.
+
 ## Source, account and builds
 
 Worktree `C:/Long/3D_arena_game/SE2026-T17/.tv2-010`; Unity6000.6.8f1/237b6593792b,

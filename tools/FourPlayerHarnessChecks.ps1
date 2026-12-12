@@ -111,6 +111,26 @@ function Assert-FourPlayerConvergence([object[]]$Frames, [string]$Phase = 'InPro
     } | Select-Object -Unique)
     if ($keys.Count -ne 1) { throw 'Not converged: health/life/buff/score/winner replicas.' }
 }
+function Assert-FourPlayerTimeoutDuration([object]$Start, [object]$Terminal) {
+    if ($Start.phase -ne 'InProgress' -or $Terminal.phase -ne 'Ended' -or -not $Start.server -or -not $Terminal.server -or
+        -not $Start.session -or $Start.session -ne $Terminal.session) { throw 'Infrastructure: timeout requires same-session authoritative phase samples.' }
+    foreach ($value in @($Start.now,$Terminal.now,$Start.clock,$Terminal.clock)) {
+        if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) { throw 'Infrastructure: invalid timeout sample clock.' }
+    }
+    # Independent literal180s; .75s is observation tolerance, never a runtime early-end allowance.
+    if ($Start.clock -lt 179.25 -or $Start.clock -gt 180 -or $Terminal.clock -ne 0) { throw 'Product: expected initial180s clock and terminal zero.' }
+    $observedDuration = $Terminal.now - $Start.now + (180 - $Start.clock)
+    if ($observedDuration -lt 179.25 -or $observedDuration -gt 180.75) { throw "Product: timeout observed duration=$observedDuration; expected180s within .75s observation tolerance." }
+}
+function Test-FourPlayerRetainedFlightCheckpoint([object]$HostFrame, [object]$Launch, [object]$Before) {
+    if (-not $HostFrame.server -or $HostFrame.session -ne $Launch.session) { throw 'Infrastructure: reconnect ordering needs same-session authoritative host frame.' }
+    if (@($HostFrame.actions | Where-Object { $_.impact -and $_.actor -eq $Launch.actor -and $_.sequence -eq $Launch.sequence -and $_.life -eq $Launch.life -and $_.generation -eq $Launch.generation }).Count) {
+        throw 'Infrastructure: INCONCLUSIVE reconnect flight ordering; impact already observed before authoritative retained-plus-in-flight checkpoint.'
+    }
+    return @($HostFrame.actors | Where-Object { $_.slot -eq $Before.slot -and $_.netId -eq $Before.netId -and $_.life -eq $Before.life -and $_.generation -eq $Before.generation -and $_.hp -eq 10 -and -not $_.bindingReady }).Count -eq 1 -and
+        @($HostFrame.scores | Where-Object { $_.slot -eq $Before.slot -and -not $_.connected }).Count -eq 1 -and
+        @($HostFrame.loot | Where-Object { $_.bullet -and $_.actor -eq $Launch.actor -and $_.sequence -eq $Launch.sequence }).Count -eq 1
+}
 function Assert-FourPlayerTimeoutTie([object]$Frame) {
     if ($Frame.phase -ne 'Ended' -or @($Frame.scores).Count -ne 4 -or @($Frame.actors).Count -ne 4 -or $Frame.feedCount -ne 0) { throw 'Product: invalid timeout terminal snapshot.' }
     foreach ($slot in 0..3) {

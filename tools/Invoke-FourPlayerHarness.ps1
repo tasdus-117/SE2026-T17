@@ -73,7 +73,7 @@ function Frame([int]$Id) {
     return Resolve-FourPlayerFrame $frameCaches[$Id] $frame $watch.Elapsed.TotalSeconds
 }
 function Actor([int]$Observer, [int]$Slot) { $f = Frame $Observer; if ($null -ne $f) { return @($f.actors | Where-Object slot -eq $Slot)[0] } }
-function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category = 'Product') {
+function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category = 'Product', [int]$DeadlineSeconds = $StepTimeoutSeconds) {
     $step = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         Assert-FourPlayerDeadline $watch.Elapsed.TotalSeconds $TimeoutSeconds $job.TimedOut
@@ -85,7 +85,7 @@ function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category =
             }
         }
         if (& $Predicate) { Write-Host "PASS: $Label"; return }
-        if ($step.Elapsed.TotalSeconds -ge $StepTimeoutSeconds) {
+        if ($step.Elapsed.TotalSeconds -ge $DeadlineSeconds) {
             $available = @($workers.Keys | ForEach-Object { Frame $_ } | Where-Object { $null -ne $_ }).Count
             $kind = if ($available -lt $workers.Count) { 'Infrastructure' } else { $Category }
             throw "${kind}: step timeout: $Label; fresh worker snapshots=$available/$($workers.Count); inspect $directory"
@@ -128,6 +128,8 @@ function Start-Round {
     Wait-State 'four avatars entered arena' { @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.scene -eq 'Arena_MVP' -and $_.avatars -eq 4 }).Count -eq 4 }
     Converge 'Countdown'
     Converge 'InProgress'
+    $startFrame = Frame 0
+    $script:roundStartFrame = @{ server = $startFrame.server; session = $startFrame.session; phase = $startFrame.phase; now = $startFrame.now; clock = $startFrame.clock }
     Wait-State 'all four participants Alive and can act' { @((Frame 0).actors | Where-Object { $_.canAct -and $_.hp -eq 10 }).Count -eq 4 }
     Start-Sleep -Milliseconds 1100 # Baseline spawn protection is 1 second; do not bypass it.
 }
@@ -274,11 +276,13 @@ try {
     }
     } elseif ($Scenario -eq 'TimeoutTie') {
         Lobby; Start-Round
-        Wait-State 'separate unchanged 180s timeout ends no-combat match' { (Frame 0).phase -eq 'Ended' }
+        Wait-State 'separate unchanged 180s timeout ends no-combat match' { (Frame 0).phase -eq 'Ended' } -DeadlineSeconds 190
+        $terminal = Frame 0
+        Assert-FourPlayerTimeoutDuration $roundStartFrame $terminal
         Converge 'Ended'
         foreach ($id in 0..3) { Assert-FourPlayerTimeoutTie (Frame $id) }
         $summary.RoundsCompleted = 1
-        $observations.Add(@{ Label = 'TimeoutTie'; Expected = 'all zero; ranks slots0,1,2,3; slot0 winner, not Draw'; Actual = (Frame 0).scores })
+        $observations.Add(@{ Label = 'TimeoutTie'; Expected = '180s; all zero; ranks slots0,1,2,3; slot0 winner, not Draw'; Start = $roundStartFrame; Terminal = $terminal; Actual = (Frame 0).scores })
         Lobby
     } elseif ($Scenario -eq 'Reconnect') {
         Lobby; Start-Round; $needTeardownRound = $false
@@ -293,6 +297,10 @@ try {
         Wait-State 'actual projectile in flight before target transport disconnect' { @((Frame 0).loot | Where-Object bullet).Count -eq 1 -and (Actor 0 $victimSlot).hp -eq 10 }
         $launch = @((Frame 0).actions | Where-Object { -not $_.impact -and -not $_.thrown } | Select-Object -Last 1)[0]
         Send 1 'drop'
+        Wait-State 'authoritative retained old binding while matching projectile is still in flight' {
+            Test-FourPlayerRetainedFlightCheckpoint (Frame 0) $launch $before
+        } 'Infrastructure'
+        $observations.Add(@{ Label = 'Authoritative retained-flight ordering checkpoint'; Host = (Frame 0); Launch = $launch })
         Wait-State 'independent client enters normal reconnect flow' { (Frame 1).reconnecting }
         Wait-State 'matching baseline ACK and server commit restore current binding' {
             $f = Frame 1; $a = Actor 1 $victimSlot
