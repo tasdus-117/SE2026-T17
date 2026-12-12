@@ -289,7 +289,7 @@ namespace SmallArena.Tests.PlayMode
             SetKeys(Key.J);
             yield return null;
             yield return WaitForMeleeContact(health,7);
-            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Equipped keyboard attack must be accepted before contact.");
+            Assert.That(combat.RemainingUses,Is.EqualTo(3),"Equipped keyboard attack must be accepted before contact.");
             Assert.That(health.CurrentHealth, Is.EqualTo(5));
         }
 
@@ -299,11 +299,11 @@ namespace SmallArena.Tests.PlayMode
             bot.transform.position += Vector3.forward * 5;
             Physics.SyncTransforms();
             combat.SetDamage(2);
-            for (var attack = 0; attack < 12; attack++)
+            for (var attack = 0; attack < 4; attack++)
             {
                 SetKeys(Key.J);
                 yield return null;
-                Assert.That(combat.CurrentDamage, Is.EqualTo(attack == 11 ? 1 : 2));
+                Assert.That(combat.CurrentDamage, Is.EqualTo(attack == 3 ? 1 : 2));
                 SetKeys();
                 for (var frame = 0; frame < 64; frame++) yield return null;
             }
@@ -385,7 +385,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(pickup.IsCollected, Is.True, "The input loop must process the simultaneous E/G edge.");
                 Assert.That(combat.HasEquippedWeapon, Is.True, "G must run before E so a newly picked weapon is kept.");
                 Assert.That(combat.CurrentDamage, Is.EqualTo(2));
-                Assert.That(combat.RemainingUses, Is.EqualTo(12));
+                Assert.That(combat.RemainingUses, Is.EqualTo(4));
                 Assert.That(combat.CooldownRemaining, Is.Zero);
                 Assert.That(executions, Is.Zero, "The empty throw must not launch or consume cooldown.");
                 Assert.That(WeaponPickup.ActivePickups.Any(item => item.IsFlying), Is.False);

@@ -15,4 +15,12 @@ namespace SmallArena.Protocol
     {
         void SubmitAimPoint(float worldX, float worldZ);
     }
+
+    /// <summary>Optional 3D aim and weapon-state projection shared by Online and Offline shot sinks.</summary>
+    public interface IAimedShotSink : IShotIntentSink
+    {
+        bool IsSlipperEquipped { get; }
+        bool IsRangedEquipped { get; }
+        void SubmitAim3D(float worldX, float worldY, float worldZ, float aimDistance = 0f);
+    }
 }

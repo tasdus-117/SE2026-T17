@@ -12,8 +12,10 @@ namespace SmallArena.Protocol
         public WeaponKind Kind;
         public double ContactAt;
         public HitOutcome Outcome;
+        public HitZone HitZone;
         public int Damage;
         public bool IsThrow;
+        public float ChargeFraction;
         public double ServerTime;
         public float OriginX, OriginY, OriginZ, ImpactX, ImpactY, ImpactZ;
     }

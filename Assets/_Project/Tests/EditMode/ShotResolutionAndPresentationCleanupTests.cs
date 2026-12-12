@@ -23,7 +23,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(session.ByParticipant("a").Character.NextShotAtSeconds, Is.EqualTo(10.5));
             Assert.That(session.TryAttack("a", 1, now), Is.EqualTo(accepted));
             Assert.That(session.ByParticipant("a").Character.NextShotAtSeconds, Is.EqualTo(accepted ? now + .5 : 10.5));
-            Assert.That(session.ByParticipant("b").Character.Health, Is.EqualTo(100));
+            Assert.That(session.ByParticipant("b").Character.Health, Is.EqualTo(10));
         }
         [Test] public void FreshFutureClientTimestampCannotShortenCustomServerCooldown()
         {

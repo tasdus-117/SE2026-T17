@@ -1,5 +1,6 @@
 using Mirror;
 using SmallArena.Input;
+using SmallArena.Networking;
 using SmallArena.Protocol;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -46,14 +47,21 @@ namespace SmallArena.Client
         {
             if (sinkProvider != null && aimCamera == null) { aimCamera = Camera.main; cadence.Reset(); }
             if (pointer != Mouse.current) { cadence.Reset(); pointer = Mouse.current; }
+            var aimedSink = sink as IAimedShotSink;
+            if (aimedSink != null && aimedSink.IsSlipperEquipped)
+            {
+                cadence.Reset();
+                return;
+            }
             var held = false;
             var allowed = input != null && input.TryReadHeldFire(out held) && aimCamera != null && muzzle != null
                 && SinkExists && sink.CanSubmit && Time.timeScale > 0
                 && (!NetworkClient.active || NetworkClient.ready);
             if (!cadence.TryRequest(allowed, held, Time.unscaledTimeAsDouble,
                 SinkExists ? sink.RequestIntervalSeconds : double.NaN)) return;
-            // The camera center supplies fresh horizontal intent; pitch never aims into the floor.
-            if (CameraAim.TryDirection(aimCamera, out var aim))
+            if (aimedSink != null && aimedSink.IsRangedEquipped && CameraAim.TryDirection3D(aimCamera, out var aim3D))
+                aimedSink.SubmitAim3D(aim3D.x, aim3D.y, aim3D.z, aim3D.y > 0f ? 8f : 0f);
+            else if (CameraAim.TryDirection(aimCamera, out var aim))
                 sink.SubmitAim(aim.x, aim.z);
         }
     }

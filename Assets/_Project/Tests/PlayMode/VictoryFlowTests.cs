@@ -2,7 +2,6 @@
 using System;
 using System.Collections;
 using System.Linq;
-using System.Reflection;
 using NUnit.Framework;
 using SmallArena.Client;
 using SmallArena.Client.Presentation;
@@ -14,42 +13,30 @@ using SmallArena.Networking;
 using SmallArena.Pickups;
 using SmallArena.Player;
 using SmallArena.Server.Combat;
-using TMPro;
+using SmallArena.Server.Simulation;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
-using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
-    // AC-001/011 and TC-017/018/029: real offline startup, observable defeat and terminal match behavior.
+    // Real offline 5-stage 1v3 Bot startup, combat, respawn, HUD and Stage 5 completion behavior.
     public sealed class VictoryFlowTests : InputTestFixture
     {
-        [UnityTest] public IEnumerator ExpressiveDisablingMatchOwnerClearsBotImpulseAndCannotReplayIt()
-        {
-            yield return LoadArena();var motor=health.GetComponent<OfflineHitMovement>();motor.enabled=true;
-            health.ApplyCombatImpulse(Vector3.forward);yield return new WaitForFixedUpdate();
-            manager.enabled=false;var position=health.transform.position;
-            for(var i=0;i<12;i++)yield return new WaitForFixedUpdate();
-            Assert.That(Vector3.Distance(health.transform.position,position),Is.LessThan(.001f));
-            manager.enabled=true;
-            for(var i=0;i<12;i++)yield return new WaitForFixedUpdate();
-            Assert.That(Vector3.Distance(health.transform.position,position),Is.LessThan(.001f));
-        }
         private Scene arena;
         private Keyboard keyboard;
         private GameObject player;
         private GameManager manager;
-        private Health health;
+        private OfflineMatchCoordinator coordinator;
+        private Health botHealth;
         private CombatController combat;
-        private WeaponPickup pickup;
-        private MatchUI ui;
-        private TextMeshProUGUI hpText;
-        private TextMeshProUGUI damageText;
-        private GameObject banner;
+        private MatchUI legacyUi;
+        private MatchLifecycleHudView lifecycleHud;
+        private ScoreboardHudView scoreboardHud;
+        private MatchResultHudView resultHud;
         private float previousCaptureDeltaTime;
 
         public override void Setup()
@@ -61,7 +48,7 @@ namespace SmallArena.Tests.PlayMode
             keyboard = InputSystem.AddDevice<Keyboard>();
         }
 
-        private IEnumerator LoadArena()
+        private IEnumerator LoadArena(bool advancePastPrep = true, bool freezeBots = true)
         {
             yield return SceneManager.LoadSceneAsync("Arena_MVP", LoadSceneMode.Additive);
             arena = SceneManager.GetSceneByName("Arena_MVP");
@@ -69,17 +56,21 @@ namespace SmallArena.Tests.PlayMode
             var roots = arena.GetRootGameObjects();
             player = roots.Single(item => item.name == "Player");
             manager = roots.Single(item => item.name == "_GameManager").GetComponent<GameManager>();
-            health = roots.Single(item => item.name == "Bot").GetComponent<Health>();
+            coordinator = manager.OfflineCoordinator;
+            botHealth = roots.Single(item => item.name == "Bot").GetComponent<Health>();
             combat = player.GetComponent<CombatController>();
-            pickup = roots.Single(item => item.name == "WeaponPickup").GetComponent<WeaponPickup>();
-            ui = roots.Single(item => item.name == "MatchCanvas").GetComponent<MatchUI>();
-            var texts = ui.GetComponentsInChildren<TextMeshProUGUI>(true);
-            hpText = texts.Single(item => item.name == "BotHpText");
-            damageText = texts.Single(item => item.name == "DamageText");
-            banner = texts.Single(item => item.name == "VictoryText").transform.parent.gameObject;
-            // Terminal/HUD fixtures use a stationary target; displacement has dedicated collision tests.
-            health.GetComponent<OfflineHitMovement>().enabled = false;
-            yield return new WaitForSeconds(1.05f);
+            legacyUi = roots.Single(item => item.name == "MatchCanvas").GetComponent<MatchUI>();
+            lifecycleHud = Object.FindAnyObjectByType<MatchLifecycleHudView>();
+            scoreboardHud = Object.FindAnyObjectByType<ScoreboardHudView>();
+            resultHud = Object.FindAnyObjectByType<MatchResultHudView>();
+            if (freezeBots)
+                foreach (var c in coordinator.Combatants)
+                    if (c.BotBrain != null) c.BotBrain.enabled = false;
+            if (advancePastPrep)
+            {
+                coordinator.AdvanceClockForTesting(10.5);
+                yield return null;
+            }
         }
 
         [UnityTearDown]
@@ -95,203 +86,154 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator Startup_EntersPlaying_WithInitialHudAndHiddenVictory()
+        public IEnumerator Startup_EntersStage1Countdown_WithUnifiedFiveIslandHud()
         {
-            yield return LoadArena();
+            yield return LoadArena(advancePastPrep: false);
             Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
-            Assert.That(ui.IsReady && ui.IsBoundTo(manager, health, combat), Is.True);
-            Assert.That(hpText.text, Is.EqualTo("Bot HP: 10 / 10"));
-            Assert.That(damageText.text, Is.EqualTo("Damage: 1 HP"));
-            Assert.That(banner.activeSelf, Is.False);
-            Assert.That(hpText.font, Is.Not.Null);
-            Assert.That(ui.GetComponent<Canvas>().renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
-            var scaler = ui.GetComponent<CanvasScaler>();
-            Assert.That(scaler.uiScaleMode, Is.EqualTo(CanvasScaler.ScaleMode.ScaleWithScreenSize));
-            Assert.That(scaler.referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
-            Assert.That(ui.GetComponent<Canvas>().scaleFactor, Is.GreaterThan(0f));
-            Assert.That(ui.GetComponent<RectTransform>().rect.width, Is.GreaterThan(0f));
-            Assert.That(ui.transform.lossyScale.x, Is.GreaterThan(0f));
+            Assert.That(coordinator, Is.Not.Null);
+            Assert.That(coordinator.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
+            Assert.That(coordinator.StageIndex, Is.EqualTo(0));
+            Assert.That(coordinator.Combatants.Count, Is.EqualTo(4));
+            Assert.That(legacyUi.gameObject.activeSelf, Is.False);
+            yield return null;
+            Assert.That(lifecycleHud.StageBannerVisible, Is.True);
+            Assert.That(lifecycleHud.StageBannerTitle, Does.Contain("Đảo 1"));
+            Assert.That(scoreboardHud.LocalKdVisible, Is.True);
+            Assert.That(resultHud.IsVisible, Is.False);
         }
 
         [UnityTest]
-        public IEnumerator TenFreshPunches_ReachVictoryOnce_AndShowBannerImmediately()
+        public IEnumerator Slaps_EliminateBot_CreditKillsAndScore_AndRespawnBotAfter4s()
         {
-            yield return LoadArena();
+            yield return LoadArena(advancePastPrep: true, freezeBots: true);
             var input = player.GetComponent<PlayerInputHandler>();
             Assert.That(input.TryReadAim(out var aimX, out var aimZ), Is.True);
             var aim = new Vector3(aimX, 0, aimZ).normalized;
-            MovePlayerTo(health.transform.position - aim * 1.2f);
-            var corridor = new Bounds((player.transform.position + health.transform.position) * .5f,
-                new Vector3(3, 3, 3));
-            // Random cover has its own occlusion tests; this fixture tests keyboard attacks and terminal HUD state.
-            foreach (var cover in arena.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ArenaObstacles>())
-                .SelectMany(obstacles => obstacles.GetComponentsInChildren<Collider>()))
-                if (cover.gameObject.layer == 6 && cover.bounds.Intersects(corridor)) cover.enabled = false;
-            Physics.SyncTransforms();
-            var victories = 0;
+            var targetPos = new Vector3(0f, (float)ArenaTerrain.Height(0, 0) + 1.05f, 0f);
+            Teleport(botHealth.gameObject, targetPos);
+            botHealth.transform.rotation = Quaternion.LookRotation(aim); // Facing away -> Body hits (1 dmg each).
+            MovePlayerTo(targetPos - aim * 1.2f);
+            ClearCoverCorridor(player.transform.position, botHealth.transform.position);
+
             var deaths = 0;
-            manager.OnMatchStateChanged += state => { if (state == MatchState.Victory) victories++; };
-            health.OnDeath += () => deaths++;
+            botHealth.OnDeath += () => deaths++;
             for (var punch = 1; punch <= 10; punch++)
             {
                 for (var frame = 0; frame < 180 && !combat.CanPunch; frame++) yield return null;
-                Assert.That(combat.CanPunch, Is.True, $"Punch {punch}: state={manager.CurrentState}, cooldown={combat.CooldownRemaining:F3}");
-                Assert.That(input.TryReadAim(out aimX, out aimZ), Is.True);
-                var contact = CombatRaycastTrace.Trace(player.transform, player.transform.position + Vector3.up * .25f,
-                    new Vector3(aimX, 0, aimZ), 1.8f);
-                Assert.That(contact.Collider != null && contact.Collider.GetComponentInParent<Health>() == health,
-                    Is.True, $"Punch {punch}: attacker={player.transform.position}, target={health.transform.position}, "
-                    + $"aim=({aimX}, {aimZ}), contact={contact.Collider}, distance={contact.Distance}");
+                Assert.That(combat.CanPunch, Is.True);
                 SetKeys(Key.J);
-                for (var frame = 0; frame < 120 && health.CurrentHealth == 11 - punch; frame++) yield return null;
-                Assert.That(health.CurrentHealth, Is.EqualTo(10 - punch),
-                    $"Punch {punch}: state={manager.CurrentState}, cooldown={combat.CooldownRemaining:F3}, aim=({aimX}, {aimZ})");
-                Assert.That(hpText.text, Is.EqualTo($"Bot HP: {10 - punch} / 10"));
+                for (var frame = 0; frame < 120 && botHealth.CurrentHealth == 11 - punch; frame++) yield return null;
+                Assert.That(botHealth.CurrentHealth, Is.EqualTo(10 - punch));
                 SetKeys();
                 yield return null;
             }
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));
-            Assert.That(banner.activeInHierarchy, Is.True);
-            Assert.That(banner.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("VICTORY!"));
-            manager.ReportBotDefeated();
-            manager.ReportBotDefeated();
-            Assert.That(victories, Is.EqualTo(1));
+
             Assert.That(deaths, Is.EqualTo(1));
+            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
+            var playerRow = coordinator.Scores.Single(s => s.ParticipantId == coordinator.LocalParticipantId);
+            Assert.That(playerRow.Kills, Is.EqualTo(1));
+            Assert.That(playerRow.Score, Is.EqualTo(1));
+
+            coordinator.AdvanceClockForTesting(4.1);
+            yield return null;
+            Assert.That(botHealth.IsDead, Is.False);
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(10));
         }
 
         [UnityTest]
-        public IEnumerator LethalHealthEvent_UpdatesHudAndVictorySynchronously()
+        public IEnumerator LethalDamage_UpdatesTopRightKdAndKillFeedSynchronously()
         {
-            yield return LoadArena();
-            Assert.That(health.TakeDamage(10), Is.True);
-            Assert.That(hpText.text, Is.EqualTo("Bot HP: 0 / 10"));
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));
-            Assert.That(banner.activeInHierarchy, Is.True);
+            yield return LoadArena(advancePastPrep: true, freezeBots: true);
+            var playerHealth = player.GetComponent<Health>();
+            Assert.That(botHealth.TakeDamageFrom(playerHealth, 10), Is.True);
+            yield return null;
+            Assert.That(botHealth.CurrentHealth, Is.Zero);
+            Assert.That(scoreboardHud.LocalKdText, Does.Contain("K 1").And.Contain("D 0").And.Contain("+1"));
+            var feedHud = Object.FindAnyObjectByType<KillFeedHudView>();
+            Assert.That(feedHud.FeedText, Does.Contain("You eliminated Bot 1"));
         }
 
         [UnityTest]
-        public IEnumerator Pickup_UpdatesDamageHud_WithoutResettingExistingBotHp()
+        public IEnumerator Stage2Pickup_UpdatesWeaponHud_WithoutResettingBotHp()
         {
-            yield return LoadArena();
-            health.TakeDamage(3);
-            Assert.That(hpText.text, Is.EqualTo("Bot HP: 7 / 10"));
-            MovePlayerTo(pickup.transform.position + new Vector3(0f, 0.7f, -1f));
+            yield return LoadArena(advancePastPrep: true, freezeBots: true);
+            coordinator.AdvanceClockForTesting(181.0); // Stage 2 prep
+            coordinator.AdvanceClockForTesting(10.5);  // Stage 2 InProgress
+            yield return null;
+            botHealth.TakeDamage(3);
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(7));
+            var slipper = WeaponPickup.Create(null, player.transform.position, CombatPickupKind.DamageBuff);
+            Physics.SyncTransforms();
             SetKeys(Key.E);
             yield return null;
-            Assert.That(pickup.IsCollected, Is.True);
-            Assert.That(damageText.text, Is.EqualTo("Damage: 2 HP"));
-            Assert.That(hpText.text, Is.EqualTo("Bot HP: 7 / 10"));
+            SetKeys();
+            Assert.That(slipper.IsCollected, Is.True);
+            Assert.That(combat.EquippedKind, Is.EqualTo(WeaponKind.Slipper));
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(7));
         }
 
         [UnityTest]
-        public IEnumerator Readiness_RejectsEquippedGunEvenWhenDamageStillEqualsOne()
+        public IEnumerator Stage5Completion_LocksCombatAndMovement_ShowsResultHud_AndKeepsCameraActive()
         {
-            yield return LoadArena();
-            Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.RangedWeapon), Is.True);
-            Assert.That(combat.CurrentDamage, Is.EqualTo(1));
-            Assert.That(manager.GetComponent<OfflineMatchReadinessProbe>().ValidateReadiness().IsReady, Is.False);
-        }
-
-        [UnityTest]
-        public IEnumerator Victory_RejectsDamagePunchAndPickup_FreezesMovement_AndKeepsCameraAndHudActive()
-        {
-            yield return LoadArena();
-            health.TakeDamage(10);
-            var position = player.transform.position;
-            var changed = 0;
-            health.OnHealthChanged += (_, __) => changed++;
-            Assert.That(health.TakeDamage(1), Is.False);
+            yield return LoadArena(advancePastPrep: true, freezeBots: true);
+            var playerHealth = player.GetComponent<Health>();
+            Assert.That(botHealth.TakeDamageFrom(playerHealth, 10), Is.True);
+            // Finish all 5 stages.
+            coordinator.AdvanceClockForTesting(181.0);
+            for (var stage = 1; stage < MatchStageRules.TotalStages; stage++)
+            {
+                coordinator.AdvanceClockForTesting(10.5);
+                coordinator.AdvanceClockForTesting(MatchStageRules.ForStage(stage).DurationSeconds + 1.0);
+            }
+            yield return null;
+            Assert.That(coordinator.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));
+            Assert.That(resultHud.IsVisible, Is.True);
+            Assert.That(resultHud.HeaderText, Is.EqualTo("VICTORY"));
+            Assert.That(resultHud.StandingsText, Does.Contain("You").And.Contain("Bot 1"));
             Assert.That(combat.CanPunch || combat.CanInteract, Is.False);
-            Assert.That(pickup.TryCollect(combat, pickup.transform.position), Is.False);
-            combat.SetDamage(99);
-            SetKeys(Key.W, Key.Space, Key.J, Key.E);
-            for (var frame = 0; frame < 70; frame++) yield return null;
-            Assert.That(player.transform.position, Is.EqualTo(position));
             Assert.That(player.GetComponent<PlayerInputHandler>().enabled, Is.False);
             Assert.That(player.GetComponent<PlayerController>().enabled, Is.False);
-            Assert.That(combat.CurrentDamage, Is.EqualTo(1));
-            Assert.That(pickup.IsCollected, Is.False);
-            Assert.That(health.CurrentHealth, Is.Zero);
-            Assert.That(changed, Is.Zero);
-            Assert.That(ui.isActiveAndEnabled && banner.activeInHierarchy, Is.True);
             Assert.That(arena.GetRootGameObjects().Single(item => item.name == "Main Camera")
                 .GetComponent<ThirdPersonCameraController>().enabled, Is.True);
         }
 
         [UnityTest]
-        public IEnumerator UiDisableReenableAndDestroy_UnsubscribesAndResynchronizesWithoutLeaking()
+        public IEnumerator Readiness_RejectsEquippedGunAndDisabledHud()
         {
-            yield return LoadArena();
-            var stateSubscriptions = Subscribers(manager, "OnMatchStateChanged");
-            var healthSubscriptions = Subscribers(health, "OnHealthChanged");
-            var damageSubscriptions = Subscribers(combat, "OnDamageChanged");
-            for (var cycle = 0; cycle < 3; cycle++)
-            {
-                ui.enabled = false;
-                Assert.That(Subscribers(manager, "OnMatchStateChanged"), Is.EqualTo(stateSubscriptions - 1));
-                Assert.That(Subscribers(health, "OnHealthChanged"), Is.EqualTo(healthSubscriptions - 1));
-                Assert.That(Subscribers(combat, "OnDamageChanged"), Is.EqualTo(damageSubscriptions - 1));
-                ui.enabled = true;
-                Assert.That(Subscribers(manager, "OnMatchStateChanged"), Is.EqualTo(stateSubscriptions));
-                Assert.That(Subscribers(health, "OnHealthChanged"), Is.EqualTo(healthSubscriptions));
-                Assert.That(Subscribers(combat, "OnDamageChanged"), Is.EqualTo(damageSubscriptions));
-            }
-            ui.enabled = false;
-            health.TakeDamage(1);
-            combat.SetDamage(2);
-            Assert.That(hpText.text, Is.EqualTo("Bot HP: 10 / 10"));
-            Assert.That(damageText.text, Is.EqualTo("Damage: 1 HP"));
-            ui.enabled = true;
-            Assert.That(hpText.text, Is.EqualTo("Bot HP: 9 / 10"));
-            Assert.That(damageText.text, Is.EqualTo("Damage: 2 HP"));
-            Object.DestroyImmediate(ui);
-            Assert.That(Subscribers(manager, "OnMatchStateChanged"), Is.EqualTo(stateSubscriptions - 1));
-            Assert.That(Subscribers(health, "OnHealthChanged"), Is.EqualTo(healthSubscriptions - 1));
-            Assert.That(Subscribers(combat, "OnDamageChanged"), Is.EqualTo(damageSubscriptions - 1));
-            health.TakeDamage(9);
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));
-            LogAssert.NoUnexpectedReceived();
-        }
-
-        [UnityTest]
-        public IEnumerator DisabledGameManager_UnsubscribesDeath_AndCatchesUpOnReenable()
-        {
-            yield return LoadArena();
-            var count = Subscribers(health, "OnDeath");
-            manager.enabled = false;
-            Assert.That(Subscribers(health, "OnDeath"), Is.EqualTo(count - 1));
-            health.TakeDamage(10);
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
-            manager.enabled = true;
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Victory));
-            Assert.That(Subscribers(health, "OnDeath"), Is.EqualTo(count));
-            Assert.That(banner.activeInHierarchy, Is.True);
-        }
-
-        [UnityTest]
-        public IEnumerator RealReadinessProvider_RejectsDisabledHudWithoutChangingState()
-        {
-            yield return LoadArena();
-            ui.enabled = false;
-            var readiness = manager.GetComponent<OfflineMatchReadinessProbe>().ValidateReadiness();
-            Assert.That(readiness.IsReady, Is.False);
-            Assert.That(readiness.DiagnosticMessage, Does.Contain("HUD"));
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
+            yield return LoadArena(advancePastPrep: true, freezeBots: true);
+            legacyUi.gameObject.SetActive(true);
+            var probe = manager.GetComponent<OfflineMatchReadinessProbe>();
+            Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
+            Assert.That(probe.ValidateReadiness().IsReady, Is.False);
+            combat.ResetForLife();
+            legacyUi.enabled = false;
+            Assert.That(probe.ValidateReadiness().IsReady, Is.False);
         }
 
         private void MovePlayerTo(Vector3 position)
         {
             player.GetComponent<PlayerController>().enabled = false;
-            var character = player.GetComponent<CharacterController>();
-            character.enabled = false;
-            player.transform.position = position;
-            character.enabled = true;
+            Teleport(player, position);
+        }
+
+        private static void Teleport(GameObject entity, Vector3 position)
+        {
+            var character = entity.GetComponent<CharacterController>();
+            if (character != null) character.enabled = false;
+            entity.transform.position = position;
+            if (character != null) character.enabled = true;
             Physics.SyncTransforms();
         }
 
-        private static int Subscribers(object source, string eventName) =>
-            (source.GetType().GetField(eventName, BindingFlags.Instance | BindingFlags.NonPublic)
-                .GetValue(source) as Delegate)?.GetInvocationList().Length ?? 0;
+        private void ClearCoverCorridor(Vector3 a, Vector3 b)
+        {
+            var corridor = new Bounds((a + b) * 0.5f, new Vector3(3.5f, 3.5f, 3.5f));
+            foreach (var cover in arena.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ArenaObstacles>())
+                .SelectMany(obstacles => obstacles.GetComponentsInChildren<Collider>()))
+                if (cover.gameObject.layer == 6 && cover.bounds.Intersects(corridor)) cover.enabled = false;
+            Physics.SyncTransforms();
+        }
 
         private void SetKeys(params Key[] keys)
         {

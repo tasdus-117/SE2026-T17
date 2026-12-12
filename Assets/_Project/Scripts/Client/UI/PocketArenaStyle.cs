@@ -15,6 +15,8 @@ namespace SmallArena.Client.UI
         public static readonly Color Accent = new Color32(244, 196, 73, 255);
         public static readonly Color Ink = new Color32(23, 36, 49, 255);
         public static readonly Color Health = new Color32(168, 220, 188, 255);
+        public static readonly Color DamageFlash = new Color32(236, 74, 74, 255);
+        public static readonly Color PlayfulGold = new Color32(255, 214, 70, 255);
         private static Sprite rounded;
         public static Sprite Rounded
         {
@@ -43,6 +45,16 @@ namespace SmallArena.Client.UI
             { image.sprite = Rounded; image.type = Image.Type.Sliced; image.pixelsPerUnitMultiplier = 1; }
             foreach (var label in button.GetComponentsInChildren<TMP_Text>(true))
             { label.color = primary ? Ink : Text; label.raycastTarget = false; }
+        }
+        public static void ApplyPlayfulStyle(TMP_Text text)
+        {
+            if (text == null) return;
+            text.fontStyle = FontStyles.Bold | FontStyles.UpperCase;
+            text.characterSpacing = 4f;
+            text.extraPadding = true;
+            text.color = PlayfulGold;
+            text.outlineWidth = 0.24f;
+            text.outlineColor = new Color32(16, 27, 37, 255);
         }
         public static void Scale(CanvasScaler scaler)
         {

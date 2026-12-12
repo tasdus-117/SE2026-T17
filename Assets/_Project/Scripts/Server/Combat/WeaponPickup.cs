@@ -25,6 +25,9 @@ namespace SmallArena.Pickups
         public bool IsRuntimeSpawned { get; private set; }
         public float InteractionRadius => interactionRadius;
         public CombatPickupKind Kind => kind;
+        public int StoredDurability => drop.HasValue ? drop.Value.Durability
+            : kind == CombatPickupKind.DamageBuff ? CombatLoadout.SlipperDurability
+            : kind == CombatPickupKind.Broom ? CombatLoadout.ClubDurability : 0;
         public bool IsBullet { get; private set; }
         public bool IsFlying { get; private set; }
         public float VelocityX => velocity.x;
@@ -53,6 +56,14 @@ namespace SmallArena.Pickups
 #endif
         }
         public void ConfigureDropped(CombatWeaponDrop value) { ConfigureKind(value.Kind); drop = value; }
+        public void SetStoredDurability(int durability)
+        {
+            var clamped = Math.Max(0, durability);
+            if (drop.HasValue)
+                drop = new CombatWeaponDrop(drop.Value.Kind, drop.Value.Ammo, clamped, drop.Value.NextAttackAt);
+            else
+                drop = new CombatWeaponDrop(kind, 0, clamped, 0);
+        }
         public void ConfigureFlight(bool bullet, Vector3 initialVelocity)
         {
             IsBullet = bullet; IsFlying = true; velocity = initialVelocity; FlightStarted = Time.timeAsDouble;
@@ -84,6 +95,7 @@ namespace SmallArena.Pickups
             if (template != null)
             {
                 result = Instantiate(template, parent, true);
+                result.gameObject.SetActive(true);
                 result.transform.SetPositionAndRotation(position, Quaternion.identity);
             }
             else

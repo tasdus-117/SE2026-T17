@@ -27,25 +27,32 @@ namespace SmallArena.Client.UI
         private WeaponKind lastKind = (WeaponKind)255;
         private Material material;
         private GameObject canvas;
-        private TMP_Text marker, weaponLabel, cooldown;
+        private TMP_Text marker, weaponLabel, cooldown, damagePopup, chargeLabel;
         private TMP_Text pickupPrompt;
         private GameObject pickupPlate;
         private Transform observedActor;
         private readonly Collider[] nearbyLoot = new Collider[32];
         private double nextPickupQuery;
         public string PickupText => pickupPrompt != null ? pickupPrompt.text : "";
-        private Image injury, remaining;
+        private Image injury, remaining, chargeFill;
         private Sprite usageSprite;
-        private GameObject usageBar;
+        private GameObject usageBar, chargeBar;
         private NetworkHealth health;
         private NetworkCombat networkCombat;
+        private ISlipperChargePresentationSource chargeSource;
         private ICombatPresentationSource combat, configuredCombat;
         private IHealthSource healthSource, configuredHealth;
         private InGameMenuController menu;
-        private double markerUntil, injuryUntil;
+        private double markerUntil, injuryUntil, damagePopupUntil, damagePopupStarted;
         public HitOutcome? LastHit { get; private set; }
+        public HitZone LastHitZone { get; private set; }
         public bool MarkerVisible => marker != null && marker.enabled;
+        public string MarkerText => marker != null ? marker.text : "";
         public string WeaponText => weaponLabel != null ? weaponLabel.text : "";
+        public bool DamagePopupVisible => damagePopup != null && damagePopup.enabled;
+        public string DamagePopupText => damagePopup != null ? damagePopup.text : "";
+        public bool ChargeBarVisible => chargeBar != null && chargeBar.activeSelf;
+        public float ChargeFillAmount => chargeFill != null ? chargeFill.fillAmount : 0f;
         private void OnEnable()
         {
             Create(); menu = FindAnyObjectByType<InGameMenuController>();
@@ -78,6 +85,9 @@ namespace SmallArena.Client.UI
             health = nextNetworkHealth; combat = next; healthSource = nextHealth;
             observedActor = next is Component component ? component.transform : null;
             networkCombat = health != null ? health.GetComponent<NetworkCombat>() : null;
+            chargeSource = next as ISlipperChargePresentationSource
+                ?? (health != null ? health.GetComponent<ISlipperChargePresentationSource>()
+                    : next is Component comp ? comp.GetComponent<ISlipperChargePresentationSource>() : null);
             if (healthSource != null) { previousHp = healthSource.CurrentHealth; healthSource.OnHealthChanged += HpChanged; }
             if (health != null) health.OnLifecycleChanged += Clear;
             if (combat != null) { combat.AttackExecuted += Attack; combat.ImpactConfirmed += Confirmed; }
@@ -85,22 +95,52 @@ namespace SmallArena.Client.UI
         }
         private void Clear()
         {
-            markerUntil = injuryUntil = 0; LastHit = null; lastUses = lastMaximum = lastTenth = -1; lastMode = (WeaponMode)255;
+            markerUntil = injuryUntil = damagePopupUntil = damagePopupStarted = 0; LastHit = null; LastHitZone = HitZone.Body;
+            lastUses = lastMaximum = lastTenth = -1; lastMode = (WeaponMode)255; lastKind = (WeaponKind)255;
             if (marker != null) marker.enabled = false;
             if (injury != null) injury.enabled = false;
+            if (damagePopup != null) damagePopup.enabled = false;
+            if (chargeBar != null) chargeBar.SetActive(false);
             if (pickupPrompt != null) pickupPrompt.text = "";
             if (pickupPlate != null) pickupPlate.SetActive(false);
             nextPickupQuery = 0;
             foreach (var effect in effects)
                 if (effect != null) { effect.Until = 0; effect.Line.enabled = false; effect.Impact.SetActive(false); }
         }
-        private bool Allowed => combat != null && healthSource != null && healthSource.CurrentHealth > 0 && combat.CanPresentCombat
-            && (health == null ? !NetworkClient.active && !NetworkServer.active
-                : health.isLocalPlayer && health.IsLifecycleBound && health.MatchPhase == MatchLifecyclePhase.InProgress
-                && health.LifeState == ParticipantLifeState.Alive
-                && (!(NetworkManager.singleton is ArenaNetworkManager manager) || manager.ClientBaselineReady));
+        private bool Allowed
+        {
+            get
+            {
+                if (combat == null || healthSource == null || healthSource.CurrentHealth <= 0 || !combat.CanPresentCombat)
+                    return false;
+                if (health != null)
+                    return health.isLocalPlayer && health.IsLifecycleBound && health.MatchPhase == MatchLifecyclePhase.InProgress
+                        && health.LifeState == ParticipantLifeState.Alive
+                        && (!(NetworkManager.singleton is ArenaNetworkManager manager) || manager.ClientBaselineReady);
+                if (NetworkClient.active || NetworkServer.active) return false;
+                var offline = MatchHudRegistry.OfflineState;
+                return offline == null || (offline.Phase == MatchLifecyclePhase.InProgress && offline.LocalLifeState == ParticipantLifeState.Alive);
+            }
+        }
         private void HpChanged(int hp, int max)
-        { if (hp < previousHp && hp > 0 && Allowed) injuryUntil = Time.unscaledTimeAsDouble + .25; previousHp = hp; }
+        {
+            if (hp < previousHp && Allowed)
+            {
+                var delta = previousHp - hp;
+                var now = Time.unscaledTimeAsDouble;
+                if (hp > 0) injuryUntil = now + .25;
+                if (damagePopup != null)
+                {
+                    damagePopupStarted = now;
+                    damagePopupUntil = now + .85;
+                    damagePopup.SetText("-{0} HP", delta);
+                    damagePopup.color = PocketArenaStyle.DamageFlash;
+                    damagePopup.rectTransform.anchoredPosition = new Vector2(0f, -80f);
+                    damagePopup.enabled = true;
+                }
+            }
+            previousHp = hp;
+        }
         private static Color Tint(HitOutcome outcome) => outcome == HitOutcome.Elimination ? Color.red
             : outcome == HitOutcome.Buffed ? new Color(1, .75f, .1f) : outcome == HitOutcome.BlockedByObstacle ? Color.gray : Color.white;
         private void Confirmed(AttackExecutedEvent hit)
@@ -110,9 +150,18 @@ namespace SmallArena.Client.UI
                 || hit.BindingGeneration != health.BindingGeneration)) return;
             if (hit.IsThrow || hit.Weapon == WeaponMode.Ranged || hit.ContactAt > 0) ShowEffect(hit, true);
             LastHit = hit.Outcome;
+            LastHitZone = hit.HitZone;
             if (hit.Outcome == HitOutcome.Missed || hit.Outcome == HitOutcome.BlockedByObstacle) return;
-            markerUntil = Time.unscaledTimeAsDouble + .3;
-            if (hit.Outcome == HitOutcome.Elimination) marker.SetText("X  KO"); else marker.SetText("X  -{0}", hit.Damage);
+            markerUntil = Time.unscaledTimeAsDouble + (hit.HitZone != HitZone.Body ? .45 : .3);
+            var ko = hit.Outcome == HitOutcome.Elimination;
+            if (hit.HitZone == HitZone.Face)
+                marker.SetText(ko ? "FACE!  KO" : "FACE!  -{0}", hit.Damage);
+            else if (hit.HitZone == HitZone.Head)
+                marker.SetText(hit.Kind == WeaponKind.FishGun ? (ko ? "HEADSHOT!  KO" : "HEADSHOT!  -{0}") : (ko ? "HEAD!  KO" : "HEAD!  -{0}"), hit.Damage);
+            else if (hit.HitZone == HitZone.Butt)
+                marker.SetText(ko ? "BUTT HIT!  KO" : "BUTT HIT!  -{0}", hit.Damage);
+            else if (ko) marker.SetText("X  KO");
+            else marker.SetText("X  -{0}", hit.Damage);
             marker.color = Tint(hit.Outcome);
             marker.rectTransform.anchoredPosition = Vector2.zero;
         }
@@ -150,6 +199,31 @@ namespace SmallArena.Client.UI
                 UpdatePickupPrompt();
             }
             marker.enabled = now < markerUntil; injury.enabled = now < injuryUntil;
+            if (damagePopup != null)
+            {
+                var showDamage = now < damagePopupUntil;
+                damagePopup.enabled = showDamage;
+                if (showDamage)
+                {
+                    var progress = Mathf.Clamp01((float)((now - damagePopupStarted) / System.Math.Max(0.01, damagePopupUntil - damagePopupStarted)));
+                    damagePopup.rectTransform.anchoredPosition = new Vector2(0f, -80f + progress * 52f);
+                    var color = PocketArenaStyle.DamageFlash;
+                    color.a = 1f - progress;
+                    damagePopup.color = color;
+                }
+            }
+            if (chargeBar != null)
+            {
+                var charging = chargeSource != null && chargeSource.IsChargingSlipper;
+                chargeBar.SetActive(charging);
+                if (charging)
+                {
+                    var progress = chargeSource.ChargeProgress;
+                    chargeFill.fillAmount = progress;
+                    chargeFill.color = Color.Lerp(PocketArenaStyle.Accent, new Color(1f, 0.36f, 0.12f, 1f), progress);
+                    chargeLabel.SetText(progress >= 0.95f ? "MAX CHARGE!" : "CHARGING...");
+                }
+            }
             if (lastMode != combat.EquippedWeapon || lastKind != combat.EquippedKind || lastUses != combat.RemainingUses
                 || lastMaximum != combat.MaximumUses || lastEquipped != combat.HasEquippedWeapon)
             {
@@ -161,7 +235,7 @@ namespace SmallArena.Client.UI
                 if (!lastEquipped) weaponLabel.SetText("UNARMED | E: pick up");
                 else if (lastMode == WeaponMode.Ranged) weaponLabel.SetText("FISH GUN | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
                 else if (lastKind == WeaponKind.Broom) weaponLabel.SetText("BROOM | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
-                else weaponLabel.SetText("SLIPPER | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
+                else weaponLabel.SetText("SLIPPER | {0}/{1} | LMB/RMB: throw", (float)lastUses, lastMaximum);
             }
             var tenth = Mathf.CeilToInt((float)combat.CooldownRemaining * 10);
             if (lastTenth != tenth) { lastTenth = tenth; cooldown.SetText("Cooldown: {0:1}s", tenth / 10f); }
@@ -215,9 +289,29 @@ namespace SmallArena.Client.UI
             loadoutRect.anchoredPosition = new Vector2(-48, 48); loadoutRect.sizeDelta = new Vector2(560, 168);
             loadout.GetComponent<Image>().color = PocketArenaStyle.Surface; loadout.GetComponent<Image>().raycastTarget = false;
             loadout.GetComponent<Image>().sprite = PocketArenaStyle.Rounded; loadout.GetComponent<Image>().type = Image.Type.Sliced;
-            marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(110, 50)); marker.alignment = TextAlignmentOptions.Center;
+            marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(280, 56)); marker.alignment = TextAlignmentOptions.Center;
+            marker.fontStyle = FontStyles.Bold;
             var crosshair = Label("Crosshair", new Vector2(.5f, .5f), Vector2.zero, new Vector2(30, 30));
             crosshair.SetText("+"); crosshair.alignment = TextAlignmentOptions.Center;
+            damagePopup = Label("Damage popup", new Vector2(.5f, .5f), new Vector2(0, -80), new Vector2(220, 48));
+            damagePopup.alignment = TextAlignmentOptions.Center; damagePopup.fontSize = 30;
+            PocketArenaStyle.ApplyPlayfulStyle(damagePopup); damagePopup.color = PocketArenaStyle.DamageFlash; damagePopup.enabled = false;
+            chargeBar = new GameObject("Slipper charge", typeof(RectTransform), typeof(Image)); chargeBar.transform.SetParent(canvas.transform, false);
+            var chargeRect = chargeBar.GetComponent<RectTransform>(); chargeRect.anchorMin = chargeRect.anchorMax = chargeRect.pivot = new Vector2(.5f, .5f);
+            chargeRect.anchoredPosition = new Vector2(0, -46); chargeRect.sizeDelta = new Vector2(180, 14);
+            var chargeBg = chargeBar.GetComponent<Image>(); chargeBg.color = PocketArenaStyle.Surface; chargeBg.raycastTarget = false;
+            var chargeFillGo = new GameObject("ChargeFill", typeof(RectTransform), typeof(Image)); chargeFillGo.transform.SetParent(chargeBar.transform, false);
+            var chargeFillRect = chargeFillGo.GetComponent<RectTransform>(); chargeFillRect.anchorMin = Vector2.zero; chargeFillRect.anchorMax = Vector2.one;
+            chargeFillRect.offsetMin = new Vector2(2, 2); chargeFillRect.offsetMax = new Vector2(-2, -2);
+            chargeFill = chargeFillGo.GetComponent<Image>(); chargeFill.type = Image.Type.Filled; chargeFill.fillMethod = Image.FillMethod.Horizontal;
+            chargeFill.raycastTarget = false;
+            chargeLabel = new GameObject("ChargeLabel", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+            chargeLabel.transform.SetParent(chargeBar.transform, false);
+            var chargeLabelRect = chargeLabel.rectTransform; chargeLabelRect.anchorMin = chargeLabelRect.anchorMax = chargeLabelRect.pivot = new Vector2(.5f, 0);
+            chargeLabelRect.anchoredPosition = new Vector2(0, -24); chargeLabelRect.sizeDelta = new Vector2(200, 24);
+            chargeLabel.fontSize = 18; chargeLabel.fontStyle = FontStyles.Bold; chargeLabel.alignment = TextAlignmentOptions.Center;
+            chargeLabel.color = PocketArenaStyle.Accent; chargeLabel.raycastTarget = false;
+            chargeBar.SetActive(false);
             weaponLabel = Label("Weapon", Vector2.right, new Vector2(-72, 110), new Vector2(510, 60));
             weaponLabel.fontSize = 32; weaponLabel.alignment = TextAlignmentOptions.MidlineRight; weaponLabel.color = PocketArenaStyle.Text;
             cooldown = Label("Cooldown", Vector2.right, new Vector2(-72, 62), new Vector2(510, 40));
@@ -232,6 +326,7 @@ namespace SmallArena.Client.UI
             remaining = fill.GetComponent<Image>(); remaining.type = Image.Type.Filled; remaining.fillMethod = Image.FillMethod.Horizontal;
             usageSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(.5f, .5f));
             remaining.sprite = usageSprite;
+            if (chargeFill != null) chargeFill.sprite = usageSprite;
             remaining.color = PocketArenaStyle.Accent; remaining.raycastTarget = false;
             var flash = new GameObject("Damage taken", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(canvas.transform, false);
             var rect = flash.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;

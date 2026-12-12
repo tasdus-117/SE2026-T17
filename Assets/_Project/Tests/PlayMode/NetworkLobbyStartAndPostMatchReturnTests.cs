@@ -69,7 +69,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Host(); Connect(2); yield return Until(() => server.Room.Count == 2);
             var lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(countdownDurationSeconds: .05, matchDurationSeconds: .5,
-                postMatchDurationSeconds: 30),
+                postMatchDurationSeconds: 30, stageCount: 1),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
             yield return Until(() => view.StartButton.interactable);
@@ -142,7 +142,7 @@ namespace SmallArena.Tests.PlayMode
                 yield return Until(() => NetworkServer.connections[1].isReady);
                 var state = Object.Instantiate(prefab); NetworkServer.Spawn(state);
                 var session = new MatchSessionRuntime("disconnect-policy", new GameplayConfiguration(
-                    countdownDurationSeconds: 1, matchDurationSeconds: 1));
+                    countdownDurationSeconds: 1, matchDurationSeconds: 1, stageCount: 1));
                 session.AddParticipant("one", 1, 0, 0); session.AddParticipant("two", 2, 1, 0);
                 session.LockRoster(0); session.BindSpawn(1, 0); session.BindSpawn(2, 0); session.Tick(0);
                 if (phase != MatchLifecyclePhase.Countdown) session.Tick(1);

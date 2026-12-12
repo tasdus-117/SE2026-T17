@@ -28,7 +28,7 @@ namespace SmallArena.Tests.PlayMode
             lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
                 countdownDurationSeconds: .2, matchDurationSeconds: duration, respawnDelaySeconds: .08,
-                spawnProtectionSeconds: .01, weaponRespawnDelaySeconds: delay),
+                spawnProtectionSeconds: .01, weaponRespawnDelaySeconds: delay, enableRangedWeapons: false, stageCount: 1),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             Connect(2); yield return Until(() => server.Room.Count == 2); ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
             yield return Until(() => view.StartButton.interactable); manager.RequestRoomStart();
@@ -104,7 +104,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(lifecycle.Session.Configuration.EnableRangedWeapons, Is.False);
             var combat = host.GetComponent<NetworkCombat>();
             var input = host.GetComponent<NetworkShotIntentAdapter>();
-            for (var remaining = 11; remaining >= 0; remaining--)
+            for (var remaining = 3; remaining >= 0; remaining--)
             {
                 yield return Until(() => combat.CooldownRemaining == 0);
                 input.SubmitAim(0, 1);

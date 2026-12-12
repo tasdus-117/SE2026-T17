@@ -32,12 +32,20 @@ namespace SmallArena.Server.Combat
             if (muzzle.Contact) origin = muzzle.Point;
             var item = WeaponPickup.Create(owner.PickupTemplate, origin, drop?.Kind ?? CombatPickupKind.RangedWeapon, owner.RoundObjectParent);
             if (drop.HasValue) item.ConfigureDropped(drop.Value);
-            var launchSpeed = action.IsThrow ? (float)SprintRules.ThrowSpeed(sprinting) : (float)WeaponProfile.Ranged.ProjectileSpeed;
-            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * (float)SprintRules.ThrowUpwardSpeed : Vector3.zero);
+            var isSlipperThrow = action.IsThrow && action.Kind == WeaponKind.Slipper;
+            var launchSpeed = action.IsThrow
+                ? (float)(isSlipperThrow ? SlipperChargeRules.ThrowSpeed(action.ChargeFraction, sprinting) : SprintRules.ThrowSpeed(sprinting))
+                : (float)WeaponProfile.Ranged.ProjectileSpeed;
+            var aimPitch = action.IsThrow ? Mathf.Clamp((action.ImpactY - action.OriginY) / 10f, -0.45f, 0.55f) : 0f;
+            var upSpeed = action.IsThrow
+                ? (float)(isSlipperThrow ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed) + aimPitch * launchSpeed * 0.45f
+                : 0f;
+            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * upSpeed : Vector3.zero);
             item.ConfigureFlight(!action.IsThrow, velocity);
+            var flightLifetime = isSlipperThrow ? SlipperChargeRules.FlightLifetimeSeconds(action.ChargeFraction) : 4.0;
             var flight = new Flight { Item = item, Action = action, Velocity = velocity,
                 Expires = Time.timeAsDouble + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed),
-                FlightExpires = Time.timeAsDouble + 4 };
+                FlightExpires = Time.timeAsDouble + flightLifetime };
             flights.Add(flight);
             if (muzzle.Contact) Impact(flight, muzzle);
         }
@@ -85,9 +93,21 @@ namespace SmallArena.Server.Combat
                 ? trace.Collider.GetComponentInParent<Health>() : null;
             if (target != null && target.IsDead) target = null;
             var blocked = target == null;
+            var hadDamagePending = f.DamagePending;
             Confirm(f, trace.Point, target, blocked);
             if (!owner.CanSimulate || f.Item == null) return;
             if (f.Item.IsBullet) { DestroyItem(f.Item); f.Item = null; return; }
+            if (hadDamagePending && target != null && f.Action.IsThrow && f.Action.Kind == WeaponKind.Slipper)
+            {
+                var remaining = f.Item.StoredDurability - 1;
+                if (remaining <= 0)
+                {
+                    DestroyItem(f.Item);
+                    f.Item = null;
+                    return;
+                }
+                f.Item.SetStoredDurability(remaining);
+            }
             var settled = blocked && trace.Normal.y > .6f;
             f.Velocity = settled ? Vector3.zero : blocked ? Vector3.ProjectOnPlane(f.Velocity, trace.Normal) : Vector3.down;
             f.Item.PublishFlight(trace.Point + trace.Normal * .015f, f.Velocity, !settled);

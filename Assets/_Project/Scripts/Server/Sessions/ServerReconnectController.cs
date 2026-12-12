@@ -196,6 +196,7 @@ namespace SmallArena.Server.Sessions
                 PhaseDeadline = session?.PhaseDeadline ?? 0, PostMatchDeadline = lifecycle?.PostMatchDeadline ?? 0, WinnerId = session?.WinnerParticipantId ?? "",
                 IsLobby = session == null, LocalNetId = binding.Actor != null ? binding.Actor.netId : 0, MatchNetId = match != null ? match.netId : 0,
                 ObstaclesNetId = arena != null ? arena.netId : 0, HasObstacleSeed = arena != null && arena.HasObstacleSeed, ObstacleSeed = arena != null ? arena.ObstacleSeed : 0,
+                StageIndex = session?.StageIndex ?? 0, StageCount = session?.StageCount ?? MatchStageRules.TotalStages,
                 Obstacles = arena != null ? ReconnectSnapshotWorld.Capture(arena.Layout) : Array.Empty<BaselineObstacle>(), ObstacleHash = arena != null ? ReconnectSnapshotWorld.Hash(arena.Layout) : "",
                 Participants = participants, LootState = (int)(loot?.State ?? LootLifecycleState.Cancelled), LootCarrierId = loot?.CarrierId ?? "", LootRemaining = loot?.RemainingSeconds ?? 0,
                 Loot = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null).Select(i => new BaselineLoot

@@ -188,7 +188,7 @@ namespace SmallArena.Networking
             if (!IsReconnecting || snapshot == null || snapshot.Version != ReconnectProtocol.Version
                 || snapshot.PlayerSessionId != clientCredential.PlayerSessionId || snapshot.RoomInstanceId != clientCredential.RoomInstanceId
                 || snapshot.Participants == null || snapshot.Participants.Length > 4 || snapshot.Obstacles == null || snapshot.Obstacles.Length > 128
-                || snapshot.Loot == null || snapshot.Loot.Length > Ballistics.MaximumRoundObjects + 3 || snapshot.Room == null || snapshot.Room.Length > 4) return;
+                || snapshot.Loot == null || snapshot.Loot.Length > Ballistics.MaximumRoundObjects + 8 || snapshot.Room == null || snapshot.Room.Length > 4) return;
             clientBaseline = snapshot; commitReceived = false; ReconnectStatus = "Synchronizing world state...";
             if (baselineRoutine != null) StopCoroutine(baselineRoutine);
             baselineRoutine = StartCoroutine(ApplyBaseline(snapshot));
@@ -228,6 +228,7 @@ namespace SmallArena.Networking
             }
             var match = matchIdentity.GetComponent<NetworkMatchController>();
             if (match == null || match.SessionId != snapshot.MatchSessionId || match.Scores.Count < snapshot.Participants.Length) return BaselineWaiting("scoreboard");
+            if (match.StateRevision == snapshot.StateRevision && match.StageIndex != snapshot.StageIndex) return BaselineWaiting("stage state");
             foreach (var participant in snapshot.Participants)
             {
                 var rowFound = false;

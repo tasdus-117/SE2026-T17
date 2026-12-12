@@ -16,6 +16,8 @@ namespace SmallArena.Core
         [SerializeField] private WeaponPickup weaponPickup = null;
         [SerializeField] private MonoBehaviour matchUI = null;
 
+        internal MonoBehaviour MatchHud => matchUI;
+
         public MatchReadinessResult ValidateReadiness()
         {
             if (gameManager == null || botHealth == null || playerCombat == null || weaponPickup == null || matchUI == null)

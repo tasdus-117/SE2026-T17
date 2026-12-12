@@ -2,7 +2,7 @@ using SmallArena.Domain;
 
 namespace SmallArena.Protocol
 {
-    public static class ReconnectProtocol { public const int Version = 7; public const int MaximumSnapshotBytes = 256 * 1024; }
+    public static class ReconnectProtocol { public const int Version = 8; public const int MaximumSnapshotBytes = 256 * 1024; }
     public struct SessionCredentialAssignedMessage
     {
         public string RoomCode, RoomInstanceId, PlayerSessionId, ReconnectToken, Host, UserId;
@@ -58,7 +58,7 @@ namespace SmallArena.Protocol
         public double ServerSampleTime, RemainingSeconds, PhaseDeadline, PostMatchDeadline, GraceDeadline;
         public MatchLifecyclePhase MatchPhase;
         public bool IsLobby, HasObstacleSeed;
-        public int ObstacleSeed;
+        public int ObstacleSeed, StageIndex, StageCount;
         public string ObstacleHash, LootCarrierId;
         public int LootState;
         public double LootRemaining;

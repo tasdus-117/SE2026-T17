@@ -46,7 +46,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(reconnect, Is.Not.Null);
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
                 countdownDurationSeconds: .1, matchDurationSeconds: duration, respawnDelaySeconds: .2, spawnProtectionSeconds: .01,
-                reconnectGraceSeconds: grace, postMatchDurationSeconds: .2),
+                reconnectGraceSeconds: grace, postMatchDurationSeconds: .2, enableRangedWeapons: false, stageCount: 1),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             for (var id = 2; id <= members; id++) Connect(id);
             yield return Until(() => server.Room.Count == members && credentials.ContainsKey(members));
@@ -90,7 +90,7 @@ namespace SmallArena.Tests.PlayMode
             manager.StartClient(); yield return Until(() => manager.CurrentRoom.Members?.Length == 2);
             lifecycle = manager.GetComponent<ServerMatchLifecycleController>(); reconnect = manager.GetComponent<ServerReconnectController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
-                countdownDurationSeconds: .1, matchDurationSeconds: 60, respawnDelaySeconds: .2, spawnProtectionSeconds: .01, postMatchDurationSeconds: .1, targetKills: returnToLobby ? 1 : 5),
+                countdownDurationSeconds: .1, matchDurationSeconds: 60, respawnDelaySeconds: .2, spawnProtectionSeconds: .01, postMatchDurationSeconds: .1, targetKills: returnToLobby ? 1 : 5, enableRangedWeapons: false, stageCount: 1),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             NetworkClient.Send(new LobbyReadyRequest { IsReady = true }); ReadyRemote(2, true); yield return Until(() => server.Room.CanStart);
             transport.SendFromVirtual(2, new LobbyStartRequest());

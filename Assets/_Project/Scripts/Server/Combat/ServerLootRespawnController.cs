@@ -26,8 +26,9 @@ namespace SmallArena.Server.Combat
         private readonly System.Random random = new System.Random();
         private bool requested;
         private bool nextMeleeBroom;
-        private readonly List<NetworkLootItem> combatItems = new List<NetworkLootItem>(2);
+        private readonly List<NetworkLootItem> combatItems = new List<NetworkLootItem>(4);
         private int combatItemsSpawned;
+        private int trackedStageIndex = -1;
         private double nextCombatPlacement;
         private double nextCombatRenewal;
         private double lastTick, nextPlacement, respawnNotBefore;
@@ -60,8 +61,18 @@ namespace SmallArena.Server.Combat
             if (current.Phase == MatchLifecyclePhase.InProgress && !current.Match.IsGameplayActive(now)) { Cancel(); return; }
             if (session != current)
             {
-                Close(); requested = true; session = current;
+                Close(); requested = true; session = current; trackedStageIndex = current.StageIndex;
                 tracker = new LootRespawnTracker(current.Configuration.WeaponRespawnDelaySeconds); lastTick = now;
+            }
+            if (trackedStageIndex != current.StageIndex)
+            {
+                ClearForStageTransition();
+                trackedStageIndex = current.StageIndex;
+            }
+            if (current.Configuration.StageCount > 1)
+            {
+                UpdateStageLoot(current, now);
+                return;
             }
             if (current.Configuration.EnableRangedWeapons)
             {
@@ -84,6 +95,57 @@ namespace SmallArena.Server.Combat
             mapItem.SetServerClaim(Claim);
             if (tracker.IsReady) tracker.ConfirmSpawn();
         }
+        [Server] public void ClearForStageTransition()
+        {
+            if (!NetworkServer.active) return;
+            combatItems.Clear();
+            mapItem = null;
+            combatItemsSpawned = 0;
+            nextCombatPlacement = 0;
+            nextCombatRenewal = 0;
+            ReleaseCarrier();
+            var toDestroy = new List<GameObject>();
+            foreach (var identity in NetworkServer.spawned.Values)
+                if (identity != null && identity.GetComponent<NetworkLootItem>() != null)
+                    toDestroy.Add(identity.gameObject);
+            for (var i = 0; i < toDestroy.Count; i++)
+                NetworkServer.Destroy(toDestroy[i]);
+        }
+
+        private void UpdateStageLoot(MatchSessionRuntime current, double now)
+        {
+            var stage = current.CurrentStage;
+            if (stage.WeaponPolicy == StageWeaponPolicy.None || stage.MaxActiveWeapons <= 0) return;
+            if (current.Phase != MatchLifecyclePhase.InProgress) return;
+            if (now < nextCombatPlacement || now < nextCombatRenewal) return;
+            nextCombatPlacement = now + .25;
+            combatItems.RemoveAll(item => item == null);
+            var count = 0;
+            foreach (var identity in NetworkServer.spawned.Values)
+                if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected) count++;
+            if (count >= stage.MaxActiveWeapons || !TrySelectPosition(random.Next(), out var spot, stage.IslandIndex)) return;
+            var pickupKind = PickStageWeapon(stage.WeaponPolicy);
+            var spawned = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
+            spawned.ConfigureKind(pickupKind);
+            NetworkServer.Spawn(spawned.gameObject);
+            combatItems.Add(spawned);
+            combatItemsSpawned++;
+            nextCombatRenewal = now + stage.WeaponSpawnIntervalSeconds;
+        }
+
+        private CombatPickupKind PickStageWeapon(StageWeaponPolicy policy)
+        {
+            switch (policy)
+            {
+                case StageWeaponPolicy.SlipperOnly: return CombatPickupKind.DamageBuff;
+                case StageWeaponPolicy.BroomOnly: return CombatPickupKind.Broom;
+                case StageWeaponPolicy.FishGunOnly: return CombatPickupKind.RangedWeapon;
+                default:
+                    var roll = random.Next(3);
+                    return roll == 0 ? CombatPickupKind.DamageBuff : roll == 1 ? CombatPickupKind.Broom : CombatPickupKind.RangedWeapon;
+            }
+        }
+
         private void UpdateCombatLoot(MatchSessionRuntime current, double now)
         {
             if (now < nextCombatPlacement || current.Phase != MatchLifecyclePhase.Countdown && current.Phase != MatchLifecyclePhase.InProgress) return;
@@ -156,11 +218,15 @@ namespace SmallArena.Server.Combat
         private void Close()
         {
             Cancel(); tracker = null; session = null; requested = false; nextPlacement = respawnNotBefore = 0;
-            combatItemsSpawned = 0; nextCombatPlacement = nextCombatRenewal = 0; nextMeleeBroom = false;
+            combatItemsSpawned = 0; trackedStageIndex = -1; nextCombatPlacement = nextCombatRenewal = 0; nextMeleeBroom = false;
             LastCandidates = Array.Empty<Vector3>();
             LastPlayers = Array.Empty<Vector3>();
         }
         [Server] public bool TrySelectPosition(int seed, out Vector3 position)
+            => TrySelectPosition(seed, out position, lifecycle != null && lifecycle.Session != null && lifecycle.Session.Configuration.StageCount > 1
+                ? lifecycle.Session.CurrentStage.IslandIndex : -1);
+
+        [Server] public bool TrySelectPosition(int seed, out Vector3 position, int activeIslandIndex)
         {
             position = default;
             if (!NetworkServer.active || lifecycle.Session == null) return false;
@@ -176,7 +242,7 @@ namespace SmallArena.Server.Combat
                     pickups.Add(item.transform.position);
             }
             LastPlayers = players.ToArray();
-            var result = LootSpawnPlacement.TrySelect(lifecycle.ArenaFloor, players, pickups, seed, out position, out var candidates);
+            var result = LootSpawnPlacement.TrySelect(lifecycle.ArenaFloor, players, pickups, seed, out position, out var candidates, activeIslandIndex);
             LastCandidates = candidates; return result;
         }
         private void OnDisable()

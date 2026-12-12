@@ -13,13 +13,15 @@ namespace SmallArena.Player
     /// <summary>Offline physics adapter for the same loadout rules used by the server.</summary>
     [DisallowMultipleComponent]
     public sealed class CombatController : MonoBehaviour, IDamageSource, IMatchEndParticipant,
-        IMatchGameplayParticipant, IShotIntentSink, ICombatPresentationSource
+        IMatchGameplayParticipant, IAimedShotSink, ICombatPresentationSource, ISlipperChargePresentationSource
     {
         [SerializeField] private MonoBehaviour inputHandler = null;
         [SerializeField] private float hitSphereRadius = MeleeHitGeometry.Radius;
         [SerializeField] private Vector3 hitSphereOffset = MeleeHitGeometry.Offset;
         [SerializeField] private LayerMask targetLayerMask = 1 << 8;
         private bool matchEnded, gameplayAllowed;
+        private bool chargingSlipper;
+        private double chargeStartedAt;
         private double nextAttackAt, poseUntil;
         private ulong sequence;
         private ICombatInputSource inputSource;
@@ -47,6 +49,13 @@ namespace SmallArena.Player
         public WeaponMode EquippedWeapon => loadout.Mode;
         public WeaponKind EquippedKind => loadout.Kind;
         public bool HasEquippedWeapon => loadout.HasWeapon;
+        public bool IsSlipperEquipped => loadout.Kind == WeaponKind.Slipper;
+        public bool IsRangedEquipped => loadout.Mode == WeaponMode.Ranged;
+        public bool IsChargingSlipper => chargingSlipper && CanInteract && loadout.Kind == WeaponKind.Slipper;
+        public float ChargeProgress => IsChargingSlipper
+            ? (float)SlipperChargeRules.ChargeFraction(Time.timeAsDouble - chargeStartedAt) : 0f;
+        public bool IsBotControlled { get; private set; }
+        public int TargetLayerMaskValue { get => targetLayerMask.value; set => targetLayerMask = value; }
         public int RemainingUses => loadout.RemainingUses;
         public int MaximumUses => loadout.MaximumUses;
         public double CooldownRemaining => Math.Max(0, nextAttackAt - Time.timeAsDouble);
@@ -81,9 +90,36 @@ namespace SmallArena.Player
             var previous = CurrentDamage; loadout = value;
             if (previous != CurrentDamage) OnDamageChanged?.Invoke(CurrentDamage);
         }
+        public void ConfigureBotDriver(WeaponPickup template, Transform parent = null)
+        {
+            IsBotControlled = true;
+            inputHandler = null;
+            inputSource = null;
+            targetLayerMask = (1 << 7) | (1 << 8);
+            ConfigurePickupTemplate(template, parent);
+        }
+        public void ResetForLife()
+        {
+            CancelSlipperCharge();
+            poseUntil = 0;
+            pendingMelee = default;
+            nextAttackAt = 0;
+            SetLoadout(CombatLoadout.Empty);
+            Invalidated?.Invoke();
+        }
+        public void ClearFlights() => flights?.Clear();
+        public bool BeginSlipperCharge()
+        {
+            if (!CanInteract || loadout.Kind != WeaponKind.Slipper || chargingSlipper) return false;
+            chargingSlipper = true;
+            chargeStartedAt = Time.timeAsDouble;
+            return true;
+        }
+        public void CancelSlipperCharge() { chargingSlipper = false; chargeStartedAt = 0; }
+        public bool TryPickupNearby() => CanInteract && TryCollectNearbyPickup();
         public void EndMatch() { matchEnded = true; StopActions(); }
         public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) StopActions(); }
-        private void StopActions() { poseUntil = 0; pendingMelee = default; flights?.Clear(); Invalidated?.Invoke(); }
+        private void StopActions() { CancelSlipperCharge(); poseUntil = 0; pendingMelee = default; flights?.Clear(); Invalidated?.Invoke(); }
         private void Reset() => BindInput();
         private void Awake() { BindInput(); flights = new OfflineCombatFlights(this); }
         private void OnEnable() { if (health != null) health.OnDeath += StopActions; }
@@ -99,105 +135,148 @@ namespace SmallArena.Player
         }
         private void Update()
         {
-            if (netIdentity != null || inputHandler == null || inputSource == null) return;
+            if (netIdentity != null || IsBotControlled || inputHandler == null || inputSource == null) return;
             var interact = inputSource.ConsumeInteractPressed();
             var weaponInput = inputSource as IWeaponInputSource;
+            var slipperInput = inputSource as ISlipperInputSource;
+            var holdingSlipper = loadout.Kind == WeaponKind.Slipper;
             var throwPressed = weaponInput != null && weaponInput.ConsumeThrowPressed();
+            var mouseThrowPressed = holdingSlipper && slipperInput != null && slipperInput.ConsumeMousePunchPressed();
             var attack = weaponInput != null ? weaponInput.ConsumeKeyboardAttackPressed() : inputSource.ConsumePunchPressed();
+            if (!CanInteract || !InputAllowed)
+            {
+                CancelSlipperCharge();
+                return;
+            }
             var aim = transform.forward;
-            if (weaponInput != null && weaponInput.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            var aimY = 0f;
+            if (slipperInput != null && slipperInput.TryReadAim3D(out var ax, out var ay, out var az))
+            {
+                aim = new Vector3(ax, 0f, az);
+                aimY = ay;
+            }
+            else if (weaponInput != null && weaponInput.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
             // G then E: an unarmed same-frame press keeps the pickup, matching reliable online Commands.
-            if (throwPressed) TryThrow(aim.x, aim.z);
+            if (throwPressed) TryThrow(aim.x, aimY, aim.z);
             if (interact && CanInteract) TryCollectNearbyPickup();
-            if (attack) SubmitAttack(aim.x, aim.z, weaponInput == null);
+            if (holdingSlipper && slipperInput != null)
+            {
+                var rmbHeld = slipperInput.TryReadSecondaryHeld(out var held) && held;
+                if (rmbHeld && !chargingSlipper) BeginSlipperCharge();
+                else if (!rmbHeld && chargingSlipper) TryThrow(aim.x, aimY, aim.z);
+                else if (mouseThrowPressed && !chargingSlipper) TryThrow(aim.x, aimY, aim.z);
+                else if (attack && !chargingSlipper) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null);
+                return;
+            }
+            CancelSlipperCharge();
+            if (attack) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null);
         }
         private void FixedUpdate()
         {
-            if (!CanSimulate) { flights?.Clear(); pendingMelee = default; return; }
+            if (!CanSimulate) { flights?.Clear(); pendingMelee = default; CancelSlipperCharge(); return; }
             flights?.Tick(Time.fixedDeltaTime);
             if (pendingMelee.Sequence != 0 && Time.timeAsDouble >= pendingMelee.ContactAt)
             {
                 var value = pendingMelee; pendingMelee = default;
-                var direction = new Vector3(value.ImpactX-value.OriginX, 0, value.ImpactZ-value.OriginZ).normalized;
-                var resolved=ResolveMelee(value, direction, (float)WeaponProfile.For(value.Kind).Range, pendingLegacy);
+                var rayDir = new Vector3(value.ImpactX - value.OriginX, value.ImpactY - value.OriginY, value.ImpactZ - value.OriginZ).normalized;
+                if (rayDir.sqrMagnitude < .000001f) rayDir = transform.forward;
+                var resolved = ResolveMelee(value, rayDir, (float)WeaponProfile.For(value.Kind).Range, pendingLegacy);
                 ImpactConfirmed?.Invoke(resolved);
             }
         }
         public void SubmitAim(float worldX, float worldZ)
-            => SubmitAttack(worldX, worldZ, false);
-        private void SubmitAttack(float worldX, float worldZ, bool legacyMelee)
+            => SubmitAttack(worldX, 0f, worldZ, 0f, false);
+        public void SubmitAim3D(float worldX, float worldY, float worldZ, float aimDistance = 0f)
+            => SubmitAttack(worldX, worldY, worldZ, aimDistance, false);
+        private void SubmitAttack(float worldX, float worldY, float worldZ, float aimDistance, bool legacyMelee)
         {
             if (!CanPunch || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var x, out var z)) return;
             var weapon = loadout.Mode;
             var kind = loadout.Kind; var profile = loadout.Profile;
             if (weapon == WeaponMode.Ranged && !flights.CanLaunch) return;
             var damage = CurrentDamage; var direction = new Vector3(x, 0, z);
+            var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.6f, 0.6f) : 0f;
+            var rayDirection = new Vector3(x, clampedY, z).normalized;
             transform.rotation = Quaternion.LookRotation(direction);
             nextAttackAt = Time.timeAsDouble + profile.Cooldown;
             poseUntil = Time.timeAsDouble + WeaponProfile.PoseSeconds(kind);
             SetLoadout(loadout.Consume());
             var origin = transform.position + new Vector3(0, .25f, 0);
-            var action = CreateAction(weapon, origin, origin + direction * (float)profile.Range, damage, false);
+            var action = CreateAction(weapon, origin, origin + rayDirection * (float)profile.Range, damage, false);
             action.Kind = kind;
             if (weapon == WeaponMode.Ranged)
             {
                 var muzzle = origin - Vector3.Cross(Vector3.up, direction) * .42f + direction * .65f;
-                action.OriginX = muzzle.x; action.OriginZ = muzzle.z;
-                flights.Launch(action, direction, null); health?.ApplyCombatImpulse(-direction, true); AttackExecuted?.Invoke(action); return;
+                var launchDir = aimDistance > 0f ? (origin + rayDirection * aimDistance - muzzle).normalized : rayDirection;
+                action.OriginX = muzzle.x; action.OriginY = muzzle.y; action.OriginZ = muzzle.z;
+                action.ImpactX = muzzle.x + launchDir.x * (float)profile.Range;
+                action.ImpactY = muzzle.y + launchDir.y * (float)profile.Range;
+                action.ImpactZ = muzzle.z + launchDir.z * (float)profile.Range;
+                flights.Launch(action, launchDir, null); health?.ApplyCombatImpulse(-direction, true); AttackExecuted?.Invoke(action); return;
             }
             if (WeaponProfile.Windup(kind) > 0)
             {
                 action.ContactAt = action.ServerTime + WeaponProfile.Windup(kind);
                 pendingMelee = action; pendingLegacy = legacyMelee; AttackExecuted?.Invoke(action); return;
             }
-            action = ResolveMelee(action, direction, (float)profile.Range, legacyMelee);
+            action = ResolveMelee(action, rayDirection, (float)profile.Range, legacyMelee);
             AttackExecuted?.Invoke(action);
             ImpactConfirmed?.Invoke(action);
         }
-        private AttackExecutedEvent ResolveMelee(AttackExecutedEvent action, Vector3 direction, float range, bool legacyMelee)
+        private AttackExecutedEvent ResolveMelee(AttackExecutedEvent action, Vector3 rayDirection, float range, bool legacyMelee)
         {
             if (!CanSimulate) return action;
             var origin = transform.position + new Vector3(0, .25f, 0); var damage = action.Damage;
+            var horizontal = new Vector3(rayDirection.x, 0f, rayDirection.z).normalized;
+            if (horizontal.sqrMagnitude < .000001f) horizontal = transform.forward;
             if (!legacyMelee)
             {
-                var trace = CombatRaycastTrace.Trace(transform, origin, direction, range);
+                var trace = CombatRaycastTrace.Trace(transform, origin, rayDirection, range);
                 var target = trace.Collider != null && trace.Collider.gameObject.layer != 6
                     ? trace.Collider.GetComponentInParent<Health>() : null;
                 if (target != null && target.IsDead) target = null;
-                action = ResolveImpact(action, trace.Point, target, trace.Contact && target == null);
+                action = ResolveImpact(action, trace.Point, target, trace.Contact && target == null, rayDirection);
                 return action;
             }
-            var center = MeleeHitGeometry.Center(transform, Quaternion.Inverse(transform.rotation) * (Vector3.up * hitSphereOffset.y + direction * hitSphereOffset.z));
+            var center = MeleeHitGeometry.Center(transform, Quaternion.Inverse(transform.rotation) * (Vector3.up * hitSphereOffset.y + horizontal * hitSphereOffset.z));
             var radius = hitSphereRadius * range / MeleeHitGeometry.Reach;
             var hits = Physics.OverlapSphere(center, MeleeHitGeometry.CandidateRadius(radius), targetLayerMask, QueryTriggerInteraction.Ignore);
             damagedTargets.Clear();
             foreach (var hit in hits)
             {
                 if (!CanInteract) break;
-                if (hit.transform.IsChildOf(transform) || !MeleeHitGeometry.InReach(transform.position, direction, hit.bounds.center, range)
+                if (hit.transform.IsChildOf(transform) || !MeleeHitGeometry.InReach(transform.position, horizontal, hit.bounds.center, range)
                     || !MeleeHitGeometry.TouchesSphere(hit, center, radius)) continue;
                 var target = hit.GetComponentInParent<Health>();
                 if (target == null || !damagedTargets.Add(target)) continue;
                 if (Physics.Linecast(origin, hit.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
                 action.Damage = damage;
-                var resolved = ResolveImpact(action, hit.bounds.center, target, false);
+                var resolved = ResolveImpact(action, hit.bounds.center, target, false, horizontal);
                 if (resolved.Damage > 0) action = resolved;
             }
             return action;
         }
-        public bool TryThrow(float worldX, float worldZ)
+        public bool TryThrow(float worldX, float worldZ) => TryThrow(worldX, 0f, worldZ);
+        public bool TryThrow(float worldX, float worldY, float worldZ)
         {
+            var chargeFraction = loadout.Kind == WeaponKind.Slipper && chargingSlipper
+                ? SlipperChargeRules.ChargeFraction(Time.timeAsDouble - chargeStartedAt) : 0.0;
+            CancelSlipperCharge();
             if (!CanInteract || !InputAllowed || !loadout.HasWeapon || Time.timeAsDouble < nextAttackAt || !flights.CanLaunch
                 || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var x, out var z)) return false;
             var direction = new Vector3(x, 0, z); var old = loadout;
+            var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.45f, 0.55f) : 0f;
             transform.rotation = Quaternion.LookRotation(direction);
             nextAttackAt = Time.timeAsDouble + WeaponProfile.Melee.Cooldown;
             var drop = new CombatWeaponDrop(WeaponProfile.PickupOf(old.Kind),
                 old.Ammo, old.Durability, nextAttackAt);
             SetLoadout(old.DropEquipped()); poseUntil = Time.timeAsDouble + .5;
             var origin = transform.position + new Vector3(0, .25f, 0) - Vector3.Cross(Vector3.up, direction) * .42f + direction * .65f;
-            var action = CreateAction(old.Mode, origin, origin + direction * 10, 1, true);
+            var end = origin + direction * 10f + Vector3.up * (clampedY * 10f);
+            var throwDamage = old.Kind == WeaponKind.Slipper ? SlipperChargeRules.BaseThrowDamage(chargeFraction) : 1;
+            var action = CreateAction(old.Mode, origin, end, throwDamage, true);
             action.Kind = old.Kind;
+            action.ChargeFraction = (float)chargeFraction;
             var sprinting = sprintSource != null && sprintSource.IsSprinting;
             flights.Launch(action, direction, drop, sprinting); AttackExecuted?.Invoke(action); return true;
         }
@@ -214,10 +293,19 @@ namespace SmallArena.Player
             action.Damage = 0; action.Outcome = blocked ? HitOutcome.BlockedByObstacle : HitOutcome.Missed;
             if (target != null && target != health && !target.IsDead)
             {
+                var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
+                var hitDir = incoming.sqrMagnitude > .000001f ? incoming : point - origin;
+                var victimForward = target.transform.forward;
+                var feetY = target.TryGetComponent<CharacterController>(out var cc)
+                    ? target.transform.position.y + cc.center.y - cc.height * .5f : target.transform.position.y - 1f;
+                var height = cc != null && cc.height > .01f ? cc.height : 2f;
+                var zone = HitZoneResolver.Evaluate(action.Kind, action.IsThrow, point.y, feetY, height, hitDir.x, hitDir.z, victimForward.x, victimForward.z);
+                var totalDamage = damage + HitZoneResolver.BonusDamage(action.Kind, action.IsThrow, zone);
                 var previous = target.CurrentHealth;
-                if (!target.TakeDamage(damage)) return action;
+                if (!target.TakeDamageFrom(health, totalDamage)) return action;
                 action.Damage = previous - target.CurrentHealth;
-                action.Outcome = target.IsDead ? HitOutcome.Elimination : damage > 1 ? HitOutcome.Buffed : HitOutcome.Normal;
+                action.HitZone = zone;
+                action.Outcome = target.IsDead ? HitOutcome.Elimination : totalDamage > 1 || zone != HitZone.Body ? HitOutcome.Buffed : HitOutcome.Normal;
                 var direction = incoming.sqrMagnitude > .000001f ? incoming : target.transform.position - transform.position;
                 if (Vector3.ProjectOnPlane(direction, Vector3.up).sqrMagnitude < .000001f) direction = transform.forward;
                 if (!target.IsDead && action.Damage > 0) target.ApplyCombatImpulse(direction);
@@ -227,17 +315,18 @@ namespace SmallArena.Player
         internal void ConfirmFlight(AttackExecutedEvent action, Vector3 point, Health target, bool blocked, Vector3 incoming)
         {
             if (!CanSimulate) return;
-            var resolved=ResolveImpact(action, point, target, blocked, incoming);
+            var resolved = ResolveImpact(action, point, target, blocked, incoming);
             ImpactConfirmed?.Invoke(resolved);
         }
-        private void TryCollectNearbyPickup()
+        private bool TryCollectNearbyPickup()
         {
             var nearby = Physics.OverlapSphere(transform.position, 1.5f, LayerMask.GetMask("Pickup"), QueryTriggerInteraction.Collide);
             foreach (var collider in nearby)
             {
                 var pickup = collider.GetComponentInParent<WeaponPickup>();
-                if (pickup != null && pickup.TryCollect(this, transform.position)) break;
+                if (pickup != null && pickup.TryCollect(this, transform.position)) return true;
             }
+            return false;
         }
     }
 }

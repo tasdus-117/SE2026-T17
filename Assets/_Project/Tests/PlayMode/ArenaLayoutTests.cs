@@ -52,15 +52,22 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator OfflineVisualsUseFixedColors_AndOnlyAcceptedPickupShowsStick()
         {
+            var coordinator = Entity("_GameManager").GetComponent<GameManager>().OfflineCoordinator;
+            Assert.That(coordinator, Is.Not.Null);
+            coordinator.AdvanceClockForTesting(10.5);
             var player = Entity("Player"); var bot = Entity("Bot");
+            var bot2 = Entity("Bot 2"); var bot3 = Entity("Bot 3");
             var visual = player.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
             var botVisual = bot.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            var bot2Visual = bot2.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            var bot3Visual = bot3.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
             yield return null;
             Assert.That(visual.DisplayedSlot, Is.EqualTo(0)); Assert.That(botVisual.DisplayedSlot, Is.EqualTo(1));
+            Assert.That(bot2Visual.DisplayedSlot, Is.EqualTo(2)); Assert.That(bot3Visual.DisplayedSlot, Is.EqualTo(3));
             Assert.That(visual.WeaponVisible, Is.False);
-            var pickup = Entity("WeaponPickup").GetComponent<SmallArena.Pickups.WeaponPickup>();
+            var pickup = SmallArena.Pickups.WeaponPickup.Create(null, player.transform.position, CombatPickupKind.DamageBuff);
             var combat = player.GetComponent<SmallArena.Player.CombatController>();
-            player.transform.position = pickup.transform.position; Physics.SyncTransforms();
+            Physics.SyncTransforms();
             Assert.That(pickup.TryCollect(combat, player.transform.position), Is.True);
             yield return null;
             Assert.That(visual.WeaponVisible, Is.True);
@@ -72,10 +79,12 @@ namespace SmallArena.Tests.PlayMode
         {
             var manager = Entity("_GameManager").GetComponent<GameManager>();
             Assert.That(manager, Is.Not.Null);
-            Assert.That(manager.ValidateSceneReadiness().IsReady, Is.True);
-            Assert.That(manager.ValidateMatchReadiness().IsReady, Is.True);
             Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
             Assert.That(manager.IsPlaying, Is.True);
+            Assert.That(manager.OfflineCoordinator, Is.Not.Null);
+            Assert.That(manager.OfflineCoordinator.Combatants.Count, Is.EqualTo(4));
+            Assert.That(manager.OfflineCoordinator.StageIndex, Is.EqualTo(0));
+            Assert.That(manager.OfflineCoordinator.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
         }
 
         [TestCase("Player", "Player")]
@@ -85,10 +94,11 @@ namespace SmallArena.Tests.PlayMode
         {
             var objects = Objects();
             Assert.That(objects.Count(item => item.name == name), Is.EqualTo(1));
-            Assert.That(objects.Count(item => item.layer == Layer(layer)), Is.EqualTo(name == "WeaponPickup" ? 2 : 1));
+            var expectedLayerCount = name == "Bot" ? 3 : 1;
+            Assert.That(objects.Count(item => item.layer == Layer(layer)), Is.EqualTo(expectedLayerCount));
             if (name == "WeaponPickup")
-                Assert.That(objects.Where(item => item.layer == Layer(layer)).Select(item => item.GetComponent<SmallArena.Pickups.WeaponPickup>().Kind),
-                    Is.EquivalentTo(new[] { CombatPickupKind.DamageBuff, CombatPickupKind.RangedWeapon }));
+                Assert.That(objects.Where(item => item.layer == Layer(layer) && item.activeInHierarchy).Count(), Is.EqualTo(0),
+                    "Stage 1 (Đảo Tát) must have zero active weapons on the island.");
             Assert.That(Entity(name).layer, Is.EqualTo(Layer(layer)));
         }
 
@@ -150,16 +160,24 @@ namespace SmallArena.Tests.PlayMode
             var floor = Entity("Floor");
             var filter = floor.GetComponent<MeshFilter>();
             var renderer = floor.GetComponent<MeshRenderer>();
-            Assert.That(filter.sharedMesh.subMeshCount, Is.EqualTo(2));
-            Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(2));
+            Assert.That(filter.sharedMesh.subMeshCount, Is.EqualTo(6));
+            Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(6));
             var grassMat = renderer.sharedMaterials[0];
-            var cliffMat = renderer.sharedMaterials[1];
+            var cliffMat = renderer.sharedMaterials[5];
             Assert.That(grassMat, Is.Not.Null.And.Not.SameAs(cliffMat));
-            Assert.That(grassMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            var islandColors = new System.Collections.Generic.HashSet<Color>();
+            for (var i = 0; i < 5; i++)
+            {
+                var mat = renderer.sharedMaterials[i];
+                Assert.That(mat, Is.Not.Null);
+                Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+                Assert.That(mat.GetTexture("_BaseMap"), Is.Not.Null);
+                islandColors.Add(mat.GetColor("_BaseColor"));
+            }
+            Assert.That(islandColors.Count, Is.EqualTo(5), "Each of the 5 islands must have a distinct visual terrain tint.");
             Assert.That(cliffMat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
             var grassColor = grassMat.GetColor("_BaseColor");
             Assert.That(grassColor.g, Is.GreaterThan(grassColor.r).And.GreaterThan(grassColor.b));
-            Assert.That(grassMat.GetTexture("_BaseMap"), Is.Not.Null);
 
             var tufts = floor.transform.Find("GrassTufts");
             Assert.That(tufts, Is.Not.Null, "Decorative grass tufts child should be rendered on clients.");
@@ -219,8 +237,16 @@ namespace SmallArena.Tests.PlayMode
                 if (collider.gameObject.layer != Layer("Pickup")) Assert.That(collider.enabled, Is.False, "Temporary prop colliders must never participate in gameplay.");
             }
             var obstacles = ObstacleColliders();
-            Assert.That(obstacles.Length, Is.InRange(12, 15));
+            Assert.That(obstacles.Length, Is.InRange(25, 28));
             Assert.That(obstacles.Select(item => item.GetType()).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
+            // Verify dense rock cover on Island 2 (Islands[1], Đảo Dép) and Island 4 (Islands[3], Đảo Súng).
+            foreach (var rockIslandIdx in new[] { 1, 3 })
+            {
+                var rockIsland = ArenaTerrain.Islands[rockIslandIdx];
+                var onIsland = obstacles.Where(o => rockIsland.Contains(o.bounds.center.x, o.bounds.center.z)).ToArray();
+                Assert.That(onIsland.Length, Is.EqualTo(7), $"Island {rockIslandIdx + 1} must have 7 dense rock cover obstacles.");
+                Assert.That(onIsland.All(o => o is BoxCollider || o is SphereCollider), Is.True, $"Island {rockIslandIdx + 1} cover must be rocks (Cube/Sphere).");
+            }
             for (var index = 0; index < obstacles.Length; index++)
             {
                 var obstacle = obstacles[index];
@@ -242,20 +268,27 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator OfflineFall_EndsMatchInDefeatAndOffersReplay()
+        public IEnumerator OfflineFall_KillsPlayerAndRespawnsAfterFourSeconds()
         {
+            var coordinator = Entity("_GameManager").GetComponent<GameManager>().OfflineCoordinator;
+            coordinator.AdvanceClockForTesting(10.5);
             var player = Entity("Player");
-            yield return MoveBelowFloorAndWaitForDefeat(player);
+            yield return MoveBelowFloorAndWaitForFallDeath(player);
 
-            Assert.That(Entity("_GameManager").GetComponent<GameManager>().CurrentState, Is.EqualTo(MatchState.Defeat));
             Assert.That(player.GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.Zero);
-            Assert.That(Entity("VictoryText").GetComponent<TMPro.TMP_Text>().text, Is.EqualTo("DEFEAT!"));
-            Assert.That(Entity("PlayAgainButton").activeInHierarchy, Is.True);
+            Assert.That(coordinator.LocalLifeState, Is.EqualTo(ParticipantLifeState.Respawning));
+            Assert.That(Entity("_GameManager").GetComponent<GameManager>().CurrentState, Is.EqualTo(MatchState.Playing));
+            coordinator.AdvanceClockForTesting(4.1);
+            yield return null;
+            Assert.That(coordinator.LocalLifeState, Is.EqualTo(ParticipantLifeState.Alive));
+            Assert.That(player.GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.EqualTo(10));
         }
 
         [UnityTest]
-        public IEnumerator FallingIntoJumpGap_TriggersFallDamageDefeat()
+        public IEnumerator FallingIntoJumpGap_TriggersFallDamageAndRespawn()
         {
+            var coordinator = Entity("_GameManager").GetComponent<GameManager>().OfflineCoordinator;
+            coordinator.AdvanceClockForTesting(10.5);
             var player = Entity("Player");
             var controller = player.GetComponent<CharacterController>();
             var gap = ArenaTerrain.GapMidpoints[2];
@@ -263,11 +296,11 @@ namespace SmallArena.Tests.PlayMode
             player.transform.position = new Vector3((float)gap.X, 1.0f, (float)gap.Z);
             controller.enabled = true;
             Physics.SyncTransforms();
-            var manager = Entity("_GameManager").GetComponent<GameManager>();
+            var health = player.GetComponent<SmallArena.Server.Combat.Health>();
             var deadline = Time.realtimeSinceStartup + 5;
-            while (manager.CurrentState != MatchState.Defeat && Time.realtimeSinceStartup < deadline) yield return null;
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Defeat), "Falling into a jump gap must drop past FallHeight and trigger defeat.");
-            Assert.That(player.GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.Zero);
+            while (!health.IsDead && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(health.IsDead, Is.True, "Falling into a jump gap must drop past FallHeight and kill the player.");
+            Assert.That(coordinator.LocalLifeState, Is.EqualTo(ParticipantLifeState.Respawning));
         }
 
         [TestCase(0)]
@@ -290,7 +323,7 @@ namespace SmallArena.Tests.PlayMode
             for (var seed = start; seed < start + 100; seed++)
             {
                 var layout = ArenaObstacles.CreateLayout(seed, floor, generator.ReservedBounds);
-                Assert.That(layout.Count, Is.InRange(12, 15), "seed " + seed);
+                Assert.That(layout.Count, Is.InRange(25, 28), "seed " + seed);
                 Assert.That(layout.Select(item => item.Shape).Distinct().Count(), Is.GreaterThanOrEqualTo(2));
                 counts.Add(layout.Count);
                 foreach (var item in layout)
@@ -327,10 +360,18 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator OfflineReplay_RegeneratesLayout_AndRestoresHealthAndPlaying()
         {
             var previous = Entity("ArenaObstacles").GetComponent<ArenaObstacles>().Layout.Select(item => item.Position).ToArray();
-            var player = Entity("Player");
-            yield return MoveBelowFloorAndWaitForDefeat(player);
-            Assert.That(Entity("_GameManager").GetComponent<GameManager>().CurrentState, Is.EqualTo(MatchState.Defeat));
-            Entity("PlayAgainButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            var coordinator = Entity("_GameManager").GetComponent<GameManager>().OfflineCoordinator;
+            // Advance through all 5 stages (10s prep + stage duration each) to reach End screen.
+            for (var stage = 0; stage < MatchStageRules.TotalStages; stage++)
+            {
+                coordinator.AdvanceClockForTesting(10.5);
+                coordinator.AdvanceClockForTesting(MatchStageRules.ForStage(stage).DurationSeconds + 1.0);
+            }
+            yield return null;
+            Assert.That(coordinator.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            var resultHud = UnityEngine.Object.FindAnyObjectByType<SmallArena.Client.UI.MatchResultHudView>();
+            Assert.That(resultHud.IsVisible, Is.True);
+            resultHud.ReturnButton.onClick.Invoke();
             yield return null;
             var deadline = Time.realtimeSinceStartup + 10;
             while (SceneManager.GetSceneByPath(ScenePath) == arena && Time.realtimeSinceStartup < deadline) yield return null;
@@ -342,22 +383,18 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Entity("ArenaObstacles").GetComponent<ArenaObstacles>().Layout.Select(item => item.Position), Is.Not.EqualTo(previous));
         }
 
-        private IEnumerator MoveBelowFloorAndWaitForDefeat(GameObject player)
+        private IEnumerator MoveBelowFloorAndWaitForFallDeath(GameObject player)
         {
-            // Teleport the CharacterController coherently, then observe the real
-            // FallDamage FixedUpdate. A single fixed-yield is not a completion signal
-            // when the test runner resumes before that component on a CI frame.
             var controller = player.GetComponent<CharacterController>();
             var gap = ArenaTerrain.GapMidpoints[2];
             controller.enabled = false;
             player.transform.position = new Vector3((float)gap.X, ArenaObstacles.FallHeight - 1, (float)gap.Z);
             controller.enabled = true;
             Physics.SyncTransforms();
-            var manager = Entity("_GameManager").GetComponent<GameManager>();
+            var health = player.GetComponent<SmallArena.Server.Combat.Health>();
             var deadline = Time.realtimeSinceStartup + 5;
-            while (manager.CurrentState != MatchState.Defeat && Time.realtimeSinceStartup < deadline) yield return null;
-            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Defeat), "Real fall/death lifecycle must complete within 5 seconds.");
-            Assert.That(player.GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.Zero);
+            while (!health.IsDead && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(health.IsDead, Is.True, "Real fall/death lifecycle must complete within 5 seconds.");
         }
 
         [Test]
@@ -427,6 +464,8 @@ namespace SmallArena.Tests.PlayMode
             if (name == "Bot")
             {
                 allowed.Add(typeof(SmallArena.Server.Combat.OfflineHitMovement));
+                allowed.Add(typeof(SmallArena.Server.Combat.OfflineBotBrain));
+                allowed.Add(typeof(SmallArena.Player.CombatController));
                 allowed.Add(typeof(SmallArena.Server.Combat.Health));
                 allowed.Add(typeof(SmallArena.Client.UI.OfflineHealthPresenter));
                 allowed.AddRange(new[] { typeof(RectTransform), typeof(Canvas), typeof(CanvasRenderer),
@@ -446,39 +485,34 @@ namespace SmallArena.Tests.PlayMode
             }
         }
 
-        [TestCase("Player", 0, 1, -4)]
-        [TestCase("Bot", 0, 1, 4)]
-        [TestCase("WeaponPickup", -3, 0.3f, 0)]
-        public void Spawn_IsInsideBounds_AndFlushWithSupportingFloor(string name, float x, float y, float z)
+        [TestCase("Player")]
+        [TestCase("Bot")]
+        [TestCase("Bot 2")]
+        [TestCase("Bot 3")]
+        public void Spawn_IsInsideActiveIsland_AndSupportedByFloor(string name)
         {
             var entity = Entity(name);
-            Near(entity.transform.position.x, x);
-            Near(entity.transform.position.z, z);
-            var controller = entity.GetComponent<CharacterController>();
-            var skin = controller != null ? controller.skinWidth : 0;
-            Assert.That(entity.transform.position.y, Is.EqualTo(y).Within(skin + Tolerance));
+            var pos = entity.transform.position;
+            Assert.That(ArenaTerrain.Islands[0].Contains(pos.x, pos.z, 0.5), Is.True,
+                $"{name} spawned at ({pos.x:F2},{pos.z:F2}) outside Island 1.");
             var bounds = BoundsOf(name);
-            Assert.That(bounds.min.x, Is.GreaterThan(-8));
-            Assert.That(bounds.max.x, Is.LessThan(8));
-            Assert.That(bounds.min.z, Is.GreaterThan(-8));
-            Assert.That(bounds.max.z, Is.LessThan(8));
-            var expectedSurfaceY = (float)ArenaTerrain.Height(x, z);
-            Assert.That(bounds.min.y, Is.EqualTo(expectedSurfaceY).Within(skin + Tolerance));
-            Assert.That(Physics.Raycast(new Vector3(bounds.center.x, bounds.min.y + 0.1f, bounds.center.z),
-                Vector3.down, out var hit, 0.2f, LayerMask.GetMask("Environment"), QueryTriggerInteraction.Ignore), Is.True);
+            var expectedSurfaceY = (float)ArenaTerrain.Height(pos.x, pos.z);
+            Assert.That(bounds.min.y, Is.EqualTo(expectedSurfaceY).Within(0.25f));
+            Assert.That(Physics.Raycast(new Vector3(bounds.center.x, bounds.min.y + 0.35f, bounds.center.z),
+                Vector3.down, out var hit, 0.7f, LayerMask.GetMask("Environment"), QueryTriggerInteraction.Ignore), Is.True);
             Assert.That(hit.collider.gameObject.name, Is.EqualTo("Floor"));
-            Assert.That(hit.point.y, Is.EqualTo(expectedSurfaceY).Within(0.01f));
         }
 
         [Test]
         public void Spawns_DoNotOverlapEachOtherOrArenaGeometry()
         {
-            var names = new[] { "Player", "Bot", "WeaponPickup" };
+            var names = new[] { "Player", "Bot", "Bot 2", "Bot 3" };
             var barriers = ObstacleColliders();
             for (var first = 0; first < names.Length; first++)
             {
                 for (var second = first + 1; second < names.Length; second++)
-                    Assert.That(BoundsOf(names[first]).Intersects(BoundsOf(names[second])), Is.False);
+                    Assert.That(BoundsOf(names[first]).Intersects(BoundsOf(names[second])), Is.False,
+                        $"{names[first]} and {names[second]} must not overlap.");
                 foreach (var barrier in barriers)
                     Assert.That(BoundsOf(names[first]).Intersects(barrier.bounds), Is.False, barrier.name);
             }

@@ -4,10 +4,11 @@ using SmallArena.Domain;
 using SmallArena.Networking;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
-    /// <summary>Projects synchronized deadlines; never changes match or participant state.</summary>
+    /// <summary>Projects synchronized deadlines and active 5-island stage banners; never mutates match state.</summary>
     public sealed class MatchLifecycleHudView : MonoBehaviour
     {
         [SerializeField] private TextMeshProUGUI clockText = null;
@@ -15,28 +16,125 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI respawnText = null;
         [SerializeField] private GameObject clockPanel = null;
         private NetworkMatchController state;
+        private GameObject stageBannerPanel;
+        private TextMeshProUGUI stageTitleText;
+        private TextMeshProUGUI stageSubtitleText;
+        private int lastStageIndex = -1;
+        private int lastCountdownSec = -1;
+        private MatchLifecyclePhase lastBannerPhase = (MatchLifecyclePhase)255;
         public NetworkMatchController State => state;
+        public IMatchHudState ActiveState => (IMatchHudState)state ?? MatchHudRegistry.OfflineState;
         public string ClockText => clockText.text;
         public string PhaseText => phaseText.text;
         public string RespawnText => respawnText.text;
+        public bool StageBannerVisible => stageBannerPanel != null && stageBannerPanel.activeSelf;
+        public string StageBannerTitle => stageTitleText != null ? stageTitleText.text : "";
+        public string StageBannerSubtitle => stageSubtitleText != null ? stageSubtitleText.text : "";
+
+        private void OnEnable() => EnsureStageBanner();
+
+        private void OnDestroy()
+        {
+            if (stageBannerPanel != null) { Destroy(stageBannerPanel); stageBannerPanel = null; }
+        }
+
+        private void EnsureStageBanner()
+        {
+            if (stageBannerPanel != null) return;
+            stageBannerPanel = new GameObject("StageBannerPanel", typeof(RectTransform), typeof(Image));
+            stageBannerPanel.transform.SetParent(transform, false);
+            var rect = stageBannerPanel.GetComponent<RectTransform>();
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(0f, -120f);
+            rect.sizeDelta = new Vector2(760f, 112f);
+            var bg = stageBannerPanel.GetComponent<Image>();
+            bg.color = new Color(PocketArenaStyle.Surface.r, PocketArenaStyle.Surface.g, PocketArenaStyle.Surface.b, 0.92f);
+            bg.sprite = PocketArenaStyle.Rounded;
+            bg.type = Image.Type.Sliced;
+            bg.raycastTarget = false;
+
+            var titleGo = new GameObject("StageTitle", typeof(RectTransform), typeof(TextMeshProUGUI));
+            titleGo.transform.SetParent(stageBannerPanel.transform, false);
+            var titleRect = titleGo.GetComponent<RectTransform>();
+            titleRect.anchorMin = new Vector2(0f, 0.45f);
+            titleRect.anchorMax = new Vector2(1f, 1f);
+            titleRect.offsetMin = new Vector2(20f, 0f);
+            titleRect.offsetMax = new Vector2(-20f, -8f);
+            stageTitleText = titleGo.GetComponent<TextMeshProUGUI>();
+            stageTitleText.fontSize = 34f;
+            stageTitleText.alignment = TextAlignmentOptions.Center;
+            stageTitleText.raycastTarget = false;
+            PocketArenaStyle.ApplyPlayfulStyle(stageTitleText);
+
+            var subGo = new GameObject("StageSubtitle", typeof(RectTransform), typeof(TextMeshProUGUI));
+            subGo.transform.SetParent(stageBannerPanel.transform, false);
+            var subRect = subGo.GetComponent<RectTransform>();
+            subRect.anchorMin = new Vector2(0f, 0f);
+            subRect.anchorMax = new Vector2(1f, 0.48f);
+            subRect.offsetMin = new Vector2(20f, 8f);
+            subRect.offsetMax = new Vector2(-20f, 0f);
+            stageSubtitleText = subGo.GetComponent<TextMeshProUGUI>();
+            stageSubtitleText.fontSize = 20f;
+            stageSubtitleText.alignment = TextAlignmentOptions.Center;
+            stageSubtitleText.color = PocketArenaStyle.Text;
+            stageSubtitleText.raycastTarget = false;
+            stageBannerPanel.SetActive(false);
+        }
+
         private void Update()
         {
             if (state == null && NetworkClient.active)
                 foreach (var identity in NetworkClient.spawned.Values)
                     if (identity != null && identity.TryGetComponent<NetworkMatchController>(out var found)) { state = found; break; }
-            var health = NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<NetworkHealth>() : null;
-            var visible = state != null && health != null && health.IsLifecycleBound;
+            var active = ActiveState;
+            var visible = active != null && active.IsLocalBound;
             if (clockPanel != null) clockPanel.SetActive(visible);
             clockText.gameObject.SetActive(visible); phaseText.gameObject.SetActive(visible); respawnText.gameObject.SetActive(visible);
-            if (!visible) return;
-            var seconds = (int)Math.Ceiling(state.DisplayClock);
+            if (!visible)
+            {
+                if (stageBannerPanel != null) stageBannerPanel.SetActive(false);
+                return;
+            }
+            var seconds = (int)Math.Ceiling(active.DisplayClock);
             clockText.text = $"{seconds / 60:00}:{seconds % 60:00}";
-            phaseText.text = state.Phase == MatchLifecyclePhase.Countdown ? $"STARTING IN {Math.Ceiling(state.CountdownRemaining)}..."
-                : state.Phase == MatchLifecyclePhase.WaitingForPlayers ? "WAITING FOR PLAYERS..."
-                : state.Phase == MatchLifecyclePhase.Ended ? "MATCH ENDED" : "";
-            respawnText.text = state.Phase != MatchLifecyclePhase.InProgress ? ""
-                : health.LifeState == ParticipantLifeState.Respawning ? $"Respawning in {health.RespawnRemainingSeconds:0.0}s..."
-                : health.LifeState == ParticipantLifeState.Eliminated ? "ELIMINATED" : "";
+            var countdownSec = (int)Math.Ceiling(active.CountdownRemaining);
+            phaseText.text = active.Phase == MatchLifecyclePhase.Countdown ? $"STARTING IN {countdownSec}..."
+                : active.Phase == MatchLifecyclePhase.WaitingForPlayers ? "WAITING FOR PLAYERS..."
+                : active.Phase == MatchLifecyclePhase.Ended ? "MATCH ENDED" : "";
+            respawnText.text = active.Phase != MatchLifecyclePhase.InProgress ? ""
+                : active.LocalLifeState == ParticipantLifeState.Respawning ? $"Respawning in {active.LocalRespawnRemainingSeconds:0.0}s..."
+                : active.LocalLifeState == ParticipantLifeState.Eliminated ? "ELIMINATED" : "";
+
+            EnsureStageBanner();
+            var showBanner = active.Phase == MatchLifecyclePhase.Countdown || active.Phase == MatchLifecyclePhase.InProgress;
+            stageBannerPanel.SetActive(showBanner);
+            if (!showBanner) return;
+            if (lastStageIndex != active.StageIndex || lastBannerPhase != active.Phase || lastCountdownSec != countdownSec)
+            {
+                lastStageIndex = active.StageIndex;
+                lastBannerPhase = active.Phase;
+                lastCountdownSec = countdownSec;
+                var rect = stageBannerPanel.GetComponent<RectTransform>();
+                if (active.Phase == MatchLifecyclePhase.Countdown)
+                {
+                    rect.anchoredPosition = new Vector2(0f, -135f);
+                    rect.sizeDelta = new Vector2(820f, 118f);
+                    stageTitleText.fontSize = 36f;
+                    stageTitleText.text = active.StageName;
+                    stageSubtitleText.gameObject.SetActive(true);
+                    stageSubtitleText.text = $"{active.StageSubtitle}  •  Chuẩn bị: {countdownSec}s";
+                }
+                else
+                {
+                    rect.anchoredPosition = new Vector2(0f, -92f);
+                    rect.sizeDelta = new Vector2(460f, 44f);
+                    stageTitleText.fontSize = 22f;
+                    stageTitleText.text = $"{active.StageName} ({active.StageIndex + 1}/{active.StageCount})";
+                    stageSubtitleText.gameObject.SetActive(false);
+                    stageSubtitleText.text = "";
+                }
+            }
         }
     }
 }

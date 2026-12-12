@@ -32,7 +32,8 @@ namespace SmallArena.Server.Combat
             && spawner != null && spawner.LootPrefab != null && flights.Count < Ballistics.MaximumRoundObjects;
         public void Launch(NetworkHealth attacker, AttackExecutedEvent action, CombatWeaponDrop? drop)
         {
-            var direction = new Vector3(action.ImpactX - action.OriginX, 0, action.ImpactZ - action.OriginZ).normalized;
+            var rawDir = new Vector3(action.ImpactX - action.OriginX, action.IsThrow ? 0 : action.ImpactY - action.OriginY, action.ImpactZ - action.OriginZ);
+            var direction = rawDir.sqrMagnitude > .000001f ? rawDir.normalized : attacker.transform.forward;
             var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
             var radius = action.IsThrow ? .12f : .04f;
             var chest = attacker.transform.position + NetworkCombat.ShotMuzzleOffset;
@@ -44,12 +45,20 @@ namespace SmallArena.Server.Combat
             var sprinting = action.IsThrow && attacker != null
                 && attacker.TryGetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>(out var movement)
                 && movement.IsSprinting;
-            var launchSpeed = action.IsThrow ? (float)SprintRules.ThrowSpeed(sprinting) : (float)WeaponProfile.Ranged.ProjectileSpeed;
-            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * (float)SprintRules.ThrowUpwardSpeed : Vector3.zero);
+            var isSlipperThrow = action.IsThrow && action.Kind == WeaponKind.Slipper;
+            var launchSpeed = action.IsThrow
+                ? (float)(isSlipperThrow ? SlipperChargeRules.ThrowSpeed(action.ChargeFraction, sprinting) : SprintRules.ThrowSpeed(sprinting))
+                : (float)WeaponProfile.Ranged.ProjectileSpeed;
+            var aimPitch = action.IsThrow ? Mathf.Clamp((action.ImpactY - action.OriginY) / 10f, -0.45f, 0.55f) : 0f;
+            var upSpeed = action.IsThrow
+                ? (float)(isSlipperThrow ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed) + aimPitch * launchSpeed * 0.45f
+                : 0f;
+            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * upSpeed : Vector3.zero);
             item.ConfigureFlight(!action.IsThrow, action.SessionId, attacker.netId, action.Sequence, drop?.Ammo ?? 0, drop?.Durability ?? 0, drop?.NextAttackAt ?? 0, velocity);
             var now = NetworkTime.time;
+            var flightLifetime = isSlipperThrow ? SlipperChargeRules.FlightLifetimeSeconds(action.ChargeFraction) : 4.0;
             var flight = new Flight { Item = item, Attacker = attacker, Action = action, Velocity = velocity,
-                Expires = now + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed), FlightExpires = now + 4 };
+                Expires = now + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed), FlightExpires = now + flightLifetime };
             foreach (var identity in NetworkServer.spawned.Values)
                 if (identity.TryGetComponent<NetworkHealth>(out var target) && target.SessionId == action.SessionId) flight.Lives[target.netId] = target.LifeId;
             flights.Add(flight);
@@ -99,8 +108,20 @@ namespace SmallArena.Server.Combat
             if (NetworkServer.spawned.TryGetValue(trace.TargetNetId, out var identity) && identity.TryGetComponent(out NetworkHealth candidate)
                 && candidate != f.Attacker && candidate.SessionId == f.Action.SessionId && candidate.CanBeDamaged
                 && f.Lives.TryGetValue(candidate.netId, out var life) && candidate.LifeId == life && life == trace.TargetLifeId) target = candidate;
+            var hadDamagePending = f.DamagePending;
             Confirm(f, target, point, trace.Blocked || target == null);
             if (f.Item.IsBullet) { NetworkServer.Destroy(f.Item.gameObject); return; }
+            if (hadDamagePending && target != null && f.Action.IsThrow && f.Action.Kind == WeaponKind.Slipper)
+            {
+                var remaining = f.Item.StoredDurability - 1;
+                if (remaining <= 0)
+                {
+                    loot?.ThrownItemLost(f.Item);
+                    NetworkServer.Destroy(f.Item.gameObject);
+                    return;
+                }
+                f.Item.SetStoredDurability(remaining);
+            }
             var normal = new Vector3(trace.NormalX, trace.NormalY, trace.NormalZ);
             var settled = trace.Blocked && normal.y > .6f;
             f.Velocity = settled ? Vector3.zero : trace.Blocked ? Vector3.ProjectOnPlane(f.Velocity, normal) : Vector3.down;

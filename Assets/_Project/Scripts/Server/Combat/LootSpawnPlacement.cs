@@ -13,14 +13,18 @@ namespace SmallArena.Server.Combat
 
         public static bool TrySelect(Collider floor, IReadOnlyList<Vector3> players, IReadOnlyList<Vector3> pickups,
             int seed, out Vector3 position, out Vector3[] candidates)
+            => TrySelect(floor, players, pickups, seed, out position, out candidates, -1);
+
+        public static bool TrySelect(Collider floor, IReadOnlyList<Vector3> players, IReadOnlyList<Vector3> pickups,
+            int seed, out Vector3 position, out Vector3[] candidates, int activeIslandIndex)
         {
             position = default; candidates = Array.Empty<Vector3>();
             if (floor == null || players == null || pickups == null) return false;
             var bounds = floor.bounds;
             if (bounds.size.x <= 2 * WallMargin || bounds.size.z <= 2 * WallMargin) return false;
             var rng = new System.Random(seed);
-            var spots = new List<Vector3>(32);
-            var points = new List<LootPoint>(32);
+            var spots = new List<Vector3>(36);
+            var points = new List<LootPoint>(36);
             var actors = new LootPoint[players.Count];
             for (var i = 0; i < players.Count; i++) actors[i] = new LootPoint(players[i].x, players[i].z);
 
@@ -28,13 +32,22 @@ namespace SmallArena.Server.Combat
                 && bounds.size.z >= (float)(ArenaTerrain.BoundsMaxZ - ArenaTerrain.BoundsMinZ - 1.0);
             if (useFiveIslands)
             {
-                for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
+                if (activeIslandIndex >= 0 && activeIslandIndex < ArenaTerrain.Islands.Count)
                 {
-                    var island = ArenaTerrain.Islands[i];
-                    var rows = i == 0 ? 5 : 3;
-                    var cols = i == 0 ? 5 : 3;
+                    var island = ArenaTerrain.Islands[activeIslandIndex];
                     SampleRegion(floor, bounds, (float)island.MinX, (float)island.SizeX, (float)island.MinZ, (float)island.SizeZ,
-                        rows, cols, island, actors, pickups, rng, spots, points);
+                        6, 6, island, actors, pickups, rng, spots, points);
+                }
+                else
+                {
+                    for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
+                    {
+                        var island = ArenaTerrain.Islands[i];
+                        var rows = i == 0 ? 5 : 4;
+                        var cols = i == 0 ? 5 : 4;
+                        SampleRegion(floor, bounds, (float)island.MinX, (float)island.SizeX, (float)island.MinZ, (float)island.SizeZ,
+                            rows, cols, island, actors, pickups, rng, spots, points);
+                    }
                 }
             }
             else

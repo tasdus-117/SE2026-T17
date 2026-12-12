@@ -14,15 +14,16 @@ namespace SmallArena.Server.Sessions
     [RequireComponent(typeof(ArenaNetworkManager)), DisallowMultipleComponent]
     public sealed class ServerMatchLifecycleController : MonoBehaviour
     {
-        [SerializeField] private bool enableRangedWeapons = false;
+        [SerializeField] private bool enableRangedWeapons = true;
         [SerializeField] private GameObject matchStatePrefab = null;
         [SerializeField, Min(1)] private float matchDurationSeconds = 180;
-        [SerializeField, Min(0)] private float countdownSeconds = 3;
-        [SerializeField, Min(.01f)] private float respawnSeconds = 3;
+        [SerializeField, Min(0)] private float countdownSeconds = 10;
+        [SerializeField, Min(.01f)] private float respawnSeconds = 4;
         [SerializeField, Min(0)] private int maximumLives = 0;
         [SerializeField, Min(.01f)] private float spawnGraceSeconds = 10;
-        [SerializeField, Min(0)] private int targetKills = 5;
+        [SerializeField, Min(0)] private int targetKills = 0;
         [SerializeField, Min(.01f)] private float postMatchSeconds = 10;
+        [SerializeField, Range(1, MatchStageRules.TotalStages)] private int stageCount = MatchStageRules.TotalStages;
         private ArenaNetworkManager manager;
         private GameplayConfiguration configuration;
         private NetworkMatchController replicated;
@@ -37,6 +38,7 @@ namespace SmallArena.Server.Sessions
         private readonly Dictionary<int, NetworkHealth> actors = new Dictionary<int, NetworkHealth>();
         private readonly Dictionary<int, long> publishedLives = new Dictionary<int, long>();
         private readonly Dictionary<int, double> nextSpawnAttempt = new Dictionary<int, double>();
+        private readonly System.Random spawnRandom = new System.Random();
         public MatchSessionRuntime Session { get; private set; }
         public NetworkMatchController ReplicatedState => replicated;
         public Collider ArenaFloor => arenaFloor;
@@ -67,9 +69,11 @@ namespace SmallArena.Server.Sessions
             var config = configuration ?? new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
                 shotRangeMetres: 1.8, matchDurationSeconds: matchDurationSeconds, respawnDelaySeconds: respawnSeconds,
                 minimumSafeSpawnDistanceMetres: 1.5, countdownDurationSeconds: countdownSeconds, maximumLives: maximumLives,
-                targetKills: targetKills, postMatchDurationSeconds: postMatchSeconds, spawnGraceSeconds: spawnGraceSeconds, enableRangedWeapons: enableRangedWeapons || manager.EnableRangedCombat);
+                targetKills: targetKills, postMatchDurationSeconds: postMatchSeconds, spawnGraceSeconds: spawnGraceSeconds,
+                enableRangedWeapons: enableRangedWeapons || manager.EnableRangedCombat, stageCount: stageCount);
             Session = new MatchSessionRuntime(id, config);
             Session.Eliminated += Eliminated;
+            Session.StageTransitioned += StageTransitioned;
             foreach (var member in members)
             {
                 if (!NetworkServer.connections.TryGetValue(member.ConnectionId, out var conn)
@@ -120,6 +124,17 @@ namespace SmallArena.Server.Sessions
             combat.ServerCanLaunch = () => combatFlights.CanLaunch;
             combat.ServerLaunch = (action, drop) => combatFlights.Launch(health, action, drop);
             health.BindDamageEligibility(() => !manager.IsDedicatedDraining && Session != null && Session.CanReceiveDamage(p, ServerNow));
+            if (IsFiveIslandFloor(arenaFloor) && TryFindSpawnPosition(health, p.SlotIndex, out var spawnPosition, null))
+            {
+                var controller = player.GetComponent<CharacterController>();
+                controller.enabled = false;
+                player.GetComponent<ServerPlayerMovement>().ClearRuntimeInput();
+                player.transform.SetPositionAndRotation(spawnPosition, Quaternion.identity);
+                Physics.SyncTransforms();
+                player.GetComponent<NetworkTransformReliable>().ServerTeleport(spawnPosition, Quaternion.identity);
+                controller.enabled = true;
+                Physics.SyncTransforms();
+            }
             EnsureState(); Publish();
         }
         private bool BeginAttack(MatchParticipantRuntime participant)
@@ -138,6 +153,37 @@ namespace SmallArena.Server.Sessions
         }
         private void Eliminated(MatchElimination elimination)
         { if (replicated != null) replicated.PublishElimination(elimination, Session); }
+        private void StageTransitioned(int stageIndex)
+        {
+            combatFlights?.Clear();
+            GetComponent<ServerLootRespawnController>()?.ClearForStageTransition();
+            nextSpawnAttempt.Clear();
+            if (stageIndex <= 0 || Session == null || arenaFloor == null || !arenaFloor.enabled) return;
+            var reserved = new List<Vector3>(4);
+            foreach (var p in Session.Participants)
+            {
+                if (p.ConnectionState == SessionConnectionState.Expired || !p.IsSpawned
+                    || !actors.TryGetValue(p.ConnectionId, out var actor) || actor == null) continue;
+                if (!TryFindSpawnPosition(actor, p.SlotIndex, out var position, reserved)) continue;
+                reserved.Add(position);
+                var controller = actor.GetComponent<CharacterController>();
+                controller.enabled = false;
+                actor.GetComponent<ServerPlayerMovement>().ClearRuntimeInput();
+                actor.GetComponent<NetworkCombat>()?.ResetForLife();
+                actor.transform.SetPositionAndRotation(position, Quaternion.identity);
+                Physics.SyncTransforms();
+                actor.GetComponent<NetworkTransformReliable>().ServerTeleport(position, Quaternion.identity);
+                controller.enabled = p.LifeState == ParticipantLifeState.Alive;
+                Physics.SyncTransforms();
+            }
+        }
+        private static bool IsFiveIslandFloor(Collider floor)
+        {
+            if (floor == null) return false;
+            var bounds = floor.bounds;
+            return bounds.size.x >= (float)(ArenaTerrain.BoundsMaxX - ArenaTerrain.BoundsMinX - 1.0)
+                && bounds.size.z >= (float)(ArenaTerrain.BoundsMaxZ - ArenaTerrain.BoundsMinZ - 1.0);
+        }
         private void FixedUpdate()
         {
             if (!NetworkServer.active) return;
@@ -184,6 +230,9 @@ namespace SmallArena.Server.Sessions
                 && manager.RoomEnabled) GetComponent<ServerLobbyController>()?.ReturnToLobby();
         }
         private bool TrySpawnPosition(NetworkHealth actor, int slot, out Vector3 position)
+            => TryFindSpawnPosition(actor, slot, out position, null);
+
+        private bool TryFindSpawnPosition(NetworkHealth actor, int slot, out Vector3 position, List<Vector3> batchReserved)
         {
             var cc = actor.GetComponent<CharacterController>();
             if (arenaFloor == null || !arenaFloor.enabled) { position = default; return false; }
@@ -193,27 +242,54 @@ namespace SmallArena.Server.Sessions
             var radius = cc.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
             var halfHeight = Mathf.Max(radius, cc.height * Mathf.Abs(scale.y) / 2);
             var centerOffset = Vector3.Scale(cc.center, scale);
+            var minDistance = Session != null ? Session.Configuration.MinimumSafeSpawnDistanceMetres : 1.5;
+
+            bool ValidateCandidate(float x, float z, out Vector3 resolved)
+            {
+                resolved = default;
+                if (x - radius <= bounds.min.x || x + radius >= bounds.max.x
+                    || z - radius <= bounds.min.z || z + radius >= bounds.max.z) return false;
+                var origin = new Vector3(x, bounds.max.y + 2, z);
+                if (!Physics.Raycast(origin, Vector3.down, out var floor, bounds.size.y + 3, 1 << 6, QueryTriggerInteraction.Ignore)
+                    || floor.collider != arenaFloor || floor.normal.y < .7f) return false;
+                resolved = new Vector3(x, floor.point.y + halfHeight + .04f, z) - centerOffset;
+                var candidate = resolved;
+                if (batchReserved != null)
+                {
+                    for (var i = 0; i < batchReserved.Count; i++)
+                        if (Vector3.Distance(candidate, batchReserved[i]) < minDistance) return false;
+                }
+                else if (actors.Values.Any(a => a != null && a != actor && a.CanAct
+                    && Vector3.Distance(candidate, a.transform.position) < minDistance)) return false;
+                var center = resolved + centerOffset;
+                var segment = halfHeight - radius;
+                if (Physics.OverlapCapsule(center + Vector3.up * segment, center - Vector3.up * segment, radius,
+                    (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c.gameObject != actor.gameObject && c != arenaFloor)) return false;
+                return true;
+            }
+
+            if (Session != null && IsFiveIslandFloor(arenaFloor))
+            {
+                var islandIndex = Session.CurrentStage.IslandIndex;
+                var island = ArenaTerrain.Islands[islandIndex < 0 || islandIndex >= ArenaTerrain.Islands.Count ? 0 : islandIndex];
+                const double edgeMargin = 1.25;
+                for (var attempt = 0; attempt < 96; attempt++)
+                {
+                    var x = (float)(island.MinX + edgeMargin + spawnRandom.NextDouble() * Math.Max(0.1, island.SizeX - 2 * edgeMargin));
+                    var z = (float)(island.MinZ + edgeMargin + spawnRandom.NextDouble() * Math.Max(0.1, island.SizeZ - 2 * edgeMargin));
+                    if (!island.Contains(x, z, edgeMargin)) continue;
+                    if (ValidateCandidate(x + centerOffset.x, z + centerOffset.z, out position)) return true;
+                }
+                position = default;
+                return false;
+            }
+
             var markers = NetworkManager.startPositions;
             for (var n = 0; n < markers.Count; n++)
             {
                 var marker = markers[(slot + n) % markers.Count];
                 if (marker == null) continue;
-                var x = marker.position.x + centerOffset.x; var z = marker.position.z + centerOffset.z;
-                // Validate the entire footprint, not just a center ray hitting any Environment object.
-                if (x - radius <= bounds.min.x || x + radius >= bounds.max.x
-                    || z - radius <= bounds.min.z || z + radius >= bounds.max.z) continue;
-                var origin = new Vector3(x, bounds.max.y + 2, z);
-                if (!Physics.Raycast(origin, Vector3.down, out var floor, bounds.size.y + 3, 1 << 6, QueryTriggerInteraction.Ignore)
-                    || floor.collider != arenaFloor || floor.normal.y < .7f) continue;
-                position = new Vector3(x, floor.point.y + halfHeight + .04f, z) - centerOffset;
-                var candidate = position;
-                if (actors.Values.Any(a => a != null && a != actor && a.CanAct
-                    && Vector3.Distance(candidate, a.transform.position) < Session.Configuration.MinimumSafeSpawnDistanceMetres)) continue;
-                var center = position + centerOffset;
-                var segment = halfHeight - radius;
-                if (Physics.OverlapCapsule(center + Vector3.up * segment, center - Vector3.up * segment, radius,
-                    (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c.gameObject != actor.gameObject && c != arenaFloor)) continue;
-                return true;
+                if (ValidateCandidate(marker.position.x + centerOffset.x, marker.position.z + centerOffset.z, out position)) return true;
             }
             position = default; return false;
         }
@@ -276,7 +352,7 @@ namespace SmallArena.Server.Sessions
         private void Close()
         {
             combatFlights?.Clear();
-            if (Session != null) { Session.Eliminated -= Eliminated; Session.Teardown(ServerNow); }
+            if (Session != null) { Session.Eliminated -= Eliminated; Session.StageTransitioned -= StageTransitioned; Session.Teardown(ServerNow); }
             Session = null; connections.Clear(); actors.Clear(); publishedLives.Clear(); nextSpawnAttempt.Clear();
             postMatchDeadline = 0;
             arenaFloor = null;

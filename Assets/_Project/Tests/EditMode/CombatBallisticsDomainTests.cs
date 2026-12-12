@@ -93,15 +93,58 @@ namespace SmallArena.Tests.EditMode
         [Test] public void ClubSpendsAcceptedMissesAndBreaksOnTwelfthAttack()
         {
             var match = Match(); var p = match.ByParticipant("A");
-            match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1);
+            match.TryCombatPickup("A", CombatPickupKind.Broom, 1);
             for (var i = 1; i <= 12; i++)
             {
                 Assert.That(p.Character.Loadout.DamageBonus, Is.EqualTo(1));
                 Assert.That(match.TryAttack("A", p.LifeId, i), Is.True);
-                Assert.That(match.TryAttack("A", p.LifeId, i + .44999), Is.False);
+                Assert.That(match.TryAttack("A", p.LifeId, i + .94999), Is.False);
             }
             Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
             Assert.That(match.TryThrowWeapon("A", p.LifeId, 13, out _), Is.False);
+        }
+        [Test] public void SlipperHasDurabilityFourAndChargeScaling()
+        {
+            var match = Match(); var p = match.ByParticipant("A");
+            Assert.That(match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1), Is.True);
+            Assert.That(p.Character.Loadout.Durability, Is.EqualTo(CombatLoadout.SlipperDurability));
+            Assert.That(p.Character.Loadout.Durability, Is.EqualTo(4));
+            Assert.That(p.Character.Loadout.MaximumUses, Is.EqualTo(4));
+            Assert.That(SlipperChargeRules.ChargeFraction(0), Is.Zero);
+            Assert.That(SlipperChargeRules.ChargeFraction(SlipperChargeRules.MaxChargeSeconds * 0.5), Is.EqualTo(0.5).Within(1e-9));
+            Assert.That(SlipperChargeRules.ChargeFraction(SlipperChargeRules.MaxChargeSeconds * 2), Is.EqualTo(1.0).Within(1e-9));
+            Assert.That(SlipperChargeRules.ThrowSpeed(1.0, false), Is.GreaterThan(SlipperChargeRules.ThrowSpeed(0.0, false)));
+            Assert.That(SlipperChargeRules.UpwardSpeed(1.0), Is.GreaterThan(SlipperChargeRules.UpwardSpeed(0.0)));
+            Assert.That(SlipperChargeRules.FlightLifetimeSeconds(1.0), Is.GreaterThan(SlipperChargeRules.FlightLifetimeSeconds(0.0)));
+            Assert.That(SlipperChargeRules.BaseThrowDamage(0.0), Is.EqualTo(1));
+            Assert.That(SlipperChargeRules.BaseThrowDamage(0.5), Is.EqualTo(2));
+            Assert.That(SlipperChargeRules.BaseThrowDamage(1.0), Is.EqualTo(3));
+        }
+        [Test] public void HitZoneResolver_AwardsDistinctBonusesPerWeaponAndGeometry()
+        {
+            // Unarmed slap: upper-front => Face (+1); side/rear/low => Body (0).
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Unarmed, false, 1.35, 0, 2.0, 0, 1, 0, -1), Is.EqualTo(HitZone.Face));
+            Assert.That(HitZoneResolver.BonusDamage(WeaponKind.Unarmed, false, HitZone.Face), Is.EqualTo(1));
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Unarmed, false, 1.35, 0, 2.0, 0, 1, 0, 1), Is.EqualTo(HitZone.Body));
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Unarmed, false, 0.5, 0, 2.0, 0, 1, 0, -1), Is.EqualTo(HitZone.Body));
+
+            // Slipper throw: top capsule => Head (+1); torso => Body (0).
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Slipper, true, 1.65, 0, 2.0, 0, 1, 0, 1), Is.EqualTo(HitZone.Head));
+            Assert.That(HitZoneResolver.BonusDamage(WeaponKind.Slipper, true, HitZone.Head), Is.EqualTo(1));
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Slipper, true, 1.0, 0, 2.0, 0, 1, 0, 1), Is.EqualTo(HitZone.Body));
+
+            // Broom melee: lower-rear => Butt (+2); front/high => Body (0).
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Broom, false, 1.0, 0, 2.0, 0, 1, 0, 1), Is.EqualTo(HitZone.Butt));
+            Assert.That(HitZoneResolver.BonusDamage(WeaponKind.Broom, false, HitZone.Butt), Is.EqualTo(2));
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Broom, false, 1.0, 0, 2.0, 0, 1, 0, -1), Is.EqualTo(HitZone.Body));
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.Broom, false, 1.75, 0, 2.0, 0, 1, 0, 1), Is.EqualTo(HitZone.Body));
+
+            // FishGun ranged: top capsule => Head (+4, highest bonus!); torso => Body (0).
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.FishGun, false, 1.70, 0, 2.0, 0, 1, 0, -1), Is.EqualTo(HitZone.Head));
+            Assert.That(HitZoneResolver.BonusDamage(WeaponKind.FishGun, false, HitZone.Head), Is.EqualTo(4));
+            Assert.That(HitZoneResolver.BonusDamage(WeaponKind.FishGun, false, HitZone.Head),
+                Is.GreaterThan(HitZoneResolver.BonusDamage(WeaponKind.Broom, false, HitZone.Butt)));
+            Assert.That(HitZoneResolver.Evaluate(WeaponKind.FishGun, false, 1.25, 0, 2.0, 0, 1, 0, -1), Is.EqualTo(HitZone.Body));
         }
         [Test] public void EmptyGunStaysEquippedAndCannotBeRefilledByAnyPickup()
         {
@@ -188,7 +231,7 @@ namespace SmallArena.Tests.EditMode
             var match = Match(); var p = match.ByParticipant("A"); match.TryCombatPickup("A", CombatPickupKind.RangedWeapon, 1);
             match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.TryDamage("A", p.LifeId, 10, 1);
             Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
-            Assert.That(match.TryRespawn("A", p.LifeId, 4, true), Is.True);
+            Assert.That(match.TryRespawn("A", p.LifeId, 5, true), Is.True);
             Assert.That(p.Character.Loadout.Mode, Is.EqualTo(WeaponMode.Melee)); Assert.That(p.Character.Loadout.Ammo, Is.Zero);
         }
         [Test] public void ReconnectRetainsWeaponAmmoAndDeadlineWhileBuffLossIsIndependent()
@@ -234,15 +277,15 @@ namespace SmallArena.Tests.EditMode
             match.TryCombatPickup("A", CombatPickupKind.DamageBuff, 1); match.TryAttack("A", p.LifeId, 1);
             Assert.That(match.TryThrowWeapon("A", p.LifeId, 2, out var drop), Is.True);
             Assert.That(drop.Kind, Is.EqualTo(CombatPickupKind.DamageBuff));
-            Assert.That(drop.Durability, Is.EqualTo(11)); Assert.That(drop.Ammo, Is.Zero);
+            Assert.That(drop.Durability, Is.EqualTo(3)); Assert.That(drop.Ammo, Is.Zero);
             Assert.That(p.Character.Loadout, Is.SameAs(CombatLoadout.Empty));
             Assert.That(match.TryRecoverWeapon("B", drop, 2), Is.True);
             var b = match.ByParticipant("B");
-            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(11));
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(3));
             Assert.That(match.TryAttack("B", b.LifeId, 2.9), Is.False);
-            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(11));
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(3));
             Assert.That(match.TryAttack("B", b.LifeId, 3), Is.True);
-            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(10));
+            Assert.That(b.Character.Loadout.Durability, Is.EqualTo(2));
             var tracker = new LootRespawnTracker(); tracker.TryPickUp("A");
             Assert.That(tracker.DropOnMap("A"), Is.True); Assert.That(tracker.DropOnMap("A"), Is.False);
             Assert.That(tracker.TryPickUp("B"), Is.True);
@@ -328,12 +371,12 @@ namespace SmallArena.Tests.EditMode
             Assert.That(boxMin, Is.LessThanOrEqualTo(ArenaTerrain.Height(0, 2) + 1e-6));
             Assert.That(boxMin, Is.LessThanOrEqualTo(ArenaTerrain.Height(-1.5, 0.5) + 1e-6));
         }
-        [Test] public void FiveOrganicIslandsAreNonRectangularExpandedAndHaveClearableJumpGaps()
+        [Test] public void FiveOrganicIslandsAreNonRectangularExpandedAndHaveNonJumpableGaps()
         {
             Assert.That(ArenaTerrain.Islands.Count, Is.EqualTo(5));
-            Assert.That(ArenaTerrain.TotalHalfExtent, Is.GreaterThan(22.0), "Expanded arena must exceed the old 18.4m extent.");
+            Assert.That(ArenaTerrain.TotalHalfExtent, Is.GreaterThan(40.0), "Expanded 5-island layout must widen outer islands and gaps.");
 
-            // Each island must be non-rectangular: bounding-box corners lie outside its real contour and RadiusAt varies.
+            // Each island must be non-rectangular and generously sized (~330+ m^2 each).
             var totalArea = 0d;
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
@@ -352,6 +395,7 @@ namespace SmallArena.Tests.EditMode
                     areaSum += 0.5 * r * r * (2.0 * Math.PI / samples);
                 }
                 totalArea += areaSum;
+                Assert.That(areaSum, Is.GreaterThan(280.0), $"Island {i} must be generously sized for combat.");
                 Assert.That(maxR - minR, Is.GreaterThan(1.5), $"Island {i} must have organic non-circular/non-square radius variation.");
                 var cornersOutside = 0;
                 if (!island.Contains(island.MinX + 0.1, island.MinZ + 0.1)) cornersOutside++;
@@ -360,17 +404,17 @@ namespace SmallArena.Tests.EditMode
                 if (!island.Contains(island.MaxX - 0.1, island.MaxZ - 0.1)) cornersOutside++;
                 Assert.That(cornersOutside, Is.GreaterThanOrEqualTo(3), $"Island {i} must not be a rectangle.");
             }
-            Assert.That(totalArea, Is.GreaterThan(850.0), "Total playable area must be expanded substantially beyond the old 576 m^2.");
+            Assert.That(totalArea, Is.GreaterThan(1600.0), "Total playable area across all 5 expanded islands must exceed 1600 m^2.");
 
-            // Verify exact pairwise boundary gaps: center-to-satellite within [2.2, 2.6]m, no islands overlap.
+            // Verify pairwise boundary gaps are >= 9.5m (uncrossable by sprint-jump) and non-overlapping.
             var center = ArenaTerrain.Islands[0];
             for (var i = 1; i < ArenaTerrain.Islands.Count; i++)
             {
                 var sat = ArenaTerrain.Islands[i];
                 var minGap = ArenaTerrain.MinimumBoundaryDistance(center, sat);
-                Assert.That(minGap, Is.InRange(2.2, 2.6), $"Gap between center and island {i} must stay clearable.");
+                Assert.That(minGap, Is.InRange(9.5, 10.5), $"Gap between center and island {i} must block cross-island jumps.");
                 for (var j = i + 1; j < ArenaTerrain.Islands.Count; j++)
-                    Assert.That(ArenaTerrain.MinimumBoundaryDistance(sat, ArenaTerrain.Islands[j]), Is.GreaterThan(2.0), $"Satellite islands {i} and {j} must not overlap.");
+                    Assert.That(ArenaTerrain.MinimumBoundaryDistance(sat, ArenaTerrain.Islands[j]), Is.GreaterThanOrEqualTo(9.5), $"Satellite islands {i} and {j} must remain unjumpable.");
             }
 
             Assert.That(ArenaTerrain.GapMidpoints.Count, Is.EqualTo(4));
@@ -379,9 +423,9 @@ namespace SmallArena.Tests.EditMode
 
             var walkJump = SprintRules.JumpDistance(5.0, 1.2, -20.0);
             var sprintJump = SprintRules.JumpDistance(5.0 * SprintRules.SpeedMultiplier, 1.2 * SprintRules.JumpHeightMultiplier, -20.0);
-            Assert.That(ArenaTerrain.JumpGap, Is.InRange(2.2d, 2.6d));
-            Assert.That(walkJump, Is.GreaterThan(ArenaTerrain.JumpGap + 0.5d));
-            Assert.That(sprintJump, Is.GreaterThan(ArenaTerrain.JumpGap * 2.0d));
+            Assert.That(ArenaTerrain.JumpGap, Is.GreaterThanOrEqualTo(9.5d));
+            Assert.That(ArenaTerrain.JumpGap, Is.GreaterThan(sprintJump + 2.5d), "Island gap must exceed max sprint-jump distance with margin.");
+            Assert.That(ArenaTerrain.JumpGap, Is.GreaterThan(walkJump * 2.5d));
             Assert.That(ArenaTerrain.IslandBottomY, Is.GreaterThan(-5.0d));
         }
         private static MatchSessionRuntime Match(bool ranged = true)

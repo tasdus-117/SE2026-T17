@@ -15,6 +15,19 @@ namespace SmallArena.Client
             return true;
         }
 
+        public static bool TryDirection3D(Camera camera, out Vector3 direction)
+        {
+            direction = Vector3.zero;
+            if (camera == null || !CombatAim.TryNormalizeHorizontal(camera.transform.forward.x,
+                camera.transform.forward.z, out var x, out var z)) return false;
+            // Default 30-deg downward third-person pitch stays horizontal so shots/throws never slam into the floor;
+            // tilting the camera upward raises aim for headshots.
+            var rawY = camera.transform.forward.y;
+            var y = rawY > 0.05f ? Mathf.Clamp(rawY - 0.05f, 0f, 0.45f) : 0f;
+            direction = new Vector3(x, y, z);
+            return true;
+        }
+
         public static Vector2 Move(Vector2 input, Camera camera)
         {
             if (!TryDirection(camera, out var forward)) forward = Vector3.forward;

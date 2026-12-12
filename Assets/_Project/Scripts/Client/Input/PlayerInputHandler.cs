@@ -13,7 +13,7 @@ namespace SmallArena.Input
 {
     /// <summary>Keyboard actions to intent only. Consumers own match, movement and combat rules.</summary>
     [DisallowMultipleComponent]
-    public sealed class PlayerInputHandler : MonoBehaviour, IWeaponInputSource, IMatchEndParticipant, IMatchGameplayParticipant
+    public sealed class PlayerInputHandler : MonoBehaviour, IWeaponInputSource, ISlipperInputSource, IMatchEndParticipant, IMatchGameplayParticipant
     {
         [SerializeField] private InputActionAsset inputActions;
 
@@ -64,6 +64,18 @@ namespace SmallArena.Input
             if (!CanCollectGameplayInput || !CameraAim.TryDirection(AimCamera, out var direction)) return false;
             x = direction.x; z = direction.z; return true;
         }
+        public bool TryReadAim3D(out Vector3 direction)
+        {
+            direction = Vector3.zero;
+            return CanCollectGameplayInput && CameraAim.TryDirection3D(AimCamera, out direction);
+        }
+        public bool TryReadAim3D(out float x, out float y, out float z)
+        {
+            x = y = z = 0f;
+            if (!TryReadAim3D(out var direction)) return false;
+            x = direction.x; y = direction.y; z = direction.z;
+            return true;
+        }
         public bool IsInputReady => isActiveAndEnabled && CanReadInput && ownedActions != null;
         public bool CanCaptureCursor => IsInputReady && focused && !paused && !menuInputBlocked
             && gameplay != null && gameplay.enabled && GameplayContextAllowsInput;
@@ -95,6 +107,14 @@ namespace SmallArena.Input
             return true;
         }
 
+        public bool TryReadSecondaryHeld(out bool held)
+        {
+            held = false;
+            if (!CanCollectGameplayInput || Mouse.current == null || PointerOverUI()) return false;
+            held = Mouse.current.rightButton.isPressed;
+            return true;
+        }
+
         private void OnApplicationFocus(bool value)
         {
             focused = value;
@@ -114,6 +134,7 @@ namespace SmallArena.Input
         public bool ConsumeJumpPressed() => Consume(ref jumpPressed) && LifecycleAllowsInput;
         public bool ConsumePunchPressed() => ConsumePunchPressed(true);
         public bool ConsumeKeyboardAttackPressed() => ConsumePunchPressed(false);
+        public bool ConsumeMousePunchPressed() => Consume(ref mousePunchPressed) && LifecycleAllowsInput && !PointerOverUI();
         public bool ConsumePunchPressed(bool includeMouse)
         {
             var keyboard = Consume(ref punchPressed);
@@ -291,7 +312,7 @@ namespace SmallArena.Input
         {
             if (!requireNeutral || gameplay == null || !gameplay.enabled) return;
             if (HasHeldControl(move) || HasHeldControl(jump) || HasHeldControl(punch) || HasHeldControl(interact)
-                || Mouse.current != null && Mouse.current.leftButton.isPressed) return;
+                || Mouse.current != null && (Mouse.current.leftButton.isPressed || Mouse.current.rightButton.isPressed)) return;
             if (HasHeldControl(throwWeapon) || HasHeldControl(sprint)) return;
             requireNeutral = false; ClearInput();
         }

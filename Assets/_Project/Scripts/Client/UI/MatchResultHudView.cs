@@ -24,6 +24,7 @@ namespace SmallArena.Client.UI
         public string StandingsText => standingsText.text;
         public string CountdownText => countdownText.text;
         public Button ReturnButton => returnButton;
+        public Button LeaveButton => leaveButton;
         private void Awake() => menu = FindAnyObjectByType<InGameMenuController>();
         private void OnEnable() { returnButton.onClick.AddListener(ReturnToLobby); leaveButton.onClick.AddListener(Leave); }
         private void OnDisable()
@@ -31,24 +32,54 @@ namespace SmallArena.Client.UI
             returnButton.onClick.RemoveListener(ReturnToLobby); leaveButton.onClick.RemoveListener(Leave);
             if (menu != null) menu.SetCompetitiveResultVisible(false);
         }
-        private static void ReturnToLobby() { if (NetworkManager.singleton is ArenaNetworkManager manager) manager.RequestReturnToLobby(); }
+        private void ReturnToLobby()
+        {
+            var state = lifecycleHud != null ? lifecycleHud.ActiveState : null;
+            if (state != null && state.IsOfflineMatch) { state.RequestReplay(); return; }
+            if (NetworkManager.singleton is ArenaNetworkManager manager) manager.RequestReturnToLobby();
+        }
         private static void Leave() => SceneNavigation.LoadMainMenu();
         private void Update()
         {
-            var state = lifecycleHud.State;
-            var local = NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<NetworkHealth>() : null;
-            var visible = state != null && state.Phase == MatchLifecyclePhase.Ended && local != null && local.SessionId == state.SessionId;
+            var state = lifecycleHud != null ? lifecycleHud.ActiveState : null;
+            var visible = false;
+            var localId = "";
+            if (state != null && state.Phase == MatchLifecyclePhase.Ended)
+            {
+                if (state.IsOfflineMatch)
+                {
+                    visible = state.IsLocalBound;
+                    localId = state.LocalParticipantId;
+                }
+                else
+                {
+                    var local = NetworkClient.localPlayer != null ? NetworkClient.localPlayer.GetComponent<NetworkHealth>() : null;
+                    visible = local != null && local.SessionId == state.SessionId;
+                    localId = local != null ? local.ParticipantId : "";
+                }
+            }
             if (panel.activeSelf != visible)
                 panel.SetActive(visible);
             if (menu != null && menu.CompetitiveResultVisible != visible) menu.SetCompetitiveResultVisible(visible);
             if (!visible) return;
-            var row = state.Scores.FirstOrDefault(s => s.ParticipantId == local.ParticipantId);
-            headerText.text = state.WinnerParticipantId == local.ParticipantId ? "VICTORY" : $"DEFEAT — Rank #{row.Rank}";
-            standingsText.text = ScoreboardHudView.FormatRows(state.Scores);
-            countdownText.text = $"Returning to lobby in {Math.Ceiling(state.PostMatchRemaining)}s...";
-            var manager = NetworkManager.singleton as ArenaNetworkManager;
-            returnButton.gameObject.SetActive(manager != null && (manager.CurrentRoom.Members ?? Array.Empty<LobbyMember>())
-                .Any(m => m.ConnectionId == manager.CurrentRoom.LocalConnectionId && m.IsLeader && !m.IsDisconnectedGrace));
+            var row = state.Scores.FirstOrDefault(s => s.ParticipantId == localId);
+            headerText.text = state.WinnerParticipantId == localId ? "VICTORY" : $"DEFEAT — Rank #{row.Rank}";
+            standingsText.text = ScoreboardHudView.FormatRows(state.Scores, state.DisplayNameFor);
+            var returnLabel = returnButton != null ? returnButton.GetComponentInChildren<TextMeshProUGUI>() : null;
+            if (state.IsOfflineMatch)
+            {
+                countdownText.text = "5-Island Match Complete";
+                if (returnLabel != null) returnLabel.text = "Play Again";
+                returnButton.gameObject.SetActive(true);
+            }
+            else
+            {
+                countdownText.text = $"Returning to lobby in {Math.Ceiling(state.PostMatchRemaining)}s...";
+                if (returnLabel != null) returnLabel.text = "Return to Lobby";
+                var manager = NetworkManager.singleton as ArenaNetworkManager;
+                returnButton.gameObject.SetActive(manager != null && (manager.CurrentRoom.Members ?? Array.Empty<LobbyMember>())
+                    .Any(m => m.ConnectionId == manager.CurrentRoom.LocalConnectionId && m.IsLeader && !m.IsDisconnectedGrace));
+            }
         }
     }
 }

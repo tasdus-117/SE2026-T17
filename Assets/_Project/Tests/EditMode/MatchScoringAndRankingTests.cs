@@ -11,7 +11,7 @@ namespace SmallArena.Tests.EditMode
         {
             var s = new MatchSessionRuntime("scores", new GameplayConfiguration(maxHealth: 10, shotDamage: 1,
                 countdownDurationSeconds: 0, respawnDelaySeconds: .1, spawnProtectionSeconds: .01,
-                targetKills: target, maximumLives: lives, matchDurationSeconds: duration));
+                targetKills: target, maximumLives: lives, matchDurationSeconds: duration, stageCount: 1));
             for (var slot = 0; slot < count; slot++) s.AddParticipant("P" + slot, slot, slot, 0);
             s.LockRoster(0); for (var slot = 0; slot < count; slot++) s.BindSpawn(slot, 0);
             s.Tick(0); return s;
@@ -85,16 +85,28 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.ByParticipant("P0").Kills, Is.EqualTo(2)); Assert.That(s.ByParticipant("P1").Deaths, Is.EqualTo(2));
             Assert.That(s.ByParticipant("P0").DamageDealt, Is.EqualTo(20));
         }
-        [Test] public void KillsAreFirstRankingCriterion()
+        [Test] public void NetScoreKillsMinusDeathsIsFirstRankingCriterion()
         {
-            var s = Create(3); s.RecordDamage("P0", "P1", 10, 1);
-            Assert.That(s.ComputeFinalStandings().Select(p => p.ParticipantId), Is.EqualTo(new[] { "P0", "P2", "P1" }));
+            var s = Create(3);
+            // P0: 2 kills, 2 deaths => Score 0. P2: 1 kill, 0 deaths => Score +1. P1: 0 kills, 1 death => Score -1.
+            s.RecordDamage("P0", "P1", 10, 1); s.TryRespawn("P1", 1, 2, true);
+            s.RecordDamage("P2", "P0", 10, 3); s.TryRespawn("P0", 1, 4, true);
+            s.RecordDamage(null, "P0", 10, 5); s.TryRespawn("P0", 2, 6, true);
+            s.RecordDamage("P0", "P1", 10, 7);
+            var standings = s.ComputeFinalStandings();
+            Assert.That(standings.Select(p => p.ParticipantId), Is.EqualTo(new[] { "P2", "P0", "P1" }));
+            Assert.That(standings.Select(p => p.Score), Is.EqualTo(new[] { 1, 0, -2 }));
         }
-        [Test] public void EqualKillsPreferFewerDeaths()
+        [Test] public void EqualNetScorePrefersHigherKillsThenHigherDamage()
         {
-            var s = Create(3); s.RecordDamage(null, "P0", 10, 1); s.TryRespawn("P0", 1, 2, true);
-            s.RecordDamage("P0", "P1", 10, 3); s.TryRespawn("P1", 1, 4, true); s.RecordDamage("P2", "P1", 10, 5);
-            Assert.That(s.ComputeFinalStandings()[0].ParticipantId, Is.EqualTo("P2"));
+            var s = Create(3);
+            // P0: 1 kill, 1 death => Score 0 (1 kill). P2: 0 kills, 0 deaths => Score 0 (0 kills).
+            s.RecordDamage("P0", "P1", 10, 1); s.TryRespawn("P1", 1, 2, true);
+            s.RecordDamage(null, "P0", 10, 3);
+            var standings = s.ComputeFinalStandings();
+            Assert.That(standings[0].ParticipantId, Is.EqualTo("P0"));
+            Assert.That(standings[1].ParticipantId, Is.EqualTo("P2"));
+            Assert.That(standings[2].ParticipantId, Is.EqualTo("P1"));
         }
         [Test] public void EqualKillsAndDeathsPreferHigherActualDamage()
         {

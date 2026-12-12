@@ -39,7 +39,7 @@ namespace SmallArena.Tests.PlayMode
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
                 matchDurationSeconds: duration, respawnDelaySeconds: respawn, minimumSafeSpawnDistanceMetres: separation,
                 maxHorizontalSpeedMetresPerSecond: speed, validInputTimeoutSeconds: timeout,
-                spawnProtectionSeconds: protection, countdownDurationSeconds: countdown, maximumLives: lives), prefab, floor.GetComponent<BoxCollider>());
+                spawnProtectionSeconds: protection, countdownDurationSeconds: countdown, maximumLives: lives, stageCount: 1), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("native-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             yield return Until(() => owner.IsLifecycleBound && other.IsLifecycleBound && owner.MatchPhase == MatchLifecyclePhase.Countdown);
         }

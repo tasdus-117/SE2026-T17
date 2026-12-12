@@ -6,11 +6,11 @@ namespace SmallArena.Tests.EditMode
 {
     public sealed class MatchLifecycleDomainTests
     {
-        private static MatchSessionRuntime Create(int lives = 0, double countdown = 3)
+        private static MatchSessionRuntime Create(int lives = 0, double countdown = 3, int stageCount = 1)
         {
             var s = new MatchSessionRuntime("session", new GameplayConfiguration(maxHealth: 10, shotDamage: 1,
                 shotCooldownSeconds: 1, matchDurationSeconds: 10, respawnDelaySeconds: 2,
-                countdownDurationSeconds: countdown, maximumLives: lives, spawnGraceSeconds: 5));
+                countdownDurationSeconds: countdown, maximumLives: lives, spawnGraceSeconds: 5, stageCount: stageCount));
             s.AddParticipant("A", 1, 0, 0); s.AddParticipant("B", 2, 1, 0); s.LockRoster(0);
             s.BindSpawn(1, 0); s.BindSpawn(2, 0); s.Tick(0); return s;
         }
@@ -176,5 +176,76 @@ namespace SmallArena.Tests.EditMode
         [Test] public void NegativeLivesRejected() => Assert.Throws<ArgumentOutOfRangeException>(() => new GameplayConfiguration(maximumLives: -1));
         [Test] public void TeardownClearsReferencesAndFreezesSession()
         { var s = Create(); s.Teardown(1); Assert.That(s.ActiveBindingCount, Is.Zero); Assert.That(s.ByParticipant("A").IsConnected, Is.False); Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Ended)); }
+
+        [Test] public void FiveStageSequentialMatch_RunsTenSecondPrepAndOfficialDurationsAndAccumulatesScores()
+        {
+            var s = new MatchSessionRuntime("five-stage", new GameplayConfiguration());
+            var transitions = new System.Collections.Generic.List<int>();
+            s.StageTransitioned += transitions.Add;
+            s.AddParticipant("A", 1, 0, 0); s.AddParticipant("B", 2, 1, 0); s.LockRoster(0);
+            s.BindSpawn(1, 0); s.BindSpawn(2, 0);
+            s.Tick(0);
+            Assert.That(s.StageCount, Is.EqualTo(5));
+            Assert.That(s.StageIndex, Is.EqualTo(0));
+            Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
+            Assert.That(s.PhaseDeadline, Is.EqualTo(10).Within(1e-9));
+            Assert.That(s.CurrentStage.Name, Does.Contain("Đảo Tát"));
+            Assert.That(s.CurrentStage.WeaponPolicy, Is.EqualTo(StageWeaponPolicy.None));
+
+            var expectedDurations = new[] { 180d, 180d, 180d, 180d, 300d };
+            var expectedPolicies = new[]
+            {
+                StageWeaponPolicy.None, StageWeaponPolicy.SlipperOnly, StageWeaponPolicy.BroomOnly,
+                StageWeaponPolicy.FishGunOnly, StageWeaponPolicy.AllWeapons
+            };
+            var expectedIntervals = new[] { 0d, 1d, 12d, 12d, 4d };
+            var expectedCaps = new[] { 0, 4, 4, 4, 4 };
+            var now = 0d;
+            for (var stage = 0; stage < 5; stage++)
+            {
+                Assert.That(s.StageIndex, Is.EqualTo(stage));
+                Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
+                Assert.That(s.CurrentStage.IslandIndex, Is.EqualTo(stage));
+                Assert.That(s.CurrentStage.WeaponPolicy, Is.EqualTo(expectedPolicies[stage]));
+                Assert.That(s.CurrentStage.WeaponSpawnIntervalSeconds, Is.EqualTo(expectedIntervals[stage]));
+                Assert.That(s.CurrentStage.MaxActiveWeapons, Is.EqualTo(expectedCaps[stage]));
+                Assert.That(s.TryAttack("A", s.ByParticipant("A").LifeId, now + 5), Is.False, "Combat must stay locked during 10s prep.");
+                now += 10d;
+                s.Tick(now);
+                Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
+                Assert.That(s.ClockRemaining(now), Is.EqualTo(expectedDurations[stage]).Within(1e-9));
+
+                // Score one kill on Stage 1 and test 4s respawn delay on Stage 2.
+                if (stage == 0)
+                {
+                    Assert.That(s.RecordDamage("A", "B", 10, now + 2), Is.True);
+                    Assert.That(s.ByParticipant("B").LifeState, Is.EqualTo(ParticipantLifeState.Respawning));
+                    Assert.That(s.TryRespawn("B", s.ByParticipant("B").LifeId, now + 5.99, true), Is.False);
+                    Assert.That(s.TryRespawn("B", s.ByParticipant("B").LifeId, now + 6.0, true), Is.True);
+                }
+                else if (stage == 1)
+                {
+                    Assert.That(s.TryCombatPickup("A", CombatPickupKind.DamageBuff, now + 2), Is.True);
+                    Assert.That(s.ByParticipant("A").Character.Loadout.Durability, Is.EqualTo(4));
+                    Assert.That(s.RecordDamage("A", "B", 10, now + 2), Is.True);
+                }
+
+                now += expectedDurations[stage];
+                s.Tick(now);
+                if (stage < 4)
+                {
+                    Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
+                    Assert.That(s.ByParticipant("A").Character.Loadout, Is.SameAs(CombatLoadout.Empty), "Loadout must reset on island switch.");
+                    Assert.That(s.ByParticipant("B").LifeState, Is.EqualTo(ParticipantLifeState.Alive), "Respawning player must be revived for next island.");
+                    Assert.That(s.ByParticipant("B").Character.Health, Is.EqualTo(10));
+                }
+            }
+            Assert.That(transitions, Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
+            Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            Assert.That(s.WinnerParticipantId, Is.EqualTo("A"));
+            Assert.That(s.ByParticipant("A").Kills, Is.EqualTo(2));
+            Assert.That(s.ByParticipant("A").Score, Is.EqualTo(2));
+            Assert.That(s.ByParticipant("B").Score, Is.EqualTo(-2));
+        }
     }
 }

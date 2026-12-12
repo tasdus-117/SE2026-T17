@@ -7,7 +7,7 @@ namespace SmallArena.Client.Presentation
 {
     /// <summary>Read-only actor decoration; official pose, input, collision and combat stay on the parent.</summary>
     [DisallowMultipleComponent]
-    public sealed partial class BeanVisual : MonoBehaviour
+    public sealed partial class BeanVisual : MonoBehaviour, IOfflineVisualRefresh
     {
         [SerializeField] private Renderer[] skin = null;
         [SerializeField] private Material[] slotMaterials = null;
@@ -30,6 +30,7 @@ namespace SmallArena.Client.Presentation
         private NetworkHealth health;
         private NetworkCombat combat;
         private ICombatPresentationSource combatSource;
+        private IOfflineSlotSource slotSource;
         private CharacterController observedController;
         private IHealthSource offlineHealth;
         private Vector3 previous, velocity;
@@ -79,6 +80,7 @@ namespace SmallArena.Client.Presentation
             actor = transform.parent != null ? transform.parent : transform;
             health = actor.GetComponent<NetworkHealth>(); combat = actor.GetComponent<NetworkCombat>();
             combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
+            slotSource = actor.GetComponent<IOfflineSlotSource>();
             offlineHealth = actor.GetComponent<IHealthSource>();
             rootPose = new RestPose(transform);
             facing = desiredFacing = actor == transform ? transform.rotation : Quaternion.LookRotation(actor.forward);
@@ -115,11 +117,29 @@ namespace SmallArena.Client.Presentation
             {
                 health = actor.GetComponent<NetworkHealth>(); combat = actor.GetComponent<NetworkCombat>();
                 combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
+                slotSource = actor.GetComponent<IOfflineSlotSource>();
                 offlineHealth = actor.GetComponent<IHealthSource>(); motionSource = actor.GetComponent<ICombatMotionSource>();
             }
             if (combatSource != null) combatSource.AttackExecuted += ObserveAction;
             if (offlineHealth != null) { observedHp = offlineHealth.CurrentHealth; offlineHealth.OnHealthChanged += ObserveHealth; }
             appliedSlot = -1; ResetMotion(); ResetExpressions();
+        }
+        public void RefreshOfflineSources()
+        {
+#if !UNITY_SERVER
+            if (actor == null) actor = transform.parent != null ? transform.parent : transform;
+            if (combatSource != null) combatSource.AttackExecuted -= ObserveAction;
+            combat = actor.GetComponent<NetworkCombat>();
+            combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
+            slotSource = actor.GetComponent<IOfflineSlotSource>();
+            motionSource = actor.GetComponent<ICombatMotionSource>();
+            if (combatSource != null)
+            {
+                combatSource.AttackExecuted += ObserveAction;
+                EnsureWeaponProps();
+            }
+            appliedSlot = -1;
+#endif
         }
         private void ObserveAction(AttackExecutedEvent value)
         {
@@ -143,7 +163,7 @@ namespace SmallArena.Client.Presentation
         private void UpdateVisuals()
         {
             var networked = health != null && health.IsLifecycleBound;
-            var slot = networked ? health.SlotIndex : offlineSlot;
+            var slot = networked ? health.SlotIndex : slotSource != null ? slotSource.OfflineSlot : offlineSlot;
             if (slot >= 0 && slot < slotMaterials.Length && appliedSlot != slot)
             {
                 // Reassign asset references on this instance, never mutate the shared material.
