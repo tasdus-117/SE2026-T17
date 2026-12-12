@@ -1,5 +1,15 @@
 # Chạy, build và CI
 
+## Deployment baseline sau PR #88 / #90 — 12/12/2026
+
+`main@9b41173` chứa 5 đảo/Sprint/Protocol7 và M5.4-A–E Auth/MainMenu/HTTPS guard. Production scene order là Bootstrap0 → AuthMenu1 → MainMenu2 → Arena_MVP3; CLI/headless giữ bypass tương tác. Các mô tả/script dự kiến và pass floors cũ dưới đây là lịch sử, không thay workflow thực tế hoặc chứng nhận build mới.
+
+Client Windows và Dedicated Windows/Linux `UNITY_SERVER` phải rebuild **cùng source/Protocol7**, không dùng server v6 còn chạy. Wire MovementInput thêm bool Sprint trước LifeId/BindingGeneration; admission/resume reject version6. HTTP `/v1/*` / Directory REST5 / RoomOwnerClaim2 độc lập gameplay7. Terrain MeshCollider phải giữ trên server; chỉ loại visuals qua `!UNITY_SERVER`.
+
+Trước triển khai ghi executable hash/SHA/target và chạy [QA-01 smoke checklist](../testing/arena-islands-sprint-baseline.md#qa-01--trạng-thái-và-smoke-trước-triển-khai): LAN discovery + room code/Direct Host+Port; Guest LAN; Auth/Directory → Online allocation/ticket/verified admission; 5 đảo/Sprint/throw parity; reconnect grace15s/ACK/reset Shift; death/rematch/teardown. Chưa có kết quả chạy mới trong docs sync này.
+
+M5.4-E chỉ chứng nhận gate control-plane đã ghi theo baseline riêng: HTTP chỉ loopback; HTTPS cert-valid cho host khác, backend non-loopback cần trusted proxy allowlist + management bearer. Không gửi management secret vào client. [SEC-ADR-02/M6 deployment contract](../architecture/m5-4-security-auth-adr.md) quy định private upstream/firewall/forwarded-header trust. Public gameplay còn BLOCKED bởi encrypted KCP/server identity và VPS/Linux/TLS/impairment acceptance, không tự đóng milestone.
+
 ## Chạy mẫu offline và kiểm tra thực tế
 
 Dùng Unity 6000.6.8f1 (khớp ProjectVersion.txt) mở gốc repository; chạy MainMenu và chọn Single Player. Build order: MainMenu 0, Bootstrap 1, Arena_MVP 2. Mirror 96.0.1 giữ nguyên ở Assets/Mirror; giữ Packages/ProjectSettings của project.

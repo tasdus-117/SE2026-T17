@@ -1,5 +1,7 @@
 # TV3.1 — Arena mở và vật cản ngẫu nhiên
 
+> **Báo cáo lịch sử TV3.1**: sàn phẳng/kích thước/3–6 obstacles và evidence dưới đây chỉ áp dụng baseline cũ. Hiện hành sau PR #88 là [5 đảo/Sprint/Protocol7](arena-islands-sprint-baseline.md), gap2,4m, 12–15 obstacles. Không sửa evidence cũ thành kết quả mới.
+
 Arena_MVP giữ sàn 16 × 16 m, mặt sàn y=0; bỏ bốn tường bao và hai khối cover lưu cố định.
 Mỗi lần tải cảnh offline hoặc bắt đầu trận online, ArenaObstacles chọn 3–6 vật cản
 Cube/Sphere/Capsule, bảo đảm ít nhất hai dạng. Kích thước và vị trí thay đổi theo

@@ -1,5 +1,7 @@
 # TV1.1 — vòng đời kết nối, spawn và giới hạn điều khiển
 
+> Cập nhật applicability 12/12/2026: sàn phẳng và mô tả M1/M3 bên dưới là lịch sử. Hiện hành sau #88/#90: [5 đảo/Sprint/Protocol7 và QA cùng build](../testing/arena-islands-sprint-baseline.md); không dùng kích thước sàn cũ hoặc tests cũ làm nghiệm thu Dedicated mới.
+
 > **[Historical Baseline — M1.1]** Tài liệu này ghi lại thiết kế tại thời điểm triển khai mốc tương ứng. Đối với hành vi runtime và hợp đồng M3 hiện hành trên `main`, tham chiếu `README.md`, `docs/protocol/protocol.md`, `docs/protocol/tv2-004-contracts.md` và `docs/testing/tv2-current-contract-audit.md`.
 
 ## Phạm vi
