@@ -7,14 +7,17 @@ param(
     [string]$RoomName = 'Local Test Arena',
     [ValidateSet(4)][int]$MaxPlayers = 4,
     [switch]$AllowGuest,
-    [switch]$ResetDb
+    [switch]$ResetDb,
+    [string]$DatabasePath = ''
 )
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'This local launcher requires Windows and a Windows Unity player.' }
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $serviceRoot = Join-Path $projectRoot 'services/room-directory'
 $runtimeRoot = Join-Path $projectRoot 'Temp/local-online-stack'
-$database = Join-Path $runtimeRoot 'auth.db'
+$dataRoot = Join-Path $env:LOCALAPPDATA 'SmallArena/local-online-stack'
+$database = if ($DatabasePath -ne '') { [IO.Path]::GetFullPath($DatabasePath) } else { Join-Path $dataRoot 'auth.db' }
+$databaseDir = Split-Path -Parent $database
 $directoryUrl = 'http://127.0.0.1:' + $DirectoryPort
 $RoomCode = $RoomCode.Trim().ToUpperInvariant()
 if ($RoomCode -cnotmatch '^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$') {
@@ -44,6 +47,41 @@ $serverRoot = Split-Path -Parent $ServerExe
 if (-not (Test-Path -LiteralPath (Join-Path $serverRoot ([IO.Path]::GetFileNameWithoutExtension($ServerExe) + '_Data')) -PathType Container) -or
     -not (Test-Path -LiteralPath (Join-Path $serverRoot 'UnityPlayer.dll') -PathType Leaf)) { throw 'ServerExe must have its matching *_Data folder and UnityPlayer.dll beside it.' }
 
+# Fail closed before starting services if the selected player build is stale or protocol-incompatible.
+$protocolFile = Join-Path $projectRoot 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs'
+$expectedProtocol = [int][regex]::Match([IO.File]::ReadAllText($protocolFile), 'ReconnectProtocol\s*\{\s*public const int Version\s*=\s*(\d+)').Groups[1].Value
+$reportPath = Join-Path $serverRoot 'build-report.json'
+if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+    throw "Missing build-report.json beside $ServerExe; cannot verify Protocol v$expectedProtocol compatibility. Rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+try {
+    $manifest = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+} catch {
+    throw "Malformed build-report.json at $reportPath ($($_.Exception.Message)). Rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+if ($null -eq $manifest -or -not $manifest.PSObject.Properties['ProtocolVersion']) {
+    throw "build-report.json at $reportPath is missing ProtocolVersion (legacy/unverified build; workspace requires Protocol v$expectedProtocol). Rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+$builtProtocol = 0
+if (-not [int]::TryParse([string]$manifest.ProtocolVersion, [ref]$builtProtocol) -or $builtProtocol -le 0) {
+    throw "build-report.json at $reportPath has invalid ProtocolVersion '$($manifest.ProtocolVersion)' (workspace requires Protocol v$expectedProtocol). Rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+if ($builtProtocol -ne $expectedProtocol) {
+    throw "Incompatible Dedicated Server build at $ServerExe (Protocol v$builtProtocol; workspace requires Protocol v$expectedProtocol). Close any running SmallArena.exe and rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+$exeInfo = Get-Item -LiteralPath $ServerExe
+if ($manifest.PSObject.Properties['ExecutableName'] -and $manifest.ExecutableName -and $manifest.ExecutableName -ine $exeInfo.Name) {
+    throw "build-report.json at $reportPath describes '$($manifest.ExecutableName)', not selected executable '$($exeInfo.Name)'. Rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+if ($manifest.PSObject.Properties['ExecutableBytes'] -and [long]$manifest.ExecutableBytes -gt 0 -and [long]$manifest.ExecutableBytes -ne $exeInfo.Length) {
+    throw "build-report.json at $reportPath does not match selected executable size ($($exeInfo.Length) vs $($manifest.ExecutableBytes) bytes). Rebuild with: powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1"
+}
+$headCommit = ''
+try { $headCommit = (& git -C $projectRoot rev-parse --short HEAD 2>$null).Trim() } catch { }
+if ($headCommit -and $manifest.PSObject.Properties['GitCommit'] -and $manifest.GitCommit -and $manifest.GitCommit -ne $headCommit) {
+    Write-Warning "Dedicated Server build ($($manifest.GitCommit), built $($manifest.BuiltAtUtc)) differs from workspace HEAD ($headCommit). Protocol matches (v$builtProtocol); rebuild with tools/Build-WindowsStandalone.ps1 if gameplay or UI changed."
+}
+
 # Fail before ResetDb or process startup if another local stack owns either port.
 $tcp = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $DirectoryPort)
 try { $tcp.Start() } catch { throw "Directory TCP port $DirectoryPort is unavailable. Stop its owner or choose -DirectoryPort." } finally { $tcp.Stop() }
@@ -53,6 +91,7 @@ try {
     $udp.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Any, $GamePort))
 } catch { throw "Game UDP port $GamePort is unavailable. Stop its owner or choose -GamePort." } finally { $udp.Dispose() }
 New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $databaseDir -Force | Out-Null
 $directoryExe = Join-Path $runtimeRoot 'room-directory.exe'
 Write-Host 'Building Go directory (cold compilation may take a while)...'
 Push-Location -LiteralPath $serviceRoot
@@ -61,7 +100,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Go directory build failed (exit $LASTEXITCODE). No services were started." }
 } finally { Pop-Location }
 if ($ResetDb) {
-    $files = @(Get-ChildItem -LiteralPath $runtimeRoot -Filter 'auth.db*' -File)
+    $dbBase = [IO.Path]::GetFileName($database)
+    $files = @(Get-ChildItem -LiteralPath $databaseDir -Filter ($dbBase + '*') -File)
     # Never unlink a SQLite database/sidecar still held open by another local process.
     foreach ($file in $files) {
         $handle = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)

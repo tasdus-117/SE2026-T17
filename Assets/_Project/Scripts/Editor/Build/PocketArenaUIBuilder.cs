@@ -438,7 +438,9 @@ namespace SmallArena.Tools
                 foreach (var label in root.GetComponentsInChildren<TMP_Text>(true))
                     if (label.name == "MatchClock" && label.transform != clock || label.name == "MatchPhase" && label.transform != phase)
                         Object.DestroyImmediate(label.gameObject);
-                var plate = Panel(root, "ClockPlate", 780, 42, 360, 144, PocketArenaStyle.Surface);
+                var plate = Panel(root, "ClockPlate", 780, 42, 360, 144, PocketArenaStyle.Header);
+                plate.GetComponent<Image>().sprite = PocketArenaStyle.Angular;
+                PocketArenaStyle.EnsureBorder(plate.gameObject, PocketArenaStyle.Border);
                 clock.SetParent(plate, false); phase.SetParent(plate, false);
                 TextAt(plate, "MatchClock", 30, 8, 300, 70, 54); clock.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
                 TextAt(plate, "MatchPhase", 12, 80, 336, 55, 24); phase.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
@@ -462,6 +464,12 @@ namespace SmallArena.Tools
             if (feedback != null)
             { feedback.anchorMin = feedback.anchorMax = feedback.pivot = Vector2.zero; feedback.anchoredPosition = new Vector2(650, 280); }
             var board = Find(root, "ScoreboardPanel"); Rect(board, 210, 270, 1500, 510);
+            if (board != null)
+            {
+                var bImg = board.GetComponent<Image>();
+                if (bImg != null) { bImg.color = PocketArenaStyle.Background; bImg.sprite = PocketArenaStyle.Angular; bImg.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(board.gameObject, PocketArenaStyle.Border);
+            }
             TextAt(board, "Heading", 48, 28, 1400, 70, 42);
             TextAt(board, "Rows", 48, 120, 1400, 340, 32);
             var result = Find(root, "MatchResultPanel"); Rect(result, 210, 180, 1500, 720);
@@ -470,8 +478,13 @@ namespace SmallArena.Tools
             TextAt(result, "LobbyCountdown", 60, 450, 1380, 70, 30);
             if (result != null)
             {
-                ButtonAt(Find(result, "ReturnToLobby").GetComponent<Button>(), 60, 580, 620, 84, true);
-                ButtonAt(Find(result, "LeaveMatch").GetComponent<Button>(), 820, 580, 620, 84); Modal(result.gameObject);
+                var rImg = result.GetComponent<Image>();
+                if (rImg != null) { rImg.color = PocketArenaStyle.Background; rImg.sprite = PocketArenaStyle.Angular; rImg.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(result.gameObject, PocketArenaStyle.Border);
+                var retBtn = Find(result, "ReturnToLobby").GetComponent<Button>();
+                var leaveBtn = Find(result, "LeaveMatch").GetComponent<Button>();
+                ButtonAt(retBtn, 60, 580, 620, 84, true); PocketArenaStyle.SaButton(retBtn, true);
+                ButtonAt(leaveBtn, 820, 580, 620, 84); PocketArenaStyle.CancelButton(leaveBtn); Modal(result.gameObject);
             }
         }
         private static void MenuPrefab()

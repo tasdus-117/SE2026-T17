@@ -239,7 +239,7 @@ namespace SmallArena.Client.UI
             var online = displayedOnline == true;
             emptyText.text = state.IsRefreshing ? (online ? "Loading Online rooms..." : "Loading LAN rooms...")
                 : state.ListStatus.Length > 0 ? "Unable to load rooms.\nUse Refresh to try again."
-                : "No rooms found\nCreate or host a room to start playing.";
+                : online ? "No rooms found\nUse Create Room to start playing." : "No rooms found\nUse Host Room to start playing.";
             statusText.text = state.Status.Length > 0 ? state.Status
                 : state.ListStatus + (state.IsRefreshing ? (state.ListStatus.Length == 0 ? "" : "  ") + "Refreshing rooms..." : "");
             statusText.color = state.ListStatus.Length > 0 ? PocketArenaStyle.Error : PocketArenaStyle.Muted;

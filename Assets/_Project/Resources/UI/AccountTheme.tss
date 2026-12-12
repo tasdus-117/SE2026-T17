@@ -76,21 +76,24 @@
 .account-panel .unity-scroller--vertical #unity-dragger { left: 1px; right: 1px; width: 4px; min-width: 4px; border-width: 0; border-radius: 3px; background-color: rgba(148, 163, 184, 0.35); }
 .account-panel .unity-scroller--vertical #unity-dragger:hover { background-color: rgba(148, 163, 184, 0.65); }
 .account-panel .unity-scroller--vertical #unity-dragger:active,
-.account-panel .unity-scroller--vertical .unity-slider:active #unity-dragger { background-color: #38BDF8; }
+.account-panel .unity-scroller--vertical .unity-slider:active #unity-dragger { background-color: var(--sa-accent-coral); }
 
 /* SA-UI compatibility overrides retain the existing auth field/layout contracts. */
-.account-root, .auth-showcase { background-color: var(--sa-bg-canvas); }
-.account-panel, .account-card { background-color: #151A26; }
-.account-card { border-width: 0; border-radius: 18px; }
-.account-card Button { border-radius: 12px; }
-.account-card Button.btn-primary { background-color: var(--sa-accent-primary); color: var(--sa-ink); }
-.account-card Button.btn-primary:hover { background-color: var(--sa-accent-mint); }
-.account-card Button.btn-primary:active { background-color: #0EA5E9; }
+.account-root, .auth-showcase { background-color: var(--sa-bg-navy); }
+.account-panel, .account-card { background-color: var(--sa-bg-header); border-right-color: var(--sa-border); }
+.account-card { border-width: 0; border-radius: var(--sa-radius-card); }
+.account-card Button { border-radius: var(--sa-radius-button); }
+.account-card Button.btn-primary { background-color: var(--sa-accent-coral); color: var(--sa-ink); }
+.account-card Button.btn-primary:hover { background-color: #F5896B; }
+.account-card Button.btn-primary:active { background-color: #D15B3E; }
 .account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
-.account-tabs Button.selected { background-color: var(--sa-bg-card-hover); color: var(--sa-accent-primary); border-color: var(--sa-accent-primary); }
-.account-card .unity-text-field__input, .account-card .unity-base-text-field__input { border-radius: 8px; }
-.account-card .unity-text-field__input:focus, .account-card .unity-base-text-field__input:focus { border-color: var(--sa-accent-primary); }
-.showcase-status { color: var(--sa-accent-mint); border-color: var(--sa-accent-mint); border-radius: 999px; }
+.account-secondary { background-color: var(--sa-bg-card); color: var(--sa-text); border-color: var(--sa-border); }
+.account-secondary:hover { background-color: var(--sa-bg-card-hover); }
+.account-tabs Button { background-color: var(--sa-bg-card); color: var(--sa-text-muted); }
+.account-tabs Button.selected { background-color: var(--sa-bg-card-hover); color: var(--sa-accent-coral); border-color: var(--sa-accent-coral); }
+.account-card .unity-text-field__input, .account-card .unity-base-text-field__input { border-radius: var(--sa-radius-input); background-color: var(--sa-bg-card); border-color: var(--sa-border); }
+.account-card .unity-text-field__input:focus, .account-card .unity-base-text-field__input:focus { border-color: var(--sa-accent-coral); background-color: var(--sa-bg-card-hover); }
+.showcase-status { color: var(--sa-text-muted); background-color: var(--sa-bg-header); border-color: var(--sa-border); border-radius: var(--sa-radius-input); }
 .profile-nameplate:hover { border-color: var(--sa-text-muted); }
 .profile-nameplate:focus, .profile-nameplate .unity-text-field__input:focus, .profile-nameplate .unity-base-text-field__input:focus { border-color: var(--sa-accent-coral); }
 .profile-feedback.sa-saved { align-self: center; border-radius: var(--sa-radius-input); padding: 2px 10px; background-color: #1B3631; color: var(--sa-success); }

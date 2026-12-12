@@ -76,8 +76,27 @@ namespace SmallArena.Client.UI
         private void OpenError()
         {
             if (errorPanel == null) return;
+            StyleErrorModal();
             if (errorPanel.GetComponent<ModalFocus>() == null) errorPanel.AddComponent<ModalFocus>();
             errorPanel.SetActive(true);
+        }
+        private void StyleErrorModal()
+        {
+            var bg = errorPanel.GetComponent<Image>();
+            if (bg != null) bg.color = new Color(0.04f, 0.07f, 0.11f, 0.90f);
+            var card = errorPanel.transform.Find("ErrorCard");
+            if (card != null)
+            {
+                var cImg = card.GetComponent<Image>();
+                if (cImg != null) { cImg.color = PocketArenaStyle.Background; cImg.sprite = PocketArenaStyle.Angular; cImg.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(card.gameObject, PocketArenaStyle.Border);
+            }
+            if (dismissErrorButton != null)
+            {
+                PocketArenaStyle.SaButton(dismissErrorButton, true);
+                var lbl = dismissErrorButton.GetComponentInChildren<TMP_Text>(true);
+                if (lbl != null) { lbl.color = PocketArenaStyle.Ink; lbl.alignment = TextAlignmentOptions.Center; lbl.fontStyle = FontStyles.Bold; lbl.margin = Vector4.zero; }
+            }
         }
         public TMP_InputField Address => address;
         public Button HostButton => hostButton;
@@ -174,7 +193,9 @@ namespace SmallArena.Client.UI
             startButton.interactable = canStart;
             if (startReady != canStart)
             {
-                PocketArenaStyle.Button(startButton, canStart);
+                PocketArenaStyle.SaButton(startButton, canStart);
+                var sLbl = startButton.GetComponentInChildren<TMP_Text>(true);
+                if (sLbl != null) sLbl.color = canStart ? PocketArenaStyle.Ink : PocketArenaStyle.Muted;
                 startReady = canStart;
             }
             leaveButton.interactable = snapshot.Phase == LobbyPhase.Waiting;

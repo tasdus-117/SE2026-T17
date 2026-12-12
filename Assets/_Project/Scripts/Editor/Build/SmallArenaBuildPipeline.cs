@@ -31,7 +31,37 @@ namespace SmallArena.Tools
             public int Errors;
             public int Warnings;
             public ulong Bytes;
+            public int ProtocolVersion;
+            public string BuiltAtUtc;
+            public string GitCommit;
+            public string Configuration;
+            public string ExecutableName;
+            public long ExecutableBytes;
             public string[] Scenes;
+        }
+
+        private static string ReadGitCommit(string root)
+        {
+            try
+            {
+                using (var process = new System.Diagnostics.Process())
+                {
+                    process.StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "git",
+                        Arguments = "rev-parse --short HEAD",
+                        WorkingDirectory = root,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        CreateNoWindow = true
+                    };
+                    if (!process.Start()) return "unknown";
+                    var output = process.StandardOutput.ReadToEnd().Trim();
+                    process.WaitForExit(3000);
+                    return process.ExitCode == 0 && output.Length > 0 ? output : "unknown";
+                }
+            }
+            catch { return "unknown"; }
         }
 
         public static void BuildWindowsStandalone()
@@ -89,12 +119,14 @@ namespace SmallArena.Tools
                 // Only the fixed generated output below this project's Builds folder is cleared.
                 if (Directory.Exists(output)) Directory.Delete(output, true);
                 Directory.CreateDirectory(output);
+                var exeName = server ? "SmallArenaServer.x86_64" : "SmallArena.exe";
+                var exePath = Path.Combine(output, exeName);
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = paths,
                     target = target,
                     subtarget = (int)(server ? StandaloneBuildSubtarget.Server : StandaloneBuildSubtarget.Player),
-                    locationPathName = Path.Combine(output, server ? "SmallArenaServer.x86_64" : "SmallArena.exe"),
+                    locationPathName = exePath,
                     options = BuildOptions.StrictMode
                 });
                 if (report == null) throw new InvalidOperationException("BuildPipeline returned no BuildReport.");
@@ -109,6 +141,12 @@ namespace SmallArena.Tools
                     Errors = summary.totalErrors,
                     Warnings = summary.totalWarnings,
                     Bytes = summary.totalSize,
+                    ProtocolVersion = SmallArena.Protocol.ReconnectProtocol.Version,
+                    BuiltAtUtc = DateTime.UtcNow.ToString("O"),
+                    GitCommit = ReadGitCommit(root),
+                    Configuration = Debug.isDebugBuild ? "Development" : "Release",
+                    ExecutableName = exeName,
+                    ExecutableBytes = File.Exists(exePath) ? new FileInfo(exePath).Length : 0,
                     Scenes = paths
                 };
                 File.WriteAllText(Path.Combine(output, "build-report.json"), JsonUtility.ToJson(manifest, true));

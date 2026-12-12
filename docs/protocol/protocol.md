@@ -1,10 +1,17 @@
 # Khung tài liệu giao thức
 
-## Arena islands & sprint — protocol 7
+## Dedicated owner admission protocol hardening — protocol 8 (active)
 
-Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version7 độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; không đổi payload HTTP thành7.
+`ReconnectProtocol.Version` is bumped `7 -> 8` (NET-R02) because `DedicatedRoomAdmissionRequest` adds `public int ProtocolVersion;` as its first wire field before `RoomOwnerClaim Claim`, `AdmissionTicket`, and `AllocationGeneration`.
+- `RoomOwnerClaim.ContractVersion` remains `2` and **Directory REST `protocolVersion`** remains `5` (`/v1/*`); they are independent of gameplay `ReconnectProtocol.Version = 8`.
+- `ReceiveDedicatedAdmission` validates `request.ProtocolVersion == LobbyAdmissionRequest.CurrentVersion` (`8`) before `VerifyAdmission`, preventing mismatched owner clients from consuming admission tickets or creating partial room state.
+- Because `ProtocolVersion` is the leading `int32` field, unmodified legacy v7/v6 servers deserialize `8` into `Claim.Version` (`8 != 2`) and reject v8 owners immediately before ticket consumption; v8 servers reject v7/v6 owners and joiners alike.
 
-`ReconnectProtocol.Version` is bumped `6 -> 7` because `MovementInput` adds `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v6 peers are rejected at the admission and reconnect handshake.
+## Arena islands & sprint — lịch sử bump protocol 7
+
+Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; hiện normative gameplay protocol là **8**.
+
+`ReconnectProtocol.Version` was previously bumped `6 -> 7` because `MovementInput` added `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v7 and v6 peers are rejected at the admission and reconnect handshakes.
 
 Server-authoritative sprint (`SprintRules.IsActive`) requires `|move|^2 >= 0.25` (`|move| >= 0.5`) so idle and sub-threshold analog/crafted inputs never activate sprint speed, jump, or throw scaling. `SprintRules.ThrowUpwardSpeed` is `3.5` for terrain-rise clearance across the 5-island arena.
 

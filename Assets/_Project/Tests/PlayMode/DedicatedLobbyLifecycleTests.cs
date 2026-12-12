@@ -51,7 +51,8 @@ namespace SmallArena.Tests.PlayMode
         {
             transport.ConnectResumeVirtual(id);
             yield return Until(() => NetworkServer.connections.ContainsKey(id));
-            transport.SendFromVirtual(id, new DedicatedRoomAdmissionRequest { Claim = new RoomOwnerClaim {
+            transport.SendFromVirtual(id, new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
+                Claim = new RoomOwnerClaim {
                 Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = manager.RoomInstanceId,
                 RequestId = Guid.NewGuid().ToString("N"), RoomOwnerKey = key } });
             yield return Until(() => credentials.ContainsKey(id) || transport.RejectionTo(id) != null);

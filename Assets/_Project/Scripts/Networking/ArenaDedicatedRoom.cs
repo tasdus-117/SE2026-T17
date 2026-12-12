@@ -34,6 +34,8 @@ namespace SmallArena.Networking
         private void ReceiveDedicatedAdmission(NetworkConnectionToClient connection, DedicatedRoomAdmissionRequest request)
         {
             if (!IsDedicatedServer || !connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Contains(connection)) return;
+            if (request.ProtocolVersion != LobbyAdmissionRequest.CurrentVersion)
+            { RejectRoomConnection(connection, "Room no longer available or incompatible client."); return; }
             var claim = request.Claim;
             if (claim.Version != RoomOwnerClaim.ContractVersion || claim.RoomInstanceId != RoomInstanceId
                 || !Guid.TryParseExact(claim.RequestId, "N", out _) || claim.RoomOwnerKey == null || claim.RoomOwnerKey.Length != 43)

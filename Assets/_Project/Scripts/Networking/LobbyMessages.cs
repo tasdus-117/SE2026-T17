@@ -41,7 +41,13 @@ namespace SmallArena.Networking
     }
     public struct LobbyStartRequest : NetworkMessage { }
     public struct DedicatedRoomAdmissionRequest : NetworkMessage
-    { public SmallArena.Protocol.RoomOwnerClaim Claim; public string AdmissionTicket; public ulong AllocationGeneration; }
+    {
+        // ProtocolVersion is intentionally first so legacy v7/v6 servers read 8 into Claim.Version (!= 2) and reject before ticket consumption.
+        public int ProtocolVersion;
+        public SmallArena.Protocol.RoomOwnerClaim Claim;
+        public string AdmissionTicket;
+        public ulong AllocationGeneration;
+    }
     public struct LobbyReturnRequest : NetworkMessage { }
     public static class LobbyLimits
     {

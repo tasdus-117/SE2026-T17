@@ -37,6 +37,7 @@ namespace SmallArena.Client.UI
 
         private void OnEnable()
         {
+            ApplyDesignSystem();
             if (playAgainButton != null) playAgainButton.onClick.AddListener(OnPlayAgainClicked);
             if (exitToMenuButton != null) exitToMenuButton.onClick.AddListener(OnExitToMenuClicked);
             matchSource = gameManager as IMatchStateSource;
@@ -88,5 +89,33 @@ namespace SmallArena.Client.UI
         public void OnPlayAgainClicked() => SceneNavigation.ReloadActiveScene();
 
         public void OnExitToMenuClicked() => SceneNavigation.LoadMainMenu();
+
+        private void ApplyDesignSystem()
+        {
+            var hud = transform.Find("HUD");
+            if (hud != null)
+            {
+                var img = hud.GetComponent<Image>();
+                if (img != null) { img.color = PocketArenaStyle.Header; img.sprite = PocketArenaStyle.Angular; img.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(hud.gameObject, PocketArenaStyle.Border);
+            }
+            if (victoryBanner != null)
+            {
+                var vImg = victoryBanner.GetComponent<Image>();
+                if (vImg != null) vImg.color = new Color(0.04f, 0.07f, 0.11f, 0.90f);
+            }
+            if (playAgainButton != null)
+            {
+                PocketArenaStyle.SaButton(playAgainButton, true);
+                var pLbl = playAgainButton.GetComponentInChildren<TMP_Text>(true);
+                if (pLbl != null) { pLbl.color = PocketArenaStyle.Ink; pLbl.alignment = TextAlignmentOptions.Center; pLbl.fontStyle = FontStyles.Bold; pLbl.margin = Vector4.zero; }
+            }
+            if (exitToMenuButton != null)
+            {
+                PocketArenaStyle.CancelButton(exitToMenuButton);
+                var eLbl = exitToMenuButton.GetComponentInChildren<TMP_Text>(true);
+                if (eLbl != null) { eLbl.color = PocketArenaStyle.Text; eLbl.alignment = TextAlignmentOptions.Center; eLbl.fontStyle = FontStyles.Bold; eLbl.margin = Vector4.zero; }
+            }
+        }
     }
 }

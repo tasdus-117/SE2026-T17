@@ -254,7 +254,8 @@ namespace SmallArena.Networking
             {
                 if (clientOwnerClaim.HasValue)
                 {
-                    NetworkClient.Send(new DedicatedRoomAdmissionRequest { Claim = clientOwnerClaim.Value, AdmissionTicket = clientAdmissionTicket, AllocationGeneration = clientAllocationGeneration });
+                    NetworkClient.Send(new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
+                        Claim = clientOwnerClaim.Value, AdmissionTicket = clientAdmissionTicket, AllocationGeneration = clientAllocationGeneration });
                     clientOwnerClaim = null; clientAdmissionTicket = null; clientAllocationGeneration = 0;
                 }
                 else NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion,
