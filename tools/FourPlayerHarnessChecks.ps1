@@ -111,6 +111,19 @@ function Assert-FourPlayerConvergence([object[]]$Frames, [string]$Phase = 'InPro
     } | Select-Object -Unique)
     if ($keys.Count -ne 1) { throw 'Not converged: health/life/buff/score/winner replicas.' }
 }
+function Assert-FourPlayerTimeoutTie([object]$Frame) {
+    if ($Frame.phase -ne 'Ended' -or @($Frame.scores).Count -ne 4 -or @($Frame.actors).Count -ne 4 -or $Frame.feedCount -ne 0) { throw 'Product: invalid timeout terminal snapshot.' }
+    foreach ($slot in 0..3) {
+        $rows = @($Frame.scores | Where-Object slot -eq $slot)
+        if ($rows.Count -ne 1 -or $rows[0].kills -ne 0 -or $rows[0].deaths -ne 0 -or $rows[0].damage -ne 0 -or $rows[0].rank -ne $slot + 1) { throw 'Product: no-combat timeout tie ranking/ledger mismatch.' }
+    }
+    $winner = @($Frame.scores | Where-Object slot -eq 0)[0].participantId
+    if ($Frame.winner -ne $winner) { throw 'Product: all-zero tie must select slot0, not Draw.' }
+    foreach ($actor in $Frame.actors) {
+        $expected = if ($actor.slot -eq 0) { 'Victory' } else { 'Defeat' }
+        if ($actor.result -ne $expected -or $actor.canAct) { throw 'Product: timeout result/input freeze mismatch.' }
+    }
+}
 function Assert-FourPlayerFinalScores([object]$Frame, [int]$VictimSlot) {
     $attacker = @($Frame.scores | Where-Object slot -eq 0)[0]
     $victim = @($Frame.scores | Where-Object slot -eq $VictimSlot)[0]

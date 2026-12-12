@@ -36,6 +36,18 @@ Check 'unpublished worker pool stays pending' { if (Test-FourPlayerInitialWeapon
 Check 'independent final accounting/ranking oracle' { Assert-FourPlayerFinalScores (FinalFrame) 1 }
 Check 'incorrect actual damage rejected' { $f = FinalFrame; $f.scores[0].damage = 49; Assert-FourPlayerFinalScores $f 1 } $true
 Check 'slot tie break rejected when reversed' { $f = FinalFrame; $f.scores[2].rank = 3; $f.scores[3].rank = 2; Assert-FourPlayerFinalScores $f 1 } $true
+function TimeoutFrame {
+    $f = (Frames)[0]; $f.phase = 'Ended'; $f.winner = 'p0'; $f | Add-Member -NotePropertyName feedCount -NotePropertyValue 0
+    foreach ($a in $f.actors) { $a.canAct = $false; $a.result = if ($a.slot -eq 0) { 'Victory' } else { 'Defeat' } }
+    foreach ($row in $f.scores) { $row.damage = 0 }
+    return $f
+}
+Check 'all-zero timeout uses lowest slot and contiguous ranks' { Assert-FourPlayerTimeoutTie (TimeoutFrame) }
+Check 'timeout cannot be a Draw' { $f = TimeoutFrame; $f.winner = ''; Assert-FourPlayerTimeoutTie $f } $true
+Check 'timeout tie cannot reverse slot ranks' { $f = TimeoutFrame; $f.scores[1].rank = 3; Assert-FourPlayerTimeoutTie $f } $true
+Check 'timeout no-combat ledger must remain zero' { $f = TimeoutFrame; $f.scores[2].damage = 1; Assert-FourPlayerTimeoutTie $f } $true
+Check 'timeout freezes client controls' { $f = TimeoutFrame; $f.actors[3].canAct = $true; Assert-FourPlayerTimeoutTie $f } $true
+Check 'timeout requires four observer actors' { $f = TimeoutFrame; $f.actors = @($f.actors[0..2]); Assert-FourPlayerTimeoutTie $f } $true
 Check 'four matching observers' { Assert-FourPlayerConvergence (Frames) }
 Check 'three observers rejected' { Assert-FourPlayerConvergence @((Frames)[0..2]) } $true
 Check 'wrong phase rejected' { $f = Frames; $f[2].phase = 'Countdown'; Assert-FourPlayerConvergence $f } $true
