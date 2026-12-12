@@ -1,3 +1,152 @@
+# Four-player acceptance oracle — TV2-010 / 12-Dec-2026
+
+Active source baseline: `9b41173ec0607adaad5018a418435592b9f675ed` (main after #88/#90),
+Unity **6000.6.8f1**, Windows x64 Mono, Mirror/KCP. This is an independent expected-results
+specification for [#24](https://github.com/tasdus-117/SE2026-T17/issues/24), not a new acceptance run.
+The complete PREP-03 and M3 records below remain historical. This section supersedes their
+two-kind pool, Club timing, flat-arena and game-protocol v5/v6 assumptions. P01–P18 keep
+their meanings; P19–P23 add sprint/geometry/restoration cases. O identifiers retain historical traceability.
+
+## Active configuration and source
+
+The [network root prefab](../../Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab)
+enables ranged weapons. [BeginSession](../../Assets/_Project/Scripts/Server/Sessions/ServerMatchLifecycleController.cs)
+uses HP10, base damage1, base cooldown1s/range1.8m, speed5m/s, input timeout0.25s,
+countdown3s, spawn grace10s, match180s, target5kills, respawn3s, protection1s,
+retry0.5s, minimum player spawn separation1.5m, unlimited lives and postmatch10s.
+Do not substitute `GameplayConfiguration` constructor defaults: its **100HP/25damage/0.5s/30m/5m**
+profile belongs to rules-v0.1 design and Configure-seam/Domain tests, not this production preset.
+
+Literal [weapon profiles](../../Assets/_Project/Scripts/Shared/Domain/CombatBallistics.cs):
+
+| Weapon | Damage | Cooldown | Reach | Finite resource | Contact |
+|---|---:|---:|---:|---|---|
+| Unarmed | 1 | 1s | 1.8m | Unlimited | Immediate melee trace |
+| Slipper (`DamageBuff`) | 2 | 0.45s | 1.35m | 12 uses | Scheduled 0.08s windup |
+| Broom (`Broom`) | 2 | 0.95s | 2.4m | 12 uses | Scheduled 0.20s windup |
+| FishGun (`RangedWeapon`) | 1 | 1s | 30m from muzzle | 12 rounds | Server swept projectile, 24m/s, radius0.04m |
+
+Throw contact damage is1, radius0.12m; launch horizontal speed10m/s or15m/s while
+server sprinting, upward speed3.5m/s, gravity18m/s². Throws settle on contact, never
+deal repeated resting damage, and retain original resource/deadline for recovery.
+See [server flights](../../Assets/_Project/Scripts/Server/Combat/ServerCombatFlights.cs).
+An accepted action spends its resource and commits its shared cooldown at acceptance,
+including miss/cover. The final melee use retains its captured profile for delayed contact.
+A rejected action spends neither resource nor gameplay deadline; damage/score require valid impact.
+
+Game admission/reconnect is **v7** in [ReconnectContracts](../../Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs).
+Room Directory REST remains **v5** in [DirectoryConnectionOptions](../../Assets/_Project/Scripts/Shared/Domain/DirectoryConnectionOptions.cs).
+These are separate protocols. Build all four game peers from compatible, identical source/configuration.
+
+## Active independent expected matrix
+
+All values below are literals or explicit arithmetic; never calculate expected values with
+the production damage/ranking code. Every client must converge to the server's stated result.
+`N` means existing native suite, `H` the four-process runner, `S` a separate process scenario,
+`W` a real-window/device check. Coverage assignments describe capability, not execution results.
+Suite files are under `Assets/_Project/Tests/EditMode` or `Assets/_Project/Tests/PlayMode`.
+
+Traceability to the existing [test plan](test-plan.md): FR/AC/TC-201 admission/readiness
+→ P01/P15; FR/AC/TC-202 movement → P19–P23; FR/AC/TC-203 cooldown/resources → P03–P07/P09;
+FR/AC/TC-204 hit validation → P05/P06/P08/P16/P17; FR/AC/TC-205 death/credit → P11/P12;
+FR/AC/TC-206 respawn → P11/P22; FR/AC/TC-207 scoring → P13/P18;
+FR/AC/TC-208 lifecycle/reconnect → P01/P14–P17/P21/P23; FR/AC/TC-209 evidence → all cases.
+These are coverage links, not a claim that every acceptance criterion has passed.
+
+| Case / historical trace | Initial condition → action | Expected server → expected clients | Verification route / limits |
+|---|---|---|---|
+| P01 / O01–O03 | Four connected slots; Ready/host Start | Capacity4; at least2/allReady; Waiting barrier, Countdown3 then InProgress180. HP10, life1, empty loadout/score/feed. Missing spawn after10s disconnected; fewer than2 abort without winner | H positive flow; N `MatchLifecycleDomainTests`, `NetworkMatchLifecycleTests` and `AuditSpawnLifecycleTests` for missing spawn/phase gates; W countdown |
+| P02 / O13 | Ranged round initial placement | Three fresh world weapons: one Slipper, one FishGun, one Broom, with0.5s placement retry; no Ammo item. Unsafe placement waits | H initial pool; N `NetworkCombatBallisticsTests`, `WeaponRespawnAndObstaclesTests`; geometry separate |
+| P03 / O13 | Unarmed; E within1.5m of exact item | Only one owner consumes netId. Slipper/Broom:12 uses/D2; FishGun:12 rounds/D1. Other observers lose same item; no automatic pickup | H Slipper/FishGun; N Broom/competing pickup; W E prompt |
+| P04 / O08 | Equipped; try E another weapon or legacy Q | Reject; no loss/refill/toggle/reserve slot; valid G then E remains possible | N `CombatBallisticsDomainTests` and `WeaponPickupTests`; H does not assert Q/E rejection |
+| P05 / O06–O08 | Slipper or Broom;12 accepted actions | Uses11…0; final accepted swing still D2 at0.08s/0.20s; then unarmedD1. Cooldowns0.45s/0.95s. Rejection spends nothing. Captured target life/heading gates delayed impact | H Slipper misses only; N `ExpressiveSlipperContactWaitsForWindupAndLastUseKeepsProfile`, `ExpressiveBroomHitsBeyondSlipperReachWithCapturedLastUse`, FR205 delayed-melee cases in `NetworkCombatBallisticsTests` |
+| P06 / O06,O08 | FishGun;12 accepted shots | Ammo11…0 including miss/cover; D1 only at swept contact. Range30m includes final sweep; not immediate command-time HP mutation | H positive shots; N FR204 range29.99/30/30.01 matrix in [TV2-006](tv2-006-results.md) |
+| P07 / O08 | Empty equipped gun; fire | No launch, HP, score or deadline mutation; remains equipped until G | H and N `EmptyMagazineRejectsWithoutCooldownAndAmmoPickupIsDisabled` |
+| P08 / O07,O08 | Cover/muzzle overlap; simultaneous lethal impacts; life or binding changes in flight | Closest cover blocks; one effect per flight; target replacement life unaffected. Attacker old life/generation cannot score; retained target same-life rebind alone does not cancel valid attacker flight | N `NetworkCombatBallisticsTests`, `CombatBallisticsDomainTests`; S reconnect-during-flight NOT RUN by ordinary H |
+| P09 / O13 | G then settle and E | Immediately unarmed; contact damage1 at most once, recover original ammo/uses and max(existing,drop) deadline. Empty gun recoverable; no refill | H FishGun11 rounds recovery; N `ThrowAndReclaimPreserveAmmoAndSharedDeadline`, `ThrownClubTransfersRemainingDurabilityWithoutReserveSlot`; W flight/pose |
+| P10 / O13 superseded lease | Ranged world replenish | After three initial items, next fresh weapon no earlier than30s from previous successful fresh spawn; cap4 counts all non-bullet world weapons including drops/flying throws. Unsafe/cap delays rather than replaces items | H sampled intervals/cap; N `WeaponRespawnAndObstaclesTests`/`NetworkCombatBallisticsTests`. Melee-only carrier-loss30s lease is separate; not the ranged renewal clock |
+| P11 / O10–O12 | Death; safe candidate available or all blocked | At3s earliest eligible spawn: HP10, LifeId+1, loadout empty, score retained. No marker → remain dead, retry≥0.5s. Teleport before publication, once/life; protection1s blocks attack/damage, allows fresh movement | N `TV2008_DeadlineCommitsOnce_ProtectionHasInclusiveExpiry`, `TV2008_AllBlockedWaitsUntilExactRetry_ThenPublishesOneLife`, stale callback/ACK cases in `NetworkMatchLifecycleTests`; H positive respawn; S blocked-marker recipe [TV2-008](tv2-008-results.md) |
+| P12 / O07,O09 | HP3 receives D2 twice; separately falls at HP7 | HP1→0; credited2+1=3, one kill/death/feed per life. Environment remainder7 gives no opponent kill/damage credit; no self kill. H first kill1bullet+1throw+8bullets=10 | N `MatchScoringAndRankingTests`, FR205 two accepted bullets/one lethal effect; H single-attacker ledger; S multiple attackers/environment; W feed |
+| P13 / O14 | Host makes5 kills before timeout | Host K5/D0/actualDamage50; victim K0/D5; others0. Rank killsDESC/deathsASC/damageDESC/slotASC; Host alone VICTORY. Ended cancels action/respawn | H explicit final rows; N `MatchScoringAndRankingTests`/`NetworkScoreboardAndRematchTests`; W results |
+| P14 / O16–O17 | Ended10s or host return; repeat rounds | Same room/slots/connections; Ready=false; old actors/state/loot/flights/feed gone. Fresh session/HP10/life1/empty loadout/K0/D0/damage0; three independent rounds | H; N lifecycle/score/lobby suites; W held input/reset |
+| P15 / O18 | Partial fourth round client Leave then host Leave | Voluntary leave bypasses grace; departed actor gone, remaining clock advances. Host stop → all MainMenu/offline, no identities/members, all exit0/no owned survivors/UDP reusable | H; N `NetworkRetainedReconnectTests` voluntary leave and lifecycle teardown; no LAN conclusion |
+| P16 / new reconnect | Unexpected drop during active flight; rejoin≤15s | Retain participant/body/life/score/resources/current slot; current generation/baseline contains loadout/deadline/flights/layout. Reconnect does not refill or extend protection/contact | N `RetainsSameBodyLifeScoreAndCapacityUntilMatchingBaselineAck`, `ExpressiveReconnectKeepsActiveProtectionAndPendingBroomWithoutExtendingEither`; S actual process reconnect required, H does not force it |
+| P17 / O05,O19 | Awaiting baseline ACK; old-generation command then valid ACK/input | No movement/fire/pickup before matching session/snapshot/revision/generation ACK and commit. Old generation rejected; correct current-life fresh input works after neutral release | N `RealCommandIngressRejectsUnackedAndOldEpochWithoutPoisoningMovement`, `TV2008_RetainedPendingLifeCannotSpawnBeforeAck_OrAfterReset`; S/W restoration |
+| P18 / O05,O08,O15 | Timeout180s; tied standings; invalid/boundary requests | Timeout before late attack/respawn. A(slot0)K2/D1/dmg21, B(slot1)K2/D1/dmg20, C(slot2)K2/D2/dmg30, D(slot3)K1/D0/dmg40 → A,B,C,D. All-zero → slots0,1,2,3; slot0 wins, not Draw | N `MatchScoringAndRankingTests`/`MatchLifecycleDomainTests`; S timeout/tie; H kill-limit does not prove this |
+| P19 / O04 | Fresh clamped world-XZ move and Shift | Sprint iff Shift and magnitude²≥0.25 (0.49 cardinal false,0.50 true). Full walk5m/s; sprint8m/s; diagonal clamped. Idle Shift no sprint. Client multiplier cannot override server | N `SprintRulesRequireMovementAndScaleSpeedJumpAndThrow`, `SprintIntent_NearZeroMoveInput_NeverActivatesSprintOrBoostsJumpHeight`, `NetworkMovementTests`; S positive motion; W feel |
+| P20 / O04 | Grounded jump/throw during active sprint, then release | Jump height1.2→1.62m (velocity uses sqrt(2gh), not1.35×velocity); throw10→15m/s from server `IsSprinting`. Idle/released/stale input gives base jump/throw. Cooldowns/resources unchanged | N `SprintIntent_IncreasesServerSpeedJumpHeightAndDistance_WhileIdleNeverSprints`, Domain sprint test; server-sprint throw launch needs S/W, not proven by H |
+| P21 / O05,O19 | Hold WASD/Space/LMB/G/Shift across focus/menu/control loss, disable, death or rematch | Clear held intent, pending jump, freshness, sprint and vertical impulse; temporary revoke retains sequence/jump watermarks. Client waits for all bound controls neutral; release then fresh press restores movement/Shift. No replay | N `SprintHeld_ClearsOnFocusLossMenuAndGameplayBlock_AndWaitsForNeutral`, `RevokedControl_ClearsIntentAtIngressAndSimulation_PreservesReplayWatermarks`, `RuntimeDeathRespawnBetweenObservations_ClearsFreshIntentAndRetainsWatermarks`; W1280×720/1920×1080 still required |
+| P22 / O04,O09,O11 | Traverse five-island terrain; attempt inner/outer gap, slope/edge spawn and cover | Five organic islands: center meadow, north twin hills, south crater, east diagonal ridge, west stepped plateau. Gap has no floor; insufficient jump falls belowY=-5 → environment death. Clearance uses actual designated floor, not global AABB height. Test walk/sprint landings in both directions; no claim every gap walk-clearable | N `FiveOrganicIslandsAreNonRectangularExpandedAndHaveClearableJumpGaps`, `Floor_IsSolidFiveIslandMeshCollider_WithJumpGapsAndUndulatingSurface`, `FallingIntoJumpGap_TriggersFallDamageDefeat`; S online traversals/sloped respawn; W camera/occlusion/angel/HUD |
+| P23 / O05 | Unseen serial-newer same-life current-binding packet generated before temporary revoke arrives after restore | Accepted if current ownership/binding/readiness/phase/life/finite gates pass. Freshness starts at server receipt, timeout inclusive0.25s; valid new grounded jump can fire. Packet received while revoked rejected without advancing watermark. No send-time or revoke-epoch fence | N movement revoke/sequence tests plus source audit below; S delayed-arrival probe if strict fence requested. No runtime policy change |
+
+## Movement and safe-spawn confirmations (#40 / #78)
+
+[TV1's receipt-time conclusion](https://github.com/tasdus-117/SE2026-T17/issues/40#issuecomment-7238936048)
+still matches [NetworkMovement](../../Assets/_Project/Scripts/Networking/NetworkMovement.cs),
+[ServerPlayerMovement](../../Assets/_Project/Scripts/Server/Simulation/ServerPlayerMovement.cs) and
+[MovementInput](../../Assets/_Project/Scripts/Shared/Protocol/MovementInput.cs): v7 adds Sprint and
+BindingGeneration but no send timestamp or temporary revocation epoch. P23 is the observed
+contract, not a complete in-flight revocation guarantee. TV1 confirms continued suitability;
+TV3 confirms real-device neutral release/restoration in P21. A stricter fence needs a separate
+protocol decision. Source confirmation is not human policy approval.
+
+Active `TrySpawnPosition` uses **1.5m Euclidean 3D** distance from other `CanAct` actors,
+rejecting `<1.5` and permitting the exact boundary if physical clearance passes. Candidates
+are `startPositions[(slot+n)%count]`, first valid; no farthest-from-nearest optimization.
+It checks full capsule footprint against floor AABB, center ray hits designated floor with
+normal.y≥0.7, computes ground+halfheight+0.04 minus scaled center offset, and rejects
+Environment/Player-layer capsule overlaps except own object/designated floor.
+The AABB footprint check is **not** proof of full curved-island support at every edge:
+sloped/curved-edge placement on the actual mesh needs P22 process/window verification.
+Existing TV2008 geometry test covers flat-floor edge/cover/player overlap and1.499/1.5/1.501m,
+not every new island slope. Do not silently replace this policy with historical **5m horizontal,
+max-nearest/stable-index**. TV1 owns lifecycle/retry/ACK confirmation; TV3 owns marker geometry,
+full support and visible respawn. Their policy reconciliation remains pending under #78.
+Loot has separate2.5m horizontal player spacing and a maximin selector; it is not player respawn.
+
+## Measurement and Session 2 prerequisites
+
+Use `tools/Build-FourPlayerHarness.ps1`, `tools/Invoke-FourPlayerHarness.ps1`,
+`tools/FourPlayerAutomation.cs`, `tools/FourPlayerHarnessBridge.cs` and
+`tools/FourPlayerHarnessChecks.ps1` from the same final oracle revision. This delivery updates
+runner protocol7, initial three-kind pool, and renewal indexing after the three initial spawns.
+The runner exercises Slipper depletion and FishGun/recovery; Broom combat, sprint, timeout/tie,
+environment, blocked spawn and actual process reconnect remain native/separate/manual cases.
+
+The bridge still places actors relative to `FloorCollider.bounds.max.y + 1.04` and uses AABB/grid
+candidates. That fixture was authored before the five-island mesh: **terrain-aware fixture
+placement is NOT VERIFIED**. TV1/TV3 must validate pickup height, grounded capsule support,
+level combat corridor and cover clearance on this source before interpreting a run. If it
+cannot arrange safely, record infrastructure failure and fix the isolated fixture; never flatten
+the production arena, disable cover or weaken the oracle. No process acceptance is claimed here.
+
+Snapshot target is0.1s/10Hz, not a guarantee. For each worker retain complete `stream-*-*.jsonl`,
+deduplicate by sample sequence, sort, and report count/min/median/p95/max of consecutive `now`
+deltas and missing sequence counts. Latest-frame `observed-*.jsonl` can omit intermediate
+samples: report its consumer gaps separately. No gaps were measured this session because the
+acceptance run is NOT RUN. Gap>0.5s → timing NOT VERIFIED unless authoritative event/native
+evidence resolves it. TV1 re-confirms measurement/tolerance on current telemetry.
+
+Exact HP/K/D/actualDamage/life/session/Ready/items/winner/rank after convergence; clock spread≤0.75s,
+checkpoint watchdog90s, overall watchdog900s (not latency SLAs). Ended pose delta X/Z≤0.05m.
+Stopped-pose≤0.15m after2s remains provisional/unasserted. Native exact server boundaries
+use explicit before/at/after times (epsilon1e-6s); **zero early allowance**. Runner's sampled
+fresh-spawn interval≥29.85s is only an observation check, never proof of the exact30s deadline.
+Use full reliable `combat-*.jsonl` keyed by session/actor/life/generation/sequence and launch/impact
+for sub-sample ordering. This journal covers combat, not authoritative death/respawn/loot timestamps;
+those require native boundaries or a separate server probe. Snapshot action tail16 is not full history.
+
+Session 2 must pin the final published commit and instrumentation/oracle hashes, build a fresh
+instrumented Windows x64 Mono player, and use its matching executable/data manifest for **all4**
+peers. Retain active prefab configuration above and v7 (REST directory v5 separate). Record native
+XML/build report, source/tooling/binary/content hashes, topology/PIDs/port/commands and cleanup.
+Do not reuse historical .tv2-005/006/007/008 binaries. A production build and an instrumented
+build have different identities. Build preparation may proceed separately; **this session stops
+before `Invoke-FourPlayerHarness.ps1 -Rounds 3`**. Final verification/limits are in
+[the session report](tv2-010-results.md). #26/#27 closed records do not certify this candidate.
+
+## Historical — PREP-03 (superseded by the active matrix above)
+
 # Four-player acceptance oracle — post-PR60 / PREP-03
 
 > **06-Dec-2026 applicability notice (TV2-006):** PREP-03's literals below predate
