@@ -1,5 +1,8 @@
 # TV2-010 / Sections 0–2 verification — 12-Dec-2026
 
+Session 2 (Sections 3–4 only): [build attempts, pinned inputs and scenario status](tv2-session2-results.md).
+Both fresh instrumented-build attempts exited198; no four-player acceptance run is claimed.
+
 Codex-assisted source/expectation audit for Long (TV2); not human approval or a four-player run.
 Base/source: `9b41173ec0607adaad5018a418435592b9f675ed`, Unity6000.6.8f1,
 Windows x64 Mono, Mirror/KCP. Branch `feature/TV2-010-current-oracle`, isolated worktree
