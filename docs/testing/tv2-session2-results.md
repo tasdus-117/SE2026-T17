@@ -1,5 +1,9 @@
 # TV2-009 / TV2-011 / TV2-012 — Session 2, 13-Dec-2026
 
+**Resumed:** [same-account batch/native/build results and reproduced startup blocker](tv2-session2-resume-results.md).
+Licensing now passes on the Hub account; this earlier attempt remains history. Four-peer
+acceptance is still blocked because the actual player reaches MainMenu without a network root.
+
 Codex-assisted execution record for Long/TV2, not a transcript or human acceptance.
 Scope: brief Sections 3–4 and delivery only. **Acceptance BLOCKED before player launch**;
 zero complete rounds, no process reconnect, no new gameplay PASS. Stop before TV2-013.

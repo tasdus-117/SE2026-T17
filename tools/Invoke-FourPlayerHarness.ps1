@@ -36,7 +36,7 @@ function Assert-PortReleased {
 Assert-PortReleased
 $workers = @{}; $commands = @{}; $seen = @{}; $streams = @{}; $frameCaches = @{}; $observations = New-Object Collections.Generic.List[object]
 $summary = [ordered]@{ Run = $run; Commit = $ExpectedCommit; BinarySHA256 = $binaryHash; ContentSHA256 = $identity.ContentSHA256;
-    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 7; Topology = '1 host + 3 independent clients; localhost KCP';
+    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 7; Topology = 'Not established'; IntendedTopology = '1 host + 3 independent clients; localhost KCP'; EstablishedPeerCount = 0;
     Port = $Port; Scenario = $Scenario; RoundsRequested = $(if ($Scenario -eq 'ThreeRounds') { $Rounds } else { 1 }); RoundsCompleted = 0; Result = 'Failed'; FailureCategory = ''; Error = ''; Cleanup = $false; Workers = @(); Observations = @() }
 $summary.RunnerSources = @('Invoke-FourPlayerHarness.ps1','FourPlayerHarnessChecks.ps1','FourPlayerProcessJob.cs','Test-InvokeFourPlayerHarness.ps1') |
     ForEach-Object { @{ File = ('tools/' + $_); SHA256 = (Get-FileHash (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() } }
@@ -176,7 +176,9 @@ try {
         $workers[$id] = $job.Start($playerPath, $arguments, $buildDirectory, (Join-Path $directory ("player-$id.stdout.log")), (Join-Path $directory ("player-$id.stderr.log")))
         $summary.Workers += @{ Role = $id; PID = $workers[$id].Id; Executable = $playerPath; Arguments = $arguments }
         Wait-State "process $id joined through MainMenu" { $f = Frame $id; $null -ne $f -and $f.connected -and $f.scene -eq 'MainMenu' -and $f.members.Count -eq $id + 1 } 'Infrastructure'
+        $summary.EstablishedPeerCount = $id + 1
     }
+    $summary.Topology = $summary.IntendedTopology
     Wait-State 'client ownership slot observed before fixture commands' { (Frame 1).localSlot -in @(1,2,3) }
     $victimSlot = (Frame 1).localSlot
     if ($victimSlot -eq 0) { throw 'Product: client owns host slot.' }
