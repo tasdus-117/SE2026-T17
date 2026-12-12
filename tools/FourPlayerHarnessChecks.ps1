@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Test-FourPlayerInitialWeapons([object]$Frame) {
+    if ($null -eq $Frame -or $Frame.lootCount -ne 3 -or $Frame.freshSpawns.Count -ne 3) { return $false }
+    foreach ($kind in @('DamageBuff', 'RangedWeapon', 'Broom')) {
+        if (@($Frame.loot | Where-Object { $_.kind -eq $kind -and -not $_.dropped }).Count -ne 1) { return $false }
+    }
+    return $true
+}
 function Write-FourPlayerJson([string]$Path, [object]$Value) {
     $temp = $Path + '.tmp'
     [IO.File]::WriteAllText($temp, ($Value | ConvertTo-Json -Compress -Depth 8))

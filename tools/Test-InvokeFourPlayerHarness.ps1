@@ -24,6 +24,15 @@ function FinalFrame {
     foreach ($actor in $f.actors) { $actor.canAct = $false; $actor.result = if ($actor.slot -eq 0) { 'Victory' } else { 'Defeat' } }
     return $f
 }
+function InitialWeapons {
+    return @{ lootCount = 3; freshSpawns = @(1,2,3); loot = @(
+        @{kind='DamageBuff';dropped=$false}, @{kind='RangedWeapon';dropped=$false}, @{kind='Broom';dropped=$false}) }
+}
+Check 'current three-kind initial pool accepted' { if (-not (Test-FourPlayerInitialWeapons (InitialWeapons))) { throw 'Current pool not recognized.' } }
+Check 'old two-kind pool stays pending' { $f = InitialWeapons; $f.lootCount = 2; $f.freshSpawns = @(1,2); $f.loot = @($f.loot[0..1]); if (Test-FourPlayerInitialWeapons $f) { throw 'Obsolete pool accepted.' } }
+Check 'duplicate slipper cannot substitute for broom' { $f = InitialWeapons; $f.loot[2].kind = 'DamageBuff'; if (Test-FourPlayerInitialWeapons $f) { throw 'Duplicate kind accepted.' } }
+Check 'dropped broom cannot substitute for initial spawn' { $f = InitialWeapons; $f.loot[2].dropped = $true; if (Test-FourPlayerInitialWeapons $f) { throw 'Drop accepted as fresh.' } }
+Check 'unpublished worker pool stays pending' { if (Test-FourPlayerInitialWeapons $null) { throw 'Missing worker accepted.' } }
 Check 'independent final accounting/ranking oracle' { Assert-FourPlayerFinalScores (FinalFrame) 1 }
 Check 'incorrect actual damage rejected' { $f = FinalFrame; $f.scores[0].damage = 49; Assert-FourPlayerFinalScores $f 1 } $true
 Check 'slot tie break rejected when reversed' { $f = FinalFrame; $f.scores[2].rank = 3; $f.scores[3].rank = 2; Assert-FourPlayerFinalScores $f 1 } $true

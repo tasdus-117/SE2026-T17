@@ -35,7 +35,7 @@ function Assert-PortReleased {
 Assert-PortReleased
 $workers = @{}; $commands = @{}; $seen = @{}; $streams = @{}; $frameCaches = @{}; $observations = New-Object Collections.Generic.List[object]
 $summary = [ordered]@{ Run = $run; Commit = $ExpectedCommit; BinarySHA256 = $binaryHash; ContentSHA256 = $identity.ContentSHA256;
-    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 5; Topology = '1 host + 3 independent clients; localhost KCP';
+    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 7; Topology = '1 host + 3 independent clients; localhost KCP';
     Port = $Port; RoundsRequested = $Rounds; RoundsCompleted = 0; Result = 'Failed'; FailureCategory = ''; Error = ''; Cleanup = $false; Workers = @(); Observations = @() }
 $summary.RunnerSources = @('Invoke-FourPlayerHarness.ps1','FourPlayerHarnessChecks.ps1','FourPlayerProcessJob.cs','Test-InvokeFourPlayerHarness.ps1') |
     ForEach-Object { @{ File = ('tools/' + $_); SHA256 = (Get-FileHash (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() } }
@@ -56,7 +56,7 @@ function Frame([int]$Id) {
     $frame = Read-FourPlayerSegments $prefix $streams[$Id]
     if ($null -ne $frame) {
         if ($frame.run -ne $run -or $frame.commit -ne $ExpectedCommit -or $frame.tooling -ne $identity.ToolingSHA256 -or $frame.process -ne $workers[$Id].Id) { throw "Infrastructure: stale/wrong worker identity $Id" }
-        if ($frame.telemetryVersion -ne 2 -or $frame.reconnectProtocol -ne 5 -or $frame.sampleInterval -ne .1) { throw 'Infrastructure: obsolete telemetry/protocol; rebuild all four players.' }
+        if ($frame.telemetryVersion -ne 2 -or $frame.reconnectProtocol -ne 7 -or $frame.sampleInterval -ne .1) { throw 'Infrastructure: obsolete telemetry/protocol; rebuild all four players.' }
         if ($Id -eq 0 -and ($frame.lootCount -gt 4 -or @($frame.loot | Where-Object kind -eq 'Ammo').Count)) { throw 'Product: authoritative world weapon cap exceeded or obsolete Ammo pickup spawned.' }
         if ($frame.fault) {
             $kind = if ($frame.fault.StartsWith('Infrastructure:')) { 'Infrastructure' } else { 'Product' }
@@ -186,24 +186,22 @@ try {
         if ($victimSlot -notin @(1,2,3)) { throw 'Product: invalid client participant binding.' }
         if (@((Frame 0).scores | Where-Object { $_.kills -ne 0 -or $_.deaths -ne 0 -or $_.damage -ne 0 -or $_.life -ne 1 }).Count) { throw 'Product: new round retained old score/life.' }
         if (@((Frame 0).actors | Where-Object { $_.hasWeapon -or $_.ammo -ne 0 -or $_.durability -ne 0 -or -not $_.bindingReady }).Count) { throw 'Product: new round retained loadout or a closed baseline barrier.' }
-        Wait-State 'initial Club and Gun, two fresh world weapons on all observers' {
-            @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.lootCount -eq 2 -and $_.freshSpawns.Count -eq 2 -and
-                @($_.loot | Where-Object { $_.kind -eq 'DamageBuff' -and -not $_.dropped }).Count -eq 1 -and
-                @($_.loot | Where-Object { $_.kind -eq 'RangedWeapon' -and -not $_.dropped }).Count -eq 1 }).Count -eq 4
+        Wait-State 'initial Slipper, FishGun and Broom on all observers' {
+            @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { Test-FourPlayerInitialWeapons $_ }).Count -eq 4
         }
         $initial = (Frame 0).loot
         Pickup 1 $victimSlot (@($initial | Where-Object kind -eq 'DamageBuff')[0].netId) 'Melee' 12
         Pickup 0 0 (@($initial | Where-Object kind -eq 'RangedWeapon')[0].netId) 'Ranged' 12
         Send 0 'arrange' @{ slot = $victimSlot }
         for ($use = 1; $use -le 12; $use++) {
-            Wait-State 'club cooldown elapsed' { (Actor 1 $victimSlot).cooldown -le 0 }
+            Wait-State 'slipper cooldown elapsed' { (Actor 1 $victimSlot).cooldown -le 0 }
             Send 1 'aimed' @{ moveZ = 1 }
-            Wait-State "club accepted miss $use consumes one finite use" {
+            Wait-State "slipper accepted miss $use consumes one finite use" {
                 @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
                     @($_.actors | Where-Object { $_.slot -eq $victimSlot -and $_.durability -eq 12 - $use -and $_.hasWeapon -eq ($use -lt 12) }).Count -eq 1 }).Count -eq 4
             }
         }
-        if (@((Frame 0).actors | Where-Object hp -ne 10).Count -or @((Frame 0).scores | Where-Object damage -ne 0).Count) { throw 'Product: club miss fixture damaged a participant.' }
+        if (@((Frame 0).actors | Where-Object hp -ne 10).Count -or @((Frame 0).scores | Where-Object damage -ne 0).Count) { throw 'Product: slipper miss fixture damaged a participant.' }
         Hit $victimSlot 9 1; Observe-Impact $false (Actor 0 $victimSlot).netId
         Wait-State 'accepted bullet consumes one round' { (Actor 0 0).ammo -eq 11 }
         Hit $victimSlot 8 2 'throw'; Observe-Impact $true (Actor 0 $victimSlot).netId
@@ -244,7 +242,8 @@ try {
                 if ($kill -eq 4) {
                     Wait-State 'periodic replenishment reaches four world weapons' { (Frame 0).lootCount -eq 4 }
                     $fresh = @((Frame 0).freshSpawns | Sort-Object firstSeen)
-                    for ($i = 2; $i -lt $fresh.Count; $i++) {
+                    # The first three fresh weapons are initial placement, not 30s renewals.
+                    for ($i = 3; $i -lt $fresh.Count; $i++) {
                         if ($fresh[$i].firstSeen - $fresh[$i - 1].firstSeen -lt 29.85) { throw 'Product: fresh replenishment interval is below 30s beyond sampling tolerance.' }
                     }
                     $freshCount = $fresh.Count; $renewalAt = $fresh[-1].firstSeen + 30.6
