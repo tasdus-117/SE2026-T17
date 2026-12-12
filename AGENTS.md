@@ -45,6 +45,8 @@ Tập trung phát hiện các lỗi thực tế do PR gây ra hoặc làm lộ r
   - Bảo toàn giới hạn `4` người chơi/phòng, điều kiện Ready/Start tối thiểu `2` người, và các cờ CLI `--arena-*` dùng cho CI harness.
   - Với Reconnect (M4.3): phải khóa input (`ShotRequestGate` và di chuyển) cho đến khi client nhận và xác nhận (ACK) `MatchBaselineSnapshot`.
 
+- UI M6/M7 (models, maps, characters, Settings, HUD): follow [SA-UI design system](docs/ui/ui-design-system.md); preserve headless and auth guards.
+
 ### 3.3. Vòng đời Unity & Hiệu năng
 - **Đăng ký/Hủy đăng ký sự kiện đối xứng:** Mọi event đăng ký trong `OnEnable` / `Start` phải được hủy trong `OnDisable` / `OnDestroy`.
 - **Dọn dẹp tài nguyên mạng & UI:** Đóng sạch socket UDP (`LanRoomDirectoryService`), dừng coroutine/timer polling khi rời màn hình hoặc teardown scene; đặt lại input đang giữ (di chuyển/bắn) khi mất kết nối để tránh kẹt phím.

@@ -76,7 +76,7 @@ namespace SmallArena.Client.UI
         {
             if (displayedOnline == online) return;
             displayedOnline = online;
-            PocketArenaStyle.Button(lanButton, !online); PocketArenaStyle.Button(onlineButton, online);
+            PocketArenaStyle.SaButton(lanButton, !online); PocketArenaStyle.SaButton(onlineButton, online);
             if (lanButton != null) lanButton.GetComponentInChildren<TMP_Text>().text = "LAN";
             if (onlineButton != null) onlineButton.GetComponentInChildren<TMP_Text>().text = "Online";
             if (modeText != null) modeText.text = online ? "Dedicated room service" : "Play on the same local network.";
@@ -143,6 +143,10 @@ namespace SmallArena.Client.UI
                     var instance = Instantiate(rowTemplate, roomList);
                     var row = new RoomRow { Root = instance, Label = instance.transform.Find("Details").GetComponent<TextMeshProUGUI>(), Button = instance.GetComponentInChildren<Button>(true) };
                     row.Label.richText = false;
+                    PocketArenaStyle.SaButton(row.Button);
+                    var background = instance.GetComponent<Image>();
+                    if (background != null) { background.color = new Color32(30, 37, 54, 255); background.sprite = PocketArenaStyle.Rounded; background.type = Image.Type.Sliced; }
+                    if (background != null) instance.AddComponent<SaRoomCard>();
                     row.Button.onClick.AddListener(() => joinRoom?.Invoke(row.Code));
                     rows.Add(row);
                 }

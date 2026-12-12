@@ -387,10 +387,10 @@ namespace SmallArena.Tests.PlayMode
                     user.value = "ab"; password.Focus(); password.value = "short";
                     Assert.That(userError.text, Is.Empty, "Login must not show registration syntax errors.");
                     Assert.That(button.enabledSelf, Is.True, "Login readiness is nonempty credentials, not registration's minimum length.");
-                    yield return null;
+                    yield return new WaitForSecondsRealtime(.2f);
                     Assert.That(button.resolvedStyle.opacity, Is.EqualTo(1));
                     Assert.That(button.resolvedStyle.backgroundColor.b, Is.GreaterThan(.8f));
-                    Assert.That(button.resolvedStyle.color, Is.EqualTo(Color.white));
+                    Assert.That(button.resolvedStyle.color.r, Is.LessThan(.2f), "SA-UI uses dark text on bright primary actions.");
                     accountView.SelectMode(true); password.value = "x";
                     Assert.That(button.enabledSelf, Is.False); Assert.That(passwordError.text, Does.Contain("1/15"));
                     user.value = "bad!"; password.value = new string('x', 15);
@@ -636,7 +636,7 @@ namespace SmallArena.Tests.PlayMode
                                 Assert.That(scroller.Q<VisualElement>("unity-high-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
                                 var dragger = scroller.Q<VisualElement>("unity-dragger");
                                 Assert.That(dragger.resolvedStyle.backgroundColor.a, Is.EqualTo(.35f).Within(.01f));
-                                Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(3).Within(.1f));
+                                Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(8).Within(.1f));
                                 var guest = root.Q<UnityEngine.UIElements.Button>("AuthGuest"); left.ScrollTo(guest); yield return null;
                                 Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
                                 left.scrollOffset = Vector2.zero;

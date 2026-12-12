@@ -6,7 +6,12 @@ namespace SmallArena.Client.UI
     {
         [SerializeField] private LobbyRoomController lobbyController = null;
         [SerializeField] private Camera characterPreviewCamera = null;
-        private void Awake() => SceneNavigation.ShowMenuCursor();
+        private void Awake()
+        {
+            SceneNavigation.ShowMenuCursor(); SaMenuLayout.Apply(this);
+            if (GetComponent<CanvasGroup>() == null) gameObject.AddComponent<CanvasGroup>();
+            _ = ClientSettingsService.Shared;
+        }
         private void Start()
         {
             var testRunner = System.Array.Exists(System.Environment.GetCommandLineArgs(), argument => argument == "-runTests");
@@ -36,6 +41,9 @@ namespace SmallArena.Client.UI
         }
 
         public void OnTutorialClicked() => Debug.Log("Tutorial Coming Soon");
+
+        public void OnSettingsClicked()
+            => (GetComponent<SettingsOverlayView>() ?? gameObject.AddComponent<SettingsOverlayView>()).Show();
 
         public void OnLogoutClicked()
             => (ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu())?.SignOutToAuth();

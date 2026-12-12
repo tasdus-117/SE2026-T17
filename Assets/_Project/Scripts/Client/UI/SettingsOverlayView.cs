@@ -1,0 +1,141 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace SmallArena.Client.UI
+{
+    /// <summary>Scene-owned presentation settings. Never creates a panel on headless clients.</summary>
+    [DisallowMultipleComponent]
+    public sealed class SettingsOverlayView : MonoBehaviour
+    {
+        private AccountPanelResources resources;
+        private UIDocument document;
+        private ClientSettingsService settings;
+        private VisualElement list;
+        private Label infoTitle, infoDescription;
+        private DropdownField displayMode, resolutionChoice;
+        private CanvasGroup menu;
+        private bool previousInteractable, previousBlocksRaycasts;
+        private GameObject previousSelection;
+        public bool IsVisible { get; private set; }
+        public string ActiveTab { get; private set; } = "Gameplay";
+        public VisualElement Root => document != null ? document.rootVisualElement : null;
+
+        public bool Show()
+        {
+            if (!ClientAccountRuntime.CanCreateAccountView) return false;
+            if (IsVisible) return true;
+            settings = ClientSettingsService.Shared;
+            resources = new AccountPanelResources(950);
+            // A separate root avoids inheriting the profile UIDocument's panel and sorting order.
+            var host = new GameObject("SettingsDocument");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(host, gameObject.scene);
+            document = host.AddComponent<UIDocument>(); document.panelSettings = resources.Settings;
+            var root = document.rootVisualElement; root.name = "SettingsOverlay"; root.AddToClassList("sa-modal-root");
+            root.style.unityFontDefinition = FontDefinition.FromSDFFont(resources.Font);
+            var sheet = new VisualElement { name = "SettingsSheet" }; sheet.AddToClassList("sa-tabbed-sheet"); sheet.AddToClassList("sa-panel"); root.Add(sheet);
+            var heading = new Label("SETTINGS"); heading.AddToClassList("sa-sheet-title"); sheet.Add(heading);
+            var tabs = new VisualElement(); tabs.AddToClassList("sa-tab-bar"); sheet.Add(tabs);
+            foreach (var tab in new[] { "Gameplay", "Controls", "Video", "Audio" })
+            {
+                var button = new Button(() => SelectTab(tab)) { text = tab, name = "SettingsTab_" + tab };
+                button.AddToClassList("sa-btn-secondary"); tabs.Add(button);
+            }
+            var body = new VisualElement { name = "SettingsBody" }; body.AddToClassList("sa-sheet-body"); sheet.Add(body);
+            var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "SettingsList" };
+            scroll.AddToClassList("sa-settings-list"); scroll.AddToClassList("sa-scroll-dark"); body.Add(scroll); list = scroll.contentContainer;
+            var aside = new VisualElement { name = "SettingsInfo" }; aside.AddToClassList("sa-info-card"); aside.AddToClassList("sa-card"); body.Add(aside);
+            infoTitle = new Label(); infoTitle.AddToClassList("sa-info-title"); aside.Add(infoTitle);
+            infoDescription = new Label(); infoDescription.AddToClassList("sa-info-text"); aside.Add(infoDescription);
+            var footer = new VisualElement(); footer.AddToClassList("sa-sheet-footer"); sheet.Add(footer);
+            var reset = new Button(() => { settings.ResetDefaults(); SelectTab(ActiveTab); }) { text = "Reset Defaults", name = "SettingsReset" };
+            reset.AddToClassList("sa-btn-secondary"); footer.Add(reset);
+            var close = new Button(Close) { text = "Close  /  Esc", name = "SettingsClose" }; close.AddToClassList("sa-btn-primary"); footer.Add(close);
+            menu = GetComponent<CanvasGroup>(); if (menu == null) menu = gameObject.AddComponent<CanvasGroup>();
+            previousInteractable = menu.interactable; previousBlocksRaycasts = menu.blocksRaycasts;
+            menu.interactable = false; menu.blocksRaycasts = false;
+            if (UnityEngine.EventSystems.EventSystem.current != null)
+            {
+                previousSelection = UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject;
+                UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(null);
+            }
+            IsVisible = true; settings.Changed += RefreshDisplay; SelectTab(ActiveTab); close.Focus(); return true;
+        }
+        private void Update()
+        {
+            if (IsVisible && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) Close();
+        }
+        public void SelectTab(string tab)
+        {
+            if (!IsVisible || (tab != "Gameplay" && tab != "Controls" && tab != "Video" && tab != "Audio")) return;
+            ActiveTab = tab; list.Clear(); displayMode = resolutionChoice = null;
+            foreach (var button in Root.Query<Button>().ToList())
+                if (button.name.StartsWith("SettingsTab_", System.StringComparison.Ordinal))
+                    button.EnableInClassList("sa-card--selected", button.name == "SettingsTab_" + tab);
+            Describe(tab, "Changes apply immediately and are saved on this device. Reset Defaults restores presentation preferences only.");
+            switch (tab)
+            {
+                case "Gameplay":
+                    Slider("Camera FOV", "Fov", settings.FieldOfView, 60, 100, v => settings.SetFloat(ClientSetting.FieldOfView, v), "Baseline 60 degrees. Wider views show more of the arena; this never changes gameplay reach.");
+                    Toggle("Sprint Screen FX", "SprintFx", settings.SprintFx, v => settings.SetToggle(ClientToggle.SprintFx, v), "Local speed lines and sprint FOV boost. Movement speed is unchanged.");
+                    Toggle("Player Nameplates", "Nameplates", settings.Nameplates, v => settings.SetToggle(ClientToggle.Nameplates, v), "Show names above other players. Health bars remain visible.");
+                    break;
+                case "Controls":
+                    Slider("Look Sensitivity", "Sensitivity", settings.LookSensitivity, .2f, 3, v => settings.SetFloat(ClientSetting.LookSensitivity, v), "Multiplier for mouse look. Default 1.0 preserves the current camera sensitivity.");
+                    Toggle("Invert Y-Axis", "InvertY", settings.InvertY, v => settings.SetToggle(ClientToggle.InvertY, v), "Reverse vertical mouse look only.");
+                    var keys = new Label("WASD  Move\nSpace  Jump\nShift  Sprint\nLMB  Attack / Shoot\nG  Throw\nE  Pick up\nF11  Toggle Fullscreen");
+                    keys.name = "SettingsKeybinds"; keys.AddToClassList("sa-keybinds"); list.Add(keys); break;
+                case "Video":
+                    Choice("Display Mode", "Display", new[] { "Fullscreen", "Windowed" }, settings.Fullscreen ? "Fullscreen" : "Windowed", v => settings.SetDisplay(v == "Fullscreen", settings.Resolution), "Borderless fullscreen or a centered window. F11 remains available.");
+                    Choice("Resolution", "Resolution", new[] { "1280x720", "1600x900", "1920x1080" }, settings.Resolution.x + "x" + settings.Resolution.y, v => settings.SetDisplay(settings.Fullscreen, v == "1920x1080" ? new Vector2Int(1920, 1080) : v == "1600x900" ? new Vector2Int(1600, 900) : new Vector2Int(1280, 720)), "Requested output resolution, clamped to the current display.");
+                    Toggle("VSync", "VSync", settings.VSync, v => settings.SetToggle(ClientToggle.VSync, v), "Synchronize rendered frames to the display refresh rate."); break;
+                case "Audio":
+                    Slider("Master Volume %", "Master", settings.MasterVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.MasterVolume, v / 100), "Overall listening volume, including both UI and sound effects.");
+                    Slider("SFX Volume %", "Sfx", settings.SfxVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.SfxVolume, v / 100), "Gain for world AudioSources through ClientAudioChannel. No new sounds are added.");
+                    Slider("UI Volume %", "Ui", settings.UiVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.UiVolume, v / 100), "Gain for UI AudioSources through ClientAudioChannel."); break;
+            }
+        }
+        private void Describe(string title, string description) { infoTitle.text = title; infoDescription.text = description; }
+        private void Row(string title, VisualElement control, string description)
+        {
+            var row = new VisualElement { name = "SettingRow_" + control.name }; row.AddToClassList("sa-setting-row");
+            var label = new Label(title); label.AddToClassList("sa-setting-label"); row.Add(label);
+            control.AddToClassList("sa-setting-control"); row.Add(control); list.Add(row);
+            row.RegisterCallback<PointerEnterEvent>(_ => Describe(title, description));
+            row.RegisterCallback<FocusInEvent>(_ => Describe(title, description));
+        }
+        private void Slider(string title, string name, float value, float min, float max, System.Action<float> changed, string description)
+        {
+            var control = new Slider(min, max) { name = name, value = value, showInputField = true };
+            control.RegisterValueChangedCallback(e => changed(e.newValue)); Row(title, control, description);
+        }
+        private void Toggle(string title, string name, bool value, System.Action<bool> changed, string description)
+        {
+            var control = new Toggle { name = name, value = value };
+            control.RegisterValueChangedCallback(e => changed(e.newValue)); Row(title, control, description);
+        }
+        private void Choice(string title, string name, string[] choices, string value, System.Action<string> changed, string description)
+        {
+            var control = new DropdownField(new System.Collections.Generic.List<string>(choices), value) { name = name };
+            if (name == "Display") displayMode = control; else if (name == "Resolution") resolutionChoice = control;
+            control.RegisterValueChangedCallback(e => changed(e.newValue)); Row(title, control, description);
+        }
+        private void RefreshDisplay()
+        {
+            displayMode?.SetValueWithoutNotify(settings.Fullscreen ? "Fullscreen" : "Windowed");
+            resolutionChoice?.SetValueWithoutNotify(settings.Resolution.x + "x" + settings.Resolution.y);
+        }
+        public void Close()
+        {
+            if (!IsVisible) return;
+            IsVisible = false; settings.Changed -= RefreshDisplay; settings.Flush();
+            if (menu != null) { menu.interactable = previousInteractable; menu.blocksRaycasts = previousBlocksRaycasts; }
+            if (UnityEngine.EventSystems.EventSystem.current != null && previousSelection != null && previousSelection.activeInHierarchy)
+                UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(previousSelection);
+            if (document != null) { document.rootVisualElement.Clear(); document.enabled = false; Destroy(document.gameObject); document = null; }
+            resources?.Dispose(); resources = null; list = null;
+        }
+        private void OnDisable() => Close();
+        private void OnDestroy() => Close();
+    }
+}

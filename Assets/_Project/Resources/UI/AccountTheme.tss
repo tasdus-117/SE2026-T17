@@ -1,4 +1,4 @@
-@import url("unity-theme://default");
+@import url("../../UI/Styles/SmallArenaTheme.tss");
 
 .account-root { background-color: #0B1120; color: #F8FAFC; font-size: 16px; }
 .account-screen { flex-grow: 1; flex-direction: row; }
@@ -77,3 +77,27 @@
 .account-panel .unity-scroller--vertical #unity-dragger:hover { background-color: rgba(148, 163, 184, 0.65); }
 .account-panel .unity-scroller--vertical #unity-dragger:active,
 .account-panel .unity-scroller--vertical .unity-slider:active #unity-dragger { background-color: #38BDF8; }
+
+/* SA-UI compatibility overrides retain the existing auth field/layout contracts. */
+.account-root, .auth-showcase { background-color: var(--sa-bg-canvas); }
+.account-panel, .account-card { background-color: #151A26; }
+.account-card { border-width: 0; border-radius: 18px; }
+.account-card Button { border-radius: 12px; }
+.account-card Button.btn-primary { background-color: var(--sa-accent-primary); color: var(--sa-ink); }
+.account-card Button.btn-primary:hover { background-color: var(--sa-accent-mint); }
+.account-card Button.btn-primary:active { background-color: #0EA5E9; }
+.account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
+.account-tabs Button.selected { background-color: var(--sa-bg-card-hover); color: var(--sa-accent-primary); border-color: var(--sa-accent-primary); }
+.account-card .unity-text-field__input, .account-card .unity-base-text-field__input { border-radius: 8px; }
+.account-card .unity-text-field__input:focus, .account-card .unity-base-text-field__input:focus { border-color: var(--sa-accent-primary); }
+.showcase-status { color: var(--sa-accent-mint); border-color: var(--sa-accent-mint); border-radius: 999px; }
+.profile-nameplate { border-radius: 999px; border-color: var(--sa-accent-mint); padding: 12px 24px; }
+.profile-nameplate:hover, .profile-nameplate:focus { border-color: var(--sa-accent-primary); }
+.sa-player-dot { position: absolute; left: 10px; top: 24px; width: 8px; height: 8px; border-radius: 4px; background-color: var(--sa-player-1); }
+.profile-feedback { color: var(--sa-accent-mint); -unity-text-align: middle-center; }
+.profile-feedback.sa-saved { align-self: center; border-radius: 999px; padding: 2px 12px; background-color: #1E3A32; }
+.account-panel .unity-scroller--vertical #unity-tracker, .account-panel .unity-scroller--vertical #unity-dragger { border-radius: 8px; }
+.sa-keybinds { font-size: 14px; color: var(--sa-text-muted); white-space: normal; padding: 8px 12px; }
+.sa-setting-row Slider .unity-base-field__input { min-height: 24px; }
+.sa-setting-row Slider .unity-base-text-field { width: 52px; min-width: 0; }
+.sa-setting-row Slider .unity-text-field__input { min-height: 24px; padding: 2px; font-size: 12px; }

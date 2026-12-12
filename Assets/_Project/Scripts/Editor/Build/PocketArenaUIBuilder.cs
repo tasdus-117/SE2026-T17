@@ -53,6 +53,21 @@ namespace SmallArena.Tools
                 File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
             Debug.Log("Pocket Arena UI upgrade saved; gameplay objects and network bindings retained.");
         }
+        public static void UpgradeSaMenu()
+        {
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/MainMenu.unity");
+            ApplySaMenu(); EditorSceneManager.SaveScene(scene);
+            const string path = "Assets/_Project/Scenes/MainMenu.unity";
+            File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
+        private static void ApplySaMenu()
+        {
+            var controller = Object.FindAnyObjectByType<MainMenuController>();
+            SaMenuLayout.Apply(controller);
+            var settings = Find(controller.transform, "SettingsButton").GetComponent<Button>();
+            if (settings.onClick.GetPersistentEventCount() == 0)
+                UnityEditor.Events.UnityEventTools.AddPersistentListener(settings.onClick, controller.OnSettingsClicked);
+        }
         // Narrow, repeatable update for the Online Hub/lobby follow-up; do not rebuild unrelated arena art.
         public static void UpgradeOnlineLobby()
         {
@@ -181,6 +196,7 @@ namespace SmallArena.Tools
             Rect(Field<TMP_Text>(view, "errorText").transform, 480, 430, 960, 150);
             Field<TMP_Text>(view, "errorText").fontSize = 32;
             ButtonAt(view.DismissErrorButton, 690, 650, 540, 78, true); Modal(error);
+            ApplySaMenu();
             EditorSceneManager.SaveScene(scene);
         }
         private static void MenuCharacters(Transform spotlight)

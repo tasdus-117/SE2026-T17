@@ -1,0 +1,28 @@
+:root {
+    --sa-bg-canvas: #0C101A;
+    --sa-bg-panel: rgba(21, 26, 38, 0.94);
+    --sa-bg-card: #1E2536;
+    --sa-bg-card-hover: #283147;
+    --sa-accent-primary: #38BDF8;
+    --sa-accent-play: #22C55E;
+    --sa-accent-mint: #7FD1AE;
+    --sa-accent-gold: #FBBF24;
+    --sa-accent-danger: #F43F5E;
+    --sa-player-1: #38BDF8;
+    --sa-player-2: #7FD1AE;
+    --sa-player-3: #FB7185;
+    --sa-player-4: #FBBF24;
+    --sa-text: #F8FAFC;
+    --sa-text-muted: #CBD5E1;
+    --sa-ink: #0C101A;
+    --sa-border: #64748B;
+    --sa-space-1: 4px;
+    --sa-space-2: 8px;
+    --sa-space-3: 16px;
+    --sa-space-4: 24px;
+    --sa-space-5: 32px;
+    --sa-radius-input: 8px;
+    --sa-radius-button: 12px;
+    --sa-radius-card: 18px;
+    --sa-radius-pill: 999px;
+}

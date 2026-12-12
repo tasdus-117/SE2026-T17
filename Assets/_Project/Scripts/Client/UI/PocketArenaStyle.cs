@@ -51,5 +51,15 @@ namespace SmallArena.Client.UI
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
             scaler.matchWidthOrHeight = .5f;
         }
+        public static void SaButton(Button button, bool selected = false)
+        {
+            Button(button, selected);
+            if (button == null) return;
+            var colors = button.colors;
+            colors.normalColor = selected ? new Color32(56, 189, 248, 255) : new Color32(30, 37, 54, 255);
+            colors.highlightedColor = selected ? new Color32(125, 211, 252, 255) : new Color32(40, 49, 71, 255);
+            colors.selectedColor = colors.highlightedColor; colors.pressedColor = new Color32(21, 26, 38, 255);
+            button.colors = colors;
+        }
     }
 }

@@ -62,7 +62,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator MainMenu_HasThreePlayableActions_AndInputSystemMouseSupport()
+        public IEnumerator MainMenu_HasFourActions_AndInputSystemMouseSupport()
         {
             yield return LoadMainMenu();
             var canvas = Object.FindAnyObjectByType<MainMenuController>().GetComponent<Canvas>();
@@ -75,7 +75,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(canvas.GetComponent<CanvasScaler>().referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
             Assert.That(canvas.GetComponent<GraphicRaycaster>().enabled, Is.True);
             Assert.That(canvas.GetComponentsInChildren<Button>().Select(button => button.name),
-                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "LogoutButton" }));
+                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" }));
             Assert.That(ButtonNamed("SinglePlayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("MultiplayerButton").interactable, Is.True);
             Assert.That(ButtonNamed("TutorialButton").interactable, Is.False);
