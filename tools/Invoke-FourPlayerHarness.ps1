@@ -95,6 +95,7 @@ function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category =
 }
 function Send([int]$Id, [string]$Action, [hashtable]$Fields = @{}, [bool]$SkipAcknowledgement = $false) {
     if ($Action -eq 'arrange' -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(1,2,3))) { throw 'Infrastructure: combat fixture requires an explicitly observed non-host slot.' }
+    if ($Action -eq 'arrange' -and -not $Fields.ContainsKey('distance')) { $Fields['distance'] = 1.2 }
     if ($Action -eq 'loot' -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(0,1,2,3) -or -not $Fields['netId'])) { throw 'Infrastructure: pickup fixture requires owner slot and exact netId.' }
     if (-not $commands.ContainsKey($Id)) { $commands[$Id] = 0 }
     $commands[$Id]++
