@@ -26,6 +26,11 @@ namespace SmallArena.Server.Simulation
             public CombatController Combat;
             public OfflineBotBrain BotBrain;
             public CharacterController Controller;
+            public IMatchGameplayParticipant[] GameplayParticipants;
+            public IMatchGameplayParticipant[] InputParticipants;
+            public bool PermissionsInitialized;
+            public bool LastCanAct;
+            public bool LastInputAllowed;
         }
 
         private GameManager gameManager;
@@ -152,25 +157,40 @@ namespace SmallArena.Server.Simulation
         private void RegisterCombatant(int slot, GameObject root, bool isBot, bool isRuntimeSpawned)
         {
             var health = root.GetComponent<Health>();
-            var combat = root.GetComponent<CombatController>() ?? root.AddComponent<CombatController>();
             var controller = root.GetComponent<CharacterController>();
             OfflineBotBrain brain = null;
+            CombatController combat;
+            IMatchGameplayParticipant[] gameplayParticipants = null;
+            IMatchGameplayParticipant[] inputParticipants = null;
 
             if (isBot)
             {
                 var hitMove = root.GetComponent<OfflineHitMovement>();
                 if (hitMove != null) hitMove.enabled = false;
                 if (root.GetComponent<FallDamage>() == null) root.AddComponent<FallDamage>();
-                combat.ConfigureBotDriver(pickupTemplate, arenaFloor != null ? arenaFloor.transform : null);
                 brain = root.GetComponent<OfflineBotBrain>() ?? root.AddComponent<OfflineBotBrain>();
+                combat = root.GetComponent<CombatController>() ?? root.AddComponent<CombatController>();
+                combat.ConfigureBotDriver(pickupTemplate, arenaFloor != null ? arenaFloor.transform : null, brain);
                 brain.Configure(this, slot, isRuntimeSpawned, health, combat);
                 var visual = root.GetComponentInChildren<IOfflineVisualRefresh>();
                 visual?.RefreshOfflineSources();
             }
             else
             {
+                combat = root.GetComponent<CombatController>() ?? root.AddComponent<CombatController>();
                 combat.TargetLayerMaskValue = (1 << 7) | (1 << 8);
                 combat.ConfigurePickupTemplate(pickupTemplate, arenaFloor != null ? arenaFloor.transform : null);
+                var components = root.GetComponents<MonoBehaviour>();
+                var gameplayList = new List<IMatchGameplayParticipant>(4);
+                var inputList = new List<IMatchGameplayParticipant>(2);
+                for (var i = 0; i < components.Length; i++)
+                {
+                    if (!(components[i] is IMatchGameplayParticipant participant) || participant is OfflineLootRespawnController) continue;
+                    if (participant is ICombatInputSource) inputList.Add(participant);
+                    else gameplayList.Add(participant);
+                }
+                gameplayParticipants = gameplayList.ToArray();
+                inputParticipants = inputList.ToArray();
             }
 
             health.DamageAuthority = RouteDamage;
@@ -185,7 +205,9 @@ namespace SmallArena.Server.Simulation
                 Health = health,
                 Combat = combat,
                 BotBrain = brain,
-                Controller = controller
+                Controller = controller,
+                GameplayParticipants = gameplayParticipants,
+                InputParticipants = inputParticipants
             };
             combatants.Add(entry);
             byHealth[health] = entry;
@@ -338,19 +360,35 @@ namespace SmallArena.Server.Simulation
                 var alive = p != null && p.LifeState == ParticipantLifeState.Alive && !c.Health.IsDead;
                 var canAct = inProgress && alive;
 
-                if (c.Controller != null) c.Controller.enabled = alive;
+                if (c.Controller != null && c.Controller.enabled != alive) c.Controller.enabled = alive;
                 if (c.BotBrain != null)
                 {
-                    c.BotBrain.SetGameplayAllowed(canAct);
-                    c.Combat?.SetGameplayAllowed(canAct);
+                    if (!c.PermissionsInitialized || c.LastCanAct != canAct)
+                    {
+                        c.LastCanAct = canAct;
+                        c.BotBrain.SetGameplayAllowed(canAct);
+                        c.Combat?.SetGameplayAllowed(canAct);
+                        c.PermissionsInitialized = true;
+                    }
                 }
                 else
                 {
-                    var components = c.Root.GetComponents<MonoBehaviour>();
                     var inputAllowed = Session.Phase != MatchLifecyclePhase.Ended;
-                    for (var j = 0; j < components.Length; j++)
-                        if (components[j] is IMatchGameplayParticipant participant && !(participant is OfflineLootRespawnController))
-                            participant.SetGameplayAllowed(participant is ICombatInputSource ? inputAllowed : canAct);
+                    if (!c.PermissionsInitialized || c.LastCanAct != canAct)
+                    {
+                        c.LastCanAct = canAct;
+                        var gp = c.GameplayParticipants;
+                        if (gp != null)
+                            for (var j = 0; j < gp.Length; j++) gp[j].SetGameplayAllowed(canAct);
+                    }
+                    if (!c.PermissionsInitialized || c.LastInputAllowed != inputAllowed)
+                    {
+                        c.LastInputAllowed = inputAllowed;
+                        var ip = c.InputParticipants;
+                        if (ip != null)
+                            for (var j = 0; j < ip.Length; j++) ip[j].SetGameplayAllowed(inputAllowed);
+                    }
+                    c.PermissionsInitialized = true;
                 }
             }
         }

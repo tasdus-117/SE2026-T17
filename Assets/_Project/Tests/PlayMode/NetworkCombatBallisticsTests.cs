@@ -614,6 +614,10 @@ namespace SmallArena.Tests.PlayMode
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab");
             var config = new SerializedObject(prefab.GetComponent<ServerMatchLifecycleController>());
             Assert.That(config.FindProperty("enableRangedWeapons").boolValue, Is.True);
+            Assert.That(config.FindProperty("countdownSeconds").floatValue, Is.EqualTo(10f));
+            Assert.That(config.FindProperty("respawnSeconds").floatValue, Is.EqualTo(4f));
+            Assert.That(config.FindProperty("targetKills").intValue, Is.EqualTo(0));
+            Assert.That(config.FindProperty("stageCount").intValue, Is.EqualTo(MatchStageRules.TotalStages));
             yield break;
         }
         private static NetworkLootItem Dropped() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.IsDroppedWeapon);

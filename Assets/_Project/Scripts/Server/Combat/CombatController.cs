@@ -90,11 +90,12 @@ namespace SmallArena.Player
             var previous = CurrentDamage; loadout = value;
             if (previous != CurrentDamage) OnDamageChanged?.Invoke(CurrentDamage);
         }
-        public void ConfigureBotDriver(WeaponPickup template, Transform parent = null)
+        public void ConfigureBotDriver(WeaponPickup template, Transform parent = null, ISprintStateSource sprint = null)
         {
             IsBotControlled = true;
             inputHandler = null;
             inputSource = null;
+            sprintSource = sprint ?? GetComponent<ISprintStateSource>();
             targetLayerMask = (1 << 7) | (1 << 8);
             ConfigurePickupTemplate(template, parent);
         }

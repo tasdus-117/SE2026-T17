@@ -291,6 +291,43 @@ namespace SmallArena.Tests.PlayMode
             InputSystem.Update();
         }
 
+        [UnityTest]
+        public IEnumerator ReviewRegressions_CameraUpwardAimReachable_AndAllBotsBindSprintAndCachedParticipants()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            // 1) CameraAim.TryDirection3D must stay horizontal at default 30-deg / downward 65-deg pitch,
+            //    and produce positive upward Y at ThirdPersonCameraController's 5-deg minimum pitch.
+            var camGo = new GameObject("AimCheckCam");
+            var cam = camGo.AddComponent<Camera>();
+            try
+            {
+                cam.transform.rotation = Quaternion.Euler(30f, 0f, 0f);
+                Assert.That(SmallArena.Client.CameraAim.TryDirection3D(cam, out var neutralAim), Is.True);
+                Assert.That(neutralAim.y, Is.EqualTo(0f));
+
+                cam.transform.rotation = Quaternion.Euler(65f, 0f, 0f);
+                Assert.That(SmallArena.Client.CameraAim.TryDirection3D(cam, out var downAim), Is.True);
+                Assert.That(downAim.y, Is.EqualTo(0f));
+
+                cam.transform.rotation = Quaternion.Euler(5f, 0f, 0f);
+                Assert.That(SmallArena.Client.CameraAim.TryDirection3D(cam, out var upAim), Is.True);
+                Assert.That(upAim.y, Is.GreaterThan(0.15f), "Tilting to 5-deg minimum pitch must allow upward headshot aim.");
+            }
+            finally { Object.DestroyImmediate(camGo); }
+
+            // 2) Offline player caches gameplay participants once; all 3 bots bind their OfflineBotBrain sprint source.
+            Assert.That(coordinator.Combatants[0].GameplayParticipants, Is.Not.Null.And.Not.Empty);
+            Assert.That(coordinator.Combatants[0].InputParticipants, Is.Not.Null.And.Not.Empty);
+            var sprintField = typeof(CombatController).GetField("sprintSource",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            for (var slot = 1; slot <= 3; slot++)
+            {
+                var boundSprint = sprintField.GetValue(coordinator.Combatants[slot].Combat);
+                Assert.That(boundSprint, Is.SameAs(coordinator.Combatants[slot].BotBrain),
+                    $"Bot {slot} must bind its OfflineBotBrain as ISprintStateSource for sprint throw speed.");
+            }
+        }
+
         private static void Teleport(GameObject entity, Vector3 position)
         {
             var cc = entity.GetComponent<CharacterController>();

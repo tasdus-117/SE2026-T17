@@ -155,12 +155,13 @@ MonoBehaviour:
   enableRangedWeapons: 1
   matchStatePrefab: {fileID: 8002964854329307603, guid: f30a7151bcffbc6448055d1b8a0a3897, type: 3}
   matchDurationSeconds: 180
-  countdownSeconds: 3
-  respawnSeconds: 3
+  countdownSeconds: 10
+  respawnSeconds: 4
   maximumLives: 0
   spawnGraceSeconds: 10
-  targetKills: 5
+  targetKills: 0
   postMatchSeconds: 10
+  stageCount: 5
 --- !u!114 &8500310001
 MonoBehaviour:
   m_ObjectHideFlags: 0
