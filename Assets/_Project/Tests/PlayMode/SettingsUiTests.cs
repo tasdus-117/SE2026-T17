@@ -169,6 +169,45 @@ namespace SmallArena.Tests.PlayMode
                 settings.SetFloat(ClientSetting.FieldOfView, fov); settings.SetToggle(ClientToggle.Nameplates, names);
             }
         }
+        [Test]
+        public void Keybinds_RebindCompositeDetectConflictsPersistAndReset()
+        {
+            var prefix = "SettingsUiTests.Keybinds." + Guid.NewGuid().ToString("N") + ".";
+            try
+            {
+                using (var kb = new ClientKeybindService(prefix))
+                {
+                    var up = ClientKeybindService.Entries[0];
+                    var down = ClientKeybindService.Entries[1];
+                    var jump = ClientKeybindService.Entries[4];
+                    Assert.That(kb.GetEffectivePath(up), Is.EqualTo("<Keyboard>/w"));
+                    Assert.That(kb.TrySetBinding(jump, "<Keyboard>/escape", out var reservedErr), Is.False);
+                    Assert.That(reservedErr, Does.Contain("reserved"));
+                    Assert.That(kb.TrySetBinding(up, "<Keyboard>/space", out var conflictErr), Is.False);
+                    Assert.That(conflictErr, Does.Contain("Jump"));
+                    Assert.That(kb.GetEffectivePath(up), Is.EqualTo("<Keyboard>/w"));
+                    Assert.That(kb.TrySetBinding(up, "<Keyboard>/i", out var okErr), Is.True, okErr);
+                    Assert.That(kb.GetEffectivePath(up), Is.EqualTo("<Keyboard>/i"));
+                    Assert.That(kb.GetEffectivePath(down), Is.EqualTo("<Keyboard>/s"));
+                }
+                using (var reloaded = new ClientKeybindService(prefix))
+                {
+                    Assert.That(reloaded.GetEffectivePath(ClientKeybindService.Entries[0]), Is.EqualTo("<Keyboard>/i"));
+                    Assert.That(reloaded.GetEffectivePath(ClientKeybindService.Entries[1]), Is.EqualTo("<Keyboard>/s"));
+                    reloaded.ResetDefaults();
+                    Assert.That(reloaded.GetEffectivePath(ClientKeybindService.Entries[0]), Is.EqualTo("<Keyboard>/w"));
+                }
+            }
+            finally { PlayerPrefs.DeleteKey(prefix + "Keybinds"); PlayerPrefs.Save(); }
+        }
+        [Test]
+        public void WeaponIconCatalog_MapsUnarmedAndEverySupportedWeapon()
+        {
+            Assert.That(WeaponIconCatalog.KeyFor(false, SmallArena.Domain.WeaponMode.Melee, SmallArena.Domain.WeaponKind.Slipper), Is.EqualTo(WeaponIconCatalog.FistKey));
+            Assert.That(WeaponIconCatalog.KeyFor(true, SmallArena.Domain.WeaponMode.Melee, SmallArena.Domain.WeaponKind.Slipper), Is.EqualTo(WeaponIconCatalog.SlipperKey));
+            Assert.That(WeaponIconCatalog.KeyFor(true, SmallArena.Domain.WeaponMode.Melee, SmallArena.Domain.WeaponKind.Broom), Is.EqualTo(WeaponIconCatalog.BroomKey));
+            Assert.That(WeaponIconCatalog.KeyFor(true, SmallArena.Domain.WeaponMode.Ranged, SmallArena.Domain.WeaponKind.FishGun), Is.EqualTo(WeaponIconCatalog.FishGunKey));
+        }
     }
 }
 #endif

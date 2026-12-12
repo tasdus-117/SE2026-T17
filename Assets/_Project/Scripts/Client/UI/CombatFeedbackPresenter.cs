@@ -34,9 +34,10 @@ namespace SmallArena.Client.UI
         private readonly Collider[] nearbyLoot = new Collider[32];
         private double nextPickupQuery;
         public string PickupText => pickupPrompt != null ? pickupPrompt.text : "";
-        private Image injury, remaining;
+        private Image injury, remaining, weaponIcon;
         private Sprite usageSprite;
         private GameObject usageBar;
+        public string ActiveWeaponIconKey { get; private set; } = WeaponIconCatalog.FistKey;
         private NetworkHealth health;
         private NetworkCombat networkCombat;
         private ICombatPresentationSource combat, configuredCombat;
@@ -158,10 +159,17 @@ namespace SmallArena.Client.UI
                 lastMaximum = combat.MaximumUses; lastEquipped = combat.HasEquippedWeapon;
                 usageBar.SetActive(lastEquipped);
                 remaining.fillAmount = lastMaximum > 0 ? Mathf.Clamp01((float)lastUses / lastMaximum) : 0;
-                if (!lastEquipped) weaponLabel.SetText("UNARMED | E: pick up");
-                else if (lastMode == WeaponMode.Ranged) weaponLabel.SetText("FISH GUN | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
-                else if (lastKind == WeaponKind.Broom) weaponLabel.SetText("BROOM | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
-                else weaponLabel.SetText("SLIPPER | {0}/{1} | G: throw", (float)lastUses, lastMaximum);
+                ActiveWeaponIconKey = WeaponIconCatalog.KeyFor(lastEquipped, lastMode, lastKind);
+                if (weaponIcon != null)
+                {
+                    var sprite = WeaponIconCatalog.Load(ActiveWeaponIconKey);
+                    weaponIcon.sprite = sprite;
+                    weaponIcon.enabled = sprite != null;
+                }
+                if (!lastEquipped) weaponLabel.SetText("UNARMED");
+                else if (lastMode == WeaponMode.Ranged) weaponLabel.SetText("FISH GUN | {0}/{1}", (float)lastUses, lastMaximum);
+                else if (lastKind == WeaponKind.Broom) weaponLabel.SetText("BROOM | {0}/{1}", (float)lastUses, lastMaximum);
+                else weaponLabel.SetText("SLIPPER | {0}/{1}", (float)lastUses, lastMaximum);
             }
             var tenth = Mathf.CeilToInt((float)combat.CooldownRemaining * 10);
             if (lastTenth != tenth) { lastTenth = tenth; cooldown.SetText("Cooldown: {0:1}s", tenth / 10f); }
@@ -212,20 +220,37 @@ namespace SmallArena.Client.UI
             pickupPrompt.fontSize = 28; pickupPrompt.alignment = TextAlignmentOptions.Center; pickupPrompt.color = PocketArenaStyle.Text;
             var loadout = new GameObject("Loadout panel", typeof(RectTransform), typeof(Image)); loadout.transform.SetParent(canvas.transform, false);
             var loadoutRect = loadout.GetComponent<RectTransform>(); loadoutRect.anchorMin = loadoutRect.anchorMax = loadoutRect.pivot = Vector2.right;
-            loadoutRect.anchoredPosition = new Vector2(-48, 48); loadoutRect.sizeDelta = new Vector2(560, 168);
-            loadout.GetComponent<Image>().color = PocketArenaStyle.Surface; loadout.GetComponent<Image>().raycastTarget = false;
-            loadout.GetComponent<Image>().sprite = PocketArenaStyle.Rounded; loadout.GetComponent<Image>().type = Image.Type.Sliced;
+            loadoutRect.anchoredPosition = new Vector2(-48, 48); loadoutRect.sizeDelta = new Vector2(440, 132);
+            var loadoutImg = loadout.GetComponent<Image>();
+            loadoutImg.color = PocketArenaStyle.Surface; loadoutImg.raycastTarget = false;
+            loadoutImg.sprite = PocketArenaStyle.Angular; loadoutImg.type = Image.Type.Sliced;
+            PocketArenaStyle.EnsureBorder(loadout, PocketArenaStyle.Border);
+
+            var iconSlot = new GameObject("WeaponIconSlot", typeof(RectTransform), typeof(Image)); iconSlot.transform.SetParent(loadout.transform, false);
+            var slotRect = iconSlot.GetComponent<RectTransform>(); slotRect.anchorMin = slotRect.anchorMax = slotRect.pivot = new Vector2(0, 0.5f);
+            slotRect.anchoredPosition = new Vector2(18, 0); slotRect.sizeDelta = new Vector2(88, 88);
+            var slotImg = iconSlot.GetComponent<Image>();
+            slotImg.color = PocketArenaStyle.Header; slotImg.sprite = PocketArenaStyle.Angular; slotImg.type = Image.Type.Sliced; slotImg.raycastTarget = false;
+            PocketArenaStyle.EnsureBorder(iconSlot, PocketArenaStyle.Border);
+
+            var iconGo = new GameObject("WeaponIcon", typeof(RectTransform), typeof(Image)); iconGo.transform.SetParent(iconSlot.transform, false);
+            var iconRect = iconGo.GetComponent<RectTransform>(); iconRect.anchorMin = Vector2.zero; iconRect.anchorMax = Vector2.one;
+            iconRect.offsetMin = new Vector2(6, 6); iconRect.offsetMax = new Vector2(-6, -6);
+            weaponIcon = iconGo.GetComponent<Image>(); weaponIcon.preserveAspect = true; weaponIcon.raycastTarget = false;
+            var initialSprite = WeaponIconCatalog.Load(WeaponIconCatalog.FistKey);
+            weaponIcon.sprite = initialSprite; weaponIcon.enabled = initialSprite != null;
+
             marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(110, 50)); marker.alignment = TextAlignmentOptions.Center;
             var crosshair = Label("Crosshair", new Vector2(.5f, .5f), Vector2.zero, new Vector2(30, 30));
             crosshair.SetText("+"); crosshair.alignment = TextAlignmentOptions.Center;
-            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-72, 110), new Vector2(510, 60));
-            weaponLabel.fontSize = 32; weaponLabel.alignment = TextAlignmentOptions.MidlineRight; weaponLabel.color = PocketArenaStyle.Text;
-            cooldown = Label("Cooldown", Vector2.right, new Vector2(-72, 62), new Vector2(510, 40));
-            cooldown.fontSize = 26; cooldown.alignment = TextAlignmentOptions.MidlineRight; cooldown.color = PocketArenaStyle.Muted;
+            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-68, 108), new Vector2(300, 46));
+            weaponLabel.fontSize = 26; weaponLabel.fontStyle = FontStyles.Bold; weaponLabel.alignment = TextAlignmentOptions.MidlineRight; weaponLabel.color = PocketArenaStyle.Text;
+            cooldown = Label("Cooldown", Vector2.right, new Vector2(-68, 66), new Vector2(300, 32));
+            cooldown.fontSize = 20; cooldown.alignment = TextAlignmentOptions.MidlineRight; cooldown.color = PocketArenaStyle.Muted;
             usageBar = new GameObject("Weapon uses", typeof(RectTransform), typeof(Image)); usageBar.transform.SetParent(canvas.transform, false);
             var barRect = usageBar.GetComponent<RectTransform>(); barRect.anchorMin = barRect.anchorMax = barRect.pivot = Vector2.right;
-            barRect.anchoredPosition = new Vector2(-72, 192); barRect.sizeDelta = new Vector2(510, 12);
-            var background = usageBar.GetComponent<Image>(); background.color = PocketArenaStyle.Raised; background.raycastTarget = false;
+            barRect.anchoredPosition = new Vector2(-68, 156); barRect.sizeDelta = new Vector2(300, 8);
+            var background = usageBar.GetComponent<Image>(); background.color = PocketArenaStyle.Header; background.raycastTarget = false;
             var fill = new GameObject("Remaining", typeof(RectTransform), typeof(Image)); fill.transform.SetParent(usageBar.transform, false);
             var fillRect = fill.GetComponent<RectTransform>(); fillRect.anchorMin = Vector2.zero; fillRect.anchorMax = Vector2.one;
             fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;

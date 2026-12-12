@@ -21,6 +21,9 @@
     --sa-ink: #0B131C;
     --sa-border: #344859;
     --sa-border-subtle: rgba(145, 163, 179, 0.3);
+    --sa-cancel-bg: #20252B;
+    --sa-cancel-hover: #2B3139;
+    --sa-cancel-pressed: #171B20;
     --sa-space-1: 4px;
     --sa-space-2: 8px;
     --sa-space-3: 16px;

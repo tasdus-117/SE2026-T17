@@ -13,8 +13,26 @@ namespace SmallArena.Client.UI
         private IHealthSource source;
         private Action<int, int> listener;
         private uint generation;
+        private Image fillImage;
+        private bool styled;
         public Slider HealthBar => healthBar;
         public string HealthText => healthText.text;
+        private void EnsureStyle()
+        {
+            if (styled) return;
+            styled = true;
+            var panelImg = GetComponent<Image>();
+            if (panelImg != null)
+            {
+                panelImg.color = PocketArenaStyle.Surface;
+                panelImg.sprite = PocketArenaStyle.Angular;
+                panelImg.type = Image.Type.Sliced;
+                PocketArenaStyle.EnsureBorder(gameObject, PocketArenaStyle.Border);
+            }
+            if (healthBar != null && healthBar.fillRect != null)
+                fillImage = healthBar.fillRect.GetComponent<Image>();
+            if (healthText != null) healthText.color = PocketArenaStyle.Text;
+        }
         public void Bind(IHealthSource health)
         {
             Unsubscribe();
@@ -41,9 +59,12 @@ namespace SmallArena.Client.UI
         private void OnDisable() => Unsubscribe();
         private void Changed(int current, int max)
         {
+            EnsureStyle();
             healthBar.maxValue = max;
             healthBar.SetValueWithoutNotify(current);
             healthText.text = $"HP: {current}/{max}";
+            if (fillImage != null)
+                fillImage.color = (max > 0 && current > 0 && current <= max * 0.3f) ? PocketArenaStyle.Error : PocketArenaStyle.Health;
         }
         private void OnDestroy() => Unsubscribe();
     }

@@ -20,6 +20,9 @@ namespace SmallArena.Client.UI
         public static readonly Color Ink = new Color32(11, 19, 28, 255);             // #0B131C
         public static readonly Color Health = new Color32(107, 169, 154, 255);       // #6BA99A
         public static readonly Color Error = new Color32(239, 100, 100, 255);        // #EF6464
+        public static readonly Color Cancel = new Color32(32, 37, 43, 255);          // #20252B
+        public static readonly Color CancelHover = new Color32(43, 49, 57, 255);     // #2B3139
+        public static readonly Color CancelPressed = new Color32(23, 27, 32, 255);   // #171B20
 
         private static Sprite rounded;
         private static Sprite angular;
@@ -119,6 +122,21 @@ namespace SmallArena.Client.UI
             if (button == null) return;
             var outline = button.GetComponent<Outline>();
             if (outline != null) outline.effectColor = selected ? AccentHover : Border;
+        }
+
+        public static void CancelButton(Button button)
+        {
+            if (button == null) return;
+            Button(button, false);
+            var colors = button.colors;
+            colors.normalColor = Cancel;
+            colors.highlightedColor = CancelHover;
+            colors.selectedColor = CancelHover;
+            colors.pressedColor = CancelPressed;
+            button.colors = colors;
+            EnsureBorder(button.gameObject, Border);
+            foreach (var label in button.GetComponentsInChildren<TMP_Text>(true))
+                label.color = Text;
         }
 
         public static Outline EnsureBorder(GameObject target, Color? color = null)

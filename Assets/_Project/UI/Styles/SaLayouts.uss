@@ -2,15 +2,15 @@
 .sa-split-showcase { flex-grow: 1; flex-direction: row; background-color: var(--sa-bg-canvas); }
 .sa-split-panel { width: 380px; min-width: 380px; max-width: 420px; }
 .sa-stage-preview { flex-grow: 1; min-width: 0; min-height: 0; overflow: hidden; }
-.sa-modal-root { flex-grow: 1; align-items: center; justify-content: center; background-color: rgba(4, 8, 16, 0.86); color: var(--sa-text); font-size: 16px; }
+.sa-modal-root { flex-grow: 1; align-items: center; justify-content: center; background-color: rgba(11, 19, 28, 0.90); color: var(--sa-text); font-size: 16px; }
 .sa-tabbed-sheet { width: 92%; max-width: 1020px; height: 90%; max-height: 640px; min-height: 0; padding: 24px; }
 .sa-sheet-header { flex-direction: row; justify-content: space-between; align-items: center; flex-shrink: 0; margin-bottom: 8px; }
-.sa-sheet-title { font-size: 28px; -unity-font-style: bold; }
+.sa-sheet-title { font-size: 28px; -unity-font-style: bold; letter-spacing: 2px; margin-bottom: 12px; }
 .sa-tab-bar { flex-direction: row; flex-shrink: 0; margin-bottom: 16px; }
 .sa-tab-bar Button { flex-grow: 1; min-width: 0; }
 .sa-sheet-body { flex-grow: 1; min-height: 0; flex-direction: row; }
 .sa-settings-list { flex-grow: 1; min-width: 0; }
 .sa-info-card { width: 28%; min-width: 180px; padding: 16px; margin-left: 16px; }
-.sa-info-title { color: var(--sa-accent-mint); font-size: 18px; -unity-font-style: bold; white-space: normal; margin-bottom: 16px; }
-.sa-info-text { color: var(--sa-text-muted); font-size: 15px; white-space: normal; }
+.sa-info-title { color: var(--sa-accent-coral); font-size: 18px; -unity-font-style: bold; white-space: normal; margin-bottom: 12px; }
+.sa-info-text { color: var(--sa-text-muted); font-size: 14px; white-space: normal; }
 .sa-sheet-footer { flex-direction: row; justify-content: space-between; flex-shrink: 0; margin-top: 16px; }

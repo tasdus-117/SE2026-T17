@@ -39,10 +39,11 @@ namespace SmallArena.Client.UI
         private bool? startReady;
         [SerializeField] private TextMeshProUGUI startReasonText = null;
         public string StartReason { get; private set; } = "";
+        private bool roomStyled;
         public void SetOnlineSession(bool online) => onlineSession = online;
         public string DisplayedRoomCode => roomCode;
         public Button CopyCodeButton => copyCodeButton;
-        private void OnEnable() { if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode); }
+        private void OnEnable() { if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode); ApplyRoomTheme(); }
         private void OnDisable() { if (copyCodeButton != null) copyCodeButton.onClick.RemoveListener(CopyCode); ResetLeaderNotice(); }
         private void Update()
         {
@@ -127,6 +128,7 @@ namespace SmallArena.Client.UI
             connectionPanel.SetActive(!inRoom && GetComponent<MultiplayerHubView>() == null);
             var enteredRoom = inRoom && !roomPanel.activeSelf;
             roomPanel.SetActive(inRoom);
+            if (inRoom) ApplyRoomTheme();
             hostButton.interactable = joinButton.interactable = !connecting;
             address.interactable = !connecting;
             statusText.text = status;
@@ -186,6 +188,41 @@ namespace SmallArena.Client.UI
             if (startReasonText != null) startReasonText.text = StartReason;
             if (snapshot.Phase == LobbyPhase.Loading) membersText.text += "\n\nStarting match...";
             if (enteredRoom && EventSystem.current != null) EventSystem.current.SetSelectedGameObject(readyButton.gameObject);
+        }
+
+        private void ApplyRoomTheme()
+        {
+            if (roomStyled || roomPanel == null) return;
+            roomStyled = true;
+            var root = roomPanel.transform;
+            var bg = roomPanel.GetComponent<Image>();
+            if (bg != null) bg.color = PocketArenaStyle.Background;
+            var header = root.Find("RoomHeader");
+            if (header == null)
+            {
+                header = new GameObject("RoomHeader", typeof(RectTransform), typeof(Image)).transform;
+                header.SetParent(root, false); header.SetAsFirstSibling();
+                var img = header.GetComponent<Image>(); img.color = PocketArenaStyle.Header; img.raycastTarget = false;
+                SaMenuLayout.Anchor(header, 0f, 0f, 1f, 0.14f);
+                var accent = new GameObject("RoomAccent", typeof(RectTransform), typeof(Image)).transform;
+                accent.SetParent(header, false); accent.GetComponent<Image>().color = PocketArenaStyle.Accent;
+                accent.GetComponent<Image>().raycastTarget = false;
+                SaMenuLayout.Anchor(accent, 0.04f, 0.25f, 0.044f, 0.75f);
+            }
+            var slots = root.Find("PlayerSlots");
+            if (slots != null)
+            {
+                for (var i = 0; i < slots.childCount; i++)
+                {
+                    var card = slots.GetChild(i);
+                    var img = card.GetComponent<Image>();
+                    if (img != null) { img.color = (i % 2 == 0) ? PocketArenaStyle.Surface : PocketArenaStyle.Raised; img.sprite = PocketArenaStyle.Angular; img.type = Image.Type.Sliced; }
+                    PocketArenaStyle.EnsureBorder(card.gameObject, PocketArenaStyle.Border);
+                }
+            }
+            if (copyCodeButton != null) { PocketArenaStyle.SaButton(copyCodeButton, false); PocketArenaStyle.EnsureBorder(copyCodeButton.gameObject, PocketArenaStyle.Border); }
+            if (readyButton != null) PocketArenaStyle.SaButton(readyButton, true);
+            if (leaveButton != null) PocketArenaStyle.CancelButton(leaveButton);
         }
     }
 }
