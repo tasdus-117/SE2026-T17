@@ -95,6 +95,7 @@ namespace SmallArena.Client.UI
             connectionPanel.SetActive(false);
             roomPanel.SetActive(false);
             GetComponent<MultiplayerHubController>()?.Hide();
+            GetComponent<MainMenuController>()?.SetPreviewCameraActive(true);
             var play = menuCard.GetComponentsInChildren<Button>().FirstOrDefault(button => button.name == "SinglePlayerButton");
             if (EventSystem.current != null && play != null) EventSystem.current.SetSelectedGameObject(play.gameObject);
         }
@@ -122,6 +123,7 @@ namespace SmallArena.Client.UI
         {
             var inRoom = snapshot.Phase != LobbyPhase.Offline;
             menuCard.SetActive(false);
+            GetComponent<MainMenuController>()?.SetPreviewCameraActive(false);
             connectionPanel.SetActive(!inRoom && GetComponent<MultiplayerHubView>() == null);
             var enteredRoom = inRoom && !roomPanel.activeSelf;
             roomPanel.SetActive(inRoom);

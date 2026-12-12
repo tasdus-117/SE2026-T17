@@ -25,7 +25,7 @@ Use dark text on cyan/green actions, light text on dark surfaces. Minimum 44px i
 
 | Archetype | Contract | Reference |
 |---|---|---|
-| Stage-Hub | Balanced two-column stage (~38–42% left column, ~58–62% right stage), compact overhead inline nameplate above grounded character artwork, unified dark-slate vertical left action stack (no top-left mode pill) | MainMenu: `Single Player`, `Multiplayer`, `Settings`, `Logout` share the unified left stack and dark-slate style |
+| Stage-Hub | Full-width `#0B131C` header (`SMALL ARENA` wordmark, identity, `Settings`, `Logout`), left cinematic action panel (`ENTER THE ARENA` / `FIGHT. SURVIVE.` / coral `#ED7657` `MULTIPLAYER`, dark `SINGLE PLAYER`, visible `TUTORIAL · COMING SOON`) with readability gradient, large right-side 3D character stage with editable nameplate centered beneath the character | MainMenu (Cinematic Character) & Split-Panel Multiplayer Hub (`40%` actions / `60%` structured 4-segment public room browser) |
 | Split-Showcase | 380–420px left form card, 6px arrowless dark scrollbar, remaining space for model/map showcase and bottom status pills | AuthMenu retains Username/Password, explicit Guest selection and existing showcase illustration |
 | Tabbed-Sheet | Centered sheet at most 1020×640px; pill tabs; two-column 48px setting rows on left, description card on right, footer actions | Settings: Gameplay, Controls, Video, Audio |
 

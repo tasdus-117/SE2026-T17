@@ -57,19 +57,21 @@ namespace SmallArena.Tests.PlayMode
             OpenPanel(); var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
             hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>();
-            ClientAuthOnlineHubTests_SceneFlows.AssertNoHubAuthButtons(screen);
+            Assert.That(screen.SignInButton, Is.Not.Null);
+            Assert.That(screen.SignInButton.gameObject.activeInHierarchy, Is.True);
+            Assert.That(screen.SwitchToLanButton, Is.Not.Null);
             Assert.That(screen.HostButton.interactable || screen.JoinCodeButton.interactable, Is.False);
             Assert.That(screen.StatusText, Does.Contain("Sign in"));
             Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
             screen.HostButton.onClick.Invoke(); screen.JoinCodeButton.onClick.Invoke();
             Assert.That(paths.Contains("/v1/rooms/allocate"), Is.False);
             hub.SelectLan();
-            Assert.That(screen.HostButton.interactable && screen.JoinCodeButton.interactable, Is.True);
+            Assert.That(screen.HostButton.interactable, Is.True);
             Assert.That(screen.DirectConnect, Is.Not.Null);
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
             if (!ClientAccountRuntime.CanCreateAccountView) { AssertNoAccountVisuals(); yield break; }
-            Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
-            GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            hub.SelectOnline();
+            screen.SignInButton.onClick.Invoke();
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu"
                 && Object.FindAnyObjectByType<ClientAccountView>() != null);
             var document = Object.FindAnyObjectByType<UIDocument>();
@@ -463,15 +465,16 @@ namespace SmallArena.Tests.PlayMode
                         Assert.That(GameObject.Find(name).GetComponent<UnityEngine.UI.Button>().IsInteractable(), Is.True, name);
                     Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
                     hub.SelectLan();
-                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
-                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
+                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN").IgnoreCase);
+                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("ONLINE").IgnoreCase);
                     var lanColor = hubView.LanButton.colors.normalColor;
                     Assert.That(lanColor, Is.Not.EqualTo(hubView.OnlineButton.colors.normalColor));
                     hub.SelectOnline();
-                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN"));
-                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Online"));
+                    Assert.That(hubView.LanButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("LAN").IgnoreCase);
+                    Assert.That(hubView.OnlineButton.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("ONLINE").IgnoreCase);
                     Assert.That(hubView.OnlineButton.colors.normalColor, Is.EqualTo(lanColor));
                     AssertNoHubAuthButtons(hubView);
+                    Assert.That(hubView.SignInButton.gameObject.activeInHierarchy, Is.True);
                     Assert.That(hubView.HostButton.interactable, Is.False);
                     Assert.That(hubView.StatusText, Does.Contain("Sign in"));
                     if (!ClientAccountRuntime.CanCreateAccountView)
@@ -526,7 +529,6 @@ namespace SmallArena.Tests.PlayMode
             {
                 var label = button.GetComponentInChildren<TMPro.TMP_Text>(true)?.text;
                 Assert.That(label, Is.Not.EqualTo("Logout")); Assert.That(label, Is.Not.EqualTo("Switch Account"));
-                Assert.That(label, Is.Not.EqualTo("Sign In / Register")); Assert.That(label, Is.Not.EqualTo("Sign In"));
             }
         }
 
@@ -562,12 +564,12 @@ namespace SmallArena.Tests.PlayMode
                 var artwork = view.GetComponentsInChildren<UnityEngine.UI.RawImage>(true);
                 var target = Array.Find(artwork, image => image.name == "CharacterArtwork"); var corners = new Vector3[4];
                 target.rectTransform.GetWorldCorners(corners);
-                var top = RectTransformUtility.WorldToScreenPoint(null, corners[1]);
-                var bound = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(top.x, Screen.height-top.y));
+                var bottom = RectTransformUtility.WorldToScreenPoint(null, corners[0]);
+                var bound = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(bottom.x, Screen.height - bottom.y));
                 var plate = root.Q<VisualElement>("CharacterNameplate");
                 Assert.That(plate.ClassListContains("sa-pill"), Is.False);
                 Assert.That(plate.Q(className: "sa-player-dot"), Is.Null);
-                Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(bound.y + 4));
+                Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(bound.y - 4));
                 runtime.Store.EnterGuestMode(); yield return null;
                 Assert.That(field.value, Is.EqualTo("Guest")); Assert.That(field.isReadOnly, Is.True);
                 view.Save(); Assert.That(backend.ProfileUpdates, Is.EqualTo(1));

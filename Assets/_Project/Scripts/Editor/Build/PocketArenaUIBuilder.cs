@@ -67,6 +67,46 @@ namespace SmallArena.Tools
             var settings = Find(controller.transform, "SettingsButton").GetComponent<Button>();
             if (settings.onClick.GetPersistentEventCount() == 0)
                 UnityEditor.Events.UnityEventTools.AddPersistentListener(settings.onClick, controller.OnSettingsClicked);
+            UpgradeCharacterStage();
+        }
+        private static void UpgradeCharacterStage()
+        {
+            var stage = GameObject.Find("MenuCharacterStage");
+            if (stage == null) return;
+            var player = stage.transform.Find("PreviewPlayer");
+            if (player != null) { player.localPosition = new Vector3(-.35f, 0.24f, 0.2f); player.localRotation = Quaternion.Euler(0, -16, 0); player.localScale = Vector3.one * 1.42f; }
+            var bot = stage.transform.Find("PreviewBot");
+            if (bot != null) { bot.localPosition = new Vector3(1.15f, -0.14f, -.55f); bot.localRotation = Quaternion.Euler(0, 22, 0); bot.localScale = Vector3.one * 0.82f; }
+            var island = stage.transform.Find("PreviewIsland");
+            if (island == null)
+            {
+                var obj = GameObject.CreatePrimitive(PrimitiveType.Cylinder); obj.name = "PreviewIsland";
+                obj.transform.SetParent(stage.transform, false);
+                Object.DestroyImmediate(obj.GetComponent<Collider>());
+                var floorMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/FloorSlate.mat");
+                if (floorMat != null) obj.GetComponent<Renderer>().sharedMaterial = floorMat;
+                obj.layer = 5; island = obj.transform;
+            }
+            island.localPosition = new Vector3(0.25f, -1.32f, -0.1f);
+            island.localScale = new Vector3(3.8f, 0.22f, 3.2f);
+            var key = stage.transform.Find("Preview key")?.GetComponent<Light>();
+            if (key != null) { key.intensity = 1.6f; key.color = new Color(1f, .95f, .86f); key.transform.rotation = Quaternion.Euler(32, -28, 0); }
+            var fill = stage.transform.Find("Preview fill")?.GetComponent<Light>();
+            if (fill != null) { fill.name = "Preview rim"; fill.intensity = 0.9f; fill.color = new Color(.93f, .46f, .34f); fill.transform.rotation = Quaternion.Euler(18, 155, 0); }
+            var camera = stage.GetComponentInChildren<Camera>();
+            if (camera != null)
+            {
+                var renderers = stage.GetComponentsInChildren<Renderer>();
+                if (renderers.Length > 0)
+                {
+                    var bounds = renderers[0].bounds;
+                    foreach (var r in renderers.Skip(1)) bounds.Encapsulate(r.bounds);
+                    camera.transform.position = bounds.center + new Vector3(0, .15f, 7);
+                    camera.transform.LookAt(bounds.center);
+                    camera.orthographic = true;
+                    camera.orthographicSize = Mathf.Max(bounds.extents.y, bounds.extents.x / 1.25f) * 1.12f;
+                }
+            }
         }
         // Narrow, repeatable update for the Online Hub/lobby follow-up; do not rebuild unrelated arena art.
         public static void UpgradeOnlineLobby()
@@ -220,9 +260,9 @@ namespace SmallArena.Tools
                 for (var slot = 0; slot < 2; slot++)
                 {
                     var model = Object.Instantiate(prefab, stage.transform); model.name = slot == 0 ? "PreviewPlayer" : "PreviewBot";
-                    model.transform.localPosition = slot == 0 ? new Vector3(-.6f, 0, 0) : new Vector3(1.05f, -.25f, -.3f);
-                    model.transform.localRotation = Quaternion.Euler(0, slot == 0 ? -18 : 15, 0);
-                    model.transform.localScale = Vector3.one * (slot == 0 ? 1.3f : .85f);
+                    model.transform.localPosition = slot == 0 ? new Vector3(-.35f, 0.05f, 0.2f) : new Vector3(1.15f, -.28f, -.55f);
+                    model.transform.localRotation = Quaternion.Euler(0, slot == 0 ? -16 : 22, 0);
+                    model.transform.localScale = Vector3.one * (slot == 0 ? 1.42f : .82f);
                     var visual = model.GetComponent<SmallArena.Client.Presentation.BeanVisual>();
                     var data = new SerializedObject(visual);
                     var material = data.FindProperty("slotMaterials").GetArrayElementAtIndex(slot).objectReferenceValue as Material;
@@ -233,12 +273,21 @@ namespace SmallArena.Tools
                     foreach (var collider in model.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(collider);
                     foreach (var node in model.GetComponentsInChildren<Transform>(true)) node.gameObject.layer = 5;
                 }
+                // Stylized floating island plinth + ground contact shadow (pure decorative meshes, no colliders).
+                var floorMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/FloorSlate.mat");
+                var island = GameObject.CreatePrimitive(PrimitiveType.Cylinder); island.name = "PreviewIsland";
+                island.transform.SetParent(stage.transform, false);
+                island.transform.localPosition = new Vector3(0.25f, -1.18f, -0.1f);
+                island.transform.localScale = new Vector3(3.8f, 0.22f, 3.2f);
+                Object.DestroyImmediate(island.GetComponent<Collider>());
+                if (floorMat != null) island.GetComponent<Renderer>().sharedMaterial = floorMat;
+                island.layer = 5;
                 var key = new GameObject("Preview key").AddComponent<Light>(); key.transform.SetParent(stage.transform, false);
-                key.type = LightType.Directional; key.intensity = 1.5f; key.color = new Color(1, .96f, .86f);
-                key.cullingMask = 1 << 5; key.transform.rotation = Quaternion.Euler(35, -25, 0);
-                var fill = new GameObject("Preview fill").AddComponent<Light>(); fill.transform.SetParent(stage.transform, false);
-                fill.type = LightType.Directional; fill.intensity = .7f; fill.color = new Color(.76f, .88f, 1);
-                fill.cullingMask = 1 << 5; fill.transform.rotation = Quaternion.Euler(20, 150, 0);
+                key.type = LightType.Directional; key.intensity = 1.6f; key.color = new Color(1f, .95f, .86f);
+                key.cullingMask = 1 << 5; key.transform.rotation = Quaternion.Euler(32, -28, 0);
+                var rim = new GameObject("Preview rim").AddComponent<Light>(); rim.transform.SetParent(stage.transform, false);
+                rim.type = LightType.Directional; rim.intensity = 0.9f; rim.color = new Color(.93f, .46f, .34f);
+                rim.cullingMask = 1 << 5; rim.transform.rotation = Quaternion.Euler(18, 155, 0);
             }
             var camera = stage.GetComponentInChildren<Camera>();
             if (camera == null) { camera = new GameObject("Menu preview camera").AddComponent<Camera>(); camera.transform.SetParent(stage.transform, false); }

@@ -1,3 +1,5 @@
+using System.Threading;
+using TMPro;
 using UnityEngine;
 
 namespace SmallArena.Client.UI
@@ -6,31 +8,87 @@ namespace SmallArena.Client.UI
     {
         [SerializeField] private LobbyRoomController lobbyController = null;
         [SerializeField] private Camera characterPreviewCamera = null;
+        private ClientAccountRuntime accountRuntime;
+        private TMP_Text headerIdentity;
+        private int identityDirty;
+        private bool previewAllowed = true;
+
         private void Awake()
         {
             SceneNavigation.ShowMenuCursor(); SaMenuLayout.Apply(this);
             if (GetComponent<CanvasGroup>() == null) gameObject.AddComponent<CanvasGroup>();
             _ = ClientSettingsService.Shared;
+            foreach (var label in GetComponentsInChildren<TMP_Text>(true))
+                if (label.name == "HeaderIdentity") { headerIdentity = label; break; }
         }
+
         private void Start()
         {
             var testRunner = System.Array.Exists(System.Environment.GetCommandLineArgs(), argument => argument == "-runTests");
             if (AuthMenuController.RedirectUnsignedMainMenu(testRunner)) { gameObject.SetActive(false); return; }
             if (ClientAccountRuntime.CanCreateAccountView && GetComponent<MainMenuProfileView>() == null)
                 gameObject.AddComponent<MainMenuProfileView>();
+            BindIdentity();
         }
 
         private void OnEnable()
         {
             SceneNavigation.ShowMenuCursor();
-            if (characterPreviewCamera != null)
-                characterPreviewCamera.enabled = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+            ApplyPreviewCameraState();
+            BindIdentity();
         }
+
+        private void Update()
+        {
+            if (Interlocked.Exchange(ref identityDirty, 0) != 0) RefreshIdentity();
+        }
+
         private void OnDisable()
         {
+            UnbindIdentity();
             if (characterPreviewCamera == null) return;
             characterPreviewCamera.enabled = false;
             if (characterPreviewCamera.targetTexture != null) characterPreviewCamera.targetTexture.Release();
+        }
+
+        private void OnDestroy() => UnbindIdentity();
+
+        public void SetPreviewCameraActive(bool active)
+        {
+            previewAllowed = active;
+            ApplyPreviewCameraState();
+        }
+
+        private void ApplyPreviewCameraState()
+        {
+            if (characterPreviewCamera == null) return;
+            characterPreviewCamera.enabled = previewAllowed
+                && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+        }
+
+        private void BindIdentity()
+        {
+            var runtime = ClientAccountRuntime.Instance;
+            if (runtime == null || ReferenceEquals(accountRuntime, runtime)) { RefreshIdentity(); return; }
+            UnbindIdentity();
+            accountRuntime = runtime;
+            accountRuntime.Store.Changed += QueueIdentityRefresh;
+            RefreshIdentity();
+        }
+
+        private void UnbindIdentity()
+        {
+            if (!ReferenceEquals(accountRuntime, null)) accountRuntime.Store.Changed -= QueueIdentityRefresh;
+            accountRuntime = null;
+        }
+
+        private void QueueIdentityRefresh() => Interlocked.Exchange(ref identityDirty, 1);
+
+        private void RefreshIdentity()
+        {
+            if (headerIdentity == null) return;
+            var name = accountRuntime?.Store.Current?.DisplayName;
+            headerIdentity.text = string.IsNullOrEmpty(name) ? "GUEST" : name;
         }
 
         public void OnSinglePlayerClicked() => SceneNavigation.LoadSinglePlayer();

@@ -47,7 +47,7 @@ namespace SmallArena.Client.UI
             root.style.flexGrow = 1; root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("profile-root");
             plate = new VisualElement { name = "CharacterNameplate" }; plate.AddToClassList("profile-nameplate"); root.Add(plate);
-            nameField = new TextField("Display name") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
+            nameField = new TextField("DISPLAY NAME") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
             plate.Add(nameField);
             feedback = new Label { name = "DisplayNameFeedback", enableRichText = false }; feedback.AddToClassList("profile-feedback"); plate.Add(feedback);
             nameField.RegisterValueChangedCallback(_ => { feedback.text = ""; feedback.RemoveFromClassList("sa-saved"); savedUntil = 0; nameField.RemoveFromClassList("invalid"); });
@@ -63,6 +63,7 @@ namespace SmallArena.Client.UI
             if (!saving && (session == null || focused == null || focused != nameField && !nameField.Contains(focused)))
                 nameField.SetValueWithoutNotify(session?.DisplayName ?? "Guest");
             nameField.isReadOnly = session == null || runtime.Auth == null || runtime.Auth.IsEndingSession || saving;
+            nameField.label = nameField.isReadOnly ? "GUEST" : "DISPLAY NAME  [EDIT]";
             if (session == null) { savedUntil = 0; feedback.RemoveFromClassList("sa-saved"); feedback.text = "Sign in to edit your Online name"; }
         }
         private void LateUpdate()
@@ -77,13 +78,16 @@ namespace SmallArena.Client.UI
             var root = document.rootVisualElement;
             if (root.panel == null) return;
             artwork.GetWorldCorners(corners);
-            var left = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[1]);
-            var right = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[2]);
-            var top = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2((left.x + right.x) * .5f, Screen.height - left.y));
-            var width = Mathf.Clamp(right.x - left.x - 24, 200f, 240f);
+            var bottomLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[0]);
+            var bottomRight = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[3]);
+            var bottom = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2((bottomLeft.x + bottomRight.x) * .5f, Screen.height - bottomLeft.y));
+            var width = Mathf.Clamp(bottomRight.x - bottomLeft.x - 24, 220f, 280f);
             var height = plate.layout.height;
             if (float.IsNaN(height) || height <= 0) height = 84;
-            plate.style.width = width; plate.style.left = top.x - width * .5f; plate.style.top = Mathf.Max(8, top.y - height - 8);
+            var maxTop = Mathf.Max(8f, root.layout.height - height - 42f);
+            plate.style.width = width;
+            plate.style.left = bottom.x - width * .5f;
+            plate.style.top = Mathf.Clamp(bottom.y + 8f, 8f, maxTop);
         }
         public async void Save()
         {

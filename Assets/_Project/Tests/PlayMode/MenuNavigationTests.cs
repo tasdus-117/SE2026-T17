@@ -75,21 +75,20 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(canvas.GetComponent<CanvasScaler>().referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
             Assert.That(canvas.GetComponent<GraphicRaycaster>().enabled, Is.True);
             Assert.That(canvas.GetComponentsInChildren<Button>().Select(button => button.name),
-                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" }));
+                Is.EquivalentTo(new[] { "SinglePlayerButton", "MultiplayerButton", "TutorialButton", "SettingsButton", "LogoutButton" }));
             Assert.That(canvas.GetComponentsInChildren<Transform>(true).Any(t => t.name == "ArenaModeSummary"), Is.False);
-            var orderedButtons = new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" }.Select(ButtonNamed).ToArray();
-            for (var i = 0; i < orderedButtons.Length; i++)
-            {
-                var rect = (RectTransform)orderedButtons[i].transform;
-                Assert.That(rect.anchoredPosition.x, Is.EqualTo(((RectTransform)orderedButtons[0].transform).anchoredPosition.x));
-                Assert.That(rect.sizeDelta, Is.EqualTo(((RectTransform)orderedButtons[0].transform).sizeDelta));
-                Assert.That(orderedButtons[i].colors.normalColor, Is.EqualTo(orderedButtons[0].colors.normalColor));
-                if (i > 0) Assert.That(rect.anchoredPosition.y, Is.LessThan(((RectTransform)orderedButtons[i - 1].transform).anchoredPosition.y));
-            }
-            Assert.That(ButtonNamed("SinglePlayerButton").interactable, Is.True);
-            Assert.That(ButtonNamed("MultiplayerButton").interactable, Is.True);
-            Assert.That(ButtonNamed("TutorialButton").interactable, Is.False);
-            Assert.That(ButtonNamed("TutorialButton").gameObject.activeInHierarchy, Is.False, "Unimplemented actions stay out of player navigation.");
+            var multi = ButtonNamed("MultiplayerButton");
+            var single = ButtonNamed("SinglePlayerButton");
+            var tutorial = ButtonNamed("TutorialButton");
+            Assert.That(multi.interactable, Is.True);
+            Assert.That(single.interactable, Is.True);
+            Assert.That(tutorial.interactable, Is.False);
+            Assert.That(tutorial.gameObject.activeInHierarchy, Is.True, "Tutorial visibly indicates Coming Soon.");
+            Assert.That(tutorial.GetComponentInChildren<TMPro.TMP_Text>().text, Does.Contain("COMING SOON"));
+            Assert.That(((RectTransform)multi.transform).anchorMax.y, Is.GreaterThan(((RectTransform)single.transform).anchorMax.y));
+            Assert.That(((RectTransform)single.transform).anchorMax.y, Is.GreaterThan(((RectTransform)tutorial.transform).anchorMax.y));
+            Assert.That(multi.colors.normalColor, Is.EqualTo(PocketArenaStyle.Accent));
+            Assert.That(single.colors.normalColor, Is.EqualTo(PocketArenaStyle.Surface));
             Assert.That(ButtonNamed("LogoutButton").interactable, Is.True);
             Assert.That(ButtonNamed("LogoutButton").GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Logout"));
             Assert.That(ButtonNamed("LogoutButton").onClick.GetPersistentMethodName(0), Is.EqualTo("OnLogoutClicked"));
