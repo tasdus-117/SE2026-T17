@@ -41,7 +41,7 @@ namespace SmallArena.Client.Verification
         [Serializable] private sealed class Member { public int ConnectionId, SlotIndex; public bool IsReady, IsHost; }
         [Serializable] private sealed class Snapshot
         {
-            public string run, commit, tooling, unity, scene, room, phase, session, winner, fault, roomCode;
+            public string run, commit, tooling, unity, scene, room, phase, session, winner, fault, roomCode, entryProbe;
             public int process, localSlot = -1, sequence, command, avatars, identities, lootCount, feedCount, serverConnections;
             public bool connected, server, moveActive, reconnecting, reconnectFailed, baselineReady;
             public int reconnectAttempts;
@@ -214,6 +214,9 @@ namespace SmallArena.Client.Verification
                 phase = state != null ? state.Phase.ToString() : "None", session = state != null ? state.SessionId : "",
                 winner = state != null ? state.WinnerParticipantId : "", fault = fault ?? "", sequence = ++sample, command = lastCommand,
                 roomCode = manager != null ? manager.CurrentRoomCode : "",
+                entryProbe = entered ? "entered" : "singleton=" + (NetworkManager.singleton != null)
+                    + ";roots=" + string.Join(",", FindObjectsByType<ArenaNetworkManager>(FindObjectsInactive.Include, FindObjectsSortMode.None).Select(m => m.name + ":" + m.gameObject.activeInHierarchy + ":" + m.enabled))
+                    + ";menu=" + (FindAnyObjectByType<MainMenuController>() != null) + ";hub=" + (FindAnyObjectByType<MultiplayerHubView>() != null),
                 // Full event history is in combat JSONL; keep frequent snapshots bounded.
                 loot = items, freshSpawns = freshSpawns.Values.OrderBy(l => l.firstSeen).ToArray(), actionCount = actions.Count,
                 actions = actions.Skip(Math.Max(0, actions.Count - 16)).ToArray(),
