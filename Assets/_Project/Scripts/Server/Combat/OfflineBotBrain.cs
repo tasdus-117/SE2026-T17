@@ -178,13 +178,9 @@ namespace SmallArena.Server.Combat
                 {
                     var toPickup = HorizontalDelta(transform.position, pickup.transform.position);
                     var dist = toPickup.magnitude;
-                    if (dist <= pickup.InteractionRadius - 0.1f)
+                    if (!pickup.CanCollect(transform.position) || !combat.TryPickupNearby())
                     {
-                        combat.TryPickupNearby();
-                    }
-                    else
-                    {
-                        moveDir = toPickup / dist;
+                        moveDir = dist > 0.001f ? toPickup / dist : Vector3.zero;
                         wantsSprint = dist > 2.2f;
                         return;
                     }
@@ -392,26 +388,29 @@ namespace SmallArena.Server.Combat
 
             if (desired.sqrMagnitude < 0.0001f) return Vector3.zero;
 
-            var probeX = pos.x + desired.x * 1.6f;
-            var probeZ = pos.z + desired.z * 1.6f;
+            // Check the maximum next physics step; a long lookahead strands pickups near safe edges.
+            var nextStep = MoveSpeed * (float)SprintRules.SpeedMultiplier * Time.fixedDeltaTime;
+            var probeX = pos.x + desired.x * nextStep;
+            var probeZ = pos.z + desired.z * nextStep;
             if (!island.Contains(probeX, probeZ, EdgeSafeMargin))
             {
                 var inward = new Vector3((float)island.CenterX - pos.x, 0f, (float)island.CenterZ - pos.z).normalized;
                 desired = (desired * 0.35f + inward * 0.95f).normalized;
-                if (!island.Contains(pos.x + desired.x * 1.5f, pos.z + desired.z * 1.5f, EdgeSafeMargin))
+                if (!island.Contains(pos.x + desired.x * nextStep, pos.z + desired.z * nextStep, EdgeSafeMargin))
                     desired = inward;
             }
 
-            // Steer around rocks and trees on layer 6.
+            // Probe the actor's width so a clear center ray cannot steer its capsule into a rock.
             var waist = pos + new Vector3(0f, 0.25f, 0f);
-            if (Physics.Raycast(waist, desired, ObstacleProbeDistance, 1 << 6, QueryTriggerInteraction.Ignore))
+            var probeRadius = character.radius + character.skinWidth;
+            if (Physics.SphereCast(waist, probeRadius, desired, out _, ObstacleProbeDistance, 1 << 6, QueryTriggerInteraction.Ignore))
             {
                 var right = new Vector3(desired.z, 0f, -desired.x);
                 var left = -right;
-                var rightClear = !Physics.Raycast(waist, right, ObstacleProbeDistance, 1 << 6, QueryTriggerInteraction.Ignore)
-                    && island.Contains(pos.x + right.x * 1.5f, pos.z + right.z * 1.5f, EdgeSafeMargin);
-                var leftClear = !Physics.Raycast(waist, left, ObstacleProbeDistance, 1 << 6, QueryTriggerInteraction.Ignore)
-                    && island.Contains(pos.x + left.x * 1.5f, pos.z + left.z * 1.5f, EdgeSafeMargin);
+                var rightClear = !Physics.SphereCast(waist, probeRadius, right, out _, ObstacleProbeDistance, 1 << 6, QueryTriggerInteraction.Ignore)
+                    && island.Contains(pos.x + right.x * nextStep, pos.z + right.z * nextStep, EdgeSafeMargin);
+                var leftClear = !Physics.SphereCast(waist, probeRadius, left, out _, ObstacleProbeDistance, 1 << 6, QueryTriggerInteraction.Ignore)
+                    && island.Contains(pos.x + left.x * nextStep, pos.z + left.z * nextStep, EdgeSafeMargin);
 
                 if (strafeSign > 0f && rightClear) desired = (right * 0.85f + desired * 0.25f).normalized;
                 else if (leftClear) desired = (left * 0.85f + desired * 0.25f).normalized;

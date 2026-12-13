@@ -391,6 +391,78 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator BotKeepsApproachingPickupUntilCollectionSucceeds()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            EnterOfflineStage(1); coordinator.AdvanceClockForTesting(10.1); yield return null;
+            player.GetComponent<OfflineLootRespawnController>().enabled = false;
+            var bot = coordinator.Combatants[1];
+            var island = ArenaTerrain.Islands[1];
+            var position = new Vector3((float)island.CenterX, (float)ArenaTerrain.Height(island.CenterX, island.CenterZ) + 1.05f, (float)island.CenterZ);
+            Teleport(bot.Root, position);
+            var pickup = WeaponPickup.Create(null, position + new Vector3(1.35f, -1f, 0), CombatPickupKind.DamageBuff);
+            Physics.SyncTransforms();
+            Assert.That(pickup.CanCollect(position), Is.False, "Horizontal proximity alone does not put a ground weapon in the actor's 3D interaction radius.");
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(OfflineBotBrain).GetField("patrolTarget", flags).SetValue(bot.BotBrain, position + Vector3.left * 4);
+            typeof(OfflineBotBrain).GetField("nextPatrolAt", flags).SetValue(bot.BotBrain, Time.timeAsDouble + 10);
+            typeof(OfflineBotBrain).GetField("nextActionThinkAt", flags).SetValue(bot.BotBrain, Time.timeAsDouble + 10);
+            var decide = typeof(OfflineBotBrain).GetMethod("DecideBehavior", flags);
+            var decision = new object[] { Time.timeAsDouble, Vector3.zero, false, false };
+            decide.Invoke(bot.BotBrain, decision);
+            Assert.That(((Vector3)decision[1]).x, Is.GreaterThan(.99f), "Keep closing the pickup gap instead of switching to patrol after a rejected collection.");
+            Assert.That(pickup.IsCollected, Is.False);
+            Teleport(bot.Root, pickup.transform.position + Vector3.up);
+            Physics.SyncTransforms();
+            decide.Invoke(bot.BotBrain, decision);
+            Assert.That(pickup.IsCollected, Is.True);
+            Assert.That(bot.Combat.EquippedKind, Is.EqualTo(WeaponKind.Slipper));
+        }
+
+        [UnityTest]
+        public IEnumerator BotAvoidsRockThatClipsItsCapsuleOutsideTheCenterRay()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            var bot = coordinator.Combatants[1];
+            ClearObstaclesAround(Vector3.zero, 10);
+            var position = new Vector3(0, 2, 0);
+            Teleport(bot.Root, position);
+            var rock = GameObject.CreatePrimitive(PrimitiveType.Cube); rock.layer = 6;
+            rock.transform.position = position + new Vector3(.7f, .25f, 1);
+            rock.transform.localScale = new Vector3(.5f, 2, .5f);
+            Physics.SyncTransforms();
+            try
+            {
+                Assert.That(Physics.Raycast(position + Vector3.up * .25f, Vector3.forward, 1.4f, 1 << 6), Is.False);
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var steering = typeof(OfflineBotBrain).GetMethod("ApplyIslandAndObstacleSteering", flags);
+                var decision = new object[] { Vector3.forward, Time.timeAsDouble, false };
+                var direction = (Vector3)steering.Invoke(bot.BotBrain, decision);
+                Assert.That(Mathf.Abs(direction.x) > .1f || (bool)decision[2], Is.True,
+                    "An obstacle touching the capsule must trigger avoidance even when its center ray is clear.");
+            }
+            finally { Object.Destroy(rock); }
+        }
+
+        [UnityTest]
+        public IEnumerator BotCanApproachPickupNearCliffWhileItsNextStepStaysSafe()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            var bot = coordinator.Combatants[1];
+            var island = ArenaTerrain.Islands[0];
+            ClearObstaclesAround(Vector3.zero, 30);
+            var position = new Vector3((float)(island.CenterX + island.RadiusAt(0) - 2.65), 2, (float)island.CenterZ);
+            Teleport(bot.Root, position);
+            Assert.That(island.Contains(position.x + .16, position.z, 1.65), Is.True);
+            Assert.That(island.Contains(position.x + 1.6, position.z, 1.65), Is.False);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var steering = typeof(OfflineBotBrain).GetMethod("ApplyIslandAndObstacleSteering", flags);
+            var decision = new object[] { Vector3.right, Time.timeAsDouble, false };
+            var direction = (Vector3)steering.Invoke(bot.BotBrain, decision);
+            Assert.That(direction.x, Is.GreaterThan(.99f), "A distant cliff probe must not reverse a safe next step toward a reachable ground weapon.");
+        }
+
+        [UnityTest]
         public IEnumerator BotsUsePermittedCombatActionsAcrossEveryIslandThroughTheSharedRuntime()
         {
             yield return LoadOfflineMatch(freezeBots: false);
@@ -410,7 +482,8 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(attacks[stage], Is.EqualTo(beforePrep), "Bots cannot execute during preparation.");
                 coordinator.AdvanceClockForTesting(6.4); yield return null;
                 for (var frame = 0; frame < 3600 && attacks[stage] == 0; frame++) yield return null;
-                Assert.That(attacks[stage], Is.GreaterThan(0), $"Stage {stage}: phase={coordinator.Phase}, pickups={player.GetComponent<SmallArena.Server.Combat.OfflineLootRespawnController>().ActivePickupCount}, bots=" + string.Join(";", coordinator.Combatants.Skip(1).Select(c => $"{c.Root.transform.position} hp={c.Health.CurrentHealth} weapon={c.Combat.EquippedKind} uses={c.Combat.RemainingUses} placed={c.Placed} can={c.Combat.CanInteract}")));
+                Assert.That(attacks[stage], Is.GreaterThan(0), $"Stage {stage}: phase={coordinator.Phase}, pickups={player.GetComponent<SmallArena.Server.Combat.OfflineLootRespawnController>().ActivePickupCount}, bots=" + string.Join(";", coordinator.Combatants.Skip(1).Select(c => $"{c.Root.transform.position} hp={c.Health.CurrentHealth} weapon={c.Combat.EquippedKind} uses={c.Combat.RemainingUses} placed={c.Placed} can={c.Combat.CanInteract}"))
+                    + ", ground=" + string.Join(";", WeaponPickup.ActivePickups.Where(p => p != null && !p.IsCollected && !p.IsFlying).Select(p => $"{p.Kind}@{p.transform.position}")));
                 foreach (var actor in coordinator.Combatants)
                 {
                     var participant = coordinator.Session.ByParticipant(actor.ParticipantId);
