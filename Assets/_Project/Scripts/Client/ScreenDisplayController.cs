@@ -52,12 +52,27 @@ namespace SmallArena.Client
                 var area = display.workArea;
                 available = area.width > 0 && area.height > 0 ? new Vector2Int(area.width, area.height) : new Vector2Int(nativeWidth, nativeHeight);
             }
-            LastRequestedResolution = LastRequestedFullscreen ? new Vector2Int(nativeWidth, nativeHeight)
-                : WindowedResolutionFor(available.x, available.y);
+            RequestDisplay(LastRequestedFullscreen, LastRequestedFullscreen ? new Vector2Int(nativeWidth, nativeHeight)
+                : WindowedResolutionFor(available.x, available.y));
+        }
+        public void RequestDisplay(bool fullscreen, Vector2Int resolution)
+        {
+            LastRequestedFullscreen = fullscreen;
+            var width = Display.main.systemWidth; var height = Display.main.systemHeight;
+            if (Application.platform == RuntimePlatform.WindowsPlayer && !Application.isBatchMode)
+            {
+                var display = Screen.mainWindowDisplayInfo;
+                if (display.width > 0 && display.height > 0) { width = display.width; height = display.height; }
+                if (!fullscreen && display.workArea.width > 0 && display.workArea.height > 0)
+                { width = display.workArea.width; height = display.workArea.height; }
+            }
+            LastRequestedResolution = new Vector2Int(Mathf.Clamp(resolution.x, 1, Mathf.Max(1, width)),
+                Mathf.Clamp(resolution.y, 1, Mathf.Max(1, height)));
             LastRequestedMode = LastRequestedFullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
             if (centering != null) { StopCoroutine(centering); centering = null; }
             Screen.SetResolution(LastRequestedResolution.x, LastRequestedResolution.y, LastRequestedMode);
-            if (moveWindow && !LastRequestedFullscreen) centering = StartCoroutine(CenterAfterResize());
+            if (Application.platform == RuntimePlatform.WindowsPlayer && !Application.isBatchMode && !LastRequestedFullscreen)
+                centering = StartCoroutine(CenterAfterResize());
             FullscreenRequested?.Invoke(LastRequestedFullscreen);
         }
         private IEnumerator CenterAfterResize()

@@ -93,7 +93,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(allocation.Endpoint().Port, Is.EqualTo(7778));
                 transport.ConnectResumeVirtual(leader);
                 yield return Until(() => NetworkServer.connections.ContainsKey(leader));
-                transport.SendFromVirtual(leader, new DedicatedRoomAdmissionRequest { Claim = new RoomOwnerClaim {
+                transport.SendFromVirtual(leader, new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion, Claim = new RoomOwnerClaim {
                     Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = allocation.roomId,
                     RequestId = Guid.NewGuid().ToString("N"), RoomOwnerKey = allocation.ownerKey } });
                 allocation.ownerKey = null;

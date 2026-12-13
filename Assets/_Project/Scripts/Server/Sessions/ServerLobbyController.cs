@@ -115,7 +115,7 @@ namespace SmallArena.Server.Sessions
             if (manager.IsDedicatedServer && (OwnerClaimPending && (!claim.HasValue || !ownerKey.Verify(claim.Value.RoomInstanceId, claim.Value.RoomOwnerKey, now))
                 || claim.HasValue && (ownerKey == null || ownerKey.IsClaimed)))
             { manager.RejectRoomConnection(connection, "Room owner claim rejected."); return; }
-            if (!room.TryJoin(connection.connectionId, connection == NetworkServer.localConnection, identity))
+            if (!room.TryJoin(connection.connectionId, connection == NetworkServer.localConnection, identity, manager.GuestDisplayName(connection)))
             {
                 manager.RejectRoomConnection(connection, room.Count >= LobbyRoom.Capacity
                     ? LobbyLimits.FullReason : "The match has already started.");

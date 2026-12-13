@@ -80,6 +80,7 @@ namespace SmallArena.Client
             manager.ClientAllocateRoom = Allocate;
             manager.ClientJoinTicket = Ticket;
             manager.ClientOnlineError = () => LastError;
+            manager.ClientDisplayName = () => Store.Current?.DisplayName ?? "Guest";
             Configure(target.ClientDirectoryUrl);
         }
         private void Configure(string url)
@@ -167,7 +168,7 @@ namespace SmallArena.Client
         private void Unbind()
         {
             if (manager == null) return;
-            manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null;
+            manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null; manager.ClientDisplayName = null;
             manager = null;
         }
         private void OnDestroy()

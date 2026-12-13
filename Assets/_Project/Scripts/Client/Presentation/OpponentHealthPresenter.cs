@@ -16,6 +16,8 @@ namespace SmallArena.Client.Presentation
             owner.transform.localPosition = new Vector3(0, 2.3f, 0);
             bar = owner.GetComponent<NetworkHealthBarView>();
             bar.Bind(GetComponent<NetworkHealth>());
+            var template = owner.GetComponentInChildren<TMPro.TMP_Text>();
+            if (template != null) owner.AddComponent<PlayerNameplateView>().Bind(GetComponent<NetworkHealth>(), template);
         }
         public override void OnStartLocalPlayer() => OnStopClient();
         public override void OnStopClient()

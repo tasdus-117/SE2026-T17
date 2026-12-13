@@ -4,7 +4,7 @@
 
 `main@9b41173` chứa 5 đảo/Sprint/Protocol7 và M5.4-A–E Auth/MainMenu/HTTPS guard. Production scene order là Bootstrap0 → AuthMenu1 → MainMenu2 → Arena_MVP3; CLI/headless giữ bypass tương tác. Các mô tả/script dự kiến và pass floors cũ dưới đây là lịch sử, không thay workflow thực tế hoặc chứng nhận build mới.
 
-Client Windows và Dedicated Windows/Linux `UNITY_SERVER` phải rebuild **cùng source/Protocol7**, không dùng server v6 còn chạy. Wire MovementInput thêm bool Sprint trước LifeId/BindingGeneration; admission/resume reject version6. HTTP `/v1/*` / Directory REST5 / RoomOwnerClaim2 độc lập gameplay7. Terrain MeshCollider phải giữ trên server; chỉ loại visuals qua `!UNITY_SERVER`.
+Client Windows và Dedicated Windows/Linux `UNITY_SERVER` phải rebuild **cùng source/Protocol 8** (bump từ v7 qua NET-R02 để `DedicatedRoomAdmissionRequest` kiểm tra `ProtocolVersion` trước khi consume ticket), không dùng server v7/v6 còn chạy. `Start-LocalOnlineStack.ps1` kiểm tra `build-report.json` (`ProtocolVersion`, `ExecutableName`, `ExecutableBytes`) và từ chối chạy binary cũ. Wire `MovementInput` giữ `bool Sprint` trước `LifeId`/`BindingGeneration`; admission/owner/resume reject version < 8. HTTP `/v1/*` / Directory REST 5 / RoomOwnerClaim 2 độc lập gameplay 8. Terrain MeshCollider phải giữ trên server; chỉ loại visuals qua `!UNITY_SERVER`.
 
 Trước triển khai ghi executable hash/SHA/target và chạy [QA-01 smoke checklist](../testing/arena-islands-sprint-baseline.md#qa-01--trạng-thái-và-smoke-trước-triển-khai): LAN discovery + room code/Direct Host+Port; Guest LAN; Auth/Directory → Online allocation/ticket/verified admission; 5 đảo/Sprint/throw parity; reconnect grace15s/ACK/reset Shift; death/rematch/teardown. Chưa có kết quả chạy mới trong docs sync này.
 

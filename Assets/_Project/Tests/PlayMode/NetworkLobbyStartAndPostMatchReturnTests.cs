@@ -19,6 +19,35 @@ namespace SmallArena.Tests.PlayMode
     public sealed class NetworkLobbyStartAndPostMatchReturnTests : LobbyTestFixture
     {
         [UnityTest]
+        public IEnumerator LanHostAndJoiner_ReplicateConfiguredDisplayNamesWithoutAccountIdentity()
+        {
+            OpenPanel(); manager.ClientDisplayName = () => "LAN Hero";
+            view.HostButton.onClick.Invoke();
+            yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
+            Assert.That(view.SlotName(0), Does.Contain("LAN Hero (Host)").And.Not.Contain("Player 1"));
+            transport.ConnectResumeVirtual(2); transport.Pump();
+            transport.SendFromVirtual(2, new LobbyGuestNameRequest { DisplayName = "  LAN Friend  " });
+            transport.SendFromVirtual(2, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion });
+            yield return Until(() => manager.CurrentRoom.Members?.Length == 2);
+            Assert.That(view.SlotName(1), Does.Contain("LAN Friend"));
+            Assert.That(manager.CurrentRoom.Members.All(m => string.IsNullOrEmpty(m.UserId)), Is.True);
+            transport.ConnectResumeVirtual(3); transport.Pump();
+            transport.SendFromVirtual(3, new LobbyGuestNameRequest { DisplayName = "bad\nname" });
+            transport.SendFromVirtual(3, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion });
+            yield return Until(() => manager.CurrentRoom.Members?.Length == 3);
+            Assert.That(view.SlotName(2), Does.Contain("Guest"));
+        }
+        [UnityTest]
+        public IEnumerator LanNativeClient_TransmitsConfiguredDisplayNameBeforeAdmission()
+        {
+            manager.onlineScene = ""; manager.autoCreatePlayer = false;
+            manager.ClientDisplayName = () => "LAN Joiner";
+            manager.StartServer(); manager.StartClient();
+            yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
+            Assert.That(view.SlotName(0), Does.Contain("LAN Joiner"));
+            Assert.That(server.Room.Members.Single().DisplayName, Is.EqualTo("LAN Joiner"));
+        }
+        [UnityTest]
         public IEnumerator ReadyPalette_FollowsServerReadinessLeaderAndMemberCount()
         {
             yield return Host();
@@ -43,7 +72,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => manager.CurrentRoom.Members.Length == 1);
             Assert.That(view.StartButton.interactable, Is.False);
             Assert.That(view.StartButton.colors.normalColor, Is.EqualTo(waiting.normalColor));
-            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PocketArenaStyle.Text));
+            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PocketArenaStyle.Muted));
         }
 
         [UnityTest]
@@ -174,7 +203,14 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(returned.ErrorVisible, Is.EqualTo(expectedNotice));
             Assert.That(returned.GetComponent<MultiplayerHubView>().Visible, Is.True);
             Assert.That(Object.FindObjectsByType<ReconnectOverlay>().Any(o => o.IsVisible), Is.False);
-            if (expectedNotice) Assert.That(returned.ErrorMessage, Does.Contain("Connection lost"));
+            if (expectedNotice)
+            {
+                Assert.That(returned.ErrorMessage, Does.Contain("Connection lost"));
+                var card = returned.GetComponentsInChildren<UnityEngine.UI.Image>(true).Single(i => i.name == "ErrorCard");
+                Assert.That(card.color, Is.EqualTo(PocketArenaStyle.Surface));
+                Assert.That(card.GetComponent<UnityEngine.UI.Outline>().effectColor, Is.EqualTo(PocketArenaStyle.Border));
+                Assert.That(returned.DismissErrorButton.colors.normalColor, Is.EqualTo(PocketArenaStyle.Accent));
+            }
             manager = (ArenaNetworkManager)NetworkManager.singleton;
         }
     }

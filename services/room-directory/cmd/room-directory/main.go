@@ -59,6 +59,7 @@ func run(address string) error {
 		return err
 	}
 	defer store.Close()
+	log.Printf("auth database opened: %s", store.Path())
 	service, err := auth.NewService(store, config)
 	if err != nil {
 		return err

@@ -406,20 +406,29 @@ namespace SmallArena.Tests.PlayMode
             yield return Live(); yield return Equip(shooter, CombatPickupKind.DamageBuff); Arrange();
             InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
             var camera = new GameObject("Idle look camera").AddComponent<Camera>();
-            camera.transform.position = shooter.transform.position + new Vector3(0, 4.5f, -6);
-            camera.transform.rotation = Quaternion.Euler(30, -90, 0);
-            typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
             var combat = shooter.GetComponent<NetworkCombat>(); var original = combat.FacingDirection;
-            yield return null; yield return null;
-            Assert.That(combat.FacingDirection, Is.EqualTo(original));
-            Press(keyboard.jKey); InputSystem.Update(); yield return null; Release(keyboard.jKey); InputSystem.Update();
-            yield return Until(() => combat.LastExecution.Sequence > 0);
-            Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f));
-            yield return new WaitForSeconds(1.05f);
-            Press(keyboard.gKey); InputSystem.Update(); yield return null; Release(keyboard.gKey); InputSystem.Update();
-            yield return Until(() => Dropped() != null);
-            Assert.That(Dropped().FlightVelocity.x, Is.LessThan(-9)); Object.Destroy(camera.gameObject);
+            AttackExecutedEvent? execution = null;
+            Action<AttackExecutedEvent> observe = value => execution = value;
+            combat.AttackExecuted += observe;
+            try
+            {
+                camera.transform.position = shooter.transform.position + new Vector3(0, 4.5f, -6);
+                camera.transform.rotation = Quaternion.Euler(30, -90, 0);
+                typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
+                yield return null; yield return null;
+                Assert.That(combat.FacingDirection, Is.EqualTo(original));
+                Press(keyboard.jKey); InputSystem.Update(); yield return null; Release(keyboard.jKey); InputSystem.Update();
+                // LastExecution describes the latest attempt and can be cleared by a rejected request.
+                yield return Until(() => execution.HasValue);
+                Assert.That(execution.Value.Sequence, Is.GreaterThan(0));
+                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f));
+                yield return new WaitForSeconds(1.05f);
+                Press(keyboard.gKey); InputSystem.Update(); yield return null; Release(keyboard.gKey); InputSystem.Update();
+                yield return Until(() => Dropped() != null);
+                Assert.That(Dropped().FlightVelocity.x, Is.LessThan(-9));
+            }
+            finally { combat.AttackExecuted -= observe; Object.Destroy(camera.gameObject); }
         }
         private IEnumerator LegacyMeleeFeedback(bool buffed, bool elimination)
         {

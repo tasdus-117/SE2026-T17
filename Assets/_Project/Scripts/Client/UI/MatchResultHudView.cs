@@ -24,7 +24,28 @@ namespace SmallArena.Client.UI
         public string StandingsText => standingsText.text;
         public string CountdownText => countdownText.text;
         public Button ReturnButton => returnButton;
-        private void Awake() => menu = FindAnyObjectByType<InGameMenuController>();
+        private void Awake()
+        {
+            menu = FindAnyObjectByType<InGameMenuController>();
+            if (panel != null)
+            {
+                var img = panel.GetComponent<Image>();
+                if (img != null) { img.color = PocketArenaStyle.Background; img.sprite = PocketArenaStyle.Angular; img.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(panel, PocketArenaStyle.Border);
+            }
+            if (returnButton != null)
+            {
+                PocketArenaStyle.SaButton(returnButton, true);
+                var rLbl = returnButton.GetComponentInChildren<TMP_Text>(true);
+                if (rLbl != null) { rLbl.color = PocketArenaStyle.Ink; rLbl.alignment = TextAlignmentOptions.Center; rLbl.fontStyle = FontStyles.Bold; rLbl.margin = Vector4.zero; }
+            }
+            if (leaveButton != null)
+            {
+                PocketArenaStyle.CancelButton(leaveButton);
+                var lLbl = leaveButton.GetComponentInChildren<TMP_Text>(true);
+                if (lLbl != null) { lLbl.color = PocketArenaStyle.Text; lLbl.alignment = TextAlignmentOptions.Center; lLbl.fontStyle = FontStyles.Bold; lLbl.margin = Vector4.zero; }
+            }
+        }
         private void OnEnable() { returnButton.onClick.AddListener(ReturnToLobby); leaveButton.onClick.AddListener(Leave); }
         private void OnDisable()
         {

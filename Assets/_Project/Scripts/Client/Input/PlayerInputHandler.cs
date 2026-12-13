@@ -90,8 +90,8 @@ namespace SmallArena.Input
         public bool TryReadHeldFire(out bool held)
         {
             held = false;
-            if (!CanCollectGameplayInput || Mouse.current == null || PointerOverUI()) return false;
-            held = Mouse.current.leftButton.isPressed;
+            if (!CanCollectGameplayInput || PointerOverUI()) return false;
+            held = punch != null && punch.IsPressed();
             return true;
         }
 
@@ -161,7 +161,12 @@ namespace SmallArena.Input
             if (lifecycle != null) lifecycle.OnLifecycleChanged += LifecycleChanged;
             NetworkPlayer.OnLocalPlayerSpawned += HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned += HandleLocalPlayerDespawned;
+            ClientKeybindService.Shared.Changed += ReapplyKeybinds;
             if (CanEnableGameplay && !menuInputBlocked) EnableGameplay();
+        }
+        private void ReapplyKeybinds()
+        {
+            if (ownedActions != null) ClientKeybindService.Shared.ApplyTo(ownedActions);
         }
 
         private void HandleLocalPlayerSpawned(NetworkPlayer player)
@@ -199,6 +204,7 @@ namespace SmallArena.Input
             if (lifecycle != null) lifecycle.OnLifecycleChanged -= LifecycleChanged;
             NetworkPlayer.OnLocalPlayerSpawned -= HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= HandleLocalPlayerDespawned;
+            ClientKeybindService.Shared.Changed -= ReapplyKeybinds;
             DisableGameplay();
         }
 
@@ -260,6 +266,7 @@ namespace SmallArena.Input
             interact.wantsInitialStateCheck = false;
             if (throwWeapon != null) throwWeapon.wantsInitialStateCheck = false;
             if (sprint != null) sprint.wantsInitialStateCheck = false;
+            ClientKeybindService.Shared.ApplyTo(ownedActions);
             return true;
         }
 

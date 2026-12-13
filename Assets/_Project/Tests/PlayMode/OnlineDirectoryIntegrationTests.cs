@@ -101,6 +101,18 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(screen.StatusText, Does.Not.Contain("Finding"));
             yield return null;
         }
+        [UnityTest]
+        public IEnumerator AllocationWithInvalidEndpoint_UnlocksCreateAndSurfacesErrorWithoutStartingTransport()
+        {
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
+            OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>(); screen.HostButton.onClick.Invoke();
+            exchange.Replies.Last()(200, Room(Guid.NewGuid().ToString("N"), 0));
+            Assert.That(screen.HostButton.interactable, Is.True);
+            Assert.That(screen.StatusText, Does.Contain("unavailable").IgnoreCase);
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            yield return null;
+        }
 
         [UnityTest]
         public IEnumerator HubLoadingEmptyAndUnavailable_HaveDistinctGuidanceAndUsableFocus()

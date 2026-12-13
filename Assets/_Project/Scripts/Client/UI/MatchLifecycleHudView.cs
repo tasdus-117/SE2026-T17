@@ -4,6 +4,7 @@ using SmallArena.Domain;
 using SmallArena.Networking;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
@@ -19,6 +20,24 @@ namespace SmallArena.Client.UI
         public string ClockText => clockText.text;
         public string PhaseText => phaseText.text;
         public string RespawnText => respawnText.text;
+        private void Awake()
+        {
+            if (clockPanel != null)
+            {
+                var background = clockPanel.GetComponent<Image>();
+                if (background != null) background.enabled = false;
+                foreach (var border in clockPanel.GetComponents<Outline>()) border.enabled = false;
+            }
+            if (clockText == null) return;
+            var shadow = clockText.GetComponent<Shadow>() ?? clockText.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0, 0, 0, .7f); shadow.effectDistance = new Vector2(1, -1);
+        }
+        public void RenderClock(double remainingSeconds)
+        {
+            var seconds = (int)Math.Ceiling(Math.Max(0, remainingSeconds));
+            clockText.text = $"{seconds / 60:00}:{seconds % 60:00}";
+            clockText.color = remainingSeconds > 0 && remainingSeconds <= 5 ? PocketArenaStyle.Error : PocketArenaStyle.Text;
+        }
         private void Update()
         {
             if (state == null && NetworkClient.active)
@@ -29,8 +48,7 @@ namespace SmallArena.Client.UI
             if (clockPanel != null) clockPanel.SetActive(visible);
             clockText.gameObject.SetActive(visible); phaseText.gameObject.SetActive(visible); respawnText.gameObject.SetActive(visible);
             if (!visible) return;
-            var seconds = (int)Math.Ceiling(state.DisplayClock);
-            clockText.text = $"{seconds / 60:00}:{seconds % 60:00}";
+            RenderClock(state.DisplayClock);
             phaseText.text = state.Phase == MatchLifecyclePhase.Countdown ? $"STARTING IN {Math.Ceiling(state.CountdownRemaining)}..."
                 : state.Phase == MatchLifecyclePhase.WaitingForPlayers ? "WAITING FOR PLAYERS..."
                 : state.Phase == MatchLifecyclePhase.Ended ? "MATCH ENDED" : "";

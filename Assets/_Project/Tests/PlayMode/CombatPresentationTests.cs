@@ -209,14 +209,20 @@ namespace SmallArena.Tests.PlayMode
                 var configure = typeof(CombatFeedbackPresenter).GetMethod("ConfigureOffline");
                 Assert.That(configure, Is.Not.Null, "HUD must accept the shared offline contract.");
                 configure.Invoke(presenter, new object[] { source, source }); yield return null;
-                Assert.That(presenter.WeaponText, Does.Contain("12/12"));
+                Assert.That(presenter.WeaponText, Is.EqualTo("FISH GUN | 12/12"));
+                var icon = hud.transform.Find("Combat feedback/Loadout panel/WeaponIconSlot/WeaponIcon").GetComponent<Image>();
+                Assert.That(presenter.ActiveWeaponIconKey, Is.EqualTo(WeaponIconCatalog.FishGunKey));
+                Assert.That(icon.enabled, Is.True); Assert.That(icon.sprite, Is.EqualTo(WeaponIconCatalog.Load(WeaponIconCatalog.FishGunKey)));
                 Assert.That(presenter.WeaponText, Does.Not.Contain("Q:"));
                 var bar = hud.transform.Find("Combat feedback/Weapon uses/Remaining").GetComponent<Image>();
                 Assert.That(bar.fillAmount, Is.EqualTo(1));
                 source.RemainingUses = 6; yield return null;
                 Assert.That(bar.fillAmount, Is.EqualTo(.5f));
+                Assert.That(presenter.WeaponText, Is.EqualTo("FISH GUN | 6/12"));
                 source.RemainingUses = 0; yield return null;
-                Assert.That(presenter.WeaponText, Does.Contain("G:")); Assert.That(presenter.WeaponText, Does.Not.Contain("E:"));
+                Assert.That(presenter.WeaponText, Is.EqualTo("FISH GUN | 0/12"));
+                Assert.That(presenter.WeaponText, Does.Not.Contain("G:").And.Not.Contain("E:"));
+                Assert.That(icon.sprite, Is.EqualTo(WeaponIconCatalog.Load(WeaponIconCatalog.FishGunKey)));
                 source.Hit(); yield return null;
                 Assert.That(presenter.MarkerVisible, Is.True);
                 var marker = hud.transform.Find("Combat feedback/Confirmed hit").GetComponent<TMP_Text>();
@@ -224,7 +230,9 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(hud.transform.Find("Combat feedback/Crosshair").gameObject.activeInHierarchy, Is.True);
                 source.HasEquippedWeapon = false; yield return null;
                 Assert.That(bar.transform.parent.gameObject.activeSelf, Is.False);
-                Assert.That(presenter.WeaponText, Does.Contain("E:"));
+                Assert.That(presenter.WeaponText, Is.EqualTo("UNARMED"));
+                Assert.That(presenter.ActiveWeaponIconKey, Is.EqualTo(WeaponIconCatalog.FistKey));
+                Assert.That(icon.enabled, Is.True); Assert.That(icon.sprite, Is.EqualTo(WeaponIconCatalog.Load(WeaponIconCatalog.FistKey)));
                 presenter.enabled = false; source.Hit(); Assert.That(presenter.LastHit, Is.Null);
             }
             finally { Object.Destroy(hud); Object.Destroy(actor); }

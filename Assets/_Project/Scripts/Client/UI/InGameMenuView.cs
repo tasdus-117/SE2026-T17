@@ -14,22 +14,138 @@ namespace SmallArena.Client.UI
         [SerializeField] private Button resumeButton = null;
         [SerializeField] private Button leaveButton = null;
         [SerializeField] private Button resultReturnButton = null;
+        private Button settingsButton;
+        private bool styled;
+
         public bool PauseVisible => pausePanel.activeSelf;
         public bool ResultVisible => resultPanel.activeSelf;
         public string ResultHeader => resultHeader.text;
         public Button ResumeButton => resumeButton;
+        public Button SettingsButton { get { EnsureDesignSystem(); return settingsButton; } }
         public Button LeaveButton => leaveButton;
         public Button ResultReturnButton => resultReturnButton;
 
+        private void Awake() => EnsureDesignSystem();
+
+        public void EnsureDesignSystem()
+        {
+            if (styled || pausePanel == null) return;
+            styled = true;
+
+            var bg = pausePanel.GetComponent<Image>();
+            if (bg != null) bg.color = new Color(0.04f, 0.07f, 0.11f, 0.88f);
+
+            // Remove any legacy "Gameplay input paused..." copy from the pause panel.
+            foreach (var txt in pausePanel.GetComponentsInChildren<TMP_Text>(true))
+            {
+                if (txt.text != null && (txt.text.StartsWith("Gameplay input paused", System.StringComparison.OrdinalIgnoreCase)
+                    || txt.text.Contains("keeps running")))
+                {
+                    txt.text = "";
+                    if (txt != pauseHint) txt.gameObject.SetActive(false);
+                }
+            }
+
+            // Centered geometric card behind the match menu buttons
+            var card = pausePanel.transform.Find("MatchMenuCard");
+            if (card == null)
+            {
+                card = new GameObject("MatchMenuCard", typeof(RectTransform), typeof(Image)).transform;
+                card.SetParent(pausePanel.transform, false);
+                card.SetAsFirstSibling();
+            }
+            var cardRect = (RectTransform)card;
+            cardRect.anchorMin = cardRect.anchorMax = cardRect.pivot = new Vector2(0.5f, 0.5f);
+            cardRect.sizeDelta = new Vector2(560f, 520f);
+            cardRect.anchoredPosition = Vector2.zero;
+            var cardImg = card.GetComponent<Image>();
+            cardImg.color = PocketArenaStyle.Background;
+            cardImg.sprite = PocketArenaStyle.Angular;
+            cardImg.type = Image.Type.Sliced;
+            cardImg.raycastTarget = false;
+            PocketArenaStyle.EnsureBorder(card.gameObject, PocketArenaStyle.Border);
+
+            var header = pausePanel.transform.Find("PauseHeader");
+            if (header != null)
+            {
+                header.SetParent(card, false);
+                SaMenuLayout.Anchor(header, 0.08f, 0.07f, 0.92f, 0.21f);
+                var h = header.GetComponent<TMP_Text>();
+                if (h != null) { h.text = "MATCH MENU"; h.fontSize = 40f; h.fontStyle = FontStyles.Bold; h.alignment = TextAlignmentOptions.Center; h.color = PocketArenaStyle.Text; }
+            }
+
+            if (resumeButton != null)
+            {
+                resumeButton.transform.SetParent(card, false);
+                SaMenuLayout.Anchor(resumeButton.transform, 0.10f, 0.27f, 0.90f, 0.42f);
+                PocketArenaStyle.SaButton(resumeButton, true);
+                StyleButtonLabel(resumeButton, 26f, PocketArenaStyle.Ink);
+            }
+
+            settingsButton = card.Find("SettingsButton")?.GetComponent<Button>();
+            if (settingsButton == null && leaveButton != null)
+            {
+                settingsButton = Instantiate(leaveButton, card);
+                settingsButton.name = "SettingsButton";
+                settingsButton.onClick = new Button.ButtonClickedEvent();
+                var lbl = settingsButton.GetComponentInChildren<TMP_Text>(true);
+                if (lbl != null) lbl.text = "Settings";
+            }
+            if (settingsButton != null)
+            {
+                SaMenuLayout.Anchor(settingsButton.transform, 0.10f, 0.46f, 0.90f, 0.61f);
+                PocketArenaStyle.SaButton(settingsButton, false);
+                PocketArenaStyle.EnsureBorder(settingsButton.gameObject, PocketArenaStyle.Border);
+                StyleButtonLabel(settingsButton, 24f, PocketArenaStyle.Text);
+            }
+
+            if (leaveButton != null)
+            {
+                leaveButton.transform.SetParent(card, false);
+                SaMenuLayout.Anchor(leaveButton.transform, 0.10f, 0.65f, 0.90f, 0.80f);
+                PocketArenaStyle.CancelButton(leaveButton);
+                StyleButtonLabel(leaveButton, 24f, PocketArenaStyle.Text);
+            }
+
+            if (pauseHint != null)
+            {
+                pauseHint.transform.SetParent(card, false);
+                SaMenuLayout.Anchor(pauseHint.transform, 0.08f, 0.83f, 0.92f, 0.96f);
+                pauseHint.fontSize = 18f; pauseHint.color = PocketArenaStyle.Muted;
+                pauseHint.alignment = TextAlignmentOptions.Center;
+                pauseHint.gameObject.SetActive(!string.IsNullOrWhiteSpace(pauseHint.text));
+            }
+
+            if (resultPanel != null)
+            {
+                var rBg = resultPanel.GetComponent<Image>();
+                if (rBg != null) rBg.color = new Color(0.04f, 0.07f, 0.11f, 0.90f);
+                if (resultReturnButton != null) PocketArenaStyle.SaButton(resultReturnButton, true);
+            }
+        }
+
+        private static void StyleButtonLabel(Button button, float fontSize, Color color)
+        {
+            var lbl = button.GetComponentInChildren<TMP_Text>(true);
+            if (lbl == null) return;
+            lbl.fontSize = fontSize; lbl.fontStyle = FontStyles.Bold;
+            lbl.alignment = TextAlignmentOptions.Center; lbl.margin = Vector4.zero; lbl.color = color;
+        }
+
         public void SetSessionContext(SmallArena.Domain.RoomSessionMode mode, bool lanHost, bool dedicatedServer = false)
         {
-            if (pauseHint != null) pauseHint.text = "Gameplay input paused. The match keeps running.\n" + SessionUiText.LeaveHint(mode, lanHost, true, dedicatedServer);
+            EnsureDesignSystem();
+            if (pauseHint == null) return;
+            var hint = SessionUiText.LeaveHint(mode, lanHost, true, dedicatedServer);
+            pauseHint.text = hint ?? "";
+            pauseHint.gameObject.SetActive(!string.IsNullOrWhiteSpace(pauseHint.text));
         }
-        public void ShowPause(bool show) => pausePanel.SetActive(show);
-        public void ShowResult(bool winner)
-            => ShowResult(winner ? "VICTORY" : "DEFEAT");
+
+        public void ShowPause(bool show) { EnsureDesignSystem(); pausePanel.SetActive(show); }
+        public void ShowResult(bool winner) => ShowResult(winner ? "VICTORY" : "DEFEAT");
         public void ShowResult(string header)
         {
+            EnsureDesignSystem();
             pausePanel.SetActive(false);
             resultHeader.text = header;
             resultPanel.SetActive(true);
@@ -37,6 +153,7 @@ namespace SmallArena.Client.UI
         public void SetLeaving()
         {
             resumeButton.interactable = leaveButton.interactable = resultReturnButton.interactable = false;
+            if (settingsButton != null) settingsButton.interactable = false;
         }
     }
 }

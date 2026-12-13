@@ -7,7 +7,7 @@ Tài liệu này quy định tiêu chuẩn review Pull Request cho dự án **Sm
 
 - `main@9b41173ec0607adaad5018a418435592b9f675ed` chứa Arena Islands & Sprint (#88, merge `bd3e0124422ceef971f7302d6178829d93035440`) và M5.4-E (#90). Auth/MainMenu/M5.4-A–E đã merge ở mức implementation; không tự đóng nghiệm thu VPS/WAN.
 - Arena production có 5 đảo relief hữu cơ (Center/North/South/East/West), gap 2,4 m, 12–15 obstacles; `ArenaTerrain` thuần C#, `ArenaTerrainSurface` giữ MeshCollider trên `UNITY_SERVER` và tách visuals. `SprintRules` dùng chung Online authority/Offline; Left/Right Shift tăng speed ×1,6, jump height ×1,35, throw speed ×1,5; upward throw 3,5 m/s, chưa có stamina. `SprintSpeedFx`/FOV chỉ local presentation.
-- **ReconnectProtocol.Version = 7**: `MovementInput` theo thứ tự `Sequence, MoveX, MoveZ, JumpSequence, Sprint, LifeId, BindingGeneration`. Client và Dedicated phải rebuild cùng revision/protocol; admission/reconnect từ chối v6. Không đồng nhất gameplay protocol với Directory REST v5 / `/v1/*` hoặc RoomOwnerClaim v2.
+- **ReconnectProtocol.Version = 8** (bumped từ 7 qua NET-R02): `DedicatedRoomAdmissionRequest` đặt `ProtocolVersion` ở đầu struct trước `Claim` (`RoomOwnerClaim.ContractVersion = 2`), và `MovementInput` giữ thứ tự `Sequence, MoveX, MoveZ, JumpSequence, Sprint, LifeId, BindingGeneration`. Client và Dedicated phải rebuild cùng revision/protocol; owner/joiner/reconnect từ chối v7/v6. Không đồng nhất gameplay protocol với Directory REST v5 / `/v1/*` hoặc RoomOwnerClaim v2.
 - Nguồn thông số, QA gaps và debt đã xác nhận: [baseline PR #88](docs/testing/arena-islands-sprint-baseline.md). Các luật M3 bên dưới là invariant không được tự đổi ngoài scope; chúng không thay thế profile weapon/arena mới đã được duyệt.
 
 Tập trung phát hiện các lỗi thực tế do PR gây ra hoặc làm lộ ra liên quan đến:
@@ -44,6 +44,8 @@ Tập trung phát hiện các lỗi thực tế do PR gây ra hoặc làm lộ r
   - Không tự ý thay đổi thông số cận chiến mặc định của M3 (`H10 / D1 / C1 / R1.8`, buff `D2`) nếu PR không thuộc phạm vi điều chỉnh combat được duyệt.
   - Bảo toàn giới hạn `4` người chơi/phòng, điều kiện Ready/Start tối thiểu `2` người, và các cờ CLI `--arena-*` dùng cho CI harness.
   - Với Reconnect (M4.3): phải khóa input (`ShotRequestGate` và di chuyển) cho đến khi client nhận và xác nhận (ACK) `MatchBaselineSnapshot`.
+
+- UI M6/M7 (models, maps, characters, Settings, HUD): follow [SA-UI design system](docs/ui/ui-design-system.md); preserve headless and auth guards.
 
 ### 3.3. Vòng đời Unity & Hiệu năng
 - **Đăng ký/Hủy đăng ký sự kiện đối xứng:** Mọi event đăng ký trong `OnEnable` / `Start` phải được hủy trong `OnDisable` / `OnDestroy`.

@@ -13,6 +13,7 @@ namespace SmallArena.Client.UI
         private ClientAccountRuntime runtime;
         private RectTransform artwork;
         private Camera canvasCamera;
+        private CanvasGroup menuGroup;
         private GameObject caption;
         private bool captionWasActive;
         private UIDocument document;
@@ -38,6 +39,7 @@ namespace SmallArena.Client.UI
             var captionTransform = artwork.parent.Find("Caption");
             if (captionTransform != null) { caption = captionTransform.gameObject; captionWasActive = caption.activeSelf; caption.SetActive(false); }
             var canvas = artwork.GetComponentInParent<UnityEngine.Canvas>();
+            menuGroup = GetComponent<CanvasGroup>();
             canvasCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
             panel = new AccountPanelResources(800);
             document = gameObject.AddComponent<UIDocument>(); document.panelSettings = panel.Settings;
@@ -45,10 +47,15 @@ namespace SmallArena.Client.UI
             root.style.flexGrow = 1; root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("profile-root");
             plate = new VisualElement { name = "CharacterNameplate" }; plate.AddToClassList("profile-nameplate"); root.Add(plate);
-            nameField = new TextField("Display name") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
+            nameField = new TextField("DISPLAY NAME") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
             plate.Add(nameField);
             feedback = new Label { name = "DisplayNameFeedback", enableRichText = false }; feedback.AddToClassList("profile-feedback"); plate.Add(feedback);
-            nameField.RegisterValueChangedCallback(_ => { feedback.text = ""; savedUntil = 0; nameField.RemoveFromClassList("invalid"); });
+            nameField.RegisterValueChangedCallback(e =>
+            {
+                // Caption Label changes also bubble through TextField when Refresh changes its read-only caption.
+                if (e.target != nameField) return;
+                feedback.text = ""; feedback.RemoveFromClassList("sa-saved"); savedUntil = 0; nameField.RemoveFromClassList("invalid");
+            });
             nameField.RegisterCallback<FocusOutEvent>(_ => Save());
             nameField.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Return) { Save(); e.StopPropagation(); } });
             runtime.Store.Changed += QueueRefresh; Refresh();
@@ -61,26 +68,31 @@ namespace SmallArena.Client.UI
             if (!saving && (session == null || focused == null || focused != nameField && !nameField.Contains(focused)))
                 nameField.SetValueWithoutNotify(session?.DisplayName ?? "Guest");
             nameField.isReadOnly = session == null || runtime.Auth == null || runtime.Auth.IsEndingSession || saving;
-            if (session == null) { savedUntil = 0; feedback.text = "Sign in to edit your Online name"; }
+            nameField.label = nameField.isReadOnly ? "GUEST" : "DISPLAY NAME  [EDIT]";
+            if (session == null) { savedUntil = 0; feedback.RemoveFromClassList("sa-saved"); feedback.text = "Sign in to edit your Online name"; }
         }
         private void LateUpdate()
         {
             if (!CanApply || plate == null) return;
-            if (savedUntil > 0 && Time.realtimeSinceStartupAsDouble >= savedUntil) { savedUntil = 0; feedback.text = ""; }
+            if (savedUntil > 0 && Time.realtimeSinceStartupAsDouble >= savedUntil) { savedUntil = 0; feedback.text = ""; feedback.RemoveFromClassList("sa-saved"); }
             if (Interlocked.Exchange(ref changed, 0) != 0) Refresh();
-            var visible = artwork != null && artwork.gameObject.activeInHierarchy && !NetworkClient.active && !NetworkServer.active;
+            var visible = artwork != null && artwork.gameObject.activeInHierarchy && !NetworkClient.active && !NetworkServer.active
+                && (menuGroup == null || menuGroup.interactable);
             plate.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
             if (!visible) { request?.Cancel(); return; }
             var root = document.rootVisualElement;
             if (root.panel == null) return;
             artwork.GetWorldCorners(corners);
-            var left = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[1]);
-            var right = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[2]);
-            var top = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2((left.x + right.x) * .5f, Screen.height - left.y));
-            var width = Mathf.Min(360, Mathf.Max(220, right.x - left.x - 24));
+            var bottomLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[0]);
+            var bottomRight = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[3]);
+            var bottom = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2((bottomLeft.x + bottomRight.x) * .5f, Screen.height - bottomLeft.y));
+            var width = Mathf.Clamp(bottomRight.x - bottomLeft.x - 24, 220f, 280f);
             var height = plate.layout.height;
-            if (float.IsNaN(height) || height <= 0) height = 112;
-            plate.style.width = width; plate.style.left = top.x - width * .5f; plate.style.top = Mathf.Max(8, top.y - height - 8);
+            if (float.IsNaN(height) || height <= 0) height = 84;
+            var maxTop = Mathf.Max(8f, root.layout.height - height - 42f);
+            plate.style.width = width;
+            plate.style.left = bottom.x - width * .5f;
+            plate.style.top = Mathf.Clamp(bottom.y + 8f, 8f, maxTop);
         }
         public async void Save()
         {
@@ -94,7 +106,7 @@ namespace SmallArena.Client.UI
             {
                 await runtime.Auth.UpdateDisplayNameAsync(value, operation.Token);
                 if (CanApply && !operation.IsCancellationRequested && runtime.Store.Generation == epoch)
-                { feedback.text = "Saved"; savedUntil = Time.realtimeSinceStartupAsDouble + 2; }
+                { feedback.text = "Saved"; feedback.AddToClassList("sa-saved"); savedUntil = Time.realtimeSinceStartupAsDouble + 2; }
             }
             catch (ClientServiceException failure)
             { if (CanApply && !operation.IsCancellationRequested && runtime.Store.Generation == epoch) feedback.text = failure.Message + (failure.RetryAfterSeconds > 0 ? " Retry in " + failure.RetryAfterSeconds + "s." : ""); }

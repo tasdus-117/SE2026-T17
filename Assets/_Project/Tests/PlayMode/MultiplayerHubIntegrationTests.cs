@@ -103,8 +103,11 @@ namespace SmallArena.Tests.PlayMode
                 var text=row.Find("Details").GetComponent<TextMeshProUGUI>().text;
                 Assert.That(text,Does.Contain(code));
                 Assert.That(row.GetComponentInChildren<Button>().interactable,Is.EqualTo(code=="ABC234"));
-                Assert.That(text,Does.Contain(code=="DEF567"?"4/4":code=="GHJ789"?"2/4":"1/4"));
-                Assert.That(text,Does.Contain(code=="GHJ789"?"In-Game":"Waiting"));
+                var occupancy=row.Find("PlayersCount").GetComponent<TextMeshProUGUI>();
+                var phase=row.Find("RoomPhase").GetComponent<TextMeshProUGUI>();
+                Assert.That(occupancy.gameObject.activeInHierarchy && phase.gameObject.activeInHierarchy,Is.True);
+                Assert.That(occupancy.text,Is.EqualTo(code=="DEF567"?"4/4":code=="GHJ789"?"2/4":"1/4"));
+                Assert.That(phase.text,Is.EqualTo(code=="GHJ789"?"IN-GAME":code=="DEF567"?"FULL":"WAITING"));
             }
             screen.RoomCodeInput.text="abc234";
             Assert.That(screen.RoomCodeInput.text,Is.EqualTo("ABC234"));
