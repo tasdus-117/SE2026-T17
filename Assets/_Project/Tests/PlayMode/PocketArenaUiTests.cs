@@ -19,6 +19,60 @@ namespace SmallArena.Tests.PlayMode
 {
     public sealed class PocketArenaUiTests : LobbyTestFixture
     {
+        [TestCase(150, "02:30", false)]
+        [TestCase(5.01, "00:06", false)]
+        [TestCase(5, "00:05", true)]
+        [TestCase(.1, "00:01", true)]
+        [TestCase(0, "00:00", false)]
+        public void RoomTimer_IsTextOnlyWithFinalFiveSecondWarning(double seconds, string expected, bool danger)
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/UI/NetworkHUD.prefab");
+            var hud = Object.Instantiate(prefab);
+            try
+            {
+                var timer = hud.GetComponent<MatchLifecycleHudView>();
+                timer.RenderClock(seconds);
+                Assert.That(timer.ClockText, Is.EqualTo(expected));
+                var clock = hud.GetComponentsInChildren<TMPro.TMP_Text>(true).Single(t => t.name == "MatchClock");
+                Assert.That(clock.color, Is.EqualTo(danger ? PocketArenaStyle.Error : PocketArenaStyle.Text));
+                Assert.That(clock.GetComponent<UnityEngine.UI.Shadow>(), Is.Not.Null);
+                var plate = clock.transform.parent;
+                Assert.That(plate.GetComponents<UnityEngine.UI.Image>().Any(i => i.enabled), Is.False);
+                Assert.That(plate.GetComponents<UnityEngine.UI.Outline>().Any(i => i.enabled), Is.False);
+            }
+            finally { Object.DestroyImmediate(hud); }
+        }
+        private sealed class HealthSample : IHealthSource
+        {
+            public int CurrentHealth { get; private set; } = 20;
+            public int MaxHealth => 20;
+            public event Action<int, int> OnHealthChanged;
+            public void Change(int hp) { CurrentHealth = hp; OnHealthChanged?.Invoke(hp, MaxHealth); }
+        }
+        [TestCase("NetworkHUD")]
+        [TestCase("OpponentHealthBar")]
+        public void RoomHealth_UsesSyncedRatioAndGeometricFrame(string asset)
+        {
+            var root = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/UI/" + asset + ".prefab"));
+            try
+            {
+                var view = root.GetComponentInChildren<NetworkHealthBarView>(true);
+                view.gameObject.SetActive(true);
+                var health = new HealthSample(); view.Bind(health);
+                var backing = view.HealthBar.GetComponent<UnityEngine.UI.Image>();
+                var fill = view.HealthBar.fillRect.GetComponent<UnityEngine.UI.Image>();
+                Assert.That(backing.color, Is.EqualTo(PocketArenaStyle.Header));
+                Assert.That(backing.sprite, Is.Null);
+                Assert.That(backing.GetComponent<UnityEngine.UI.Outline>().effectColor, Is.EqualTo(PocketArenaStyle.Border));
+                Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Health));
+                health.Change(6);
+                Assert.That(view.HealthBar.value, Is.EqualTo(6)); Assert.That(view.HealthBar.maxValue, Is.EqualTo(20));
+                Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Error));
+                health.Change(7); Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Health));
+                health.Change(0); Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Error));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
         [UnityTest]
         public IEnumerator MenuPreview_UsesRealBeanMeshesWithoutGameplayOrPhysics()
         {

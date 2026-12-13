@@ -727,7 +727,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [Test]
-        public void MovementInputWireChange_BumpsReconnectProtocolVersionToSeven()
+        public void WireChanges_BumpReconnectProtocolVersionToNine()
             => Assert.That(ReconnectProtocol.Version, Is.EqualTo(9));
 
         [UnityTest]

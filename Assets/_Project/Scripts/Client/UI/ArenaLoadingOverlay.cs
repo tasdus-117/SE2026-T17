@@ -38,12 +38,22 @@ namespace SmallArena.Client.UI
             panel.transform.SetParent(canvas.transform, false);
             var rect = panel.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
             panel.GetComponent<Image>().color = PocketArenaStyle.Background;
+            var card = new GameObject("LoadingCard", typeof(RectTransform), typeof(Image));
+            card.transform.SetParent(panel.transform, false);
+            card.GetComponent<RectTransform>().sizeDelta = new Vector2(680, 180);
+            var cardImg = card.GetComponent<Image>();
+            cardImg.color = PocketArenaStyle.Surface; cardImg.sprite = PocketArenaStyle.Angular; cardImg.type = Image.Type.Sliced; cardImg.raycastTarget = false;
+            PocketArenaStyle.EnsureBorder(card, PocketArenaStyle.Border);
+            var bar = new GameObject("AccentBar", typeof(RectTransform), typeof(Image));
+            bar.transform.SetParent(card.transform, false);
+            var barRect = bar.GetComponent<RectTransform>(); barRect.anchorMin = new Vector2(0, 1); barRect.anchorMax = Vector2.one; barRect.pivot = new Vector2(.5f, 1); barRect.sizeDelta = new Vector2(0, 4);
+            bar.GetComponent<Image>().color = PocketArenaStyle.Accent; bar.GetComponent<Image>().raycastTarget = false;
             var label = new GameObject("Status", typeof(RectTransform), typeof(TextMeshProUGUI));
-            label.transform.SetParent(panel.transform, false);
+            label.transform.SetParent(card.transform, false);
             var text = label.GetComponent<TextMeshProUGUI>();
             text.text = "Loading arena...";
-            text.fontSize = 48; text.color = PocketArenaStyle.Text; text.raycastTarget = false; text.alignment = TextAlignmentOptions.Center;
-            var labelRect = label.GetComponent<RectTransform>(); labelRect.sizeDelta = new Vector2(1000, 150);
+            text.fontSize = 42; text.fontStyle = FontStyles.Bold; text.color = PocketArenaStyle.Text; text.raycastTarget = false; text.alignment = TextAlignmentOptions.Center;
+            var labelRect = label.GetComponent<RectTransform>(); labelRect.sizeDelta = new Vector2(620, 120);
             canvas.AddComponent<ModalFocus>();
         }
         private void Hide()

@@ -605,6 +605,24 @@ namespace SmallArena.Tests.PlayMode
             InputSystem.Update();
         }
 
+        [Test]
+        public void AttackOverride_UsesHeldConfiguredKey_AndNeverFallsBackToMouse()
+        {
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keys = SmallArena.Client.ClientKeybindService.Shared;
+            var attack = SmallArena.Client.ClientKeybindService.Entries.Single(e => e.Id == "attack");
+            var previous = keys.GetEffectivePath(attack);
+            try
+            {
+                Assert.That(keys.TrySetBinding(attack, "<Keyboard>/k", out var error), Is.True, error);
+                SetKeys(); owner.SendMessage("Update");
+                Press(mouse.leftButton); Assert.That(handler.TryReadHeldFire(out var mouseHeld), Is.True); Assert.That(mouseHeld, Is.False);
+                Release(mouse.leftButton); SetKeys(Key.K);
+                Assert.That(handler.TryReadHeldFire(out var keyHeld), Is.True); Assert.That(keyHeld, Is.True);
+            }
+            finally { keys.TrySetBinding(attack, previous, out _); }
+        }
+
         private bool Consume(string action)
         {
             switch (action)

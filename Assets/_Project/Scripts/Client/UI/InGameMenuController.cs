@@ -14,23 +14,27 @@ namespace SmallArena.Client.UI
         [SerializeField] private PlayerInputHandler offlineInput = null;
         [SerializeField] private MonoBehaviour matchStateSource = null;
         private InGameMenuView view;
+        private SettingsOverlayView settingsOverlay;
         private PlayerInputHandler localInput;
         private InputAction toggle;
         private IMatchStateSource match;
         private bool leaving;
         private bool competitiveResultVisible;
         public bool CompetitiveResultVisible => competitiveResultVisible;
-        public bool IsPaused => view != null && view.PauseVisible;
+        public bool IsSettingsOpen => settingsOverlay != null && settingsOverlay.IsVisible;
+        public bool IsPaused => (view != null && view.PauseVisible) || IsSettingsOpen;
         private bool OfflineEnded => !NetworkClient.active && !NetworkServer.active && matchStateSource != null && match != null && (match.CurrentState == MatchState.Victory || match.CurrentState == MatchState.Defeat);
         private bool Blocked => leaving || IsPaused || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning;
 
         private void OnEnable()
         {
             view = GetComponent<InGameMenuView>();
+            view.EnsureDesignSystem();
             if (toggle == null) toggle = new InputAction("InGameMenu", InputActionType.Button, "<Keyboard>/escape");
             toggle.performed += Toggle;
             toggle.Enable();
             view.ResumeButton.onClick.AddListener(Resume);
+            if (view.SettingsButton != null) view.SettingsButton.onClick.AddListener(OpenSettings);
             view.LeaveButton.onClick.AddListener(LeaveMatch);
             view.ResultReturnButton.onClick.AddListener(LeaveMatch);
             NetworkPlayer.OnLocalPlayerSpawned += LocalSpawned;
@@ -46,6 +50,7 @@ namespace SmallArena.Client.UI
         }
         private void Toggle(InputAction.CallbackContext context)
         {
+            if (IsSettingsOpen) return;
             if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
             if (leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
             if (IsPaused) Resume();
@@ -61,8 +66,18 @@ namespace SmallArena.Client.UI
                 if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(view.ResumeButton.gameObject);
             }
         }
+        public void OpenSettings()
+        {
+            if (leaving || !view.PauseVisible) return;
+            settingsOverlay = GetComponent<SettingsOverlayView>();
+            if (settingsOverlay == null) settingsOverlay = gameObject.AddComponent<SettingsOverlayView>();
+            settingsOverlay.Show();
+            ApplyInputGate();
+            SceneNavigation.ShowMenuCursor();
+        }
         public void Resume()
         {
+            if (IsSettingsOpen) settingsOverlay.Close();
             if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
             if (leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
             view.ShowPause(false);
@@ -138,8 +153,10 @@ namespace SmallArena.Client.UI
             if (localInput != null) localInput.AvailabilityChanged -= RefreshGameplayCursor;
             if (toggle != null) { toggle.performed -= Toggle; toggle.Disable(); }
             view.ResumeButton.onClick.RemoveListener(Resume);
+            if (view.SettingsButton != null) view.SettingsButton.onClick.RemoveListener(OpenSettings);
             view.LeaveButton.onClick.RemoveListener(LeaveMatch);
             view.ResultReturnButton.onClick.RemoveListener(LeaveMatch);
+            if (settingsOverlay != null) settingsOverlay.Close();
             NetworkPlayer.OnLocalPlayerSpawned -= LocalSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= LocalDespawned;
             if (match != null) match.OnMatchStateChanged -= MatchChanged;

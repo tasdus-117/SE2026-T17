@@ -15,7 +15,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+func (s *Store) Path() string { return s.path }
 
 func OpenStore(ctx context.Context, path string) (*Store, error) {
 	abs, err := filepath.Abs(path)
@@ -64,7 +69,7 @@ func OpenStore(ctx context.Context, path string) (*Store, error) {
 	// SQLite has one writer. Keep transactions short; hashing never occupies this connection.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, path: abs}
 	if err = db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open auth SQLite: %w", err)

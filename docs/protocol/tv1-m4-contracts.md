@@ -3,15 +3,13 @@
 Current five-island parity extension: protocol **9**, authoritative per-island
 weapon permissions, stage-stamped attacks, and prep duration in the reconnect
 baseline. Online and offline share the same pure-C# rules. See the
-[current gameplay contract](protocol.md#five-island-parity-extension--protocol-9)
+[current gameplay contract](protocol.md#five-island-parity-extension--protocol-9-active)
 for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
 below do not override these approved gameplay changes or the baseline ACK fence.
 
+Baseline trước đó (`main@9b41173` / PR #88 Arena Islands & Sprint, PR #90 M5.4-A–E, và PR #94 NET-R02 protocol 8): giữ explicit weapon kind/pending-contact state, absolute protection deadline, grace15s, `BindingGeneration`, baseline ACK/commit, và `DedicatedRoomAdmissionRequest.ProtocolVersion`. Client/Dedicated phải rebuild cùng revision; phiên bản cũ (v8/v7/v6) bị từ chối ở admission/resume. Directory REST protocolVersion5 / RoomOwnerClaim2 / `/v1/*` độc lập với gameplay protocol 9.
 
-Historical expressive-combat extension: reconnect version **6**, explicit weapon
-kind/pending-contact state, and the original absolute protection deadline. Matching
-rebuilt binaries are required. See [current protocol](protocol.md); the historical
-M4 proposal below does not override this approved equipped-melee change.
+`MovementInput` wire: `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`. Server `SprintRules.IsActive` dùng input finite/clamped/fresh, magnitude≥0,5; Shift không tự cấp speed. Focus loss/pause/reconnect/life/binding reset khóa input và đợi neutral release; timeout0,25s tắt Sprint. Speed×1,6/jump-height×1,35/throw×1,5 và upward3,5 m/s áp dụng qua shared rules. [Protocol hiện hành](protocol.md), [baseline/source/QA](../testing/arena-islands-sprint-baseline.md) có thông số và reset semantics; đề xuất M4 lịch sử dưới đây không override implementation.
 
 > **DRAFT — đề xuất kỹ thuật để TV1/TV2/TV3 review, chưa được ký duyệt hoặc triển khai.** Tài liệu được viết trên `main` **`5fb5df93003ee72deece21c6d7e215e2615bc569`**, nhánh `feat/tv1-m4-contracts`, ngày 28/11/2026. Các tên DTO/interface/message mới bên dưới là hợp đồng đề xuất, không phải API C# đã tồn tại. Không dùng tài liệu này để đánh dấu M4 hoặc nghiệm thu M3 đã hoàn thành.
 

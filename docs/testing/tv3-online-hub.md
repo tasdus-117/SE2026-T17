@@ -65,7 +65,13 @@ Cần Go 1.23+ trên PATH và Windows build cùng revision; không cần mở Un
 
 Default `DirectoryPort=18080`, `GamePort=7777`, `MaxPlayers=4`, Guest off; `RoomCode=LACAL2` vì `LOCAL1` chứa `O`/`1` bị runtime từ chối. `ServerExe` trống sẽ chọn Unity player mới nhất dưới `Builds/`, loại crash handler. Helper chờ Go `/healthz` khoảng 15s trước khi launch server; cold Go cache có thể cần warm/build ra `Temp/` trước khi thử lại. Đợi console server báo đăng ký room rồi mới kiểm tra Create/Join.
 
-DB persistent local nằm trong `Temp/local-online-stack/auth.db` cùng WAL/SHM, luôn gitignored. Token quản trị random mới mỗi lần, không ghi file/in summary; parent env được khôi phục. Client mở riêng với `--directory-url http://127.0.0.1:18080`, đăng ký/đăng nhập ở AuthMenu, rồi Multiplayer → Online. Guest vẫn bị chặn Online; `-AllowGuest` chỉ đổi admission policy của dedicated dev server, không bỏ qua client auth gate.
+DB persistent local mặc định nằm ngoài cây repo tại `%LOCALAPPDATA%\SmallArena\local-online-stack\auth.db` cùng WAL/SHM (có thể ghi đè qua `-DatabasePath`), nên không bị Unity Editor xóa khi dọn `Temp/` hoặc khi `git pull`. Nếu máy còn DB cũ tại `Temp/local-online-stack/auth.db` và chưa có DB đích, hãy sao lưu bằng SQLite Online Backup API (an toàn với WAL, không ghi đè đích đã tồn tại):
+
+```powershell
+python -c "import os, sqlite3, sys; src='Temp/local-online-stack/auth.db'; dst=os.path.join(os.environ['LOCALAPPDATA'],'SmallArena','local-online-stack','auth.db'); assert os.path.exists(src) and not os.path.exists(dst), 'Source missing or destination already exists'; os.makedirs(os.path.dirname(dst), exist_ok=True); s=sqlite3.connect(src); d=sqlite3.connect(dst); s.backup(d); d.close(); s.close(); print('Migrated cleanly to', dst)"
+```
+
+`Start-LocalOnlineStack.ps1` kiểm tra `build-report.json` (`ProtocolVersion`) cạnh `ServerExe` trước khi khởi động và từ chối chạy nếu binary cũ/lệch protocol; rebuild bằng `powershell -ExecutionPolicy Bypass -File tools/Build-WindowsStandalone.ps1` (không tự rebuild khi khởi động stack). Token quản trị random mới mỗi lần, không ghi file/in summary; parent env được khôi phục. Client mở riêng với `--directory-url http://127.0.0.1:18080`, đăng ký/đăng nhập ở AuthMenu, rồi Multiplayer → Online. Guest vẫn bị chặn Online; `-AllowGuest` chỉ đổi admission policy của dedicated dev server, không bỏ qua client auth gate.
 
 Dừng bằng Ctrl+C ở console Dedicated rồi console Go. Summary in PID của hai console để force-stop đúng cây process khi cần; đóng launcher không dừng service. Không reset DB đang được dùng. Helper không build player, không chỉnh firewall, không deploy và không phải evidence đã nghiệm thu stack thật; body/evidence lịch sử bên dưới được giữ nguyên.
 

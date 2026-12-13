@@ -28,6 +28,7 @@ namespace SmallArena.Client.Presentation
         private Vector3 currentVelocity;
         private Camera cachedCamera;
         private float baseFov;
+        private ClientSettingsService settings;
         private float fovVelocity;
         private NetworkIdentity targetIdentity;
         private NetworkHealth targetHealth;
@@ -72,6 +73,9 @@ namespace SmallArena.Client.Presentation
 
         private void OnEnable()
         {
+            settings = ClientSettingsService.Shared;
+            settings.Changed += ApplySettings;
+            ApplySettings();
             currentVelocity = Vector3.zero;
             NetworkPlayer.OnLocalPlayerSpawned += HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned += HandleLocalPlayerDespawned;
@@ -81,6 +85,7 @@ namespace SmallArena.Client.Presentation
 
         private void OnDisable()
         {
+            if (settings != null) settings.Changed -= ApplySettings;
             NetworkPlayer.OnLocalPlayerSpawned -= HandleLocalPlayerSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= HandleLocalPlayerDespawned;
             currentVelocity = Vector3.zero;
@@ -109,8 +114,9 @@ namespace SmallArena.Client.Presentation
             if (input != null && input.CanCollectGameplayInput)
             {
                 var look = input.LookInput;
-                desiredYaw += look.x * lookSensitivity;
-                desiredPitch = Mathf.Clamp(desiredPitch - look.y * lookSensitivity, minimumPitch, maximumPitch);
+                var sensitivity = lookSensitivity * settings.LookSensitivity;
+                desiredYaw += look.x * sensitivity;
+                desiredPitch = Mathf.Clamp(desiredPitch - look.y * sensitivity * (settings.InvertY ? -1 : 1), minimumPitch, maximumPitch);
                 yaw = Mathf.SmoothDampAngle(yaw, desiredYaw, ref yawVelocity, orbitSmoothTime);
                 pitchAngle = Mathf.SmoothDampAngle(pitchAngle, desiredPitch, ref pitchVelocity, orbitSmoothTime);
             }
@@ -148,7 +154,7 @@ namespace SmallArena.Client.Presentation
 
         private void UpdateSprintFeedback()
         {
-            var sprinting = IsLocalTargetSprinting();
+            var sprinting = IsLocalTargetSprinting() && settings.SprintFx;
             if (cachedCamera != null)
             {
                 var desiredFov = sprinting ? baseFov + SprintFovBoost : baseFov;
@@ -166,6 +172,12 @@ namespace SmallArena.Client.Presentation
 #if !UNITY_SERVER
             if (sprintFx != null) sprintFx.ResetImmediate();
 #endif
+        }
+
+        private void ApplySettings()
+        {
+            baseFov = settings.FieldOfView;
+            if (cachedCamera != null) cachedCamera.fieldOfView = baseFov;
         }
 
         private void ApplyRotation() => transform.rotation = Quaternion.Euler(pitchAngle, yaw, 0f);

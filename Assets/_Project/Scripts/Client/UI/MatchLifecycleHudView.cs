@@ -31,6 +31,26 @@ namespace SmallArena.Client.UI
         public string StageBannerTitle => stageTitleText != null ? stageTitleText.text : "";
         public string StageBannerSubtitle => stageSubtitleText != null ? stageSubtitleText.text : "";
 
+        private void Awake()
+        {
+            if (clockPanel != null)
+            {
+                var background = clockPanel.GetComponent<Image>();
+                if (background != null) background.enabled = false;
+                foreach (var border in clockPanel.GetComponents<Outline>()) border.enabled = false;
+            }
+            if (clockText == null) return;
+            var shadow = clockText.GetComponent<Shadow>() ?? clockText.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0, 0, 0, .7f); shadow.effectDistance = new Vector2(1, -1);
+        }
+
+        public void RenderClock(double remainingSeconds)
+        {
+            var seconds = (int)Math.Ceiling(Math.Max(0, remainingSeconds));
+            clockText.text = $"{seconds / 60:00}:{seconds % 60:00}";
+            clockText.color = remainingSeconds > 0 && remainingSeconds <= 5 ? PocketArenaStyle.Error : PocketArenaStyle.Text;
+        }
+
         private void OnEnable() => EnsureStageBanner();
 
         private void OnDisable() { if (stageBannerPanel != null) stageBannerPanel.SetActive(false); }
@@ -83,7 +103,6 @@ namespace SmallArena.Client.UI
             stageSubtitleText.raycastTarget = false;
             stageBannerPanel.SetActive(false);
         }
-
         private void Update()
         {
             if (state == null && NetworkClient.active)
@@ -98,8 +117,7 @@ namespace SmallArena.Client.UI
                 if (stageBannerPanel != null) stageBannerPanel.SetActive(false);
                 return;
             }
-            var seconds = (int)Math.Ceiling(active.DisplayClock);
-            clockText.text = $"{seconds / 60:00}:{seconds % 60:00}";
+            RenderClock(active.DisplayClock);
             var countdownSec = (int)Math.Ceiling(active.CountdownRemaining);
             phaseText.text = active.Phase == MatchLifecyclePhase.Countdown ? $"STARTING IN {countdownSec}..."
                 : active.Phase == MatchLifecyclePhase.WaitingForPlayers ? "WAITING FOR PLAYERS..."

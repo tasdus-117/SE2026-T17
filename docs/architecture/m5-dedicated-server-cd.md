@@ -1,6 +1,6 @@
 # M5 — Dedicated Server, Go Room Directory và VPS/CD
 
-> Ghi chú hiện hành 10/12/2026: phần M5-00 bên dưới giữ nguyên audit/spec tại `64d1c655`, gồm các giới hạn account/database và tuning cũ. Dedicated boot/leadership, HTTP directory và M5.4-A Auth/SQLite đã có trên main `b6af258` (PR #82); M5.4-B có source nhánh `b75d2ac`, chưa thấy merge vào main. [Security ADR-01–07](m5-4-security-auth-adr.md) là bổ sung M5.4 cho auth/tickets/Guest/transport, phân biệt A/B/C/D/E. Xem thêm [M5-03](../testing/m5.03-room-directory.md), [TV3 Online Hub](../testing/tv3-online-hub.md), [runtime commands](../../README.md). Không suy ra public deployment, WAN encryption hay Internet acceptance đã hoàn thành.
+> Ghi chú hiện hành **12/12/2026**, main `9b41173`: PR #88 Arena Islands & Sprint đã merge tại `bd3e012` (5 đảo, gap2,4m, Sprint shared, gameplay Protocol7); M5.4-A–E đã merge, E tại PR #90. [Security ADR-01–07](m5-4-security-auth-adr.md) mô tả Auth/tickets/Guest/HTTPS guard thực tế; Directory REST5/RoomOwnerClaim2 độc lập gameplay7. Phần M5-00 và roadmap gốc dưới đây giữ nguyên audit/spec `64d1c655`, không dùng trạng thái PLANNED cũ để phủ nhận code mới hoặc tự đóng milestone. [QA/debt/smoke cùng build Protocol7](../testing/arena-islands-sprint-baseline.md), [M5-03](../testing/m5.03-room-directory.md), [TV3 Hub](../testing/tv3-online-hub.md), [runtime commands](../../README.md). Encrypted KCP, Linux/VPS/Internet/CD acceptance còn mở, Project Owner quyết định nghiệm thu.
 
 > **M5-00: quyết định kiến trúc cho triển khai, chưa phải implementation hoặc nghiệm thu.** Baseline source `origin/main` **`64d1c655a7124e82d7df917ee313695887f3e9d5`**, sau PR63; ngày lập 04/12/2026. M5-01–05 bên dưới đều **PLANNED / NOT EXECUTED**. Không suy CI M4 xanh thành Linux Server/WAN đã pass. Quyết định TV1 được ghi theo yêu cầu M5-00; chữ ký reviewer vẫn PENDING.
 
@@ -245,6 +245,8 @@ Workflow dự kiến **`.github/workflows/deploy-server.yml`**, không gộp và
 8. Artifacts/log7days: SHA/digests/health/probe/rollback result, không owner/reconnect/server keys/license. Giữ ít nhất2 previous releases trên VPS; cleanup image có bounds không xóa image đang chạy. Chưa có deployment/SSH action nào thực thi trong M5-00.
 
 ## 13. Roadmap, acceptance và phân công
+
+**PM-01 cập nhật 12/12/2026:** Arena Islands & Sprint (#88) đã merge vào main (`bd3e012`), cùng M5.4-A–E tại baseline `9b41173`. Không gán milestone mới cho #88 và không đóng M5-04/M5-05/M6 từ docs sync; các hàng spec M5-00 bên dưới giữ nguyên tiêu chí thiết kế. Trạng thái implementation mới xem ghi chú đầu trang/ADR; [QA-01 và DEBT-01](../testing/arena-islands-sprint-baseline.md) ghi smoke còn thiếu và backlog đã xác nhận, không có kết quả chạy mới.
 
 | Task | Scope / owner | Dependency | Tiêu chí Red/Green / evidence bắt buộc |
 |---|---|---|---|

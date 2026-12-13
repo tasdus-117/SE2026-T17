@@ -49,7 +49,7 @@ namespace SmallArena.Client.UI
             var observedHealth = source != null ? (IHealthSource)source : offline ? offlineSource.GetComponent<IHealthSource>() : null;
             combat = source != null ? source.GetComponent<NetworkCombat>() : offline ? offlineSource as IDamageSource : null;
             panel.SetActive(observedHealth != null);
-            if (controls != null) controls.SetActive(source != null);
+            if (controls != null) controls.SetActive(false);
             healthView.Bind(observedHealth);
             if (combat != null) { combat.OnDamageChanged += DamageChanged; DamageChanged(combat.CurrentDamage); }
             if (source == null) return;

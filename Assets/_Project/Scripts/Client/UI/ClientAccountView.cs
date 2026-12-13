@@ -53,11 +53,13 @@ namespace SmallArena.Client.UI
             root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("account-root");
             modal = new VisualElement { name = "AccountGate" }; modal.AddToClassList("account-screen"); root.Add(modal);
+            modal.AddToClassList("sa-split-showcase");
             var left = new ScrollView(ScrollViewMode.Vertical) { name = "AuthPanel" }; left.AddToClassList("account-panel"); modal.Add(left);
             left.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             left.verticalScrollerVisibility = ScrollerVisibility.Auto;
             left.verticalScroller.slider.focusable = true;
             form = new VisualElement { name = "AccountCard" }; form.AddToClassList("account-card"); left.Add(form);
+            left.AddToClassList("sa-scroll-dark"); form.AddToClassList("sa-panel");
             var brand = new Label("SMALL ARENA"); brand.AddToClassList("account-brand"); form.Add(brand);
             var subtitle = new Label("Account & Online Access"); subtitle.AddToClassList("account-subtitle"); form.Add(subtitle);
             var tabs = new VisualElement(); tabs.AddToClassList("account-tabs"); form.Add(tabs);
@@ -70,8 +72,10 @@ namespace SmallArena.Client.UI
             passwordHint = new Label(); passwordHint.AddToClassList("account-helper"); form.Add(passwordHint);
             message = new Label { name = "AuthFeedback", enableRichText = false, focusable = true }; message.AddToClassList("account-feedback"); form.Add(message);
             submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("btn-primary"); form.Add(submit);
+            submit.AddToClassList("sa-btn-primary");
             var divider = new Label("or"); divider.AddToClassList("account-divider"); form.Add(divider);
             guest = Button("Continue as Guest", EnterGuest); guest.name = "AuthGuest"; guest.AddToClassList("account-secondary"); form.Add(guest);
+            guest.AddToClassList("sa-btn-secondary");
             var guestHint = new Label("Offline / LAN / Direct Connect only. Online rooms require an account."); guestHint.AddToClassList("account-helper"); form.Add(guestHint);
             BuildShowcase();
             modal.RegisterCallback<KeyDownEvent>(e =>
@@ -81,6 +85,7 @@ namespace SmallArena.Client.UI
         }
         private Label FieldError(TextField field)
         {
+            field.AddToClassList("sa-input");
             form.Add(field);
             var error = new Label { name = field.name + "Error", enableRichText = false }; error.AddToClassList("account-field-error"); form.Add(error);
             field.RegisterValueChangedCallback(_ => FieldEdited(field));
@@ -116,6 +121,7 @@ namespace SmallArena.Client.UI
             var footer = new Label("Quick rounds. Real rivals. Your arena."); footer.AddToClassList("showcase-footer"); bottom.Add(footer);
             var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Directory configured" : "Offline / LAN available"));
             status.AddToClassList("showcase-status"); bottom.Add(status);
+            status.AddToClassList("sa-pill");
         }
         private void FieldEdited(TextField field)
         {

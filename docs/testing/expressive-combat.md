@@ -1,5 +1,7 @@
 # Expressive combat validation
 
+> Current arena/movement override (12-Dec-2026): [PR #88 baseline](arena-islands-sprint-baseline.md) adds five-island terrain, Shift Sprint, throw10/15 m/s with common upward3.5 m/s and gameplay protocol7. Weapon tuning remains as below. Evidence/counts/capture hashes in this report are historical; they do not certify post-#88/#90 integration.
+
 Implementation baseline: `90ddce21ea6aeac1264d102607520414a100e79f`, branch
 `codex/expressive-combat`. Evidence was captured from the uncommitted implementation
 before its PR commit; the manifests retain that capture-time identity. The approved design

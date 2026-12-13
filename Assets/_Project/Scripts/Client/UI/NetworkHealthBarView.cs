@@ -18,8 +18,34 @@ namespace SmallArena.Client.UI
         private Color baseFillColor = PocketArenaStyle.Health;
         private bool hasBaseFillColor;
         private double flashUntil;
+        private bool styled;
         public Slider HealthBar => healthBar;
         public string HealthText => healthText.text;
+        public void EnsureStyle()
+        {
+            if (styled) return;
+            styled = true;
+            var panelImg = GetComponent<Image>();
+            if (panelImg != null)
+            {
+                panelImg.color = PocketArenaStyle.Surface;
+                panelImg.sprite = null;
+                panelImg.type = Image.Type.Simple;
+                PocketArenaStyle.EnsureBorder(gameObject, PocketArenaStyle.Border);
+            }
+            if (healthBar != null)
+            {
+                var backing = healthBar.GetComponent<Image>();
+                if (backing != null)
+                {
+                    backing.color = PocketArenaStyle.Header; backing.sprite = null; backing.type = Image.Type.Simple;
+                    PocketArenaStyle.EnsureBorder(backing.gameObject, PocketArenaStyle.Border);
+                }
+                if (healthBar.fillRect != null) fillImage = healthBar.fillRect.GetComponent<Image>();
+            }
+            if (fillImage != null) { fillImage.sprite = null; fillImage.type = Image.Type.Simple; fillImage.color = PocketArenaStyle.Health; }
+            if (healthText != null) healthText.color = PocketArenaStyle.Text;
+        }
         public void Bind(IHealthSource health)
         {
             Unsubscribe();
@@ -57,17 +83,26 @@ namespace SmallArena.Client.UI
         }
         private void Changed(int current, int max)
         {
+            EnsureStyle();
             healthBar.maxValue = max;
             healthBar.SetValueWithoutNotify(current);
             healthText.text = $"HP: {current}/{max}";
-            if (lastHealth > current && healthBar != null && healthBar.fillRect != null)
+            if (fillImage == null && healthBar != null && healthBar.fillRect != null)
+                fillImage = healthBar.fillRect.GetComponent<Image>();
+            var isLowHealth = max > 0 && current <= max * 0.3f;
+            baseFillColor = isLowHealth ? PocketArenaStyle.Error : PocketArenaStyle.Health;
+            hasBaseFillColor = true;
+            if (fillImage != null)
             {
-                if (fillImage == null) fillImage = healthBar.fillRect.GetComponent<Image>();
-                if (fillImage != null)
+                if (lastHealth > current && !isLowHealth)
                 {
-                    if (!hasBaseFillColor) { baseFillColor = fillImage.color; hasBaseFillColor = true; }
                     fillImage.color = PocketArenaStyle.DamageFlash;
                     flashUntil = Time.unscaledTimeAsDouble + 0.25;
+                }
+                else
+                {
+                    flashUntil = 0;
+                    fillImage.color = baseFillColor;
                 }
             }
             lastHealth = current;

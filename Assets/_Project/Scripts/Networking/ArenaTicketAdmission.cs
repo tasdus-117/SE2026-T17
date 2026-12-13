@@ -25,6 +25,17 @@ namespace SmallArena.Networking
         private bool dedicatedAllowGuest;
         private string clientAdmissionTicket;
         private ulong clientAllocationGeneration;
+        public Func<string> ClientDisplayName;
+        private readonly Dictionary<NetworkConnectionToClient, string> guestNames = new Dictionary<NetworkConnectionToClient, string>();
+        public string GuestDisplayName(NetworkConnectionToClient connection)
+            => guestNames.TryGetValue(connection, out var name) ? name : "Guest";
+        private void ReceiveGuestName(NetworkConnectionToClient connection, LobbyGuestNameRequest request)
+        {
+            if (!AllowGuest || !connection.isAuthenticated || !pendingRoomAdmissions.Contains(connection)
+                || rejectedConnections.Contains(connection) || guestNames.ContainsKey(connection)) return;
+            var name = request.DisplayName?.Trim();
+            guestNames[connection] = AuthInputValidator.ValidateDisplayName(name).Length == 0 ? name : "Guest";
+        }
         public bool AllowGuest => !IsDedicatedServer || dedicatedAllowGuest;
         public ulong ServerAllocationGeneration { get; private set; }
         public VerifiedPlayerIdentity? GetVerifiedAdmission(NetworkConnectionToClient connection)
@@ -87,7 +98,7 @@ namespace SmallArena.Networking
             finally
             {
                 if (committingReceipts.TryGetValue(connection, out var uncommitted)) ReleaseReceipt(uncommitted);
-                committingReceipts.Remove(connection); verifiedAdmissions.Remove(connection); ownerClaims.Remove(connection);
+                committingReceipts.Remove(connection); verifiedAdmissions.Remove(connection); ownerClaims.Remove(connection); guestNames.Remove(connection);
             }
         }
         public void AcceptVerifiedAdmission(NetworkConnectionToClient connection)

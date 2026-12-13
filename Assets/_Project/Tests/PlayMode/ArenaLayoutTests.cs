@@ -484,7 +484,10 @@ namespace SmallArena.Tests.PlayMode
             foreach (var component in Entity(name).GetComponentsInChildren<Component>(true))
             {
                 Assert.That(component, Is.Not.Null);
-                Assert.That(allowed.Contains(component.GetType()), Is.True, name + ": " + component.GetType().Name);
+                var healthFrame = name == "Bot" && component is UnityEngine.UI.Outline
+                    ? component.GetComponentInParent<SmallArena.Client.UI.NetworkHealthBarView>(true) : null;
+                var isHealthBorder = healthFrame != null && component.gameObject == healthFrame.HealthBar.gameObject;
+                Assert.That(allowed.Contains(component.GetType()) || isHealthBorder, Is.True, name + ": " + component.GetType().Name);
             }
         }
 

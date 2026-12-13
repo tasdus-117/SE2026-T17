@@ -53,6 +53,71 @@ namespace SmallArena.Tools
                 File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
             Debug.Log("Pocket Arena UI upgrade saved; gameplay objects and network bindings retained.");
         }
+        public static void UpgradeRoomHud()
+        {
+            HudPrefab(); OverheadPrefab();
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/Arena_MVP.unity");
+            var hud = Object.FindAnyObjectByType<NetworkHealthHUD>();
+            if (hud != null) Hud(hud.transform);
+            EditorSceneManager.SaveScene(scene); AssetDatabase.SaveAssets();
+            foreach (var path in new[] { "Assets/_Project/Scenes/Arena_MVP.unity", "Assets/_Project/Prefabs/UI/NetworkHUD.prefab", "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab" })
+                File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
+        public static void UpgradeSaMenu()
+        {
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/MainMenu.unity");
+            ApplySaMenu(); EditorSceneManager.SaveScene(scene);
+            const string path = "Assets/_Project/Scenes/MainMenu.unity";
+            File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
+        private static void ApplySaMenu()
+        {
+            var controller = Object.FindAnyObjectByType<MainMenuController>();
+            SaMenuLayout.Apply(controller);
+            var settings = Find(controller.transform, "SettingsButton").GetComponent<Button>();
+            if (settings.onClick.GetPersistentEventCount() == 0)
+                UnityEditor.Events.UnityEventTools.AddPersistentListener(settings.onClick, controller.OnSettingsClicked);
+            UpgradeCharacterStage();
+        }
+        private static void UpgradeCharacterStage()
+        {
+            var stage = GameObject.Find("MenuCharacterStage");
+            if (stage == null) return;
+            var player = stage.transform.Find("PreviewPlayer");
+            if (player != null) { player.localPosition = new Vector3(-.35f, 0.24f, 0.2f); player.localRotation = Quaternion.Euler(0, -16, 0); player.localScale = Vector3.one * 1.42f; }
+            var bot = stage.transform.Find("PreviewBot");
+            if (bot != null) { bot.localPosition = new Vector3(1.15f, -0.14f, -.55f); bot.localRotation = Quaternion.Euler(0, 22, 0); bot.localScale = Vector3.one * 0.82f; }
+            var island = stage.transform.Find("PreviewIsland");
+            if (island == null)
+            {
+                var obj = GameObject.CreatePrimitive(PrimitiveType.Cylinder); obj.name = "PreviewIsland";
+                obj.transform.SetParent(stage.transform, false);
+                Object.DestroyImmediate(obj.GetComponent<Collider>());
+                var floorMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/FloorSlate.mat");
+                if (floorMat != null) obj.GetComponent<Renderer>().sharedMaterial = floorMat;
+                obj.layer = 5; island = obj.transform;
+            }
+            island.localPosition = new Vector3(0.25f, -1.32f, -0.1f);
+            island.localScale = new Vector3(3.8f, 0.22f, 3.2f);
+            var key = stage.transform.Find("Preview key")?.GetComponent<Light>();
+            if (key != null) { key.intensity = 1.5f; key.color = new Color(1f, .96f, .86f); key.transform.rotation = Quaternion.Euler(35, -25, 0); }
+            var fill = (stage.transform.Find("Preview fill") ?? stage.transform.Find("Preview rim"))?.GetComponent<Light>();
+            if (fill != null) { fill.name = "Preview fill"; fill.intensity = 0.7f; fill.color = new Color(.76f, .88f, 1f); fill.transform.rotation = Quaternion.Euler(20, 150, 0); }
+            var camera = stage.GetComponentInChildren<Camera>();
+            if (camera != null)
+            {
+                var renderers = stage.GetComponentsInChildren<Renderer>();
+                if (renderers.Length > 0)
+                {
+                    var bounds = renderers[0].bounds;
+                    foreach (var r in renderers.Skip(1)) bounds.Encapsulate(r.bounds);
+                    camera.transform.position = bounds.center + new Vector3(0, .15f, 7);
+                    camera.transform.LookAt(bounds.center);
+                    camera.orthographic = true;
+                    camera.orthographicSize = Mathf.Max(bounds.extents.y, bounds.extents.x / 1.25f) * 1.12f;
+                }
+            }
+        }
         // Narrow, repeatable update for the Online Hub/lobby follow-up; do not rebuild unrelated arena art.
         public static void UpgradeOnlineLobby()
         {
@@ -75,7 +140,7 @@ namespace SmallArena.Tools
         private static void OnlineMenu(InGameMenuView view)
         {
             var pause = Field<GameObject>(view, "pausePanel").transform;
-            Bind(view, "pauseHint", Label(pause, "PauseHint", "Gameplay input paused. The match keeps running.", 510, 380, 900, 150, 28));
+            Bind(view, "pauseHint", Label(pause, "PauseHint", "", 510, 380, 900, 150, 22));
         }
         private static Transform Find(Transform root, string name) => root == null ? null : root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
         private static T Field<T>(Object owner, string name) where T : Object => new SerializedObject(owner).FindProperty(name).objectReferenceValue as T;
@@ -164,9 +229,9 @@ namespace SmallArena.Tools
             TextAt(menu, "Hint", 116, 870, 770, 72, 28, "Solo vs bot  /  Up to 4 players");
             var accent = Find(menu, "Accent"); if (accent != null) accent.gameObject.SetActive(false);
             var tutorial = Find(menu, "TutorialButton"); if (tutorial != null) tutorial.gameObject.SetActive(false);
-            ButtonAt(Find(menu, "SinglePlayerButton").GetComponent<Button>(), 116, 543, 621, 78, true);
-            ButtonAt(Find(menu, "MultiplayerButton").GetComponent<Button>(), 116, 645, 621, 78);
-            ButtonAt(Find(menu, "LogoutButton").GetComponent<Button>(), 116, 747, 621, 78);
+            ButtonAt(Find(menu, "SinglePlayerButton").GetComponent<Button>(), 120, 500, 480, 76);
+            ButtonAt(Find(menu, "MultiplayerButton").GetComponent<Button>(), 120, 592, 480, 76);
+            ButtonAt(Find(menu, "LogoutButton").GetComponent<Button>(), 120, 776, 480, 76);
             var spotlight = Panel(menu, "CharacterSpotlight", 997, 168, 850, 798, PocketArenaStyle.Surface);
             Label(spotlight, "Caption", "SMALL CAST. BIG SCUFFLES.", 72, 40, 700, 60, 28).color = PocketArenaStyle.Muted;
             MenuCharacters(spotlight);
@@ -181,6 +246,7 @@ namespace SmallArena.Tools
             Rect(Field<TMP_Text>(view, "errorText").transform, 480, 430, 960, 150);
             Field<TMP_Text>(view, "errorText").fontSize = 32;
             ButtonAt(view.DismissErrorButton, 690, 650, 540, 78, true); Modal(error);
+            ApplySaMenu();
             EditorSceneManager.SaveScene(scene);
         }
         private static void MenuCharacters(Transform spotlight)
@@ -204,9 +270,9 @@ namespace SmallArena.Tools
                 for (var slot = 0; slot < 2; slot++)
                 {
                     var model = Object.Instantiate(prefab, stage.transform); model.name = slot == 0 ? "PreviewPlayer" : "PreviewBot";
-                    model.transform.localPosition = slot == 0 ? new Vector3(-.6f, 0, 0) : new Vector3(1.05f, -.25f, -.3f);
-                    model.transform.localRotation = Quaternion.Euler(0, slot == 0 ? -18 : 15, 0);
-                    model.transform.localScale = Vector3.one * (slot == 0 ? 1.3f : .85f);
+                    model.transform.localPosition = slot == 0 ? new Vector3(-.35f, 0.05f, 0.2f) : new Vector3(1.15f, -.28f, -.55f);
+                    model.transform.localRotation = Quaternion.Euler(0, slot == 0 ? -16 : 22, 0);
+                    model.transform.localScale = Vector3.one * (slot == 0 ? 1.42f : .82f);
                     var visual = model.GetComponent<SmallArena.Client.Presentation.BeanVisual>();
                     var data = new SerializedObject(visual);
                     var material = data.FindProperty("slotMaterials").GetArrayElementAtIndex(slot).objectReferenceValue as Material;
@@ -217,11 +283,20 @@ namespace SmallArena.Tools
                     foreach (var collider in model.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(collider);
                     foreach (var node in model.GetComponentsInChildren<Transform>(true)) node.gameObject.layer = 5;
                 }
+                // Stylized floating island plinth + ground contact shadow (pure decorative meshes, no colliders).
+                var floorMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Art/Materials/FloorSlate.mat");
+                var island = GameObject.CreatePrimitive(PrimitiveType.Cylinder); island.name = "PreviewIsland";
+                island.transform.SetParent(stage.transform, false);
+                island.transform.localPosition = new Vector3(0.25f, -1.18f, -0.1f);
+                island.transform.localScale = new Vector3(3.8f, 0.22f, 3.2f);
+                Object.DestroyImmediate(island.GetComponent<Collider>());
+                if (floorMat != null) island.GetComponent<Renderer>().sharedMaterial = floorMat;
+                island.layer = 5;
                 var key = new GameObject("Preview key").AddComponent<Light>(); key.transform.SetParent(stage.transform, false);
-                key.type = LightType.Directional; key.intensity = 1.5f; key.color = new Color(1, .96f, .86f);
+                key.type = LightType.Directional; key.intensity = 1.5f; key.color = new Color(1f, .96f, .86f);
                 key.cullingMask = 1 << 5; key.transform.rotation = Quaternion.Euler(35, -25, 0);
                 var fill = new GameObject("Preview fill").AddComponent<Light>(); fill.transform.SetParent(stage.transform, false);
-                fill.type = LightType.Directional; fill.intensity = .7f; fill.color = new Color(.76f, .88f, 1);
+                fill.type = LightType.Directional; fill.intensity = 0.7f; fill.color = new Color(.76f, .88f, 1f);
                 fill.cullingMask = 1 << 5; fill.transform.rotation = Quaternion.Euler(20, 150, 0);
             }
             var camera = stage.GetComponentInChildren<Camera>();
@@ -239,7 +314,7 @@ namespace SmallArena.Tools
             Bind(spotlight.GetComponentInParent<MainMenuController>(), "characterPreviewCamera", camera);
             var artwork = spotlight.Find("CharacterArtwork");
             if (artwork == null) { artwork = new GameObject("CharacterArtwork", typeof(RectTransform), typeof(RawImage)).transform; artwork.SetParent(spotlight, false); }
-            Rect(artwork, 50, 150, 750, 600); artwork.GetComponent<RawImage>().texture = texture; artwork.GetComponent<RawImage>().raycastTarget = false;
+            Rect(artwork, 230, 200, 560, 448); artwork.GetComponent<RawImage>().texture = texture; artwork.GetComponent<RawImage>().raycastTarget = false;
         }
         private static void Hub(LobbyRoomView lobby)
         {
@@ -267,6 +342,7 @@ namespace SmallArena.Tools
             TextAt(panel, "PublicRoomTitle", 684, 408, 800, 80, 40);
             Bind(view, "listTitle", Find(panel, "PublicRoomTitle").GetComponent<TextMeshProUGUI>());
             ButtonAt(view.RefreshButton, 1560, 411, 237, 78);
+            PocketArenaStyle.CancelButton(view.RefreshButton);
             var viewport = Find(panel, "RoomListViewport"); Rect(viewport, 645, 510, 1191, 408);
             var empty = Find(panel, "NoRoomsLabel"); Rect(empty, 42, 275, 1107, 100); empty.GetComponent<TMP_Text>().fontSize = 30;
             empty.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
@@ -353,11 +429,13 @@ namespace SmallArena.Tools
         {
             const string path = "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab";
             var root = PrefabUtility.LoadPrefabContents(path); Style(root.transform);
+            foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
             foreach (var graphic in root.GetComponentsInChildren<Graphic>(true)) graphic.raycastTarget = false;
             PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
         }
         private static void Hud(Transform root)
         {
+            foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
             var local = Find(root, "LocalHealthPanel"); Rect(local, 48, 870, 480, 162);
             TextAt(local, "HealthText", 24, 12, 432, 54, 36);
             Rect(Find(local, "HealthBar"), 24, 78, 432, 20);
@@ -373,7 +451,11 @@ namespace SmallArena.Tools
                 foreach (var label in root.GetComponentsInChildren<TMP_Text>(true))
                     if (label.name == "MatchClock" && label.transform != clock || label.name == "MatchPhase" && label.transform != phase)
                         Object.DestroyImmediate(label.gameObject);
-                var plate = Panel(root, "ClockPlate", 780, 42, 360, 144, PocketArenaStyle.Surface);
+                var plate = Find(root, "ClockPlate");
+                if (plate == null) { plate = new GameObject("ClockPlate", typeof(RectTransform)).transform; plate.SetParent(root, false); }
+                Rect(plate, 780, 42, 360, 144);
+                foreach (var outline in plate.GetComponents<Outline>()) Object.DestroyImmediate(outline);
+                Object.DestroyImmediate(plate.GetComponent<Image>());
                 clock.SetParent(plate, false); phase.SetParent(plate, false);
                 TextAt(plate, "MatchClock", 30, 8, 300, 70, 54); clock.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
                 TextAt(plate, "MatchPhase", 12, 80, 336, 55, 24); phase.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
@@ -383,12 +465,12 @@ namespace SmallArena.Tools
             var respawn = Find(root, "RespawnCountdown"); if (respawn != null) respawn.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
             TextAt(root, "KillFeed", 1290, 60, 580, 220, 28);
             var feed = Find(root, "KillFeed"); if (feed != null) feed.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.TopRight;
-            TextAt(root, "NetworkControls", 48, 48, 650, 110, 26, "WASD  Move   Space  Jump\nLMB / J  Attack   E  Pick up   G  Throw\nTab  Scoreboard   Esc  Menu");
             var controls = Find(root, "NetworkControls");
             if (controls != null)
             {
                 var controlsPlate = Panel(root, "ControlsPlate", 48, 48, 650, 130, PocketArenaStyle.Surface);
                 controls.SetParent(controlsPlate, false); Rect(controls, 18, 10, 614, 110);
+                controlsPlate.gameObject.SetActive(false);
                 var healthHud = root.GetComponent<NetworkHealthHUD>();
                 if (healthHud != null) Bind(healthHud, "controls", controlsPlate.gameObject);
             }
@@ -397,6 +479,12 @@ namespace SmallArena.Tools
             if (feedback != null)
             { feedback.anchorMin = feedback.anchorMax = feedback.pivot = Vector2.zero; feedback.anchoredPosition = new Vector2(650, 280); }
             var board = Find(root, "ScoreboardPanel"); Rect(board, 210, 270, 1500, 510);
+            if (board != null)
+            {
+                var bImg = board.GetComponent<Image>();
+                if (bImg != null) { bImg.color = PocketArenaStyle.Background; bImg.sprite = PocketArenaStyle.Angular; bImg.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(board.gameObject, PocketArenaStyle.Border);
+            }
             TextAt(board, "Heading", 48, 28, 1400, 70, 42);
             TextAt(board, "Rows", 48, 120, 1400, 340, 32);
             var result = Find(root, "MatchResultPanel"); Rect(result, 210, 180, 1500, 720);
@@ -405,8 +493,13 @@ namespace SmallArena.Tools
             TextAt(result, "LobbyCountdown", 60, 450, 1380, 70, 30);
             if (result != null)
             {
-                ButtonAt(Find(result, "ReturnToLobby").GetComponent<Button>(), 60, 580, 620, 84, true);
-                ButtonAt(Find(result, "LeaveMatch").GetComponent<Button>(), 820, 580, 620, 84); Modal(result.gameObject);
+                var rImg = result.GetComponent<Image>();
+                if (rImg != null) { rImg.color = PocketArenaStyle.Background; rImg.sprite = PocketArenaStyle.Angular; rImg.type = Image.Type.Sliced; }
+                PocketArenaStyle.EnsureBorder(result.gameObject, PocketArenaStyle.Border);
+                var retBtn = Find(result, "ReturnToLobby").GetComponent<Button>();
+                var leaveBtn = Find(result, "LeaveMatch").GetComponent<Button>();
+                ButtonAt(retBtn, 60, 580, 620, 84, true); PocketArenaStyle.SaButton(retBtn, true);
+                ButtonAt(leaveBtn, 820, 580, 620, 84); PocketArenaStyle.CancelButton(leaveBtn); Modal(result.gameObject);
             }
         }
         private static void MenuPrefab()
@@ -439,12 +532,12 @@ namespace SmallArena.Tools
             TextAt(hud, "BotHpText", 20, 12, 360, 50, 32);
             Rect(Find(hud, "HealthBar"), 20, 70, 360, 18);
             Find(hud, "DamageText").gameObject.SetActive(false);
-            TextAt(root, "ControlsText", 1372, 48, 500, 90, 26, "WASD  Move   Space  Jump\nLMB / J  Attack   E  Pick up   G  Throw\nEsc  Menu");
             var controls = Find(root, "ControlsText");
             if (controls != null)
             {
                 var plate = Panel(root, "ControlsPlate", 1372, 48, 500, 110, PocketArenaStyle.Surface);
                 controls.SetParent(plate, false); Rect(controls, 18, 10, 464, 90);
+                plate.gameObject.SetActive(false);
             }
             var banner = Field<GameObject>(match, "victoryBanner"); Stretch(banner.transform);
             banner.GetComponent<Image>().color = new Color(.04f, .07f, .10f, .97f); Modal(banner);
@@ -454,6 +547,120 @@ namespace SmallArena.Tools
             var networkHud = Object.FindAnyObjectByType<NetworkHealthHUD>();
             if (networkHud != null) { Style(networkHud.transform); Hud(networkHud.transform); }
             EditorSceneManager.SaveScene(scene);
+        }
+
+        public static void GenerateWeaponIcons()
+        {
+            const string folder = "Assets/_Project/Resources/UI/Icons";
+            Directory.CreateDirectory(folder);
+            var stage = new GameObject("WeaponIconRenderStage");
+            stage.transform.position = new Vector3(0f, -2000f, 0f);
+            try
+            {
+                const int layer = 31;
+                var cam = new GameObject("IconCam").AddComponent<Camera>();
+                cam.transform.SetParent(stage.transform, false);
+                cam.orthographic = true; cam.nearClipPlane = 0.05f; cam.farClipPlane = 20f;
+                cam.cullingMask = 1 << layer; cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0f, 0f, 0f, 0f); cam.allowHDR = false; cam.allowMSAA = true;
+
+                var key = new GameObject("Key").AddComponent<Light>();
+                key.transform.SetParent(stage.transform, false);
+                key.type = LightType.Directional; key.intensity = 1.45f; key.color = new Color(1f, 0.97f, 0.92f);
+                key.cullingMask = 1 << layer; key.transform.rotation = Quaternion.Euler(35f, -35f, 0f);
+
+                var fill = new GameObject("Fill").AddComponent<Light>();
+                fill.transform.SetParent(stage.transform, false);
+                fill.type = LightType.Directional; fill.intensity = 0.75f; fill.color = new Color(0.82f, 0.90f, 1f);
+                fill.cullingMask = 1 << layer; fill.transform.rotation = Quaternion.Euler(20f, 145f, 0f);
+
+                var items = new (string key, string prefabPath, Vector3 rot)[]
+                {
+                    (WeaponIconCatalog.SlipperKey, "Assets/_Project/Prefabs/Visuals/GoofyStick.prefab", new Vector3(18f, -35f, -32f)),
+                    (WeaponIconCatalog.BroomKey, "Assets/_Project/Prefabs/Visuals/Broom.prefab", new Vector3(14f, -30f, -38f)),
+                    (WeaponIconCatalog.FishGunKey, "Assets/_Project/Prefabs/Visuals/FishWaterToy.prefab", new Vector3(12f, -40f, 8f)),
+                };
+                foreach (var item in items)
+                {
+                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(item.prefabPath);
+                    if (prefab == null) continue;
+                    var inst = Object.Instantiate(prefab, stage.transform);
+                    inst.transform.localPosition = Vector3.zero;
+                    inst.transform.localRotation = Quaternion.Euler(item.rot);
+                    foreach (var mb in inst.GetComponentsInChildren<MonoBehaviour>(true)) Object.DestroyImmediate(mb);
+                    foreach (var col in inst.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(col);
+                    foreach (var t in inst.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
+                    var renderers = inst.GetComponentsInChildren<Renderer>(true);
+                    if (renderers.Length > 0)
+                    {
+                        var bounds = renderers[0].bounds;
+                        foreach (var r in renderers.Skip(1)) bounds.Encapsulate(r.bounds);
+                        cam.transform.position = bounds.center + new Vector3(0f, 0f, 5f);
+                        cam.transform.LookAt(bounds.center);
+                        cam.orthographicSize = Mathf.Max(bounds.extents.x, bounds.extents.y, 0.1f) * 1.28f;
+                        RenderIconPng(cam, Path.Combine(folder, item.key + ".png"), 128);
+                    }
+                    Object.DestroyImmediate(inst);
+                }
+                GenerateFistIconPng(Path.Combine(folder, WeaponIconCatalog.FistKey + ".png"), 128);
+            }
+            finally { Object.DestroyImmediate(stage); }
+            AssetDatabase.Refresh();
+            foreach (var key in new[] { WeaponIconCatalog.FistKey, WeaponIconCatalog.SlipperKey, WeaponIconCatalog.BroomKey, WeaponIconCatalog.FishGunKey })
+            {
+                var p = folder + "/" + key + ".png";
+                var importer = AssetImporter.GetAtPath(p) as TextureImporter;
+                if (importer != null)
+                {
+                    importer.textureType = TextureImporterType.Sprite;
+                    importer.alphaIsTransparency = true;
+                    importer.mipmapEnabled = false;
+                    importer.SaveAndReimport();
+                }
+            }
+        }
+
+        private static void RenderIconPng(Camera cam, string path, int size)
+        {
+            var rt = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+            var prev = RenderTexture.active;
+            cam.targetTexture = rt; cam.Render();
+            RenderTexture.active = rt;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.ReadPixels(new Rect(0, 0, size, size), 0, 0); tex.Apply();
+            RenderTexture.active = prev; cam.targetTexture = null;
+            File.WriteAllBytes(path, ImageConversion.EncodeToPNG(tex));
+            Object.DestroyImmediate(tex); rt.Release(); Object.DestroyImmediate(rt);
+        }
+
+        private static void GenerateFistIconPng(string path, int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var clear = new Color32(0, 0, 0, 0);
+            var fill = new Color32(241, 244, 247, 255);
+            var shade = new Color32(145, 163, 179, 255);
+            var pixels = new Color32[size * size];
+            for (var i = 0; i < pixels.Length; i++) pixels[i] = clear;
+
+            void FillRoundedRect(float cx, float cy, float hw, float hh, float r, Color32 col)
+            {
+                for (var y = 0; y < size; y++)
+                for (var x = 0; x < size; x++)
+                {
+                    var dx = Mathf.Max(Mathf.Abs(x - cx) - (hw - r), 0f);
+                    var dy = Mathf.Max(Mathf.Abs(y - cy) - (hh - r), 0f);
+                    if (dx * dx + dy * dy <= r * r) pixels[y * size + x] = col;
+                }
+            }
+
+            // Stylized geometric closed fist (palm + 4 knuckles + wrapped thumb + wrist cuff)
+            FillRoundedRect(64, 52, 34, 24, 12, fill);
+            for (var k = 0; k < 4; k++) FillRoundedRect(38 + k * 17, 79, 7.5f, 14, 6, fill);
+            FillRoundedRect(32, 54, 11, 18, 7, shade);
+            FillRoundedRect(64, 24, 22, 10, 5, shade);
+            tex.SetPixels32(pixels); tex.Apply();
+            File.WriteAllBytes(path, ImageConversion.EncodeToPNG(tex));
+            Object.DestroyImmediate(tex);
         }
     }
 }

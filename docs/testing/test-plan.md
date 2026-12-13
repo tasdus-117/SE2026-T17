@@ -1,5 +1,9 @@
 # Kế hoạch kiểm thử
 
+## QA-01 / DEBT-01 — baseline main sau PR #88 / #90
+
+Ngày12/12/2026, source `9b41173` đã có 5 đảo, Shift Sprint, ReconnectProtocol7 và M5.4-A–E. [Baseline/source, smoke matrix và debt backlog F8](arena-islands-sprint-baseline.md) ghi test coverage có sẵn, Windows Client + Windows/Linux UNITY_SERVER cùng-build acceptance còn phải chạy và ba code smells còn xác nhận được. Không đánh dấu PASS từ docs sync; không đóng milestone/technical debt thay Project Owner. Build order hiện hành Bootstrap0/AuthMenu1/MainMenu2/Arena_MVP3; phần baseline offline và kế hoạch gốc bên dưới là lịch sử.
+
 ## Baseline offline sau di trú
 
 Bộ test nguồn 9eed902 đã được phục hồi vào Tests/EditMode và Tests/PlayMode. Test tải prefab theo Characters/Combat và kiểm tra cùng hành vi di chuyển, nhảy, camera, Health/combat, pickup, Victory/HUD, menu/replay. Số liệu mới nhất ở [migration-results.md](migration-results.md) và `PROJECT_CONTEXT.md`; không dùng cache cũ thay lần chạy sau di trú.

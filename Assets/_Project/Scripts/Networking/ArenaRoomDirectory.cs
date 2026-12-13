@@ -177,6 +177,8 @@ namespace SmallArena.Networking
         {
             if (!connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Contains(connection)) return;
             if (request.Version != LobbyAdmissionRequest.CurrentVersion
+                || !AllowGuest && (string.IsNullOrEmpty(request.RoomCode) || string.IsNullOrEmpty(request.RoomInstanceId)
+                    || string.IsNullOrEmpty(request.AdmissionTicket) || request.AllocationGeneration == 0)
                 || ((!string.IsNullOrEmpty(request.RoomCode) || !string.IsNullOrEmpty(request.RoomInstanceId))
                     && (request.RoomCode != CurrentRoomCode || request.RoomInstanceId != RoomInstanceId)))
             { RejectRoomConnection(connection, "Room no longer available or incompatible client."); return; }
