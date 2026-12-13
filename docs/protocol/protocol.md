@@ -1,6 +1,6 @@
 # Khung tài liệu giao thức
 
-## Five-island parity extension — protocol 9 (active)
+## Five-island parity extension — protocol 10 (active)
 
 This branch implements the approved five-island match for online multiplayer and
 socket-free offline play (one player and three bots). Both use `MatchSessionRuntime`,
@@ -45,10 +45,23 @@ accumulate across all stages: kills minus deaths, then kills descending, actual
 damage dealt descending, slot ascending. Environmental death adds a death without
 crediting an opponent kill. Final standings after stage 5 determine the winner.
 
-Protocol 9 supersedes protocol 8 (`NET-R02` owner admission hardening remains in
-effect with `ReconnectProtocol.Version = 9`): `AttackExecutedEvent.StageIndex`
+Protocol 10 supersedes this branch's protocol 9 by adding the reliable
+`CmdCancelThrowCharge(ShotIntent)` command. Begin/cancel share a monotonically
+increasing sequence and the existing ownership, life, binding, timestamp and
+baseline-ACK checks. A valid cancel clears only that owner's matching charge;
+it never spends durability/cooldown or launches a weapon. Menu, focus, disabled
+input and changed bindings invalidate both the local bar and server timer.
+Releasing the configured charge action normally still throws. `ChargeThrow` is
+a held input action, defaults to RMB, and uses persisted keybind overrides and
+the existing reserved-key/conflict validation. Held controls must return to
+neutral after invalidation, including a rebound charge key.
+
+Protocol 9 introduced the five-island wire state on top of protocol 8 (`NET-R02`
+owner admission hardening remains in effect with `ReconnectProtocol.Version = 10`): `AttackExecutedEvent.StageIndex`
 retains launch context; `MatchBaselineSnapshot.PrepDurationSeconds` accompanies its
-existing `StageIndex`/`StageCount`/`PhaseDeadline`. Rebuild matching peers together.
+existing `StageIndex`/`StageCount`/`PhaseDeadline`. Rebuild matching peers together;
+v9/v8/v7/v6 builds are rejected before ticket consumption. Build metadata reads
+the same protocol constant; RoomOwnerClaim v2 and Directory REST v5 are unchanged.
 Ownership, `BindingGeneration`, `ShotRequestGate`, replay/sequence checks and exact
 baseline ACK input lock remain mandatory. Prep countdown and announcement use the
 authoritative phase clock; clients never transition the match or calculate gameplay
@@ -69,7 +82,7 @@ local K/D/Score and held-Tab roster. Menu entry does not start a Mirror session.
 
 ## Arena islands & sprint — lịch sử bump protocol 7
 
-Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; hiện normative gameplay protocol là **9**.
+Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; hiện normative gameplay protocol là **10**.
 
 `ReconnectProtocol.Version` was previously bumped `6 -> 7` because `MovementInput` added `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v7 and v6 peers are rejected at the admission and reconnect handshakes.
 

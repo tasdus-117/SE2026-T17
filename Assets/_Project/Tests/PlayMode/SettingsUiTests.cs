@@ -203,6 +203,34 @@ namespace SmallArena.Tests.PlayMode
             finally { PlayerPrefs.DeleteKey(prefix + "Keybinds"); PlayerPrefs.Save(); }
         }
         [Test]
+        public void ChargeKeybind_PersistsAlongsideExistingOverridesAndValidatesConflicts()
+        {
+            var prefix = "SettingsUiTests.Charge." + Guid.NewGuid().ToString("N") + ".";
+            var charge = Array.Find(ClientKeybindService.Entries, e => e.Id == "charge");
+            Assert.That(charge.Id, Is.EqualTo("charge"));
+            try
+            {
+                using (var keys = new ClientKeybindService(prefix))
+                {
+                    Assert.That(keys.GetEffectivePath(charge), Is.EqualTo("<Mouse>/rightButton"));
+                    Assert.That(keys.TrySetBinding(charge, "<Keyboard>/escape", out _), Is.False);
+                    Assert.That(keys.TrySetBinding(charge, "<Keyboard>/g", out var conflict), Is.False);
+                    Assert.That(conflict, Does.Contain("Throw"));
+                    Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[0], "<Keyboard>/i", out _), Is.True);
+                    Assert.That(keys.TrySetBinding(charge, "<Keyboard>/k", out var error), Is.True, error);
+                }
+                using (var loaded = new ClientKeybindService(prefix))
+                {
+                    Assert.That(loaded.GetEffectivePath(charge), Is.EqualTo("<Keyboard>/k"));
+                    Assert.That(loaded.GetEffectivePath(ClientKeybindService.Entries[0]), Is.EqualTo("<Keyboard>/i"));
+                    loaded.ResetDefaults();
+                    Assert.That(loaded.GetEffectivePath(charge), Is.EqualTo("<Mouse>/rightButton"));
+                    Assert.That(loaded.GetEffectivePath(ClientKeybindService.Entries[0]), Is.EqualTo("<Keyboard>/w"));
+                }
+            }
+            finally { PlayerPrefs.DeleteKey(prefix + "Keybinds"); PlayerPrefs.Save(); }
+        }
+        [Test]
         public void WeaponIconCatalog_MapsUnarmedAndEverySupportedWeapon()
         {
             Assert.That(WeaponIconCatalog.KeyFor(false, SmallArena.Domain.WeaponMode.Melee, SmallArena.Domain.WeaponKind.Slipper), Is.EqualTo(WeaponIconCatalog.FistKey));
@@ -220,8 +248,12 @@ namespace SmallArena.Tests.PlayMode
             {
                 using (var keys = new ClientKeybindService(prefix))
                 {
+                    var charge = Array.Find(ClientKeybindService.Entries, e => e.Id == "charge");
+                    Assert.That(keys.TrySetBinding(attack, "<Mouse>/rightButton", out var conflict), Is.False);
+                    Assert.That(conflict, Does.Contain("ChargeThrow"));
+                    Assert.That(keys.TrySetBinding(charge, "<Keyboard>/k", out var error), Is.True, error);
                     var complete = false;
-                    keys.StartInteractiveRebind(attack, (ok, error) => { Assert.That(ok, Is.True, error); complete = true; });
+                    keys.StartInteractiveRebind(attack, (ok, rebindError) => { Assert.That(ok, Is.True, rebindError); complete = true; });
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse, new UnityEngine.InputSystem.LowLevel.MouseState().WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
                     UnityEngine.InputSystem.InputSystem.Update();
                     var deadline = Time.realtimeSinceStartup + 5;

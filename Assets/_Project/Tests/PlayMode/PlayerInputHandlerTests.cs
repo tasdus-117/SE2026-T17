@@ -161,7 +161,7 @@ namespace SmallArena.Tests.PlayMode
         {
             SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             AssertMove(0, 1);
-            Assert.That(EnabledGameplayActions(), Is.EqualTo(6));
+            Assert.That(EnabledGameplayActions(), Is.EqualTo(7));
 
             if (disableObject) owner.SetActive(false);
             else handler.enabled = false;
@@ -209,7 +209,7 @@ namespace SmallArena.Tests.PlayMode
                 handler.enabled = false;
                 Assert.That(EnabledGameplayActions(), Is.EqualTo(0));
                 handler.enabled = true;
-                Assert.That(EnabledGameplayActions(), Is.EqualTo(6));
+                Assert.That(EnabledGameplayActions(), Is.EqualTo(7));
                 owner.SendMessage("Update"); // Observe neutral input before accepting a fresh press.
                 SetKeys(Key.J);
                 Assert.That(handler.ConsumePunchPressed(), Is.True);
@@ -246,7 +246,7 @@ namespace SmallArena.Tests.PlayMode
                 AssertNoButtons();
                 Assert.That(other.MoveInput, Is.EqualTo(Vector2.up));
                 Assert.That(other.ConsumePunchPressed(), Is.True);
-                Assert.That(EnabledGameplayActions(), Is.EqualTo(6));
+                Assert.That(EnabledGameplayActions(), Is.EqualTo(7));
             }
             finally { Object.DestroyImmediate(otherOwner); }
         }
@@ -621,6 +621,31 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(handler.TryReadHeldFire(out var keyHeld), Is.True); Assert.That(keyHeld, Is.True);
             }
             finally { keys.TrySetBinding(attack, previous, out _); }
+        }
+
+        [Test]
+        public void ChargeOverride_UsesConfiguredHoldAndRequiresReleaseAfterMenu()
+        {
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keys = SmallArena.Client.ClientKeybindService.Shared;
+            Assert.That(SmallArena.Client.ClientKeybindService.Entries.Any(e => e.Id == "charge"), Is.True,
+                "Charged throws must be configurable through the same persisted keybind service.");
+            var charge = SmallArena.Client.ClientKeybindService.Entries.Single(e => e.Id == "charge");
+            var previous = keys.GetEffectivePath(charge);
+            try
+            {
+                Assert.That(keys.TrySetBinding(charge, "<Keyboard>/k", out var error), Is.True, error);
+                SetKeys(); owner.SendMessage("Update");
+                Press(mouse.rightButton);
+                Assert.That(handler.TryReadSecondaryHeld(out var mouseHeld), Is.True); Assert.That(mouseHeld, Is.False);
+                Release(mouse.rightButton); SetKeys(Key.K);
+                Assert.That(handler.TryReadSecondaryHeld(out var keyHeld), Is.True); Assert.That(keyHeld, Is.True);
+                handler.SetMenuInputBlocked(true); handler.SetMenuInputBlocked(false); owner.SendMessage("Update");
+                Assert.That(handler.TryReadSecondaryHeld(out _), Is.False, "A charge key held across a menu must wait for release.");
+                SetKeys(); owner.SendMessage("Update"); SetKeys(Key.K);
+                Assert.That(handler.TryReadSecondaryHeld(out keyHeld), Is.True); Assert.That(keyHeld, Is.True);
+            }
+            finally { keys.TrySetBinding(charge, previous, out _); }
         }
 
         private bool Consume(string action)

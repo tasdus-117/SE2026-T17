@@ -31,10 +31,15 @@ namespace SmallArena.Client
         }
         private void OnEnable() { if (input != null) input.GameplayInvalidated += ResetRequest; }
         private void OnDisable() { if (input != null) input.GameplayInvalidated -= ResetRequest; ResetRequest(); }
-        private void ResetRequest() { nextAttackRequestTime = 0; chargingSlipper = false; chargeStartedAt = 0; }
+        private void CancelCharge()
+        {
+            if (chargingSlipper && combat != null) combat.RequestCancelThrowCharge();
+            chargingSlipper = false; chargeStartedAt = 0;
+        }
+        private void ResetRequest() { CancelCharge(); nextAttackRequestTime = 0; }
         private void Update()
         {
-            if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) return;
+            if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) { ResetRequest(); return; }
             var holdingSlipper = health != null && health.IsLifecycleBound && health.WeaponKind == WeaponKind.Slipper;
             var throwPressed = input.ConsumeThrowPressed();
             var mouseThrowPressed = holdingSlipper && input.ConsumeMousePunchPressed();
@@ -42,7 +47,7 @@ namespace SmallArena.Client
             var interactPressed = input.ConsumeInteractPressed();
             if (health == null || !health.CanAct || !input.CanCollectGameplayInput)
             {
-                chargingSlipper = false; chargeStartedAt = 0;
+                ResetRequest();
                 return;
             }
             var aim = transform.forward;
@@ -59,7 +64,7 @@ namespace SmallArena.Client
             if (interactPressed) RequestNearbyLoot();
             if (holdingSlipper && combat != null)
             {
-                var rmbHeld = input.TryReadSecondaryHeld(out var held) && held;
+                if (!input.TryReadSecondaryHeld(out var rmbHeld)) { CancelCharge(); return; }
                 if (rmbHeld && !chargingSlipper)
                 {
                     chargingSlipper = true;
@@ -85,7 +90,7 @@ namespace SmallArena.Client
                 }
                 return;
             }
-            chargingSlipper = false; chargeStartedAt = 0;
+            CancelCharge();
             // Consume early clicks without queuing them. This is traffic control, never hit authority.
             if (attackPressed && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
             {

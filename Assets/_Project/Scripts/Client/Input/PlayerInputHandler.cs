@@ -25,6 +25,7 @@ namespace SmallArena.Input
         private InputAction interact;
         private InputAction throwWeapon;
         private InputAction sprint;
+        private InputAction chargeThrow;
         private bool throwPressed;
         private bool jumpPressed;
         private bool punchPressed;
@@ -110,8 +111,8 @@ namespace SmallArena.Input
         public bool TryReadSecondaryHeld(out bool held)
         {
             held = false;
-            if (!CanCollectGameplayInput || Mouse.current == null || PointerOverUI()) return false;
-            held = Mouse.current.rightButton.isPressed;
+            if (!CanCollectGameplayInput || PointerOverUI()) return false;
+            held = chargeThrow != null && chargeThrow.IsPressed();
             return true;
         }
 
@@ -187,6 +188,7 @@ namespace SmallArena.Input
         }
         private void ReapplyKeybinds()
         {
+            InvalidateContext();
             if (ownedActions != null) ClientKeybindService.Shared.ApplyTo(ownedActions);
         }
 
@@ -270,6 +272,7 @@ namespace SmallArena.Input
             interact = gameplay?.FindAction("Interact");
             throwWeapon = gameplay?.FindAction("Throw");
             sprint = gameplay?.FindAction("Sprint");
+            chargeThrow = gameplay?.FindAction("ChargeThrow");
             if (move == null || move.type != InputActionType.Value || move.expectedControlType != "Vector2"
                 || jump == null || jump.type != InputActionType.Button
                 || punch == null || punch.type != InputActionType.Button
@@ -287,6 +290,7 @@ namespace SmallArena.Input
             interact.wantsInitialStateCheck = false;
             if (throwWeapon != null) throwWeapon.wantsInitialStateCheck = false;
             if (sprint != null) sprint.wantsInitialStateCheck = false;
+            if (chargeThrow != null) chargeThrow.wantsInitialStateCheck = false;
             ClientKeybindService.Shared.ApplyTo(ownedActions);
             return true;
         }
@@ -320,7 +324,7 @@ namespace SmallArena.Input
             if (!requireNeutral || gameplay == null || !gameplay.enabled) return;
             if (HasHeldControl(move) || HasHeldControl(jump) || HasHeldControl(punch) || HasHeldControl(interact)
                 || Mouse.current != null && (Mouse.current.leftButton.isPressed || Mouse.current.rightButton.isPressed)) return;
-            if (HasHeldControl(throwWeapon) || HasHeldControl(sprint)) return;
+            if (HasHeldControl(throwWeapon) || HasHeldControl(sprint) || HasHeldControl(chargeThrow)) return;
             requireNeutral = false; ClearInput();
         }
         private static bool HasHeldControl(InputAction action)

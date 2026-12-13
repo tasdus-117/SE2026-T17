@@ -38,6 +38,7 @@ namespace SmallArena.Client
             new KeybindEntry("pickup", "Pick Up", "Interact", "", 0, "<Keyboard>/e"),
             new KeybindEntry("throw", "Throw", "Throw", "", 0, "<Keyboard>/g"),
             new KeybindEntry("sprint", "Sprint", "Sprint", "", 0, "<Keyboard>/leftShift"),
+            new KeybindEntry("charge", "Charge Throw", "ChargeThrow", "", 0, "<Mouse>/rightButton"),
         };
 
         private static readonly HashSet<string> ReservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -80,6 +81,7 @@ namespace SmallArena.Client
             map.AddAction("Throw", InputActionType.Button, "<Keyboard>/g");
             var sprint = map.AddAction("Sprint", InputActionType.Button, "<Keyboard>/leftShift");
             sprint.AddBinding("<Keyboard>/rightShift");
+            map.AddAction("ChargeThrow", InputActionType.Button, "<Mouse>/rightButton");
             return asset;
         }
 

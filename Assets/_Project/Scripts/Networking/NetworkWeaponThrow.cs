@@ -40,6 +40,12 @@ namespace SmallArena.Networking
                 CmdBeginThrowCharge(new ShotIntent { LifeId = health.LifeId, BindingGeneration = health.BindingGeneration,
                     Timestamp = NetworkTime.predictedTime, Sequence = ++localChargeSequence });
         }
+        public void RequestCancelThrowCharge()
+        {
+            if (CanRequest && localChargeSequence < ulong.MaxValue)
+                CmdCancelThrowCharge(new ShotIntent { LifeId = health.LifeId, BindingGeneration = health.BindingGeneration,
+                    Timestamp = NetworkTime.predictedTime, Sequence = ++localChargeSequence });
+        }
         public void RequestThrow() => RequestThrow(0f);
         public void RequestThrow(float aimY)
         {
@@ -65,6 +71,11 @@ namespace SmallArena.Networking
             chargeStartServerTime = NetworkTime.localTime;
             chargeLifeId = health.LifeId;
             chargeBinding = health.BindingGeneration;
+        }
+        [Command(channel = Channels.Reliable)] private void CmdCancelThrowCharge(ShotIntent intent, NetworkConnectionToClient sender = null)
+        {
+            if (ValidAction(intent, sender, chargeGate) && chargeLifeId == intent.LifeId && chargeBinding == intent.BindingGeneration)
+                ClearThrowCharge();
         }
         [Command(channel = Channels.Reliable)] private void CmdThrow(ShotIntent intent, NetworkConnectionToClient sender = null)
         {

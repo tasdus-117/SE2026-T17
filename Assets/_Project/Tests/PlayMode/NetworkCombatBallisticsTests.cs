@@ -1206,6 +1206,104 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(lifecycle.ReplicatedState.StageIndex, Is.EqualTo(4));
         }
 
+        [UnityTest] public IEnumerator SlipperCharge_MenuInvalidationCancelsServerTimer() => ChargeInvalidation(0);
+        [UnityTest] public IEnumerator SlipperCharge_FocusLossCancelsServerTimer() => ChargeInvalidation(1);
+        [UnityTest] public IEnumerator SlipperCharge_DisablingInputCancelsServerTimer() => ChargeInvalidation(2);
+        [UnityTest] public IEnumerator SlipperCharge_ChangedBindingCancelsServerTimer() => ChargeInvalidation(3);
+        private IEnumerator ChargeInvalidation(int cause)
+        {
+            yield return Live(); Arrange();
+            var mouse = InputSystem.AddDevice<Mouse>(); InputSystem.AddDevice<Keyboard>();
+            var input = shooter.GetComponent<PlayerInputHandler>();
+            var chargeInput = shooter.GetComponent<NetworkCombatInput>();
+            var combat = shooter.GetComponent<NetworkCombat>();
+            var timer = typeof(NetworkCombat).GetField("chargeLifeId", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.DamageBuff), Is.True);
+            yield return Until(() => input.CanCollectGameplayInput);
+            Press(mouse.rightButton); InputSystem.Update();
+            yield return Until(() => chargeInput.IsChargingSlipper && (long)timer.GetValue(combat) == shooter.LifeId);
+            if (cause == 0) input.SetMenuInputBlocked(true);
+            else if (cause == 1) input.SendMessage("OnApplicationFocus", false);
+            else if (cause == 2) chargeInput.enabled = false;
+            else
+            {
+                var keys = ClientKeybindService.Shared;
+                var binding = ClientKeybindService.Entries.Single(e => e.Id == "charge");
+                var previous = keys.GetEffectivePath(binding);
+                try { Assert.That(keys.TrySetBinding(binding, "<Keyboard>/k", out var error), Is.True, error); }
+                finally { keys.TrySetBinding(binding, previous, out _); }
+            }
+            yield return new WaitForSecondsRealtime(1.3f);
+            Assert.That(chargeInput.IsChargingSlipper, Is.False);
+            Assert.That((long)timer.GetValue(combat), Is.Zero, "Invalidating local input must also cancel the authoritative charge.");
+            Assert.That(shooter.Durability, Is.EqualTo(4)); Assert.That(Dropped(), Is.Null);
+            Release(mouse.rightButton); InputSystem.Update();
+            if (cause == 0) input.SetMenuInputBlocked(false);
+            else if (cause == 1) input.SendMessage("OnApplicationFocus", true);
+            else if (cause == 2) chargeInput.enabled = true;
+            yield return Until(() => input.CanCollectGameplayInput);
+            combat.RequestFacing(Vector3.left); combat.RequestThrow();
+            yield return Until(() => Dropped() != null);
+            Assert.That(combat.LastExecution.ChargeFraction, Is.Zero, "A quick throw after resuming cannot inherit the canceled charge.");
+        }
+
+        [UnityTest] public IEnumerator SlipperCharge_CancelRejectsWrongLifeBindingAgeAndReplay()
+        {
+            yield return Live(); Arrange(); yield return Equip(target, CombatPickupKind.DamageBuff);
+            var combat = target.GetComponent<NetworkCombat>();
+            var timer = typeof(NetworkCombat).GetField("chargeLifeId", BindingFlags.Instance | BindingFlags.NonPublic);
+            var started = typeof(NetworkCombat).GetField("chargeStartServerTime", BindingFlags.Instance | BindingFlags.NonPublic);
+            GuestCombat("CmdBeginThrowCharge", GuestIntent(1));
+            yield return Until(() => (long)timer.GetValue(combat) == target.LifeId);
+            var firstStart = (double)started.GetValue(combat);
+            var invalid = GuestIntent(2); invalid.LifeId++; GuestCombat("CmdCancelThrowCharge", invalid);
+            invalid = GuestIntent(3); invalid.BindingGeneration++; GuestCombat("CmdCancelThrowCharge", invalid);
+            invalid = GuestIntent(4); invalid.Timestamp -= 1; GuestCombat("CmdCancelThrowCharge", invalid);
+            GuestCombat("CmdCancelThrowCharge", GuestIntent(1));
+            yield return null; yield return null;
+            Assert.That((long)timer.GetValue(combat), Is.EqualTo(target.LifeId));
+            Assert.That((double)started.GetValue(combat), Is.EqualTo(firstStart));
+            GuestCombat("CmdCancelThrowCharge", GuestIntent(5));
+            yield return Until(() => (long)timer.GetValue(combat) == 0);
+            GuestCombat("CmdBeginThrowCharge", GuestIntent(6));
+            yield return Until(() => (long)timer.GetValue(combat) == target.LifeId);
+            Assert.That((double)started.GetValue(combat), Is.GreaterThan(firstStart), "A new charge must get a new authoritative timer.");
+            GuestCombat("CmdCancelThrowCharge", GuestIntent(5));
+            yield return null; yield return null;
+            Assert.That((long)timer.GetValue(combat), Is.EqualTo(target.LifeId), "Replaying a prior cancel cannot stop a newer charge.");
+            GuestCombat("CmdCancelThrowCharge", GuestIntent(7));
+            yield return Until(() => (long)timer.GetValue(combat) == 0);
+            Assert.That(target.Durability, Is.EqualTo(4)); Assert.That(Dropped(), Is.Null);
+        }
+
+        [UnityTest] public IEnumerator SlipperCharge_ReboundKeyboardHoldLaunchesChargedThrow()
+        {
+            yield return Live(); Arrange();
+            var mouse = InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
+            var input = shooter.GetComponent<PlayerInputHandler>();
+            var chargeInput = shooter.GetComponent<NetworkCombatInput>();
+            var combat = shooter.GetComponent<NetworkCombat>();
+            var keys = ClientKeybindService.Shared;
+            var binding = ClientKeybindService.Entries.Single(e => e.Id == "charge");
+            var previous = keys.GetEffectivePath(binding);
+            try
+            {
+                Assert.That(keys.TrySetBinding(binding, "<Keyboard>/k", out var error), Is.True, error);
+                Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.DamageBuff), Is.True);
+                yield return Until(() => input.CanCollectGameplayInput);
+                Press(mouse.rightButton); InputSystem.Update(); yield return null; yield return null;
+                Assert.That(chargeInput.IsChargingSlipper, Is.False, "The old mouse binding must not start a charge.");
+                Release(mouse.rightButton); Press(keyboard.kKey); InputSystem.Update();
+                yield return Until(() => chargeInput.IsChargingSlipper);
+                yield return new WaitForSecondsRealtime(1.3f);
+                Release(keyboard.kKey); InputSystem.Update();
+                yield return Until(() => Dropped() != null);
+                Assert.That(combat.LastExecution.ChargeFraction, Is.GreaterThan(.99f));
+                Assert.That(shooter.HasEquippedWeapon, Is.False);
+            }
+            finally { Release(keyboard.kKey); Release(mouse.rightButton); keys.TrySetBinding(binding, previous, out _); }
+        }
+
         [UnityTest] public IEnumerator SlipperThrow_RmbChargeScalesSpeedAndDamage_AndDurabilityDecrementsOnlyOnHit()
         {
             yield return Live(); Arrange();

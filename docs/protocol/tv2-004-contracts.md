@@ -1,9 +1,9 @@
 # TV2-004: input, shot, result and presentation contracts
 
-Current five-island parity extension: [protocol **9**](protocol.md#five-island-parity-extension--protocol-9-active), authoritative per-island
+Current five-island parity extension: [protocol **10**](protocol.md#five-island-parity-extension--protocol-10-active), validated charge cancellation, authoritative per-island
 weapon permissions, stage-stamped attacks, and prep duration in the reconnect
 baseline. Online and offline share the same pure-C# rules. See the
-[current gameplay contract](protocol.md#five-island-parity-extension--protocol-9-active)
+[current gameplay contract](protocol.md#five-island-parity-extension--protocol-10-active)
 for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
 below do not override these approved gameplay changes or the baseline ACK fence.
 
