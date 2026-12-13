@@ -67,11 +67,15 @@ namespace SmallArena.Client.UI
             impacts.Add(new Evidence { Slot = slot, Time = state.FeedClockNow, Kind = value.Kind });
             nextRefresh = 0;
         }
+        private static readonly Color32 TextShadowColor = new Color32(11, 19, 28, 217);
         public void EnsureLayout()
         {
             if (labels[0] != null) return;
             var root = transform.Find("KillFeedRows");
             if (root == null) { root = new GameObject("KillFeedRows", typeof(RectTransform)).transform; root.SetParent(transform, false); }
+            var rootImage = root.GetComponent<Image>();
+            if (rootImage != null) { rootImage.sprite = null; rootImage.color = Color.clear; rootImage.raycastTarget = false; }
+            foreach (var border in root.GetComponents<Outline>()) border.enabled = false;
             var rect = (RectTransform)root; rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
             rect.anchoredPosition = new Vector2(-32, -126); rect.sizeDelta = new Vector2(620, 240);
             for (var i = 0; i < labels.Length; i++)
@@ -80,7 +84,9 @@ namespace SmallArena.Client.UI
                 if (row == null) { row = new GameObject("FeedRow" + i, typeof(RectTransform), typeof(Image), typeof(CanvasGroup)).transform; row.SetParent(root, false); }
                 var r = (RectTransform)row; r.anchorMin = new Vector2(0, 1); r.anchorMax = Vector2.one; r.pivot = new Vector2(.5f, 1);
                 r.anchoredPosition = new Vector2(0, -i * 46); r.sizeDelta = new Vector2(0, 42);
-                row.GetComponent<Image>().type = Image.Type.Simple; row.GetComponent<Image>().sprite = null; row.GetComponent<Image>().color = PocketArenaStyle.Header; row.GetComponent<Image>().raycastTarget = false;
+                var rowImage = row.GetComponent<Image>();
+                if (rowImage != null) { rowImage.type = Image.Type.Simple; rowImage.sprite = null; rowImage.color = Color.clear; rowImage.raycastTarget = false; }
+                foreach (var border in row.GetComponents<Outline>()) border.enabled = false;
                 groups[i] = row.GetComponent<CanvasGroup>(); groups[i].blocksRaycasts = false;
                 var icon = row.Find("WeaponIcon");
                 if (icon == null) { icon = new GameObject("WeaponIcon", typeof(RectTransform), typeof(Image)).transform; icon.SetParent(row, false); }
@@ -91,6 +97,16 @@ namespace SmallArena.Client.UI
                 labels[i] = text.GetComponent<TMP_Text>(); labels[i].font = feedText.font; labels[i].fontSize = 22;
                 labels[i].richText = true; labels[i].color = PocketArenaStyle.Text; labels[i].raycastTarget = false;
                 labels[i].alignment = TextAlignmentOptions.MidlineRight;
+                if (Application.isPlaying)
+                {
+                    var shadow = text.GetComponent<Shadow>() ?? text.gameObject.AddComponent<Shadow>();
+                    shadow.effectColor = TextShadowColor; shadow.effectDistance = new Vector2(1.5f, -1.5f);
+                }
+                else
+                {
+                    var existingShadow = text.GetComponent<Shadow>();
+                    if (existingShadow != null) DestroyImmediate(existingShadow);
+                }
                 row.gameObject.SetActive(false);
             }
             feedText.gameObject.SetActive(false);
@@ -108,6 +124,8 @@ namespace SmallArena.Client.UI
                 var text = FormatEntry(string.IsNullOrEmpty(entry.AttackerId) ? null : MatchStandingsTable.PlayerName(state, entry.AttackerSlot), MatchStandingsTable.PlayerName(state, entry.VictimSlot));
                 aggregate.AppendLine(text); labels[count].text = text;
                 groups[count].alpha = (float)Math.Min(1, remaining); groups[count].gameObject.SetActive(true);
+                if (labels[count].isActiveAndEnabled && labels[count].fontMaterial != null && labels[count].outlineWidth <= 0f)
+                { labels[count].outlineWidth = 0.18f; labels[count].outlineColor = TextShadowColor; }
                 icons[count].enabled = false;
                 for (var e = impacts.Count - 1; e >= 0; e--)
                     if (impacts[e].Slot == entry.AttackerSlot && Math.Abs(impacts[e].Time - entry.ServerTime) < .5 && !string.IsNullOrEmpty(entry.AttackerId))

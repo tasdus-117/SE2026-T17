@@ -550,7 +550,6 @@ namespace SmallArena.Tools
                 panel.GetComponent<Image>().color = new Color(.04f, .07f, .10f, .97f); Modal(panel);
             }
             var pause = Field<GameObject>(view, "pausePanel").transform;
-            TextAt(pause, "PauseHeader", 510, 270, 900, 100, 64, "Match menu");
             foreach (var text in pause.GetComponentsInChildren<TMP_Text>(true))
                 if (text.text.Contains("keeps running")) { Rect(text.transform, 510, 390, 900, 100); text.fontSize = 30; }
             OnlineMenu(view);

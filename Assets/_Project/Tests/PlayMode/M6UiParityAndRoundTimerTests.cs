@@ -98,9 +98,18 @@ namespace SmallArena.Tests.PlayMode
             yield return new WaitForSecondsRealtime(.12f);
             var feed=hud.GetComponent<KillFeedHudView>();
             Assert.That(feed.FeedText, Does.Contain("<color=#FACC15><b>Guest</b></color> eliminated <color=#FACC15><b>Bot 1</b></color>"));
-            var row=hud.transform.Find("KillFeedRows/FeedRow0"); Assert.That(row.gameObject.activeSelf, Is.True);
-            Assert.That(row.GetComponent<Image>().color, Is.EqualTo(PocketArenaStyle.Header));
-            Assert.That(row.Find("Entry").GetComponent<TMP_Text>().text, Does.StartWith("KO |"));
+            var container=hud.transform.Find("KillFeedRows");
+            var containerImg=container.GetComponent<Image>();
+            Assert.That(containerImg==null || containerImg.color.a==0f, Is.True);
+            Assert.That(container.GetComponents<Outline>().Any(o => o.enabled), Is.False);
+            var row=container.Find("FeedRow0"); Assert.That(row.gameObject.activeSelf, Is.True);
+            var rowImg=row.GetComponent<Image>();
+            Assert.That(rowImg==null || rowImg.color.a==0f, Is.True);
+            Assert.That(row.GetComponents<Outline>().Any(o => o.enabled), Is.False);
+            var entry=row.Find("Entry").GetComponent<TMP_Text>();
+            Assert.That(entry.text, Does.StartWith("KO |"));
+            Assert.That(entry.text, Does.Contain("<color=#FACC15><b>Guest</b></color>"));
+            Assert.That(entry.GetComponent<Shadow>(), Is.Not.Null);
             Assert.That(KillFeedHudView.HighlightName("</noparse><color=red>bad"), Does.Not.Contain("</noparse><color=red>"));
         }
         [Test] public void EscapeMenu_HasNoFooterAndKeepsSettings()
@@ -109,11 +118,26 @@ namespace SmallArena.Tests.PlayMode
             try
             {
                 var view=menu.GetComponent<InGameMenuView>(); view.SetSessionContext(RoomSessionMode.Lan,false);
+                view.ShowPause(true); Canvas.ForceUpdateCanvases();
                 Assert.That(view.SettingsButton, Is.Not.Null);
                 foreach(var text in menu.GetComponentsInChildren<TMP_Text>(true))
                     Assert.That(text.text, Does.Not.Contain("dedicated room stays open"));
                 var serialized=new SerializedObject(view); var hint=(TMP_Text)serialized.FindProperty("pauseHint").objectReferenceValue;
                 Assert.That(hint.text, Is.Empty); Assert.That(hint.gameObject.activeSelf, Is.False);
+                var card=(RectTransform)menu.transform.Find("PausePanel/MatchMenuCard");
+                var header=(RectTransform)card.Find("PauseHeader");
+                Assert.That(header, Is.Not.Null);
+                var title=header.GetComponent<TMP_Text>();
+                Assert.That(title.fontSize, Is.InRange(18f, 28f));
+                Assert.That(title.enableAutoSizing, Is.False);
+                Assert.That(title.color, Is.EqualTo(PocketArenaStyle.Text));
+                var cardCorners=new Vector3[4]; var headerCorners=new Vector3[4];
+                card.GetWorldCorners(cardCorners); header.GetWorldCorners(headerCorners);
+                Assert.That(headerCorners[0].x, Is.GreaterThanOrEqualTo(cardCorners[0].x - 0.5f));
+                Assert.That(headerCorners[2].x, Is.LessThanOrEqualTo(cardCorners[2].x + 0.5f));
+                Assert.That(headerCorners[0].y, Is.GreaterThanOrEqualTo(cardCorners[0].y - 0.5f));
+                Assert.That(headerCorners[2].y, Is.LessThanOrEqualTo(cardCorners[2].y + 0.5f));
+                Assert.That(title.GetPreferredValues(title.text).x, Is.LessThanOrEqualTo(header.rect.width));
             } finally { Object.DestroyImmediate(menu); }
         }
         [TestCase(1280,720)] [TestCase(1920,1080)]

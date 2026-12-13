@@ -44,6 +44,20 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.IsVisible,Is.True); Assert.That(hud.HealthView.HealthText,Does.Contain("10/10"));
             Assert.That(hud.WeaponIcon.sprite,Is.Not.Null);
             Assert.That(Object.FindObjectsByType<NetworkHealthBarView>().Length,Is.GreaterThanOrEqualTo(4));
+            var feedRows=hud.transform.Find("KillFeedRows");
+            Assert.That(feedRows,Is.Not.Null);
+            var row0Img=feedRows.Find("FeedRow0").GetComponent<UnityEngine.UI.Image>();
+            Assert.That(row0Img==null || row0Img.color.a==0f,Is.True);
+            var menuView=Object.FindAnyObjectByType<InGameMenuView>();
+            Assert.That(menuView,Is.Not.Null);
+            menuView.ShowPause(true); Canvas.ForceUpdateCanvases();
+            var menuCard=(RectTransform)menuView.transform.Find("PausePanel/MatchMenuCard");
+            var menuHeader=(RectTransform)menuCard.Find("PauseHeader");
+            Assert.That(menuHeader,Is.Not.Null);
+            var menuTitle=menuHeader.GetComponent<TMP_Text>();
+            Assert.That(menuTitle.fontSize,Is.InRange(18f,28f));
+            Assert.That(menuTitle.GetPreferredValues(menuTitle.text).x,Is.LessThanOrEqualTo(menuHeader.rect.width));
+            menuView.ShowPause(false);
             var keyboard=InputSystem.AddDevice<Keyboard>();
             try
             {
