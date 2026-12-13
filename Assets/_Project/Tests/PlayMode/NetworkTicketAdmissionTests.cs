@@ -224,6 +224,38 @@ namespace SmallArena.Tests.PlayMode
                 }
             }
         }
+        [Test]
+        public void ValidAdmissionSerializers_RoundTripAndStopAtExactMessageBoundary()
+        {
+            var guest = new LobbyGuestNameRequest { DisplayName = "LAN Player" };
+            var joiner = new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, RoomCode = "ABC234",
+                RoomInstanceId = "room-id", AdmissionTicket = Ticket, AllocationGeneration = 7 };
+            var owner = new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
+                Claim = new RoomOwnerClaim { Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = "room-id",
+                    RequestId = new string('a', 32), RoomOwnerKey = new string('o', 43) }, AdmissionTicket = Ticket, AllocationGeneration = 7 };
+            var writer = new NetworkWriter();
+            writer.Write(guest); var guestEnd = writer.Position;
+            writer.Write(joiner); var joinerEnd = writer.Position;
+            writer.Write(owner); var ownerEnd = writer.Position;
+            writer.WriteInt(123456);
+            var reader = new NetworkReader(writer.ToArraySegment());
+            Assert.That(reader.Read<LobbyGuestNameRequest>().DisplayName, Is.EqualTo(guest.DisplayName));
+            Assert.That(reader.Position, Is.EqualTo(guestEnd));
+            var actualJoiner = reader.Read<LobbyAdmissionRequest>();
+            Assert.That(actualJoiner.Version, Is.EqualTo(joiner.Version));
+            Assert.That(actualJoiner.RoomCode, Is.EqualTo(joiner.RoomCode));
+            Assert.That(actualJoiner.RoomInstanceId, Is.EqualTo(joiner.RoomInstanceId));
+            Assert.That(actualJoiner.AdmissionTicket, Is.EqualTo(joiner.AdmissionTicket));
+            Assert.That(actualJoiner.AllocationGeneration, Is.EqualTo(joiner.AllocationGeneration));
+            Assert.That(reader.Position, Is.EqualTo(joinerEnd));
+            var actualOwner = reader.Read<DedicatedRoomAdmissionRequest>();
+            Assert.That(actualOwner.ProtocolVersion, Is.EqualTo(owner.ProtocolVersion));
+            Assert.That(actualOwner.Claim, Is.EqualTo(owner.Claim));
+            Assert.That(actualOwner.AdmissionTicket, Is.EqualTo(owner.AdmissionTicket));
+            Assert.That(actualOwner.AllocationGeneration, Is.EqualTo(owner.AllocationGeneration));
+            Assert.That(reader.Position, Is.EqualTo(ownerEnd));
+            Assert.That(reader.ReadInt(), Is.EqualTo(123456)); Assert.That(reader.Remaining, Is.Zero);
+        }
         [UnityTest]
         public IEnumerator RawLegacyAndTruncatedAdmissions_RejectWithoutLoggingSecrets()
         {

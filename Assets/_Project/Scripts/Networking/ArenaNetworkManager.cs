@@ -253,7 +253,9 @@ namespace SmallArena.Networking
             }
             if (roomEnabled)
             {
-                NetworkClient.Send(new LobbyGuestNameRequest { DisplayName = ClientDisplayName?.Invoke() ?? "Guest" });
+                // Online identity is supplied by ticket consumption; Guest presentation belongs to LAN/direct admission.
+                if (ActiveSessionMode != SmallArena.Domain.RoomSessionMode.Online)
+                    NetworkClient.Send(new LobbyGuestNameRequest { DisplayName = ClientDisplayName?.Invoke() ?? "Guest" });
                 if (clientOwnerClaim.HasValue)
                 {
                     NetworkClient.Send(new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
