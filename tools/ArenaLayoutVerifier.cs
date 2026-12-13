@@ -283,7 +283,7 @@ internal static class ArenaLayoutVerifier
         Check(Number(floorCollider.Data, "m_IsTrigger") == 0 && Number(floorCollider.Data, "m_Enabled") == 1 && Number(floorCollider.Data, "m_Convex") == 0,
             "Floor MeshCollider must be solid, enabled and concave.");
         var terrainRules = File.ReadAllText(System.IO.Path.Combine(prefix, "Scripts/Shared/Domain/ArenaTerrain.cs"));
-        Check(Regex.IsMatch(terrainRules, @"JumpGap\s*=\s*2\.4\b"), "Arena terrain must preserve the 2.4m jump gap.");
+        Check(Regex.IsMatch(terrainRules, @"JumpGap\s*=\s*10(?:\.0)?\b"), "Arena terrain must preserve the 10.0m non-jumpable island gap.");
         Check(Regex.IsMatch(terrainRules, @"Islands\s*=\s*new\[\]\s*\{\s*center,\s*north,\s*south,\s*east,\s*west\s*\}"), "Arena terrain must define all five islands.");
         var centerSpawnZone = new Box(Vector3.Zero, new Vector3(16, 0, 16));
 

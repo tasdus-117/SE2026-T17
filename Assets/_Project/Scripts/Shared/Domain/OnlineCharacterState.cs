@@ -75,6 +75,15 @@ namespace SmallArena.Domain
             ParticipantId, LifeId, LifeState, ConnectionState, Health, kills, deaths,
             NextShotAtSeconds, ProtectionUntilSeconds, RespawnAtSeconds, Loadout);
 
+        internal OnlineCharacterState ResetForStage(double serverTimeSeconds)
+        {
+            OnlineMatch.RequireTime(serverTimeSeconds);
+            var nextLife = LifeId < long.MaxValue ? LifeId + 1 : LifeId;
+            var protection = OnlineMatch.AddDuration(serverTimeSeconds, Match.Configuration.SpawnProtectionSeconds);
+            return new OnlineCharacterState(Match, ParticipantId, nextLife, CharacterLifeState.Alive,
+                ConnectionState, Match.Configuration.MaxHealth, Score, Deaths, 0, protection, null, CombatLoadout.Empty);
+        }
+
         public bool IsCurrentLife(string participantId, long lifeId) => ParticipantId == participantId && LifeId == lifeId;
 
         public bool CanReceiveControl(double serverTimeSeconds) => Match.IsGameplayActive(serverTimeSeconds)

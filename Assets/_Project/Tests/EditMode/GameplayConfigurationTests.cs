@@ -14,18 +14,22 @@ namespace SmallArena.Tests.EditMode
         {
             var rules = new GameplayConfiguration();
             Assert.That(rules.Revision, Is.EqualTo("rules-v0.1"));
-            Assert.That(rules.MaxHealth, Is.EqualTo(100));
-            Assert.That(rules.ShotDamage, Is.EqualTo(25));
-            Assert.That(rules.ShotCooldownSeconds, Is.EqualTo(0.5));
-            Assert.That(rules.ShotRangeMetres, Is.EqualTo(30));
+            Assert.That(rules.MaxHealth, Is.EqualTo(10));
+            Assert.That(rules.ShotDamage, Is.EqualTo(1));
+            Assert.That(rules.ShotCooldownSeconds, Is.EqualTo(1));
+            Assert.That(rules.ShotRangeMetres, Is.EqualTo(1.8));
             Assert.That(rules.MaxHorizontalSpeedMetresPerSecond, Is.EqualTo(5));
             Assert.That(rules.ValidInputTimeoutSeconds, Is.EqualTo(0.25));
             Assert.That(rules.MatchDurationSeconds, Is.EqualTo(180));
-            Assert.That(rules.RespawnDelaySeconds, Is.EqualTo(3));
+            Assert.That(rules.RespawnDelaySeconds, Is.EqualTo(4));
             Assert.That(rules.MinimumSafeSpawnDistanceMetres, Is.EqualTo(5));
             Assert.That(rules.SpawnRetryIntervalSeconds, Is.EqualTo(0.5));
             Assert.That(rules.SpawnProtectionSeconds, Is.EqualTo(1));
             Assert.That(rules.ReconnectGraceSeconds, Is.EqualTo(15));
+            Assert.That(rules.CountdownDurationSeconds, Is.EqualTo(10));
+            Assert.That(rules.TargetKills, Is.EqualTo(0));
+            Assert.That(rules.EnableRangedWeapons, Is.True);
+            Assert.That(rules.StageCount, Is.EqualTo(5));
             Assert.That(GameplayConfiguration.LethalOpponentHitScore, Is.EqualTo(1));
         }
 
@@ -91,8 +95,9 @@ namespace SmallArena.Tests.EditMode
             var first = new OnlineMatch(rules);
             var second = new OnlineMatch(new GameplayConfiguration(maxHealth: 120));
             Assert.That(first.Configuration, Is.SameAs(rules));
-            Assert.That(first.Configuration.MaxHealth, Is.EqualTo(100));
+            Assert.That(first.Configuration.MaxHealth, Is.EqualTo(10));
             Assert.That(second.Configuration.MaxHealth, Is.EqualTo(120));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new GameplayConfiguration(stageCount: 6));
             Assert.That(typeof(GameplayConfiguration).IsSealed, Is.True);
             foreach (var property in typeof(GameplayConfiguration).GetProperties())
                 Assert.That(property.GetSetMethod(true), Is.Null, property.Name);

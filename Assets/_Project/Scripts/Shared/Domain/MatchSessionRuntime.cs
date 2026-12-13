@@ -6,6 +6,110 @@ namespace SmallArena.Domain
 {
     public enum MatchLifecyclePhase : byte { WaitingForPlayers, Countdown, InProgress, Ended }
     public enum ParticipantLifeState : byte { Alive, Respawning, Eliminated, Disconnected }
+    public enum StageWeaponPolicy : byte { None = 0, SlipperOnly = 1, BroomOnly = 2, FishGunOnly = 3, AllWeapons = 4 }
+
+    public sealed class MatchStageDefinition
+    {
+        public MatchStageDefinition(int stageIndex, int islandIndex, string name, string subtitle,
+            double durationSeconds, StageWeaponPolicy weaponPolicy, double weaponSpawnIntervalSeconds, int maxActiveWeapons)
+        {
+            StageIndex = stageIndex; IslandIndex = islandIndex; Name = name; Subtitle = subtitle;
+            DurationSeconds = durationSeconds; WeaponPolicy = weaponPolicy;
+            WeaponSpawnIntervalSeconds = weaponSpawnIntervalSeconds; MaxActiveWeapons = maxActiveWeapons;
+        }
+        public int StageIndex { get; }
+        public int IslandIndex { get; }
+        public string Name { get; }
+        public string Subtitle { get; }
+        public double DurationSeconds { get; }
+        public StageWeaponPolicy WeaponPolicy { get; }
+        public double WeaponSpawnIntervalSeconds { get; }
+        public int MaxActiveWeapons { get; }
+    }
+
+    public static class MatchStageRules
+    {
+        public const int TotalStages = 5;
+        public const double PrepDurationSeconds = 10.0;
+        public const double BannerDurationSeconds = 4.0;
+        public const int MaxWeaponsPerIsland = 4;
+
+        public static int ThrowSlotsToFree(int activeWeapons) => Math.Max(0, activeWeapons - MaxWeaponsPerIsland + 1);
+
+        public static bool AllowsAttack(int stageIndex, WeaponKind kind, bool isThrow)
+        {
+            if (stageIndex < 0 || stageIndex >= TotalStages || kind < WeaponKind.Unarmed || kind > WeaponKind.Broom
+                || kind == WeaponKind.Unarmed && isThrow || kind == WeaponKind.Slipper && !isThrow) return false;
+            return stageIndex == 4 || stageIndex == 0 && kind == WeaponKind.Unarmed
+                || stageIndex == 1 && kind == WeaponKind.Slipper
+                || stageIndex == 2 && kind == WeaponKind.Broom || stageIndex == 3 && kind == WeaponKind.FishGun;
+        }
+
+        public static bool AllowsPickup(int stageIndex, CombatPickupKind kind)
+            => (kind == CombatPickupKind.DamageBuff || kind == CombatPickupKind.Broom || kind == CombatPickupKind.RangedWeapon)
+                && AllowsAttack(stageIndex, WeaponProfile.KindOf(kind), kind == CombatPickupKind.DamageBuff);
+
+        public static double SpawnIntervalSeconds(int stageIndex, CombatPickupKind kind)
+            => !AllowsPickup(stageIndex, kind) ? 0 : kind == CombatPickupKind.DamageBuff ? 1 : 12;
+
+        public static bool ShowsBanner(MatchLifecyclePhase phase, double prepElapsedSeconds)
+            => phase == MatchLifecyclePhase.Countdown && Ballistics.Finite(prepElapsedSeconds)
+                && prepElapsedSeconds >= 0 && prepElapsedSeconds < BannerDurationSeconds;
+
+        public static readonly MatchStageDefinition[] Stages =
+        {
+            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 180, StageWeaponPolicy.None, 0, 0),
+            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 180, StageWeaponPolicy.SlipperOnly, 1.0, MaxWeaponsPerIsland),
+            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 180, StageWeaponPolicy.BroomOnly, 12.0, MaxWeaponsPerIsland),
+            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 180, StageWeaponPolicy.FishGunOnly, 12.0, MaxWeaponsPerIsland),
+            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 5 phút", 300, StageWeaponPolicy.AllWeapons, 4.0, MaxWeaponsPerIsland)
+        };
+
+        public static MatchStageDefinition ForStage(int index)
+            => Stages[index < 0 ? 0 : index >= Stages.Length ? Stages.Length - 1 : index];
+    }
+    public sealed class StageWeaponSpawnSchedule
+    {
+        private static readonly CombatPickupKind[] Kinds = { CombatPickupKind.DamageBuff, CombatPickupKind.Broom, CombatPickupKind.RangedWeapon };
+        private readonly double[] due = new double[3];
+        private int stage = -1, cursor;
+
+        public void Reset(int stageIndex, double startsAt)
+        {
+            stage = stageIndex; cursor = 0;
+            for (var i = 0; i < Kinds.Length; i++)
+            {
+                var interval = MatchStageRules.SpawnIntervalSeconds(stage, Kinds[i]);
+                due[i] = interval > 0 ? startsAt + interval : double.PositiveInfinity;
+            }
+        }
+
+        public bool TrySelect(int stageIndex, MatchLifecyclePhase phase, double now, int activeCount, out CombatPickupKind kind)
+        {
+            kind = default;
+            if (stage != stageIndex || phase != MatchLifecyclePhase.InProgress || !Ballistics.Finite(now)
+                || activeCount < 0 || activeCount >= MatchStageRules.MaxWeaponsPerIsland) return false;
+            for (var n = 0; n < Kinds.Length; n++)
+            {
+                var i = (cursor + n) % Kinds.Length;
+                if (now < due[i]) continue;
+                kind = Kinds[i]; return true;
+            }
+            return false;
+        }
+
+        public void ConfirmSpawn(CombatPickupKind kind, double now)
+        {
+            for (var i = 0; i < Kinds.Length; i++)
+                if (Kinds[i] == kind)
+                {
+                    var interval = MatchStageRules.SpawnIntervalSeconds(stage, kind);
+                    due[i] = interval > 0 ? now + interval : double.PositiveInfinity;
+                    cursor = (i + 1) % Kinds.Length; return;
+                }
+        }
+    }
+
     public readonly struct MatchElimination
     {
         public MatchElimination(string attackerId, string victimId, double time) { AttackerId = attackerId; VictimId = victimId; ServerTime = time; }
@@ -34,6 +138,7 @@ namespace SmallArena.Domain
         public OnlineCharacterState Character { get; internal set; }
         public int Kills => Character.Score;
         public int Deaths => Character.Deaths;
+        public int Score => Kills - Deaths;
         public long DamageDealt { get; internal set; }
         public int Rank { get; internal set; }
         public bool IsWinner { get; internal set; }
@@ -60,8 +165,13 @@ namespace SmallArena.Domain
         public GameplayConfiguration Configuration => Match.Configuration;
         public MatchLifecyclePhase Phase { get; private set; }
         public double PhaseDeadline { get; private set; }
+        public int StageIndex { get; private set; }
+        public int StageCount => Configuration.StageCount;
+        public MatchStageDefinition CurrentStage => MatchStageRules.ForStage(StageIndex);
+        public double CurrentStageDurationSeconds => StageDurationFor(StageIndex);
         public string WinnerParticipantId { get; private set; } = "";
         public event Action<MatchElimination> Eliminated;
+        public event Action<int> StageTransitioned;
         public int ActiveBindingCount => connections.Count;
         public IReadOnlyList<MatchParticipantRuntime> Participants => participants.Values.OrderBy(p => p.SlotIndex).ToArray();
         public MatchParticipantRuntime ByConnection(int id) => connections.TryGetValue(id, out var p) ? p : null;
@@ -166,17 +276,20 @@ namespace SmallArena.Domain
                 var connected = Participants.Where(p => p.IsConnected).ToArray();
                 if (connected.Length < 2) { End(now); return; }
                 if (connected.Any(p => !p.IsSpawned)) return;
+                StageIndex = 0;
                 Phase = MatchLifecyclePhase.Countdown;
                 PhaseDeadline = Configuration.CountdownDurationSeconds == 0 ? now : OnlineMatch.AddDuration(now, Configuration.CountdownDurationSeconds);
+                StageTransitioned?.Invoke(StageIndex);
             }
             if (Phase == MatchLifecyclePhase.Countdown && Participants.Count(p => p.ConnectionState != SessionConnectionState.Expired && p.IsSpawned && (p.IsConnected || now < p.GraceDeadline)) < 2)
             { End(now); return; }
             if (Phase == MatchLifecyclePhase.Countdown && now >= PhaseDeadline)
             {
-                // Start from the observed transition, never grant gameplay time before all spawns/countdown.
-                Match.TryStart(now, true); Phase = MatchLifecyclePhase.InProgress;
+                // Start from the observed transition, never grant gameplay time before all spawns/prep.
+                Match.TryBeginStage(now, CurrentStageDurationSeconds); Phase = MatchLifecyclePhase.InProgress;
             }
-            if (Phase == MatchLifecyclePhase.InProgress && !Match.IsGameplayActive(now)) End(now);
+            if (Phase == MatchLifecyclePhase.InProgress && !Match.IsGameplayActive(now))
+                AdvanceOrEndStage(now);
             EvaluateElimination(now);
         }
         public bool CanAct(MatchParticipantRuntime p, double now) => p != null && p.SessionId == SessionId
@@ -185,12 +298,13 @@ namespace SmallArena.Domain
         public bool TryAttack(string id, long lifeId, double now)
         {
             Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || !p.Character.TryBeginAttack(lifeId, now, out var next)) return false;
+            if (!CanAct(p, now) || !MatchStageRules.AllowsAttack(StageIndex, p.Character.Loadout.Kind, false)
+                || !p.Character.TryBeginAttack(lifeId, now, out var next)) return false;
             p.Character = next; return true;
         }
         public bool TryCombatPickup(string id, CombatPickupKind kind, double now)
         {
-            Observe(now); var p = ByParticipant(id); if (!CanAct(p, now)) return false;
+            Observe(now); var p = ByParticipant(id); if (!CanAct(p, now) || !MatchStageRules.AllowsPickup(StageIndex, kind)) return false;
             var next = p.Character.Loadout.Pickup(kind, Configuration.EnableRangedWeapons);
             if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithLoadout(next); return true;
@@ -204,7 +318,8 @@ namespace SmallArena.Domain
         public bool TryThrowWeapon(string id, long life, double now, out CombatWeaponDrop drop)
         {
             drop = default; Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || p.LifeId != life || now < p.Character.NextShotAtSeconds || now < p.Character.ProtectionUntilSeconds) return false;
+            if (!CanAct(p, now) || p.LifeId != life || now < p.Character.NextShotAtSeconds || now < p.Character.ProtectionUntilSeconds
+                || !MatchStageRules.AllowsAttack(StageIndex, p.Character.Loadout.Kind, true)) return false;
             var previous = p.Character.Loadout; var next = previous.DropEquipped();
             if (ReferenceEquals(previous, next)) return false;
             var deadline = OnlineMatch.AddDuration(now, WeaponProfile.Melee.Cooldown);
@@ -215,7 +330,8 @@ namespace SmallArena.Domain
         public bool TryRecoverWeapon(string id, CombatWeaponDrop drop, double now)
         {
             Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return false;
+            if (!CanAct(p, now) || !MatchStageRules.AllowsPickup(StageIndex, drop.Kind)
+                || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return false;
             var next = p.Character.Loadout.Recover(drop, Configuration.EnableRangedWeapons);
             if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithCombat(next, Math.Max(p.Character.NextShotAtSeconds, drop.NextAttackAt)); return true;
@@ -226,6 +342,14 @@ namespace SmallArena.Domain
             var next = p.Character.Loadout.WithoutBuff(); if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithLoadout(next); return true;
         }
+        public bool TryCombatDamage(string victimId, long victimLifeId, int amount, double now,
+            string attackerId, long attackerLifeId, int attackStageIndex, WeaponKind kind, bool isThrow)
+        {
+            Observe(now);
+            return attackerId != null && attackStageIndex == StageIndex && MatchStageRules.AllowsAttack(StageIndex, kind, isThrow)
+                && TryDamage(victimId, victimLifeId, amount, now, attackerId, attackerLifeId);
+        }
+
         public bool TryDamage(string id, long lifeId, int amount, double now, string attackerId = null, long attackerLifeId = 0)
         {
             Observe(now); var p = ByParticipant(id);
@@ -269,15 +393,44 @@ namespace SmallArena.Domain
         {
             Observe(now);
             if (Phase != MatchLifecyclePhase.InProgress) return;
-            if (!Match.IsGameplayActive(now) || Configuration.TargetKills > 0 && participants.Values.Any(p => p.Kills >= Configuration.TargetKills)) End(now);
+            if (Configuration.TargetKills > 0 && participants.Values.Any(p => p.Kills >= Configuration.TargetKills)) { End(now); return; }
+            if (!Match.IsGameplayActive(now)) AdvanceOrEndStage(now);
             EvaluateElimination(now);
         }
         public IReadOnlyList<MatchParticipantRuntime> ComputeFinalStandings()
         {
-            var rows = participants.Values.OrderByDescending(p => p.Kills).ThenBy(p => p.Deaths)
+            var rows = participants.Values.OrderByDescending(p => p.Score).ThenByDescending(p => p.Kills)
                 .ThenByDescending(p => p.DamageDealt).ThenBy(p => p.SlotIndex).ToArray();
             for (var n = 0; n < rows.Length; n++) rows[n].Rank = n + 1;
             return rows;
+        }
+        private double StageDurationFor(int index)
+        {
+            var official = MatchStageRules.ForStage(index).DurationSeconds;
+            if (StageCount <= 1) return Configuration.MatchDurationSeconds;
+            if (Math.Abs(Configuration.MatchDurationSeconds - 180.0) < 1e-9) return official;
+            return Configuration.MatchDurationSeconds * (official / 180.0);
+        }
+        private void AdvanceOrEndStage(double now)
+        {
+            if (StageIndex + 1 >= StageCount) { End(now); return; }
+            StageIndex++;
+            Match.PauseForStagePrep();
+            Phase = MatchLifecyclePhase.Countdown;
+            PhaseDeadline = Configuration.CountdownDurationSeconds == 0 ? now : OnlineMatch.AddDuration(now, Configuration.CountdownDurationSeconds);
+            foreach (var p in Participants)
+            {
+                if (p.ConnectionState == SessionConnectionState.Expired || !p.IsSpawned) continue;
+                p.Character = p.Character.ResetForStage(now);
+                if (p.LifeState != ParticipantLifeState.Eliminated && p.LifeState != ParticipantLifeState.Disconnected)
+                    p.LifeState = ParticipantLifeState.Alive;
+            }
+            StageTransitioned?.Invoke(StageIndex);
+            if (Configuration.CountdownDurationSeconds == 0)
+            {
+                Match.TryBeginStage(now, CurrentStageDurationSeconds);
+                Phase = MatchLifecyclePhase.InProgress;
+            }
         }
         public bool TryRespawn(string id, long expectedLifeId, double now, bool safeSpawn)
         {
@@ -290,7 +443,8 @@ namespace SmallArena.Domain
             p.Character = next; p.LifeState = ParticipantLifeState.Alive; return true;
         }
         public double ClockRemaining(double now) => Phase == MatchLifecyclePhase.InProgress
-            ? Math.Max(0, Math.Min(Configuration.MatchDurationSeconds, Match.DeadlineSeconds.Value - now)) : Phase == MatchLifecyclePhase.Ended ? 0 : Configuration.MatchDurationSeconds;
+            ? Math.Max(0, Math.Min(CurrentStageDurationSeconds, Match.DeadlineSeconds.Value - now))
+            : Phase == MatchLifecyclePhase.Ended ? 0 : CurrentStageDurationSeconds;
         private void EvaluateElimination(double now)
         {
             if (Phase == MatchLifecyclePhase.InProgress && Configuration.MaximumLives > 0 && participants.Count >= 2

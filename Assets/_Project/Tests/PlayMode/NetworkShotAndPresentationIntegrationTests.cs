@@ -27,7 +27,7 @@ namespace SmallArena.Tests.PlayMode
         private ServerMatchLifecycleController lifecycle;
         private NetworkShotIntentAdapter sink;
         private NetworkPlayerPresentationAdapter source;
-        private IEnumerator Begin(int target = 0, double cooldown = .1, bool waitForLive = true, GameplayConfiguration rules = null)
+        private IEnumerator Begin(int target = 0, double cooldown = .1, bool waitForLive = true, GameplayConfiguration rules = null, int stages = 1)
         {
             yield return StartWorld();
             var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); floor.layer = 6;
@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
             lifecycle = manager.gameObject.AddComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(rules ?? new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: cooldown,
                 shotRangeMetres: 3, countdownDurationSeconds: .2, matchDurationSeconds: 30, respawnDelaySeconds: .3,
-                minimumSafeSpawnDistanceMetres: .5, spawnProtectionSeconds: .01, targetKills: target), prefab, floor.GetComponent<BoxCollider>());
+                minimumSafeSpawnDistanceMetres: .5, spawnProtectionSeconds: .01, targetKills: target, stageCount: stages), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("adapter-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             sink = NetworkClient.localPlayer.GetComponent<NetworkShotIntentAdapter>();
             source = NetworkClient.localPlayer.GetComponent<NetworkPlayerPresentationAdapter>();
@@ -66,7 +66,7 @@ namespace SmallArena.Tests.PlayMode
 
         [UnityTest] public IEnumerator GunRules_RealCommandRejectsThenHitsOnce_ReplicatesDamageAndDeadline()
         {
-            yield return Begin(rules: new GameplayConfiguration(countdownDurationSeconds: 0, spawnProtectionSeconds: .01));
+            yield return Begin(rules: new GameplayConfiguration(maxHealth: 100, shotDamage: 25, shotCooldownSeconds: .5, shotRangeMetres: 30, countdownDurationSeconds: 0, spawnProtectionSeconds: .01, stageCount: 1));
             yield return Capture();
             Assert.That(ReplicatedDeadline, Is.Zero);
             Raw(Intent(2)); yield return Until(() => other.CurrentHealth == 75 && source.Current.DamageDealt == 25);
@@ -83,7 +83,7 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator GunRules_DeterministicRuntimeBoundaryAndOutcomeCooldown()
         {
-            yield return Begin(rules: new GameplayConfiguration(countdownDurationSeconds: 0, spawnProtectionSeconds: .01));
+            yield return Begin(rules: new GameplayConfiguration(maxHealth: 100, shotDamage: 25, shotCooldownSeconds: .5, shotRangeMetres: 30, countdownDurationSeconds: 0, spawnProtectionSeconds: .01, stageCount: 1));
             var start = NetworkTime.localTime + 5;
             // Each boundary starts from a distinct accepted miss, never the preceding boundary case.
             foreach (var offset in new[] { .499999, .5, .500001 })
@@ -108,8 +108,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator GunRules_ServerMuzzleColliderRangeAndCustomDamage()
         {
-            yield return Begin(rules: new GameplayConfiguration(shotDamage: 17, shotCooldownSeconds: .75,
-                countdownDurationSeconds: 0, spawnProtectionSeconds: .01));
+            yield return Begin(rules: new GameplayConfiguration(maxHealth: 100, shotDamage: 17, shotCooldownSeconds: .75, shotRangeMetres: 30,
+                countdownDurationSeconds: 0, spawnProtectionSeconds: .01, stageCount: 1));
             otherServer.GetComponent<CharacterController>().enabled = false;
             var box = otherServer.gameObject.AddComponent<BoxCollider>(); box.center = new Vector3(0, .25f, 0); box.size = Vector3.one;
             var now = NetworkTime.localTime + 5;
@@ -126,8 +126,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator GunRules_ProtectedTargetTakesZero_AndLegacyAttackSharesRuntimeDeadline()
         {
-            yield return Begin(rules: new GameplayConfiguration(countdownDurationSeconds: 0,
-                respawnDelaySeconds: .1, spawnProtectionSeconds: .5, minimumSafeSpawnDistanceMetres: .5));
+            yield return Begin(rules: new GameplayConfiguration(maxHealth: 100, shotDamage: 25, shotCooldownSeconds: .5, shotRangeMetres: 30, countdownDurationSeconds: 0,
+                respawnDelaySeconds: .1, spawnProtectionSeconds: .5, minimumSafeSpawnDistanceMetres: .5, stageCount: 1));
             yield return new WaitForSeconds(.55f);
             Assert.That(otherServer.GetComponent<NetworkHealth>().TakeDamage(100), Is.True);
             yield return Until(() => otherServer.GetComponent<NetworkHealth>().LifeId == 2);
@@ -244,21 +244,32 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator LiveSnapshotsReplicateBuffHpClockScoresAndVictoryDefeat()
         {
-            yield return Begin(target: 1); var context = source.Current.Context;
+            yield return Begin(target: 1, stages: 5);
+            while (lifecycle.Session.StageIndex < 4)
+            {
+                typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+                yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && sink.CanSubmit && other.CanAct
+                    && owner.LifeId == lifecycle.Session.ByConnection(1).LifeId);
+            }
+            yield return Until(() => source.Current.RemainingSeconds > 30);
+            SideTarget();
+            var context = source.Current.Context;
             Assert.That(source.Current.Health, Is.EqualTo(10)); Assert.That(source.Current.MaxHealth, Is.EqualTo(10));
             var before = source.Current.RemainingSeconds; yield return new WaitForSeconds(.1f);
             Assert.That(source.Current.RemainingSeconds, Is.LessThan(before));
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab"); NetworkClient.RegisterPrefab(prefab);
-            var item = Track(Object.Instantiate(prefab, ownerServer.transform.position, Quaternion.identity)); NetworkServer.Spawn(item);
+            var item = Track(Object.Instantiate(prefab, ownerServer.transform.position, Quaternion.identity));
+            item.GetComponent<NetworkLootItem>().ConfigureKind(CombatPickupKind.Broom); NetworkServer.Spawn(item);
             NetworkClient.localPlayer.GetComponent<NetworkPlayer>().RequestPickup(item.GetComponent<NetworkIdentity>().netId);
             yield return Until(() => source.Current.IsWeaponBuffed && source.Current.WeaponDamage == 2);
-            for (var n = 0; n < 5; n++)
+            for (var n = 0; n < 6 && other.CurrentHealth > 0; n++)
             {
                 yield return Until(() => ownerServer.GetComponent<NetworkCombat>().CooldownRemaining <= 0);
                 otherServer.GetComponent<NetworkTransformReliable>().ServerTeleport(ownerServer.transform.position + Vector3.right * 1.1f, Quaternion.identity);
                 Physics.SyncTransforms();
                 var hp = other.CurrentHealth; sink.SubmitAim(1, 0);
-                yield return Until(() => other.CurrentHealth < hp); if (n < 4) yield return new WaitForSeconds(.12f);
+                yield return Until(() => other.CurrentHealth < hp); if (other.CurrentHealth > 0) yield return new WaitForSeconds(.12f);
             }
             var remote = other.GetComponent<NetworkPlayerPresentationAdapter>();
             yield return Until(() => source.Current != null && source.Current.Result == "Victory" && remote.Current?.Result == "Defeat");

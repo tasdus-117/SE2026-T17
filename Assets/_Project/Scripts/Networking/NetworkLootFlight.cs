@@ -30,7 +30,7 @@ namespace SmallArena.Networking
         public int StoredDurability => storedDurability;
         public double StoredDeadline => storedDeadline;
         public void ConfigureFlight(bool isBullet, string session, uint actor, ulong sequence, int ammo, double deadline, Vector3 velocity)
-            => ConfigureFlight(isBullet, session, actor, sequence, ammo, kind == SmallArena.Domain.CombatPickupKind.DamageBuff ? SmallArena.Domain.CombatLoadout.ClubDurability : 0, deadline, velocity);
+            => ConfigureFlight(isBullet, session, actor, sequence, ammo, kind == SmallArena.Domain.CombatPickupKind.DamageBuff ? SmallArena.Domain.CombatLoadout.SlipperDurability : 0, deadline, velocity);
         public void ConfigureFlight(bool isBullet, string session, uint actor, ulong sequence, int ammo, int durability, double deadline, Vector3 velocity)
         {
             if (!NetworkServer.active || netId != 0) throw new System.InvalidOperationException("Configure server flight before spawn.");
@@ -39,6 +39,7 @@ namespace SmallArena.Networking
             storedAmmo = ammo; storedDurability = durability; storedDeadline = deadline; flightStarted = NetworkTime.time;
             flightPosition = transform.position; flightVelocity = velocity; flightSampleTime = NetworkTime.time;
         }
+        [Server] public void SetStoredDurability(int value) { if (isServer) storedDurability = value < 0 ? 0 : value; }
         [Server] public void PublishFlight(Vector3 position, Vector3 velocity, bool active)
         {
             flightPosition = position; flightVelocity = velocity; flying = active; flightSampleTime = NetworkTime.time;

@@ -120,17 +120,17 @@ namespace SmallArena.Domain
 
                     case IslandReliefKind.TwinHills:
                     {
-                        var d1 = (lx + 3.0) * (lx + 3.0) + (lz - 0.4) * (lz - 0.4);
-                        var d2 = (lx - 3.0) * (lx - 3.0) + (lz + 0.4) * (lz + 0.4);
-                        return 0.85 * Math.Exp(-d1 / (2.0 * 2.6 * 2.6))
-                            + 0.78 * Math.Exp(-d2 / (2.0 * 2.6 * 2.6)) - 0.12;
+                        var d1 = (lx + 4.2) * (lx + 4.2) + (lz - 0.5) * (lz - 0.5);
+                        var d2 = (lx - 4.2) * (lx - 4.2) + (lz + 0.5) * (lz + 0.5);
+                        return 0.85 * Math.Exp(-d1 / (2.0 * 3.4 * 3.4))
+                            + 0.78 * Math.Exp(-d2 / (2.0 * 3.4 * 3.4)) - 0.12;
                     }
 
                     case IslandReliefKind.CraterBowl:
                     {
                         var r = Math.Sqrt(lx * lx + lz * lz);
-                        var rim = 0.42 * Math.Exp(-Math.Pow(r - 4.4, 2.0) / (2.0 * 1.9 * 1.9));
-                        var pit = 0.52 * Math.Exp(-(r * r) / (2.0 * 2.5 * 2.5));
+                        var rim = 0.42 * Math.Exp(-Math.Pow(r - 4.6, 2.0) / (2.0 * 2.0 * 2.0));
+                        var pit = 0.52 * Math.Exp(-(r * r) / (2.0 * 2.6 * 2.6));
                         return rim - pit;
                     }
 
@@ -140,17 +140,17 @@ namespace SmallArena.Domain
                         const double sinA = 0.573576436351046;  // sin(35 deg)
                         var u = lx * cosA + lz * sinA;
                         var v = -lx * sinA + lz * cosA;
-                        return 0.82 * Math.Exp(-(v * v) / (2.0 * 2.4 * 2.4)) * (0.85 + 0.15 * Math.Cos(u * 0.45)) - 0.22;
+                        return 0.82 * Math.Exp(-(v * v) / (2.0 * 3.2 * 3.2)) * (0.85 + 0.15 * Math.Cos(u * 0.35)) - 0.22;
                     }
 
                     case IslandReliefKind.SteppedPlateau:
                     {
                         var r = Math.Sqrt(lx * lx + lz * lz);
-                        var t = (r - 2.0) / 3.2;
+                        var t = (r - 3.0) / 4.2;
                         if (t < 0.0) t = 0.0;
                         else if (t > 1.0) t = 1.0;
                         var smooth = t * t * (3.0 - 2.0 * t);
-                        return 0.72 * (1.0 - smooth) - 0.08 + 0.05 * Math.Sin(lx * 0.5) * Math.Cos(lz * 0.5);
+                        return 0.72 * (1.0 - smooth) - 0.08 + 0.05 * Math.Sin(lx * 0.4) * Math.Cos(lz * 0.4);
                     }
 
                     default:
@@ -192,8 +192,8 @@ namespace SmallArena.Domain
         public const double HalfExtent = 8.0;
         public const double Amplitude = 0.25;
         public const double WaveFrequency = Math.PI / 4.0;
-        // 2.4m jump gap: walk jump clears ~3.46m, sprint jump clears ~6.44m; walking off drops into FallDamage.
-        public const double JumpGap = 2.4;
+        // 10.0m non-jumpable gap: exceeds max sprint-jump (~6.44m) so islands stay visible yet uncrossable; falling kills via FallDamage.
+        public const double JumpGap = 10.0;
         public const double IslandBottomY = -2.2;
 
         public static readonly IReadOnlyList<IslandShape> Islands;
@@ -212,15 +212,15 @@ namespace SmallArena.Domain
             var center = new IslandShape(0.0, 0.0, 16, 64, IslandReliefKind.UndulatingMeadow,
                 baseR: 11.2, a1: 0.0, p1: 0.0, a2: 0.40, p2: 0.35, a3: 0.45, p3: 0.85, a4: 1.05, p4: Math.PI, a5: 0.0, p5: 0.0);
 
-            // Place each distinct satellite shape along N/S/E/W so true minimum boundary gap equals JumpGap (2.4m).
-            var north = PlaceSatellite(center, 0.0, 1.0, 12, 48, IslandReliefKind.TwinHills,
-                baseR: 6.9, a1: 0.40, p1: 0.30, a2: 1.65, p2: 0.0, a3: 0.55, p3: -1.1, a4: 0.30, p4: 0.5, a5: 0.0, p5: 0.0, out var gapN);
-            var south = PlaceSatellite(center, 0.0, -1.0, 12, 48, IslandReliefKind.CraterBowl,
-                baseR: 6.7, a1: 0.85, p1: Math.PI * 0.5, a2: 1.50, p2: 0.15, a3: 1.00, p3: -Math.PI * 0.5, a4: 0.0, p4: 0.0, a5: 0.0, p5: 0.0, out var gapS);
-            var east = PlaceSatellite(center, 1.0, 0.0, 12, 48, IslandReliefKind.DiagonalRidge,
-                baseR: 6.9, a1: 0.35, p1: -0.4, a2: 0.75, p2: Math.PI * 0.5, a3: 1.55, p3: 0.35, a4: 0.35, p4: 1.1, a5: 0.0, p5: 0.0, out var gapE);
-            var west = PlaceSatellite(center, -1.0, 0.0, 12, 48, IslandReliefKind.SteppedPlateau,
-                baseR: 6.9, a1: 0.80, p1: Math.PI, a2: 0.85, p2: 1.1, a3: 0.65, p3: 2.1, a4: 0.0, p4: 0.0, a5: 0.60, p5: 0.4, out var gapW);
+            // Place each expanded satellite island along N/S/E/W so true minimum boundary gap equals JumpGap (10.0m).
+            var north = PlaceSatellite(center, 0.0, 1.0, 16, 64, IslandReliefKind.TwinHills,
+                baseR: 10.4, a1: 0.50, p1: 0.30, a2: 1.95, p2: 0.0, a3: 0.70, p3: -1.1, a4: 0.40, p4: 0.5, a5: 0.0, p5: 0.0, out var gapN);
+            var south = PlaceSatellite(center, 0.0, -1.0, 16, 64, IslandReliefKind.CraterBowl,
+                baseR: 10.2, a1: 1.00, p1: Math.PI * 0.5, a2: 1.80, p2: 0.15, a3: 1.20, p3: -Math.PI * 0.5, a4: 0.0, p4: 0.0, a5: 0.0, p5: 0.0, out var gapS);
+            var east = PlaceSatellite(center, 1.0, 0.0, 16, 64, IslandReliefKind.DiagonalRidge,
+                baseR: 10.4, a1: 0.45, p1: -0.4, a2: 1.00, p2: Math.PI * 0.5, a3: 1.85, p3: 0.35, a4: 0.45, p4: 1.1, a5: 0.0, p5: 0.0, out var gapE);
+            var west = PlaceSatellite(center, -1.0, 0.0, 16, 64, IslandReliefKind.SteppedPlateau,
+                baseR: 10.4, a1: 0.95, p1: Math.PI, a2: 1.10, p2: 1.1, a3: 0.85, p3: 2.1, a4: 0.0, p4: 0.0, a5: 0.75, p5: 0.4, out var gapW);
 
             Islands = new[] { center, north, south, east, west };
             GapMidpoints = new[] { gapN, gapS, gapE, gapW };
@@ -269,8 +269,8 @@ namespace SmallArena.Domain
             double baseR, double a1, double p1, double a2, double p2, double a3, double p3, double a4, double p4, double a5, double p5,
             out Point2D gapMidpoint)
         {
-            var lo = 14.0;
-            var hi = 28.0;
+            var lo = 18.0;
+            var hi = 64.0;
             IslandShape best = null;
             gapMidpoint = default;
             for (var iter = 0; iter < 32; iter++)

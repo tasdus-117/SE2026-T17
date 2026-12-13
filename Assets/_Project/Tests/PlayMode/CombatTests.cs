@@ -282,6 +282,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator SetDamage_ChangesSubsequentPunchWithoutResettingHealth()
         {
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             health.TakeDamage(3);
             combat.SetDamage(2);
             Assert.That(combat.CurrentDamage, Is.EqualTo(2));
@@ -313,10 +314,11 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator LastClubUse_DealsTwoDamage_AndRejectedCooldownDoesNotSpendUses()
         {
-            Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
+            Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.Broom, 0, 1, 0)), Is.True);
             combat.SubmitAim(0, 1);
             Assert.That(combat.RemainingUses,Is.Zero,"The last use must be accepted before contact.");
-            Assert.That(health.CurrentHealth, Is.EqualTo(10), "Last-use slipper must wait for contact.");
+            Assert.That(health.CurrentHealth, Is.EqualTo(10), "Last-use broom must wait for contact.");
             yield return WaitForMeleeContact(health,10);
             Assert.That(health.CurrentHealth, Is.EqualTo(8));
             Assert.That(combat.HasEquippedWeapon, Is.False);
@@ -385,7 +387,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(pickup.IsCollected, Is.True, "The input loop must process the simultaneous E/G edge.");
                 Assert.That(combat.HasEquippedWeapon, Is.True, "G must run before E so a newly picked weapon is kept.");
                 Assert.That(combat.CurrentDamage, Is.EqualTo(2));
-                Assert.That(combat.RemainingUses, Is.EqualTo(12));
+                Assert.That(combat.RemainingUses, Is.EqualTo(4));
                 Assert.That(combat.CooldownRemaining, Is.Zero);
                 Assert.That(executions, Is.Zero, "The empty throw must not launch or consume cooldown.");
                 Assert.That(WeaponPickup.ActivePickups.Any(item => item.IsFlying), Is.False);

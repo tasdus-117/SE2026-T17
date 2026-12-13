@@ -35,4 +35,20 @@ namespace SmallArena.Protocol
         double ProtectionUntil { get; }
         event Action<float, float, bool> ImpulseAccepted;
     }
+
+    public interface ISlipperChargePresentationSource
+    {
+        bool IsChargingSlipper { get; }
+        float ChargeProgress { get; }
+    }
+
+    public interface IOfflineSlotSource
+    {
+        int OfflineSlot { get; }
+    }
+
+    public interface IOfflineVisualRefresh
+    {
+        void RefreshOfflineSources();
+    }
 }

@@ -16,6 +16,13 @@ namespace SmallArena.Protocol
         bool TryReadAim(out float x, out float z);
     }
 
+    public interface ISlipperInputSource
+    {
+        bool ConsumeMousePunchPressed();
+        bool TryReadSecondaryHeld(out bool held);
+        bool TryReadAim3D(out float x, out float y, out float z);
+    }
+
     /// <summary>Offline startup readiness, not proof that movement is authoritative over the network.</summary>
     public interface IMovementReadiness
     {

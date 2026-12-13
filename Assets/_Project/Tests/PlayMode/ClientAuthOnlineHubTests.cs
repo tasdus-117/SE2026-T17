@@ -224,7 +224,7 @@ namespace SmallArena.Tests.PlayMode
                     NetworkServer.OnConnectedEvent = connection => connection.isAuthenticated = true;
                     NetworkServer.RegisterHandler<DedicatedRoomAdmissionRequest>((connection, message) =>
                     {
-                        Assert.That(message.ProtocolVersion, Is.EqualTo(8));
+                        Assert.That(message.ProtocolVersion, Is.EqualTo(SmallArena.Protocol.ReconnectProtocol.Version));
                         Assert.That(message.Claim.RoomInstanceId, Is.EqualTo(backend.RoomId));
                         Assert.That(message.Claim.RoomOwnerKey, Is.EqualTo(new string('o', 43)));
                         Assert.That(message.AdmissionTicket, Is.EqualTo(new string('t', 43))); Assert.That(message.AllocationGeneration, Is.EqualTo(7));

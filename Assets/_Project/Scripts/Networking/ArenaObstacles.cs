@@ -125,9 +125,21 @@ namespace SmallArena.Networking
             for (var islandIndex = 1; islandIndex < SmallArena.Domain.ArenaTerrain.Islands.Count; islandIndex++)
             {
                 var island = SmallArena.Domain.ArenaTerrain.Islands[islandIndex];
-                for (var n = 0; n < 2; n++)
+                // Islands 2 (index 1, Đảo Dép) and 4 (index 3, Đảo Súng) feature dense rock cover (Cube/Sphere only).
+                if (islandIndex == 1 || islandIndex == 3)
                 {
-                    var shape = shapes[random.Next(3)];
+                    for (var n = 0; n < 7; n++)
+                    {
+                        var rockShape = n == 0 ? PrimitiveType.Cube : n == 1 ? PrimitiveType.Sphere
+                            : random.Next(2) == 0 ? PrimitiveType.Cube : PrimitiveType.Sphere;
+                        PlaceOnIsland(island, rockShape, random, reservations, result);
+                    }
+                    continue;
+                }
+                var count = islandIndex == 2 ? 3 : 4;
+                for (var n = 0; n < count; n++)
+                {
+                    var shape = islandIndex == 2 && n < 2 ? PrimitiveType.Capsule : shapes[random.Next(3)];
                     PlaceOnIsland(island, shape, random, reservations, result);
                 }
             }

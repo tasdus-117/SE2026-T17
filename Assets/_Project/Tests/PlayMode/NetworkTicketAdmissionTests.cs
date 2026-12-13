@@ -177,36 +177,36 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator ProtocolCompatibility_RejectsMismatchedOwnerAndJoiner_WithoutConsumingTicketsOrMutatingRoom()
         {
-            Assert.That(ReconnectProtocol.Version, Is.EqualTo(8));
+            Assert.That(ReconnectProtocol.Version, Is.EqualTo(10));
             Assert.That(RoomOwnerClaim.ContractVersion, Is.EqualTo(2));
             yield return Boot();
             var key = RoomOwnerKeyValidator.Generate(); server.ConfigureOwnerKey(RoomOwnerKeyValidator.ComputeVerifier(key));
 
-            // v7 owner -> v8 server: rejected before VerifyAdmission (0 consumes, 0 members, owner lease intact).
-            yield return Admit(30, ownerKey: key, protocolVersion: 7);
+            // v9 owner -> v10 server: rejected before VerifyAdmission (0 consumes, 0 members, owner lease intact).
+            yield return Admit(30, ownerKey: key, protocolVersion: 9);
             Assert.That(transport.RejectionTo(30), Does.Contain("incompatible client"));
             Assert.That(consumes, Is.Zero, "Incompatible owner must never consume an admission ticket.");
             Assert.That(server.Room.Count, Is.Zero);
 
-            // v8 owner -> v8 server: accepted with the same owner key.
-            yield return Admit(31, ownerKey: key, protocolVersion: 8);
+            // v10 owner -> v10 server: accepted with the same owner key.
+            yield return Admit(31, ownerKey: key, protocolVersion: 10);
             Assert.That(consumes, Is.EqualTo(1));
             Assert.That(server.Room.Count, Is.EqualTo(1));
             Assert.That(server.Room.Members.Single().IsLeader, Is.True);
 
-            // v7 joiner -> v8 server: rejected before VerifyAdmission (consumes stays 1, room stays 1/4).
+            // v9 joiner -> v10 server: rejected before VerifyAdmission (consumes stays 1, room stays 1/4).
             user = new string('w', 43);
-            yield return Admit(32, protocolVersion: 7);
+            yield return Admit(32, protocolVersion: 9);
             Assert.That(transport.RejectionTo(32), Does.Contain("incompatible client"));
             Assert.That(consumes, Is.EqualTo(1), "Incompatible joiner must never consume an admission ticket.");
             Assert.That(server.Room.Count, Is.EqualTo(1));
 
-            // v8 joiner -> v8 server: accepted (consumes=2, room=2/4).
-            yield return Admit(33, protocolVersion: 8);
+            // v10 joiner -> v10 server: accepted (consumes=2, room=2/4).
+            yield return Admit(33, protocolVersion: 10);
             Assert.That(consumes, Is.EqualTo(2));
             Assert.That(server.Room.Count, Is.EqualTo(2));
 
-            // Wire-level proof for v8 owner -> legacy v7/v6 server: leading int32 is 8 (!= RoomOwnerClaim.ContractVersion 2).
+            // Wire-level proof for v10 owner -> legacy v7/v6 server: leading int32 is 10 (!= RoomOwnerClaim.ContractVersion 2).
             using (var writer = NetworkWriterPool.Get())
             {
                 writer.Write(new DedicatedRoomAdmissionRequest
@@ -219,7 +219,7 @@ namespace SmallArena.Tests.PlayMode
                 {
                     // Mirror Weaver serializes int fields via Read<int>() (VarInt); legacy v7/v6 servers read leading field into Claim.Version.
                     var legacyClaimVersion = reader.Read<int>();
-                    Assert.That(legacyClaimVersion, Is.EqualTo(8));
+                    Assert.That(legacyClaimVersion, Is.EqualTo(10));
                     Assert.That(legacyClaimVersion, Is.Not.EqualTo(RoomOwnerClaim.ContractVersion));
                 }
             }

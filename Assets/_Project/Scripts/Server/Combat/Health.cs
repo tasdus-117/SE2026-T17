@@ -25,6 +25,10 @@ namespace SmallArena.Server.Combat
 
         public event Action<int, int> OnHealthChanged;
         public event Action OnDeath;
+        public Func<Health, Health, int, bool> DamageAuthority { get; set; }
+        public Func<Health, Health, int, SmallArena.Protocol.AttackExecutedEvent, bool> CombatDamageAuthority { get; set; }
+        public bool TakeCombatDamageFrom(Health attacker, int amount, SmallArena.Protocol.AttackExecutedEvent action)
+            => CombatDamageAuthority != null ? CombatDamageAuthority(attacker, this, amount, action) : TakeDamageFrom(attacker, amount);
 
         private void Awake() => ClampHealth();
 
@@ -36,10 +40,18 @@ namespace SmallArena.Server.Combat
             currentHealth = Mathf.Clamp(currentHealth, 0, maxHealth);
         }
 
-        public bool TakeDamage(int amount)
-        {
-            if (IsDead || amount <= 0 || Time.timeAsDouble < ProtectionUntil) return false;
+        public bool TakeDamage(int amount) => TakeDamageFrom(null, amount);
 
+        public bool TakeDamageFrom(Health attacker, int amount)
+        {
+            if (IsDead || amount <= 0) return false;
+            if (DamageAuthority != null) return DamageAuthority(attacker, this, amount);
+            if (Time.timeAsDouble < ProtectionUntil) return false;
+            return ApplyLocalDamage(amount);
+        }
+
+        private bool ApplyLocalDamage(int amount)
+        {
             currentHealth = Mathf.Max(0, currentHealth - amount);
             var died = currentHealth == 0;
             try { OnHealthChanged?.Invoke(currentHealth, maxHealth); }
@@ -49,6 +61,33 @@ namespace SmallArena.Server.Combat
                 if (died) OnDeath?.Invoke();
             }
             return true;
+        }
+
+        public void ApplyRuntimeHealth(int nextHealth, int nextMax, bool triggerDeath)
+        {
+            maxHealth = Mathf.Max(1, nextMax);
+            currentHealth = Mathf.Clamp(nextHealth, 0, maxHealth);
+            try { OnHealthChanged?.Invoke(currentHealth, maxHealth); }
+            finally
+            {
+                if (triggerDeath) OnDeath?.Invoke();
+            }
+        }
+
+        public void ResetForRespawn(double now, int nextMax = 0)
+        {
+            if (nextMax > 0) maxHealth = nextMax;
+            currentHealth = maxHealth;
+            ProtectionUntil = now + 1;
+            OnHealthChanged?.Invoke(currentHealth, maxHealth);
+        }
+
+        public void ResetForStage(int nextMax = 0)
+        {
+            if (nextMax > 0) maxHealth = nextMax;
+            currentHealth = maxHealth;
+            ProtectionUntil = 0;
+            OnHealthChanged?.Invoke(currentHealth, maxHealth);
         }
     }
 }

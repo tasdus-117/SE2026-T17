@@ -51,6 +51,15 @@
                                          "initialStateCheck":  false
                                      },
                                      {
+                                         "name":  "ChargeThrow",
+                                         "type":  "Button",
+                                         "id":  "52de35d5-7707-46b3-9772-0d44b73a00aa",
+                                         "expectedControlType":  "Button",
+                                         "processors":  "",
+                                         "interactions":  "",
+                                         "initialStateCheck":  false
+                                     },
+                                     {
                                          "name":  "Sprint",
                                          "type":  "Button",
                                          "id":  "c8a4b2e1-7d3f-4e9a-8b5c-1f2e3d4c5b6a",
@@ -61,6 +70,17 @@
                                      }
                                  ],
                      "bindings":  [
+                                      {
+                                          "name":  "",
+                                          "id":  "628ef02e-e37c-45d4-9936-c25b4ee8d011",
+                                          "path":  "<Mouse>/rightButton",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "",
+                                          "action":  "ChargeThrow",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
                                       {
                                           "name":  "WASD",
                                           "id":  "01b99fdf-96b8-4026-9f7b-c4de41a40200",

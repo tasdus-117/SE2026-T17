@@ -25,12 +25,19 @@ namespace SmallArena.Client.Presentation
             }
         }
 
-        private void InitializeCombatVisuals()
+        private void EnsureWeaponProps()
         {
             if (propMaterial == null) propMaterial = CombatModels.Material();
-            motionSource = actor.GetComponent<ICombatMotionSource>();
-            var socket = socketPose.Target;
-            if (combatSource != null && socket != null)
+            var socket = socketPose.Target != null ? socketPose.Target : transform.Find("WeaponSocket");
+            if (combatSource == null || socket == null) return;
+            if (gun == null)
+            {
+                gun = CombatModels.Build(socket, propMaterial, CombatPickupKind.RangedWeapon);
+                gun.transform.localPosition = Vector3.zero; gun.SetActive(false);
+                muzzleFlash = CombatModels.Part(gun.transform, propMaterial, Color.yellow, new Vector3(0, 0, .69f), new Vector3(.24f, .24f, .20f), PrimitiveType.Sphere);
+                muzzleFlash.name = "Muzzle flash"; muzzleFlash.SetActive(false);
+            }
+            if (broom == null)
             {
                 if (stick != null) { stick.SetActive(false); stick.name = "Legacy weapon (hidden)"; }
                 stick = CombatModels.Build(socket, propMaterial, CombatPickupKind.DamageBuff); stick.SetActive(false);
@@ -39,6 +46,13 @@ namespace SmallArena.Client.Presentation
                 if (gun != null) { fishTail = gun.transform.Find("Tail"); fishScale = gun.transform.localScale; }
                 bristles = broom.transform.Find("Bristles");
             }
+        }
+
+        private void InitializeCombatVisuals()
+        {
+            if (propMaterial == null) propMaterial = CombatModels.Material();
+            motionSource = actor.GetComponent<ICombatMotionSource>();
+            EnsureWeaponProps();
             var face = transform.Find("Face");
             if (face != null)
             {

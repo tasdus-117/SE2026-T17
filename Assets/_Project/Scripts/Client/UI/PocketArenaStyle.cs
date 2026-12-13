@@ -23,7 +23,8 @@ namespace SmallArena.Client.UI
         public static readonly Color Cancel = new Color32(32, 37, 43, 255);          // #20252B
         public static readonly Color CancelHover = new Color32(43, 49, 57, 255);     // #2B3139
         public static readonly Color CancelPressed = new Color32(23, 27, 32, 255);   // #171B20
-
+        public static readonly Color DamageFlash = new Color32(236, 74, 74, 255);
+        public static readonly Color PlayfulGold = new Color32(255, 214, 70, 255);
         private static Sprite rounded;
         private static Sprite angular;
         private static Texture2D leftGradient;
@@ -107,7 +108,16 @@ namespace SmallArena.Client.UI
             foreach (var label in button.GetComponentsInChildren<TMP_Text>(true))
             { label.color = primary ? Ink : Text; label.raycastTarget = false; }
         }
-
+        public static void ApplyPlayfulStyle(TMP_Text text)
+        {
+            if (text == null) return;
+            text.fontStyle = FontStyles.Bold | FontStyles.UpperCase;
+            text.characterSpacing = 4f;
+            text.extraPadding = true;
+            text.color = PlayfulGold;
+            text.outlineWidth = 0.24f;
+            text.outlineColor = new Color32(16, 27, 37, 255);
+        }
         public static void Scale(CanvasScaler scaler)
         {
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;

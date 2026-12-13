@@ -14,7 +14,7 @@ namespace SmallArena.Networking
         private Mesh generatedMesh;
 #if !UNITY_SERVER
         private Mesh tuftsMesh;
-        private Material grassMaterial;
+        private Material[] islandMaterials;
         private Material cliffMaterial;
         private Material tuftMaterial;
         private Texture2D grassTexture;
@@ -40,20 +40,25 @@ namespace SmallArena.Networking
 
         public static Mesh BuildMesh()
         {
-            var vertices = new List<Vector3>(4200);
-            var uvs = new List<Vector2>(4200);
-            var topTriangles = new List<int>(22000);
-            var cliffTriangles = new List<int>(3600);
+            var islandCount = ArenaTerrain.Islands.Count;
+            var vertices = new List<Vector3>(6400);
+            var uvs = new List<Vector2>(6400);
+            var topSubmeshes = new List<int>[islandCount];
+            var cliffTriangles = new List<int>(4800);
 
-            for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
-                AppendIsland(ArenaTerrain.Islands[i], vertices, uvs, topTriangles, cliffTriangles);
+            for (var i = 0; i < islandCount; i++)
+            {
+                topSubmeshes[i] = new List<int>(6400);
+                AppendIsland(ArenaTerrain.Islands[i], vertices, uvs, topSubmeshes[i], cliffTriangles);
+            }
 
             var mesh = new Mesh { name = "ArenaTerrainSurface" };
             mesh.SetVertices(vertices);
             mesh.SetUVs(0, uvs);
-            mesh.subMeshCount = 2;
-            mesh.SetTriangles(topTriangles, 0);
-            mesh.SetTriangles(cliffTriangles, 1);
+            mesh.subMeshCount = islandCount + 1;
+            for (var i = 0; i < islandCount; i++)
+                mesh.SetTriangles(topSubmeshes[i], i);
+            mesh.SetTriangles(cliffTriangles, islandCount);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
@@ -177,10 +182,29 @@ namespace SmallArena.Networking
             var template = meshRenderer.sharedMaterial;
             grassTexture = CreateGrassTexture();
             cliffTexture = CreateCliffTexture();
-            grassMaterial = CloneUrpMaterial(template, "ArenaGrassSurface", new Color(0.38f, 0.66f, 0.28f, 1f), 0.08f, grassTexture);
+            // Distinct terrain tint per island matching its 5-stage theme:
+            // 0: Đảo Tát (meadow), 1: Đảo Dép (warm sandstone), 2: Đảo Chổi (autumn grove),
+            // 3: Đảo Súng (volcanic slate), 4: Đảo Tổng Lực (golden highland).
+            var islandThemes = new[]
+            {
+                ("ArenaIsland1_Meadow", new Color(0.38f, 0.66f, 0.28f, 1f), 0.08f),
+                ("ArenaIsland2_Sandstone", new Color(0.76f, 0.64f, 0.40f, 1f), 0.06f),
+                ("ArenaIsland3_AutumnGrove", new Color(0.52f, 0.58f, 0.24f, 1f), 0.08f),
+                ("ArenaIsland4_VolcanicSlate", new Color(0.42f, 0.46f, 0.52f, 1f), 0.12f),
+                ("ArenaIsland5_GoldenHighland", new Color(0.68f, 0.56f, 0.28f, 1f), 0.09f)
+            };
+            islandMaterials = new Material[islandThemes.Length];
+            var allMaterials = new Material[islandThemes.Length + 1];
+            for (var i = 0; i < islandThemes.Length; i++)
+            {
+                var theme = islandThemes[i];
+                islandMaterials[i] = CloneUrpMaterial(template, theme.Item1, theme.Item2, theme.Item3, grassTexture);
+                allMaterials[i] = islandMaterials[i];
+            }
             cliffMaterial = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.45f, 0.43f, 0.39f, 1f), 0.06f, cliffTexture);
+            allMaterials[islandThemes.Length] = cliffMaterial;
             tuftMaterial = CloneUrpMaterial(template, "ArenaGrassTufts", new Color(0.32f, 0.62f, 0.24f, 1f), 0.08f, null);
-            meshRenderer.sharedMaterials = new[] { grassMaterial, cliffMaterial };
+            meshRenderer.sharedMaterials = allMaterials;
 
             tuftsMesh = BuildGrassTuftsMesh();
             var tuftsObject = new GameObject("GrassTufts", typeof(MeshFilter), typeof(MeshRenderer));
@@ -300,7 +324,7 @@ namespace SmallArena.Networking
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
                 var island = ArenaTerrain.Islands[i];
-                var targetCount = i == 0 ? 56 : 22;
+                var targetCount = i == 0 ? 56 : (i == 1 || i == 3) ? 14 : 42;
                 var placed = 0;
                 for (var attempt = 0; attempt < targetCount * 8 && placed < targetCount; attempt++)
                 {
@@ -356,7 +380,12 @@ namespace SmallArena.Networking
             if (generatedMesh != null) { Destroy(generatedMesh); generatedMesh = null; }
 #if !UNITY_SERVER
             if (tuftsMesh != null) { Destroy(tuftsMesh); tuftsMesh = null; }
-            if (grassMaterial != null) { Destroy(grassMaterial); grassMaterial = null; }
+            if (islandMaterials != null)
+            {
+                for (var i = 0; i < islandMaterials.Length; i++)
+                    if (islandMaterials[i] != null) Destroy(islandMaterials[i]);
+                islandMaterials = null;
+            }
             if (cliffMaterial != null) { Destroy(cliffMaterial); cliffMaterial = null; }
             if (tuftMaterial != null) { Destroy(tuftMaterial); tuftMaterial = null; }
             if (grassTexture != null) { Destroy(grassTexture); grassTexture = null; }

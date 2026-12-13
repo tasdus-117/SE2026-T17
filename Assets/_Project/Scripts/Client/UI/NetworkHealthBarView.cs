@@ -13,7 +13,11 @@ namespace SmallArena.Client.UI
         private IHealthSource source;
         private Action<int, int> listener;
         private uint generation;
+        private int lastHealth = -1;
         private Image fillImage;
+        private Color baseFillColor = PocketArenaStyle.Health;
+        private bool hasBaseFillColor;
+        private double flashUntil;
         private bool styled;
         public Slider HealthBar => healthBar;
         public string HealthText => healthText.text;
@@ -46,6 +50,9 @@ namespace SmallArena.Client.UI
         {
             Unsubscribe();
             source = health;
+            lastHealth = -1;
+            flashUntil = 0;
+            RestoreFillColor();
             if (source == null)
             {
                 healthText.text = "";
@@ -65,15 +72,44 @@ namespace SmallArena.Client.UI
             listener = null;
         }
         private void OnEnable() => Bind(source);
-        private void OnDisable() => Unsubscribe();
+        private void OnDisable() { Unsubscribe(); flashUntil = 0; RestoreFillColor(); }
+        private void Update()
+        {
+            if (flashUntil > 0 && Time.unscaledTimeAsDouble >= flashUntil)
+            {
+                flashUntil = 0;
+                RestoreFillColor();
+            }
+        }
         private void Changed(int current, int max)
         {
             EnsureStyle();
             healthBar.maxValue = max;
             healthBar.SetValueWithoutNotify(current);
             healthText.text = $"HP: {current}/{max}";
+            if (fillImage == null && healthBar != null && healthBar.fillRect != null)
+                fillImage = healthBar.fillRect.GetComponent<Image>();
+            var isLowHealth = max > 0 && current <= max * 0.3f;
+            baseFillColor = isLowHealth ? PocketArenaStyle.Error : PocketArenaStyle.Health;
+            hasBaseFillColor = true;
             if (fillImage != null)
-                fillImage.color = (max > 0 && current <= max * 0.3f) ? PocketArenaStyle.Error : PocketArenaStyle.Health;
+            {
+                if (lastHealth > current && !isLowHealth)
+                {
+                    fillImage.color = PocketArenaStyle.DamageFlash;
+                    flashUntil = Time.unscaledTimeAsDouble + 0.25;
+                }
+                else
+                {
+                    flashUntil = 0;
+                    fillImage.color = baseFillColor;
+                }
+            }
+            lastHealth = current;
+        }
+        private void RestoreFillColor()
+        {
+            if (fillImage != null && hasBaseFillColor) fillImage.color = baseFillColor;
         }
         private void OnDestroy() => Unsubscribe();
     }

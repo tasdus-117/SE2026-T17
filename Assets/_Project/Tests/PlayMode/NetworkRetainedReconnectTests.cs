@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTearDown] public IEnumerator DetachObserver()
         { if (transport != null) transport.MessageToVirtual -= Observe; yield break; }
-        private IEnumerator Live(double grace = 15, double duration = 60, int members = 2)
+        private IEnumerator Live(double grace = 15, double duration = 60, int members = 2, int stages = 1)
         {
             credentials.Clear(); baselines.Clear(); rejected.Clear();
             transport.MessageToVirtual += Observe;
@@ -46,7 +46,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(reconnect, Is.Not.Null);
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
                 countdownDurationSeconds: .1, matchDurationSeconds: duration, respawnDelaySeconds: .2, spawnProtectionSeconds: .01,
-                reconnectGraceSeconds: grace, postMatchDurationSeconds: .2),
+                reconnectGraceSeconds: grace, postMatchDurationSeconds: .2, enableRangedWeapons: false, stageCount: stages),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             for (var id = 2; id <= members; id++) Connect(id);
             yield return Until(() => server.Room.Count == members && credentials.ContainsKey(members));
@@ -90,7 +90,7 @@ namespace SmallArena.Tests.PlayMode
             manager.StartClient(); yield return Until(() => manager.CurrentRoom.Members?.Length == 2);
             lifecycle = manager.GetComponent<ServerMatchLifecycleController>(); reconnect = manager.GetComponent<ServerReconnectController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
-                countdownDurationSeconds: .1, matchDurationSeconds: 60, respawnDelaySeconds: .2, spawnProtectionSeconds: .01, postMatchDurationSeconds: .1, targetKills: returnToLobby ? 1 : 5),
+                countdownDurationSeconds: .1, matchDurationSeconds: 60, respawnDelaySeconds: .2, spawnProtectionSeconds: .01, postMatchDurationSeconds: .1, targetKills: returnToLobby ? 1 : 5, enableRangedWeapons: false, stageCount: 1),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             NetworkClient.Send(new LobbyReadyRequest { IsReady = true }); ReadyRemote(2, true); yield return Until(() => server.Room.CanStart);
             transport.SendFromVirtual(2, new LobbyStartRequest());
@@ -220,19 +220,29 @@ namespace SmallArena.Tests.PlayMode
             manager.OnServerDisconnect(oldConnection);
             Assert.That(NetworkServer.connections[5].identity, Is.SameAs(actor)); Assert.That(actor.GetComponent<NetworkHealth>().CanAct, Is.True);
         }
-        [UnityTest] public IEnumerator CarrierDisconnectLosesBuffAndSchedulesLootOnceWithoutResetOnRebind()
+        [UnityTest] public IEnumerator CarrierDisconnectRetainsStageWeaponAndKeepsScheduleAcrossRebind()
         {
-            yield return Live(); var loot = manager.GetComponent<ServerLootRespawnController>();
-            yield return Until(() => loot.MapItem != null);
+            yield return Live(stages: 5);
+            typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+            yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
+            NetworkLootItem item = null;
+            yield return Until(() => (item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
+                .FirstOrDefault(i => i != null && i.Kind == CombatPickupKind.DamageBuff)) != null);
             var actor = NetworkServer.connections[2].identity; var combat = actor.GetComponent<NetworkCombat>();
-            actor.GetComponent<NetworkTransformReliable>().ServerTeleport(loot.MapItem.transform.position + Vector3.up * .74f, Quaternion.identity);
-            Physics.SyncTransforms(); Assert.That(loot.MapItem.TryCollectServer(actor.GetComponent<NetworkPlayer>()), Is.True);
+            actor.GetComponent<NetworkTransformReliable>().ServerTeleport(item.transform.position + Vector3.up * .74f, Quaternion.identity);
+            Physics.SyncTransforms(); Assert.That(item.TryCollectServer(actor.GetComponent<NetworkPlayer>()), Is.True);
             Assert.That(combat.CurrentDamage, Is.EqualTo(2));
+            var started = lifecycle.Session.Match.StartedAtSeconds;
             transport.DisconnectVirtual(2); yield return Until(() => !NetworkServer.connections.ContainsKey(2));
-            Assert.That(combat.CurrentDamage, Is.EqualTo(1)); Assert.That(loot.State, Is.EqualTo(LootLifecycleState.RespawningAfterDeath));
-            var remaining = loot.RemainingSeconds; Assert.That(remaining, Is.GreaterThan(29));
-            yield return Resume(); Ack(5, baselines[5]); yield return Until(() => actor.GetComponent<NetworkHealth>().CanAct);
-            Assert.That(loot.RemainingSeconds, Is.LessThanOrEqualTo(remaining)); Assert.That(combat.CurrentDamage, Is.EqualTo(1));
+            Assert.That(combat.CurrentDamage, Is.EqualTo(2));
+            yield return Resume();
+            Assert.That(baselines[5].StageIndex, Is.EqualTo(1));
+            Assert.That(actor.GetComponent<NetworkHealth>().CanAct, Is.False, "Baseline ACK must fence the rebound body.");
+            Ack(5, baselines[5]); yield return Until(() => actor.GetComponent<NetworkHealth>().CanAct);
+            Assert.That(lifecycle.Session.Match.StartedAtSeconds, Is.EqualTo(started));
+            Assert.That(combat.CurrentDamage, Is.EqualTo(2));
+            yield return Until(() => NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>()?.Kind == CombatPickupKind.DamageBuff));
         }
         [UnityTest] public IEnumerator RejectedConnectionReusingOldNumericIdCannotFreeRetainedSlot()
         {

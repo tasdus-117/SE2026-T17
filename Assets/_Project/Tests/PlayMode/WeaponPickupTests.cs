@@ -276,19 +276,23 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator BuffedPunch_ReducesFreshBotFromTenToEight()
         {
+            pickup.ConfigureKind(CombatPickupKind.Broom);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.E);
             yield return null;
             AssertCollected();
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(10));
             SetKeys(Key.J);
             yield return null;yield return WaitForMeleeContact(10);
-            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Collected slipper attack must be accepted.");
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Collected broom attack must be accepted.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(8));
         }
 
         [UnityTest]
         public IEnumerator PickupDuringPunchCooldown_BuffsWithoutResettingBotHealthOrCooldown()
         {
+            pickup.ConfigureKind(CombatPickupKind.Broom);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.J);
             yield return null;
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(9));
@@ -308,6 +312,8 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator SameFrameEAndJ_UsesBuffForThatPunch()
         {
+            pickup.ConfigureKind(CombatPickupKind.Broom);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.E, Key.J);
             yield return null;yield return WaitForMeleeContact(10);
             AssertCollected();
@@ -324,8 +330,18 @@ namespace SmallArena.Tests.PlayMode
             try
             {
                 var roots = arena.GetRootGameObjects();
+                var arenaManager = roots.Single(item => item.name == "_GameManager").GetComponent<SmallArena.Core.GameManager>();
+                if (arenaManager != null && arenaManager.OfflineCoordinator != null)
+                {
+                    foreach (var c in arenaManager.OfflineCoordinator.Combatants)
+                        if (c.BotBrain != null) c.BotBrain.enabled = false;
+                    arenaManager.OfflineCoordinator.AdvanceClockForTesting(10.5);
+                    arenaManager.OfflineCoordinator.AdvanceClockForTesting(181);
+                    arenaManager.OfflineCoordinator.AdvanceClockForTesting(10.5);
+                }
                 var arenaPlayer = roots.Single(item => item.name == "Player");
                 var arenaPickupObject = roots.Single(item => item.name == "WeaponPickup");
+                arenaPickupObject.SetActive(true);
                 var arenaPickup = arenaPickupObject.GetComponent<WeaponPickup>();
                 var arenaCombat = arenaPlayer.GetComponent<CombatController>();
                 Assert.That(arenaPickupObject.layer, Is.EqualTo(9));

@@ -1,12 +1,14 @@
 using Mirror;
+using SmallArena.Domain;
 using SmallArena.Input;
 using SmallArena.Networking;
+using SmallArena.Protocol;
 using UnityEngine;
 
 namespace SmallArena.Client
 {
     [DisallowMultipleComponent]
-    public sealed class NetworkCombatInput : MonoBehaviour
+    public sealed class NetworkCombatInput : MonoBehaviour, ISlipperChargePresentationSource
     {
         private NetworkPlayer player;
         private NetworkHealth health;
@@ -14,6 +16,11 @@ namespace SmallArena.Client
         private NetworkShotIntentAdapter shots;
         private NetworkCombat combat;
         private double nextAttackRequestTime;
+        private bool chargingSlipper;
+        private double chargeStartedAt;
+        public bool IsChargingSlipper => chargingSlipper && health != null && health.CanAct && health.WeaponKind == WeaponKind.Slipper;
+        public float ChargeProgress => IsChargingSlipper
+            ? (float)SlipperChargeRules.ChargeFraction(Time.unscaledTimeAsDouble - chargeStartedAt) : 0f;
         private void Awake()
         {
             player = GetComponent<NetworkPlayer>();
@@ -24,20 +31,66 @@ namespace SmallArena.Client
         }
         private void OnEnable() { if (input != null) input.GameplayInvalidated += ResetRequest; }
         private void OnDisable() { if (input != null) input.GameplayInvalidated -= ResetRequest; ResetRequest(); }
-        private void ResetRequest() => nextAttackRequestTime = 0;
+        private void CancelCharge()
+        {
+            if (chargingSlipper && combat != null) combat.RequestCancelThrowCharge();
+            chargingSlipper = false; chargeStartedAt = 0;
+        }
+        private void ResetRequest() { CancelCharge(); nextAttackRequestTime = 0; }
         private void Update()
         {
-            if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) return;
+            if (player == null || !player.isLocalPlayer || !NetworkClient.ready || input == null) { ResetRequest(); return; }
+            var holdingSlipper = health != null && health.IsLifecycleBound && health.WeaponKind == WeaponKind.Slipper;
             var throwPressed = input.ConsumeThrowPressed();
+            var mouseThrowPressed = holdingSlipper && input.ConsumeMousePunchPressed();
             var attackPressed = input.ConsumePunchPressed(health != null && !health.IsLifecycleBound);
             var interactPressed = input.ConsumeInteractPressed();
-            if (health == null || !health.CanAct || !input.CanCollectGameplayInput) return;
+            if (health == null || !health.CanAct || !input.CanCollectGameplayInput)
+            {
+                ResetRequest();
+                return;
+            }
             var aim = transform.forward;
-            if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            var aimY = 0f;
+            if (input.TryReadAim3D(out var aim3D)) { aim = new Vector3(aim3D.x, 0, aim3D.z); aimY = aim3D.y; }
+            else if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
             // G then E: an unarmed same-frame press keeps the pickup, matching the offline loop.
-            if (throwPressed && combat != null) { combat.RequestFacing(aim); combat.RequestThrow(); }
+            if (throwPressed && combat != null)
+            {
+                chargingSlipper = false; chargeStartedAt = 0;
+                combat.RequestFacing(aim); combat.RequestThrow(aimY);
+            }
             // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
             if (interactPressed) RequestNearbyLoot();
+            if (holdingSlipper && combat != null)
+            {
+                if (!input.TryReadSecondaryHeld(out var rmbHeld)) { CancelCharge(); return; }
+                if (rmbHeld && !chargingSlipper)
+                {
+                    chargingSlipper = true;
+                    chargeStartedAt = Time.unscaledTimeAsDouble;
+                    combat.RequestBeginThrowCharge();
+                }
+                else if (!rmbHeld && chargingSlipper)
+                {
+                    chargingSlipper = false; chargeStartedAt = 0;
+                    combat.RequestFacing(aim);
+                    combat.RequestThrow(aimY);
+                }
+                else if (mouseThrowPressed && !chargingSlipper && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
+                {
+                    nextAttackRequestTime = Time.unscaledTimeAsDouble + health.AttackCooldownSeconds;
+                    combat.RequestFacing(aim);
+                    combat.RequestThrow(aimY);
+                }
+                else if (attackPressed && !chargingSlipper && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
+                {
+                    nextAttackRequestTime = Time.unscaledTimeAsDouble + health.AttackCooldownSeconds;
+                    shots?.SubmitAim(aim.x, aim.z);
+                }
+                return;
+            }
+            CancelCharge();
             // Consume early clicks without queuing them. This is traffic control, never hit authority.
             if (attackPressed && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
             {

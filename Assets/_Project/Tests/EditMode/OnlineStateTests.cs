@@ -17,7 +17,7 @@ namespace SmallArena.Tests.EditMode
         }
 
         private static OnlineCharacterState Snapshot(OnlineMatch match, CharacterLifeState life = CharacterLifeState.Alive,
-            CharacterConnectionState connection = CharacterConnectionState.Connected, int hp = 100,
+            CharacterConnectionState connection = CharacterConnectionState.Connected, int hp = 10,
             long lifeId = 7, double cooldown = 20, double protection = 1, double? respawn = null,
             int score = 4, int deaths = 2, string participant = "participant-a") =>
             new OnlineCharacterState(match, participant, lifeId, life, connection, hp, score, deaths, cooldown, protection, respawn);
@@ -116,8 +116,8 @@ namespace SmallArena.Tests.EditMode
 
         [TestCase(CharacterLifeState.Alive, 0, false)]
         [TestCase(CharacterLifeState.Alive, -1, false)]
-        [TestCase(CharacterLifeState.Alive, 101, false)]
-        [TestCase(CharacterLifeState.Alive, 100, true)]
+        [TestCase(CharacterLifeState.Alive, 11, false)]
+        [TestCase(CharacterLifeState.Alive, 10, true)]
         [TestCase(CharacterLifeState.Dead, 1, true)]
         [TestCase(CharacterLifeState.Dead, 0, false)]
         [TestCase(CharacterLifeState.RespawnPending, 1, true)]
@@ -155,15 +155,15 @@ namespace SmallArena.Tests.EditMode
         [Test]
         public void DisconnectAlive_RemainsVulnerable_ReconnectPreservesAllLifeData()
         {
-            var original = Snapshot(Playing(), hp: 75);
+            var original = Snapshot(Playing(), hp: 8);
             Assert.That(original.TrySetConnection(CharacterConnectionState.Disconnected, out var offline), Is.True);
             Assert.That(offline.LifeState, Is.EqualTo(CharacterLifeState.Alive));
             Assert.That(offline.CanReceiveControl(2), Is.False);
             Assert.That(offline.CanFire(20), Is.False);
             Assert.That(offline.CanReceiveDamage(2), Is.True);
-            Assert.That(offline.TryReduceHealth(7, 50, 2, out var hurt), Is.True);
+            Assert.That(offline.TryReduceHealth(7, 5, 2, out var hurt), Is.True);
             Assert.That(hurt.TrySetConnection(CharacterConnectionState.Connected, out var resumed), Is.True);
-            Assert.That(resumed.Health, Is.EqualTo(50));
+            Assert.That(resumed.Health, Is.EqualTo(5));
             Assert.That(resumed.LifeId, Is.EqualTo(7));
             Assert.That(resumed.ParticipantId, Is.EqualTo(original.ParticipantId));
             Assert.That(resumed.Score, Is.EqualTo(4));
@@ -174,7 +174,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(resumed.CanFire(20), Is.True);
             Assert.That(resumed.TrySetConnection(CharacterConnectionState.Connected, out var unchanged), Is.False);
             Assert.That(unchanged, Is.SameAs(resumed));
-            Assert.That(original.Health, Is.EqualTo(75), "Snapshots are immutable.");
+            Assert.That(original.Health, Is.EqualTo(8), "Snapshots are immutable.");
         }
 
         [Test]
@@ -182,19 +182,19 @@ namespace SmallArena.Tests.EditMode
         {
             var state = Snapshot(Playing());
             Assert.Throws<ArgumentOutOfRangeException>(() => state.TryReduceHealth(7, -1, 2, out _));
-            Assert.Throws<ArgumentOutOfRangeException>(() => state.TryReduceHealth(7, 101, 2, out _));
-            Assert.That(state.TryReduceHealth(7, 100, 2, out _), Is.False);
+            Assert.Throws<ArgumentOutOfRangeException>(() => state.TryReduceHealth(7, 11, 2, out _));
+            Assert.That(state.TryReduceHealth(7, 10, 2, out _), Is.False);
             Assert.That(state.TryReduceHealth(6, 0, 2, out _), Is.False);
-            foreach (var hp in new[] { 75, 50, 25, 0 })
+            foreach (var hp in new[] { 8, 5, 2, 0 })
             {
                 Assert.That(state.TryReduceHealth(7, hp, 2, out var next), Is.True);
                 state = next;
                 Assert.That(state.Health, Is.EqualTo(hp));
             }
             Assert.That(state.LifeState, Is.EqualTo(CharacterLifeState.Dead));
-            Assert.That(state.RespawnAtSeconds, Is.EqualTo(5));
+            Assert.That(state.RespawnAtSeconds, Is.EqualTo(6));
             Assert.That(state.TryReduceHealth(7, 0, 2, out _), Is.False);
-            Assert.That(state.TryReduceHealth(7, 100, 3, out _), Is.False);
+            Assert.That(state.TryReduceHealth(7, 10, 3, out _), Is.False);
             Assert.That(state.CanReceiveControl(3), Is.False);
             Assert.That(state.CanFire(20), Is.False);
             Assert.That(state.CanReceiveDamage(3), Is.False);
@@ -218,30 +218,30 @@ namespace SmallArena.Tests.EditMode
         {
             var state = Snapshot(Playing(), connection: CharacterConnectionState.Disconnected);
             Assert.That(state.TryReduceHealth(7, 0, 2, out var dead), Is.True);
-            Assert.That(dead.TryRespawn(7, 5, true, out _), Is.False, "Dead must first become pending.");
-            Assert.That(dead.TryMarkRespawnPending(5, out var pending), Is.True);
-            Assert.That(pending.TryMarkRespawnPending(6, out _), Is.False);
+            Assert.That(dead.TryRespawn(7, 6, true, out _), Is.False, "Dead must first become pending.");
+            Assert.That(dead.TryMarkRespawnPending(6, out var pending), Is.True);
+            Assert.That(pending.TryMarkRespawnPending(7, out _), Is.False);
             Assert.That(pending.TrySetConnection(CharacterConnectionState.Connected, out var connected), Is.True);
-            Assert.That(connected.RespawnAtSeconds, Is.EqualTo(5));
-            Assert.That(connected.TryRespawn(7, 4.999, true, out _), Is.False);
-            Assert.That(connected.TryRespawn(7, 5, false, out var blocked), Is.False);
+            Assert.That(connected.RespawnAtSeconds, Is.EqualTo(6));
+            Assert.That(connected.TryRespawn(7, 5.999, true, out _), Is.False);
+            Assert.That(connected.TryRespawn(7, 6, false, out var blocked), Is.False);
             Assert.That(blocked, Is.SameAs(connected));
-            Assert.That(connected.TryRespawn(6, 5, true, out _), Is.False);
-            Assert.That(connected.TryRespawn(7, 5, true, out var spawned), Is.True);
+            Assert.That(connected.TryRespawn(6, 6, true, out _), Is.False);
+            Assert.That(connected.TryRespawn(7, 6, true, out var spawned), Is.True);
             Assert.That(spawned.LifeId, Is.EqualTo(8));
-            Assert.That(spawned.Health, Is.EqualTo(100));
+            Assert.That(spawned.Health, Is.EqualTo(10));
             Assert.That(spawned.LifeState, Is.EqualTo(CharacterLifeState.Alive));
             Assert.That(spawned.RespawnAtSeconds, Is.Null);
             Assert.That(spawned.ParticipantId, Is.EqualTo(state.ParticipantId));
             Assert.That(spawned.Score, Is.EqualTo(4));
             Assert.That(spawned.Deaths, Is.EqualTo(2));
             Assert.That(spawned.NextShotAtSeconds, Is.EqualTo(20));
-            Assert.That(spawned.ProtectionUntilSeconds, Is.EqualTo(6));
-            Assert.That(spawned.CanReceiveControl(5), Is.True);
-            Assert.That(spawned.CanReceiveDamage(5.999), Is.False);
-            Assert.That(spawned.CanReceiveDamage(6), Is.True);
-            Assert.That(spawned.CanReceiveDamage(6.001), Is.True);
-            Assert.That(spawned.CanFire(6), Is.False, "Old cooldown survives protection expiry.");
+            Assert.That(spawned.ProtectionUntilSeconds, Is.EqualTo(7));
+            Assert.That(spawned.CanReceiveControl(6), Is.True);
+            Assert.That(spawned.CanReceiveDamage(6.999), Is.False);
+            Assert.That(spawned.CanReceiveDamage(7), Is.True);
+            Assert.That(spawned.CanReceiveDamage(7.001), Is.True);
+            Assert.That(spawned.CanFire(7), Is.False, "Old cooldown survives protection expiry.");
             Assert.That(spawned.CanFire(20), Is.True);
             Assert.That(spawned.TryReduceHealth(7, 0, 20, out _), Is.False);
             Assert.That(spawned.IsCurrentLife(state.ParticipantId, 7), Is.False);
@@ -258,7 +258,7 @@ namespace SmallArena.Tests.EditMode
             var state = Snapshot(Playing(), cooldown: 0, protection: 6);
             Assert.That(state.CanReceiveControl(now), Is.True);
             Assert.That(state.CanFire(now), Is.EqualTo(expected));
-            Assert.That(state.TryReduceHealth(7, 25, now, out _), Is.EqualTo(expected));
+            Assert.That(state.TryReduceHealth(7, 5, now, out _), Is.EqualTo(expected));
         }
 
         [Test]
@@ -302,7 +302,7 @@ namespace SmallArena.Tests.EditMode
         }
 
         [TestCase(CharacterLifeState.Alive, 1, false)]
-        [TestCase(CharacterLifeState.Alive, 100, false)]
+        [TestCase(CharacterLifeState.Alive, 10, false)]
         [TestCase(CharacterLifeState.Dead, 0, true)]
         [TestCase(CharacterLifeState.RespawnPending, 0, true)]
         public void CoherentHpAndLifeBoundaries_AreAccepted(CharacterLifeState life, int hp, bool hasDeadline)
@@ -317,8 +317,8 @@ namespace SmallArena.Tests.EditMode
         [Test]
         public void HealthCannotIncreaseDuringAnExistingLife()
         {
-            var state = Snapshot(Playing(), hp: 25);
-            Assert.That(state.TryReduceHealth(7, 50, 2, out var next), Is.False);
+            var state = Snapshot(Playing(), hp: 4);
+            Assert.That(state.TryReduceHealth(7, 6, 2, out var next), Is.False);
             Assert.That(next, Is.SameAs(state));
             Assert.That(state.TryMarkRespawnPending(5, out _), Is.False);
             Assert.That(state.TryRespawn(7, 5, true, out _), Is.False);
@@ -330,7 +330,7 @@ namespace SmallArena.Tests.EditMode
             var match = Playing(new GameplayConfiguration(respawnDelaySeconds: double.Epsilon));
             var alive = Snapshot(match);
             Assert.Throws<ArgumentOutOfRangeException>(() => alive.TryReduceHealth(7, 0, 2, out _));
-            Assert.That(alive.Health, Is.EqualTo(100));
+            Assert.That(alive.Health, Is.EqualTo(10));
             match = Playing(new GameplayConfiguration(spawnProtectionSeconds: double.Epsilon));
             var pending = Snapshot(match, life: CharacterLifeState.RespawnPending, hp: 0, respawn: 5);
             Assert.Throws<ArgumentOutOfRangeException>(() => pending.TryRespawn(7, 5, true, out _));

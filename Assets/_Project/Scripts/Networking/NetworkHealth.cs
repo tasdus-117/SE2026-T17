@@ -64,6 +64,8 @@ namespace SmallArena.Networking
         [Server] public bool ApplyCombatPickup(CombatPickupKind kind) => isServer && pickup != null && pickup(kind);
         [Server] public bool ToggleCombatWeapon() => isServer && CanAct && switchWeapon != null && switchWeapon();
         [Server] public void RemoveCombatBuff() { if (isServer) removeBuff?.Invoke(); }
+        [SyncVar] private bool placementReady = true;
+        [Server] public void PublishPlacementReady(bool ready) { placementReady = ready; }
         private Func<bool> runtimeCanAct;
         private Func<bool> runtimeCanReceiveDamage;
         [SyncVar(hook = nameof(BindingChanged))] private uint bindingGeneration;
@@ -84,6 +86,22 @@ namespace SmallArena.Networking
         private void BindingReadyChanged(bool previous, bool current) => OnLifecycleChanged?.Invoke();
         private Func<int, NetworkHealth, bool> runtimeDamage;
         private Func<bool> runtimeAttack;
+        private MatchSessionRuntime stageSession;
+        private Func<int, NetworkHealth, SmallArena.Protocol.AttackExecutedEvent, bool> runtimeCombatDamage;
+        public int ServerStageIndex => stageSession?.StageIndex ?? 0;
+        [Server] public void BindStageRuntime(MatchSessionRuntime session,
+            Func<int, NetworkHealth, SmallArena.Protocol.AttackExecutedEvent, bool> damage)
+        { stageSession = session; runtimeCombatDamage = damage; }
+        public bool AllowsStagePickup(CombatPickupKind kind)
+            => !IsLifecycleBound || stageSession != null && MatchStageRules.AllowsPickup(stageSession.StageIndex, kind);
+        public bool AllowsStageAttack(WeaponKind kind, bool isThrow)
+            => !IsLifecycleBound || stageSession != null && MatchStageRules.AllowsAttack(stageSession.StageIndex, kind, isThrow);
+        [Server] public bool TakeCombatDamageFrom(NetworkHealth attacker, int amount, SmallArena.Protocol.AttackExecutedEvent action)
+        {
+            if (attacker == null || !attacker.isServer || !attacker.CanAct || !CanBeDamaged || amount <= 0) return false;
+            return IsLifecycleBound ? runtimeCombatDamage != null && runtimeCombatDamage(amount, attacker, action)
+                : TakeDamageFrom(attacker, amount);
+        }
         private GameplayConfiguration runtimeConfiguration;
         [SyncVar] private double reconnectGraceSeconds = 15;
         public double ReconnectGraceSeconds => reconnectGraceSeconds;
@@ -105,10 +123,10 @@ namespace SmallArena.Networking
         public int MaxHealth => maxHealth;
         public int CurrentHealth => currentHealth;
         public bool IsDead => currentHealth <= 0;
-        public bool CanAct => bindingReady && !IsRetainedBody && !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
+        public bool CanAct => placementReady && bindingReady && !IsRetainedBody && !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
             || (isServer ? runtimeCanAct != null && runtimeCanAct() : matchPhase == MatchLifecyclePhase.InProgress && lifeState == ParticipantLifeState.Alive));
         public PlayerMatchResult Result => result;
-        public bool CanBeDamaged => !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
+        public bool CanBeDamaged => placementReady && !IsDead && result == PlayerMatchResult.Playing && (!IsLifecycleBound
             || (isServer ? (runtimeCanReceiveDamage ?? runtimeCanAct)?.Invoke() == true : matchPhase == MatchLifecyclePhase.InProgress && lifeState == ParticipantLifeState.Alive));
         public event Action<int, int> OnHealthChanged;
         public event Action<PlayerMatchResult> OnResultChanged;

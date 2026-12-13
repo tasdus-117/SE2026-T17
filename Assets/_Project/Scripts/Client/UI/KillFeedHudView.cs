@@ -13,16 +13,17 @@ namespace SmallArena.Client.UI
         public string FeedText => feedText.text;
         private void Update()
         {
-            var state = lifecycleHud.State;
+            var state = lifecycleHud != null ? lifecycleHud.ActiveState : null;
             var text = new StringBuilder();
             if (state != null) foreach (var entry in state.Feed)
             {
-                var remaining = 4 - (NetworkTime.time - entry.ServerTime);
+                var remaining = 4 - (state.FeedClockNow - entry.ServerTime);
                 if (remaining <= 0) continue;
                 var alpha = (int)(Math.Min(1, remaining) * 255);
                 text.Append("<alpha=#").Append(alpha.ToString("X2")).Append('>');
-                if (string.IsNullOrEmpty(entry.AttackerId)) text.Append($"Player {entry.VictimSlot + 1} fell into the void");
-                else text.Append($"Player {entry.AttackerSlot + 1} eliminated Player {entry.VictimSlot + 1}");
+                var victim = state.DisplayNameFor(entry.VictimSlot);
+                if (string.IsNullOrEmpty(entry.AttackerId)) text.Append($"{victim} fell into the void");
+                else text.Append($"{state.DisplayNameFor(entry.AttackerSlot)} eliminated {victim}");
                 text.Append("\n");
             }
             feedText.text = text.ToString();

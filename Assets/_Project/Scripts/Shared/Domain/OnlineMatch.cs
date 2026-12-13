@@ -35,6 +35,22 @@ namespace SmallArena.Domain
             return true;
         }
 
+        internal bool TryBeginStage(double serverTimeSeconds, double stageDurationSeconds)
+        {
+            RequireTime(serverTimeSeconds);
+            if (IsTerminal) return false;
+            var deadline = AddDuration(serverTimeSeconds, stageDurationSeconds);
+            StartedAtSeconds = serverTimeSeconds;
+            DeadlineSeconds = deadline;
+            State = OnlineMatchState.Playing;
+            return true;
+        }
+
+        internal void PauseForStagePrep()
+        {
+            if (!IsTerminal) State = OnlineMatchState.Waiting;
+        }
+
         public bool IsGameplayActive(double serverTimeSeconds)
         {
             RequireTime(serverTimeSeconds);

@@ -6,6 +6,85 @@ namespace SmallArena.Domain
     public enum WeaponKind : byte { Unarmed = 0, Slipper = 1, FishGun = 2, Broom = 3 }
     public enum CombatPickupKind : byte { DamageBuff = 0, RangedWeapon = 1, Ammo = 2, Broom = 3 }
     public enum HitOutcome : byte { Missed, Normal, Buffed, Elimination, BlockedByObstacle }
+    public enum HitZone : byte { Body = 0, Face = 1, Head = 2, Butt = 3 }
+
+    /// <summary>Deterministic server-side hit-zone rules derived from victim capsule height and facing alignment.</summary>
+    public static class HitZoneResolver
+    {
+        public static HitZone Evaluate(WeaponKind kind, bool isThrow, double hitY, double victimFeetY, double victimHeight,
+            double hitDirX, double hitDirZ, double victimForwardX, double victimForwardZ)
+        {
+            if (!Ballistics.Finite(hitY) || !Ballistics.Finite(victimFeetY) || !Ballistics.Finite(victimHeight) || victimHeight <= 0.01)
+                return HitZone.Body;
+            var h = (hitY - victimFeetY) / victimHeight;
+            if (h < 0) h = 0; else if (h > 1) h = 1;
+            var dot = HorizontalDot(hitDirX, hitDirZ, victimForwardX, victimForwardZ);
+            if (!isThrow && kind == WeaponKind.Unarmed)
+                return h >= 0.55 && dot <= -0.25 ? HitZone.Face : HitZone.Body;
+            if (isThrow && kind == WeaponKind.Slipper)
+                return h >= 0.72 ? HitZone.Head : HitZone.Body;
+            if (!isThrow && kind == WeaponKind.Broom)
+                return h <= 0.75 && dot >= 0.25 ? HitZone.Butt : HitZone.Body;
+            if (!isThrow && kind == WeaponKind.FishGun)
+                return h >= 0.72 ? HitZone.Head : HitZone.Body;
+            return HitZone.Body;
+        }
+
+        public static int BonusDamage(WeaponKind kind, bool isThrow, HitZone zone)
+        {
+            switch (zone)
+            {
+                case HitZone.Face: return !isThrow && kind == WeaponKind.Unarmed ? 1 : 0;
+                case HitZone.Head: return !isThrow && kind == WeaponKind.FishGun ? 4 : isThrow && kind == WeaponKind.Slipper ? 1 : 0;
+                case HitZone.Butt: return !isThrow && kind == WeaponKind.Broom ? 2 : 0;
+                default: return 0;
+            }
+        }
+
+        private static double HorizontalDot(double ax, double az, double bx, double bz)
+        {
+            if (!Ballistics.Finite(ax) || !Ballistics.Finite(az) || !Ballistics.Finite(bx) || !Ballistics.Finite(bz)) return 0;
+            var aLen = Math.Sqrt(ax * ax + az * az);
+            var bLen = Math.Sqrt(bx * bx + bz * bz);
+            if (aLen <= 1e-6 || bLen <= 1e-6) return 0;
+            return (ax * bx + az * bz) / (aLen * bLen);
+        }
+    }
+
+    /// <summary>Server-authoritative Slipper RMB hold-to-charge throw scaling.</summary>
+    public static class SlipperChargeRules
+    {
+        public const double MaxChargeSeconds = 1.2;
+        public const double MaxBonusHorizontalSpeed = 8.0;
+        public const double MaxBonusUpwardSpeed = 0.3;
+        public const double BaseFlightLifetimeSeconds = 4.0;
+        public const double MaxBonusFlightLifetimeSeconds = 1.5;
+
+        public static double ChargeFraction(double elapsedSeconds)
+            => !Ballistics.Finite(elapsedSeconds) || elapsedSeconds <= 0 ? 0
+                : elapsedSeconds >= MaxChargeSeconds ? 1 : elapsedSeconds / MaxChargeSeconds;
+
+        public static double ThrowSpeed(double chargeFraction, bool sprinting)
+        {
+            var c = Clamp01(chargeFraction);
+            var baseSpeed = SprintRules.BaseThrowSpeed + MaxBonusHorizontalSpeed * c;
+            return sprinting ? baseSpeed * SprintRules.ThrowSpeedMultiplier : baseSpeed;
+        }
+
+        public static double UpwardSpeed(double chargeFraction)
+            => SprintRules.ThrowUpwardSpeed + MaxBonusUpwardSpeed * Clamp01(chargeFraction);
+
+        public static double FlightLifetimeSeconds(double chargeFraction)
+            => BaseFlightLifetimeSeconds + MaxBonusFlightLifetimeSeconds * Clamp01(chargeFraction);
+
+        public static int BaseThrowDamage(double chargeFraction)
+        {
+            var c = Clamp01(chargeFraction);
+            return c >= 0.85 ? 3 : c >= 0.45 ? 2 : 1;
+        }
+
+        private static double Clamp01(double value) => !Ballistics.Finite(value) || value <= 0 ? 0 : value >= 1 ? 1 : value;
+    }
 
     public sealed class WeaponProfile
     {
@@ -40,6 +119,9 @@ namespace SmallArena.Domain
     public sealed class CombatLoadout
     {
         public const int ClubDurability = 12;
+        public const int SlipperDurability = 4;
+        public static int DurabilityAfterThrowHit(int remaining, bool dealtDamage)
+            => Math.Max(0, remaining - (dealtDamage ? 1 : 0));
         public static readonly CombatLoadout Empty = new CombatLoadout(WeaponMode.Melee, false, 0, 0);
         private CombatLoadout(WeaponMode mode, bool ownsRanged, int ammo, int durability, WeaponKind kind = WeaponKind.Unarmed)
         { Mode = mode; OwnsRanged = ownsRanged; Ammo = ammo; Durability = durability; Kind = kind; }
@@ -51,7 +133,7 @@ namespace SmallArena.Domain
         public int Durability { get; }
         public bool HasWeapon => OwnsRanged || Durability > 0;
         public int RemainingUses => OwnsRanged ? Ammo : Durability;
-        public int MaximumUses => OwnsRanged ? WeaponProfile.Ranged.Magazine : HasWeapon ? ClubDurability : 0;
+        public int MaximumUses => OwnsRanged ? WeaponProfile.Ranged.Magazine : Kind == WeaponKind.Slipper ? SlipperDurability : HasWeapon ? ClubDurability : 0;
         public int DamageBonus => Durability > 0 ? 1 : 0;
         public bool HasAmmunition => Mode == WeaponMode.Melee || OwnsRanged && Ammo > 0;
         public CombatLoadout WithoutBuff() => Durability > 0 ? Empty : this;
@@ -63,7 +145,8 @@ namespace SmallArena.Domain
         public CombatLoadout Recover(CombatWeaponDrop drop, bool rangedEnabled)
         {
             if (HasWeapon || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return this;
-            if (WeaponProfile.IsMeleePickup(drop.Kind) && drop.Durability > 0 && drop.Durability <= ClubDurability && drop.Ammo == 0)
+            var maxDurability = drop.Kind == CombatPickupKind.DamageBuff ? SlipperDurability : ClubDurability;
+            if (WeaponProfile.IsMeleePickup(drop.Kind) && drop.Durability > 0 && drop.Durability <= maxDurability && drop.Ammo == 0)
                 return new CombatLoadout(WeaponMode.Melee, false, 0, drop.Durability, WeaponProfile.KindOf(drop.Kind));
             return rangedEnabled && drop.Kind == CombatPickupKind.RangedWeapon && drop.Durability == 0
                 && drop.Ammo >= 0 && drop.Ammo <= WeaponProfile.Ranged.Magazine
@@ -74,8 +157,8 @@ namespace SmallArena.Domain
             if (HasWeapon) return this;
             switch (kind)
             {
-                case CombatPickupKind.DamageBuff:
-                case CombatPickupKind.Broom: return new CombatLoadout(WeaponMode.Melee, false, 0, ClubDurability, WeaponProfile.KindOf(kind));
+                case CombatPickupKind.DamageBuff: return new CombatLoadout(WeaponMode.Melee, false, 0, SlipperDurability, WeaponKind.Slipper);
+                case CombatPickupKind.Broom: return new CombatLoadout(WeaponMode.Melee, false, 0, ClubDurability, WeaponKind.Broom);
                 case CombatPickupKind.RangedWeapon: return rangedEnabled ? new CombatLoadout(WeaponMode.Ranged, true, WeaponProfile.Ranged.Magazine, 0, WeaponKind.FishGun) : this;
                 default: return this;
             }
@@ -119,7 +202,7 @@ namespace SmallArena.Domain
     public readonly struct CombatWeaponDrop
     {
         public CombatWeaponDrop(CombatPickupKind kind, int ammo, double nextAttackAt)
-            : this(kind, ammo, WeaponProfile.IsMeleePickup(kind) ? CombatLoadout.ClubDurability : 0, nextAttackAt) { }
+            : this(kind, ammo, kind == CombatPickupKind.DamageBuff ? CombatLoadout.SlipperDurability : WeaponProfile.IsMeleePickup(kind) ? CombatLoadout.ClubDurability : 0, nextAttackAt) { }
         public CombatWeaponDrop(CombatPickupKind kind, int ammo, int durability, double nextAttackAt)
         { Kind = kind; Ammo = ammo; Durability = durability; NextAttackAt = nextAttackAt; }
         public CombatPickupKind Kind { get; }

@@ -108,10 +108,13 @@ namespace SmallArena.Tests.PlayMode
             finally { Time.captureDeltaTime = savedDelta; Object.Destroy(actor); Object.Destroy(floor); }
         }
 
-        [UnityTest] public IEnumerator BuffStick_FollowsGripButKeepsOfficialMeleeHeadingDuringFreeMovement()
+        [UnityTest] public IEnumerator Slipper_FollowsGripButKeepsOfficialMeleeHeadingDuringFreeMovement()
         {
-            var actor = new GameObject("Buffed offline actor"); actor.transform.position = new Vector3(1000, 1, 1000);
-            actor.AddComponent<SmallArena.Player.CombatController>().SetDamage(2);
+            var actor = new GameObject("Slipper-equipped offline actor"); actor.transform.position = new Vector3(1000, 1, 1000);
+            var combat = actor.AddComponent<SmallArena.Player.CombatController>();
+            combat.SetGameplayAllowed(true);
+            Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.DamageBuff), Is.True);
+            Assert.That(combat.EquippedKind, Is.EqualTo(SmallArena.Domain.WeaponKind.Slipper));
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.layer = 6;
             floor.transform.position = new Vector3(1000, -.5f, 1000); floor.transform.localScale = new Vector3(50, 1, 50);
             var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);

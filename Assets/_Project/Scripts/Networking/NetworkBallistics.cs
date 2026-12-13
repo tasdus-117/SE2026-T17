@@ -18,7 +18,7 @@ namespace SmallArena.Networking
         private uint confirmedBinding;
         public bool CanReceivePickup(CombatPickupKind kind)
         {
-            if (!isServer || health == null || !health.CanAct) return false;
+            if (!isServer || health == null || !health.CanAct || !health.AllowsStagePickup(kind)) return false;
             if (WeaponProfile.IsMeleePickup(kind)) return CanReceiveWeapon;
             return health.IsLifecycleBound && health.RangedWeaponsEnabled && !health.HasEquippedWeapon
                 && kind == CombatPickupKind.RangedWeapon;
@@ -26,10 +26,10 @@ namespace SmallArena.Networking
         [Server] public bool ApplyPickup(CombatPickupKind kind)
         {
             if (!CanReceivePickup(kind)) return false;
-            if (kind == CombatPickupKind.DamageBuff) { GrantWeapon(); return true; }
+            if (!health.IsLifecycleBound && kind == CombatPickupKind.DamageBuff) { GrantWeapon(); return true; }
             return health.ApplyCombatPickup(kind);
         }
-        private ShotRejection PerformRanged(float x, float z, float aimDistance, out ShotOutcome outcome)
+        private ShotRejection PerformRanged(float x, float y, float z, float aimDistance, out ShotOutcome outcome)
         {
             outcome = ShotOutcome.Rejected;
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
@@ -40,22 +40,35 @@ namespace SmallArena.Networking
             facingDirection = new Vector3(dx, 0, dz);
             transform.rotation = Quaternion.LookRotation(facingDirection);
             var origin = MuzzlePosition;
+            var dir3D = new Vector3(dx, y, dz).normalized;
             var direction = aimDistance > 0
-                ? (transform.position + ShotMuzzleOffset + facingDirection * aimDistance - origin).normalized : facingDirection;
+                ? (transform.position + ShotMuzzleOffset + dir3D * aimDistance - origin).normalized : dir3D;
             LastExecution = ResolveExecution(origin, origin + direction * (float)health.ShotRangeMetres, null, ShotOutcome.Missed, 0);
             outcome = ShotOutcome.None; return ShotRejection.None;
         }
-        private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage, Vector3 incoming = default)
+        private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage, Vector3 incoming = default, WeaponKind? kindOverride = null, bool isThrow = false, int? attackStageIndex = null)
         {
+            var activeKind = kindOverride ?? executingKind;
             var result = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
-                Weapon = executingWeapon, Kind = executingKind, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
+                Weapon = executingWeapon, Kind = activeKind, IsThrow = isThrow, StageIndex = attackStageIndex ?? health.ServerStageIndex,
+                BindingGeneration = health.BindingGeneration, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
                 ImpactX = impact.x, ImpactY = impact.y, ImpactZ = impact.z,
                 Outcome = outcome == ShotOutcome.Blocked ? HitOutcome.BlockedByObstacle : HitOutcome.Missed };
             if (outcome != ShotOutcome.Hit || target == null) return result;
+            var hitDir = incoming.sqrMagnitude > .000001f ? incoming : impact - origin;
+            var victimForward = target.TryGetComponent<NetworkCombat>(out var targetCombat) && targetCombat.FacingDirection.sqrMagnitude > .000001f
+                ? targetCombat.FacingDirection : target.transform.forward;
+            var feetY = target.TryGetComponent<CharacterController>(out var cc)
+                ? target.transform.position.y + cc.center.y - cc.height * .5f : target.transform.position.y - 1f;
+            var height = cc != null && cc.height > .01f ? cc.height : 2f;
+            var zone = HitZoneResolver.Evaluate(activeKind, isThrow, impact.y, feetY, height, hitDir.x, hitDir.z, victimForward.x, victimForward.z);
+            var totalDamage = damage + HitZoneResolver.BonusDamage(activeKind, isThrow, zone);
             var hp = target.CurrentHealth; var targetLife = target.LifeId;
-            if (!target.TakeDamageFrom(health, damage)) return result;
+            if (!target.TakeCombatDamageFrom(health, totalDamage, result)) return result;
             result.TargetNetId = target.netId; result.TargetLifeId = targetLife; result.Damage = hp - target.CurrentHealth;
-            result.Outcome = target.CurrentHealth == 0 ? HitOutcome.Elimination : damage > health.BaseDamage ? HitOutcome.Buffed : HitOutcome.Normal;
+            result.HitZone = zone;
+            result.Outcome = target.CurrentHealth == 0 ? HitOutcome.Elimination
+                : totalDamage > health.BaseDamage || zone != HitZone.Body ? HitOutcome.Buffed : HitOutcome.Normal;
             if (!target.IsDead && result.Damage > 0)
             {
                 var direction = incoming.sqrMagnitude > .000001f ? incoming : target.transform.position - transform.position;
@@ -70,7 +83,9 @@ namespace SmallArena.Networking
         {
             var value = LastExecution; value.Sequence = ++executionSequence; value.BindingGeneration = generation; value.ServerTime = NetworkTime.time;
             // Capture damage before a throw removes its buff, or a later weapon switch changes it.
-            value.Damage = value.IsThrow ? 1 : value.Weapon == WeaponMode.Ranged ? executingDamage : value.Damage;
+            value.Damage = value.IsThrow
+                ? (value.Kind == WeaponKind.Slipper ? SlipperChargeRules.BaseThrowDamage(value.ChargeFraction) : 1)
+                : value.Weapon == WeaponMode.Ranged ? executingDamage : value.Damage;
             LastExecution = value;
             if (value.ContactAt > value.ServerTime)
             {
@@ -86,16 +101,20 @@ namespace SmallArena.Networking
             if (!value.IsThrow && value.Weapon == WeaponMode.Melee && value.ContactAt <= value.ServerTime && sender != null)
                 TargetHitConfirmed(sender, new HitConfirmedMessage { Attack = value });
         }
-        [Server] public void PublishImpact(AttackExecutedEvent launch, Vector3 point, NetworkHealth target, bool blocked, Vector3 incoming = default)
+        [Server] public int PublishImpact(AttackExecutedEvent launch, Vector3 point, NetworkHealth target, bool blocked, Vector3 incoming = default)
         {
+            if (!health.CanAct || launch.SessionId != health.SessionId || launch.LifeId != health.LifeId
+                || !health.AcceptsBinding(launch.BindingGeneration) || launch.StageIndex != health.ServerStageIndex) return 0;
             var result = ResolveExecution(new Vector3(launch.OriginX, launch.OriginY, launch.OriginZ), point, target,
-                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage, incoming);
+                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage, incoming, launch.Kind, launch.IsThrow, launch.StageIndex);
             result.Sequence = launch.Sequence; result.BindingGeneration = launch.BindingGeneration; result.IsThrow = launch.IsThrow;
             result.Weapon = launch.Weapon; result.ServerTime = NetworkTime.time;
             result.Kind = launch.Kind;
+            result.ChargeFraction = launch.ChargeFraction;
             result.ContactAt = launch.ContactAt;
             RpcImpact(result);
             if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
+            return result.Damage;
         }
         [ClientRpc(channel = Channels.Reliable)] private void RpcImpact(AttackExecutedEvent value)
         { if (isClient && health.SessionId == value.SessionId && health.LifeId == value.LifeId && health.BindingGeneration == value.BindingGeneration && health.MatchPhase == MatchLifecyclePhase.InProgress) ImpactObserved?.Invoke(value); }

@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using Mirror;
 using SmallArena.Domain;
+using SmallArena.Networking;
 using SmallArena.Pickups;
 using SmallArena.Server.Combat;
+using SmallArena.Server.Simulation;
 using UnityEngine;
 
 namespace SmallArena.Core
@@ -25,9 +28,11 @@ namespace SmallArena.Core
         private bool validating;
         private Health observedBotHealth;
         private Health observedPlayerHealth;
+        private OfflineMatchCoordinator offlineCoordinator;
 
         public MatchState CurrentState => stateMachine.CurrentState;
         public bool IsPlaying => stateMachine.IsPlaying;
+        public OfflineMatchCoordinator OfflineCoordinator => offlineCoordinator;
         public event Action<MatchState> OnMatchStateChanged;
 
         public void Configure(GameObject player, GameObject bot, GameObject pickup, Camera camera,
@@ -49,9 +54,12 @@ namespace SmallArena.Core
 
         private void OnEnable()
         {
-            SetGameplayAllowed(IsPlaying);
-            BindBotDeath();
-            if (observedBotHealth != null && observedBotHealth.IsDead) ReportBotDefeated();
+            if (offlineCoordinator == null)
+            {
+                SetGameplayAllowed(IsPlaying);
+                BindBotDeath();
+                if (observedBotHealth != null && observedBotHealth.IsDead) ReportBotDefeated();
+            }
         }
 
         private void OnDisable() { SetGameplayAllowed(false); UnbindBotDeath(); }
@@ -91,6 +99,13 @@ namespace SmallArena.Core
         public void ReportBotDefeated()
         {
             if (CurrentState == MatchState.Playing) stateMachine.TriggerVictory();
+        }
+
+        internal void CompleteOfflineMatch(bool localPlayerWon)
+        {
+            if (CurrentState != MatchState.Playing) return;
+            if (localPlayerWon) stateMachine.TriggerVictory();
+            else stateMachine.TriggerDefeat();
         }
 
         private void Start()
@@ -167,17 +182,39 @@ namespace SmallArena.Core
                 if (isActiveAndEnabled) BindBotDeath();
                 var readiness = ValidateMatchReadiness();
                 if (!readiness.IsReady) Debug.LogError("Match startup blocked: " + readiness.DiagnosticMessage, this);
-                return stateMachine.StartMatch(readiness);
+                var started = stateMachine.StartMatch(readiness);
+                if (started) TryAttachOfflineFiveIslandCoordinator();
+                return started;
             }
             finally
             {
                 starting = false;
                 // Death during a Playing notification is deferred until Domain releases its notification guard.
-                if (CurrentState == MatchState.Playing && observedPlayerHealth != null && observedPlayerHealth.IsDead)
-                    ReportPlayerDefeated();
-                if (CurrentState == MatchState.Playing && observedBotHealth != null && observedBotHealth.IsDead)
-                    ReportBotDefeated();
+                if (offlineCoordinator == null)
+                {
+                    if (CurrentState == MatchState.Playing && observedPlayerHealth != null && observedPlayerHealth.IsDead)
+                        ReportPlayerDefeated();
+                    if (CurrentState == MatchState.Playing && observedBotHealth != null && observedBotHealth.IsDead)
+                        ReportBotDefeated();
+                }
             }
+        }
+
+        private void TryAttachOfflineFiveIslandCoordinator()
+        {
+            if (offlineCoordinator != null || NetworkServer.active || NetworkClient.active) return;
+            if (!(readinessProvider is OfflineMatchReadinessProbe probe)) return;
+            Collider floor = null;
+            foreach (var root in gameObject.scene.GetRootGameObjects())
+            {
+                var obstacles = root.GetComponentInChildren<ArenaObstacles>();
+                if (obstacles != null && obstacles.FloorCollider != null) { floor = obstacles.FloorCollider; break; }
+            }
+            if (floor == null) return;
+            UnbindBotDeath();
+            offlineCoordinator = GetComponent<OfflineMatchCoordinator>() ?? gameObject.AddComponent<OfflineMatchCoordinator>();
+            offlineCoordinator.Initialize(this, playerInstance, botInstance,
+                pickupInstance != null ? pickupInstance.GetComponent<WeaponPickup>() : null, floor, probe.MatchHud);
         }
 
         private MatchReadinessResult ValidateEntity(GameObject entity, string role)
@@ -193,8 +230,9 @@ namespace SmallArena.Core
                 foreach (var item in root.GetComponentsInChildren<Transform>(true))
                     if (item.gameObject.layer == layer && !HasRoleAncestor(item, layer))
                     {
-                        // Round-owned loot is not another authored startup dependency.
+                        // Round-owned loot and runtime bots are not extra authored startup dependencies.
                         if (role == "Pickup" && item.TryGetComponent<WeaponPickup>(out var pickup) && pickup.IsRuntimeSpawned) continue;
+                        if (role == "Bot" && item.TryGetComponent<OfflineBotBrain>(out var bot) && bot.IsRuntimeSpawned) continue;
                         count++;
                     }
             return count == 1 ? MatchReadinessResult.Success()

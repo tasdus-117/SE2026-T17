@@ -34,7 +34,7 @@ namespace SmallArena.Tests.PlayMode
             lifecycle = manager.gameObject.AddComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: .04,
                 countdownDurationSeconds: .2, matchDurationSeconds: 60, respawnDelaySeconds: .25,
-                spawnRetryIntervalSeconds: .01, minimumSafeSpawnDistanceMetres: 1, spawnProtectionSeconds: .01, targetKills: target), prefab, floor.GetComponent<BoxCollider>());
+                spawnRetryIntervalSeconds: .01, minimumSafeSpawnDistanceMetres: 1, spawnProtectionSeconds: .01, targetKills: target, stageCount: 1), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("score-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             yield return Until(() => owner.CanAct && other.CanAct && owner.IsLifecycleBound && other.IsLifecycleBound);
             yield return Until(() => hud.GetComponent<MatchLifecycleHudView>().State != null);
@@ -126,7 +126,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(proxy.WinnerParticipantId, Is.EqualTo(owner.ParticipantId)); Assert.That(proxy.Scores[0].Rank, Is.EqualTo(1));
             Assert.That(proxy.Scores[0].Kills, Is.EqualTo(2)); Assert.That(proxy.Scores[0].DamageDealt, Is.EqualTo(20));
             Assert.That(owner.Result, Is.EqualTo(PlayerMatchResult.Victory)); Assert.That(other.Result, Is.EqualTo(PlayerMatchResult.Defeat));
-            Assert.That(result.HeaderText, Is.EqualTo("VICTORY")); Assert.That(result.StandingsText, Does.Contain("20"));
+            Assert.That(result.HeaderText, Is.EqualTo("VICTORY")); Assert.That(result.StandingsText, Does.Contain("+2"));
+            Assert.That(result.StandingsText, Does.Contain("SCORE"));
             Assert.That(result.CountdownText, Does.Contain("Returning to lobby")); Assert.That(menu.CompetitiveResultVisible, Is.True);
             Assert.That(ServerOwner.CanAct, Is.False); Assert.That(ServerOther.TakeDamageFrom(ServerOwner, 1), Is.False);
             var before = ownerServer.transform.position;
@@ -138,8 +139,10 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator TabIsHeldOverlay_AndPauseHidesItWithoutChangingScore()
         {
             yield return Begin(); var view = hud.GetComponent<ScoreboardHudView>();
+            Assert.That(view.LocalKdVisible, Is.True, "Top-right playful K/D HUD must stay visible during active match.");
+            Assert.That(view.LocalKdText, Does.Contain("K 0").And.Contain("D 0"));
             Press(keyboard.tabKey); InputSystem.Update(); yield return null; Assert.That(view.IsVisible, Is.True);
-            Assert.That(view.RowsText, Does.Contain("Player 1")); Assert.That(view.RowsText, Does.Contain("Alive"));
+            Assert.That(view.RowsText, Does.Contain("Player 1")); Assert.That(view.RowsText, Does.Contain("SCORE")); Assert.That(view.RowsText, Does.Contain("Alive"));
             Press(keyboard.escapeKey); InputSystem.Update(); yield return null;
             Release(keyboard.escapeKey); InputSystem.Update(); yield return null;
             Assert.That(menu.IsPaused, Is.True); Assert.That(view.IsVisible, Is.False);
@@ -187,7 +190,8 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Host(); lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: .04,
-                countdownDurationSeconds: .1, matchDurationSeconds: duration, postMatchDurationSeconds: post, spawnProtectionSeconds: .01),
+                countdownDurationSeconds: .1, matchDurationSeconds: duration, postMatchDurationSeconds: post, spawnProtectionSeconds: .01,
+                enableRangedWeapons: false, stageCount: 1),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             Connect(2); yield return Until(() => server.Room.Count == 2); ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
             yield return Until(() => view.StartButton.interactable); manager.RequestRoomStart();
@@ -222,7 +226,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => lifecycle.Session != null && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(lifecycle.Session.SessionId, Is.Not.EqualTo(id)); Assert.That(lifecycle.Session.Participants.All(p => p.Kills == 0 && p.Deaths == 0 && p.DamageDealt == 0), Is.True);
             Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.Zero); Assert.That(lifecycle.ReplicatedState.WinnerParticipantId, Is.Empty);
-            yield return Until(() => manager.GetComponent<SmallArena.Server.Combat.ServerLootRespawnController>().MapItem != null);
+            Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False, "Fresh stage 1 must not spawn weapons.");
         }
         [UnityTest] public IEnumerator OnlyHostCanReturnEarly_AndOnlyAfterMatchEnded()
         {

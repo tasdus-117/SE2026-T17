@@ -130,6 +130,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(mine.transform.Find("Body").GetComponent<Renderer>().sharedMaterial, Is.SameAs(cream));
             Assert.That(theirs.transform.Find("Body").GetComponent<Renderer>().sharedMaterial, Is.SameAs(lavender));
             Assert.That(mine.WeaponVisible, Is.False);
+            typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+            yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && owner.CanAct && other.CanAct
+                && owner.LifeId == lifecycle.Session.ByConnection(1).LifeId);
             var pickupPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
             NetworkClient.RegisterPrefab(pickupPrefab);
             var item = Track(Object.Instantiate(pickupPrefab, ownerServer.transform.position, Quaternion.identity)); NetworkServer.Spawn(item);

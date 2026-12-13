@@ -1,6 +1,79 @@
 # Khung tài liệu giao thức
 
-## Dedicated owner admission protocol hardening — protocol 8 (active)
+## Five-island parity extension — protocol 10 (active)
+
+This branch implements the approved five-island match for online multiplayer and
+socket-free offline play (one player and three bots). Both use `MatchSessionRuntime`,
+`MatchStageRules`, `CombatLoadout`, `SlipperChargeRules`, and `HitZoneResolver`.
+The older milestone contracts below are historical where this section supersedes them.
+
+| Island | Duration | Authorized damage | Pickup interval |
+| --- | --- | --- | --- |
+| Đảo Tát | 180s | Unarmed melee only | None |
+| Đảo Dép | 180s | Slipper throws only | Slipper 1s |
+| Đảo Chổi | 180s | Broom | Broom 12s |
+| Đảo Súng | 180s | FishGun | FishGun 12s |
+| Đảo Tổng Lực | 300s | All weapon kinds | Slipper 1s; Broom/FishGun 12s each |
+
+Every stage begins with 10s prep: clear prior pickups/flights/charge, reset HP and
+loadouts, place combatants randomly on the active island, then unlock gameplay.
+Placement failure leaves the body/input locked and retries; there is no other-island
+fallback. The announcement appears only during prep elapsed [0,4); late reconnects
+and HUD re-enabling do not restart it. MaxHealth is 10; respawn delay is 4s.
+
+`StageWeaponSpawnSchedule` is shared between adapters. First pickup is due one
+interval after combat begins. A common cap of four includes uncollected ground
+and thrown weapons, excludes equipped weapons and bullets. Mixed-stage due kinds
+rotate fairly. Failed placement retains eligibility; full caps never accumulate
+catch-up bursts. Each successful spawn restarts that kind's interval. Before a
+throw consumes its held weapon, both adapters check the same world-cap rule. A
+full cap reserves room by retiring a stationary ground pickup, never a flight;
+if no ground slot can be reclaimed, reject without spending the held weapon or
+cooldown. This keeps all four equipped players able to throw after ground refill.
+
+Requests and impacts both validate stage, phase and weapon permission. A rejected
+attack spends no cooldown/ammo/durability and deals no damage. In particular, unarmed
+attacks on islands 2?4 and slipper melee are rejected. Environmental/fall damage
+retains its independent authority path. Throw charge uses server receipt times,
+clamped to 1.2s; charged slipper base damage is 1/2/3. Slipper durability starts at
+four and decreases only once per accepted damaging throw impact; misses, cover and
+rejected/protected contacts do not consume a use.
+
+Hit zones use capsule-relative impact height and victim facing: face +1, slipper
+head +1, broom rear +2, fish-gun head +4. There are no extra body colliders. Scores
+accumulate across all stages: kills minus deaths, then kills descending, actual
+damage dealt descending, slot ascending. Environmental death adds a death without
+crediting an opponent kill. Final standings after stage 5 determine the winner.
+
+Protocol 10 supersedes this branch's protocol 9 by adding the reliable
+`CmdCancelThrowCharge(ShotIntent)` command. Begin/cancel share a monotonically
+increasing sequence and the existing ownership, life, binding, timestamp and
+baseline-ACK checks. A valid cancel clears only that owner's matching charge;
+it never spends durability/cooldown or launches a weapon. Menu, focus, disabled
+input and changed bindings invalidate both the local bar and server timer.
+Releasing the configured charge action normally still throws. `ChargeThrow` is
+a held input action, defaults to RMB, and uses persisted keybind overrides and
+the existing reserved-key/conflict validation. Held controls must return to
+neutral after invalidation, including a rebound charge key.
+
+Protocol 9 introduced the five-island wire state on top of protocol 8 (`NET-R02`
+owner admission hardening remains in effect with `ReconnectProtocol.Version = 10`): `AttackExecutedEvent.StageIndex`
+retains launch context; `MatchBaselineSnapshot.PrepDurationSeconds` accompanies its
+existing `StageIndex`/`StageCount`/`PhaseDeadline`. Rebuild matching peers together;
+v9/v8/v7/v6 builds are rejected before ticket consumption. Build metadata reads
+the same protocol constant; RoomOwnerClaim v2 and Directory REST v5 are unchanged.
+Ownership, `BindingGeneration`, `ShotRequestGate`, replay/sequence checks and exact
+baseline ACK input lock remain mandatory. Prep countdown and announcement use the
+authoritative phase clock; clients never transition the match or calculate gameplay
+damage.
+
+Offline bots use the same participant/loadout/cooldown/HP rules and human movement,
+sprint, jump, collision and knockback parameters. They prioritize the permitted
+pickup on weapon islands; unarmed attacks there are never submitted. HUD consumers
+are shared: timer, four-second announcement, damage/bonus feedback, charge meter,
+local K/D/Score and held-Tab roster. Menu entry does not start a Mirror session.
+
+## Dedicated owner admission protocol hardening — lịch sử bump protocol 8
 
 `ReconnectProtocol.Version` is bumped `7 -> 8` (NET-R02) because `DedicatedRoomAdmissionRequest` adds `public int ProtocolVersion;` as its first wire field before `RoomOwnerClaim Claim`, `AdmissionTicket`, and `AllocationGeneration`.
 - `RoomOwnerClaim.ContractVersion` remains `2` and **Directory REST `protocolVersion`** remains `5` (`/v1/*`); they are independent of gameplay `ReconnectProtocol.Version = 8`.
@@ -9,7 +82,7 @@
 
 ## Arena islands & sprint — lịch sử bump protocol 7
 
-Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; hiện normative gameplay protocol là **8**.
+Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; hiện normative gameplay protocol là **10**.
 
 `ReconnectProtocol.Version` was previously bumped `6 -> 7` because `MovementInput` added `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v7 and v6 peers are rejected at the admission and reconnect handshakes.
 

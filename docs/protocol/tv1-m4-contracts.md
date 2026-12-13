@@ -1,6 +1,13 @@
 # M4.0 — Room Directory/Code và Retained-Session Reconnect
 
-Hiện hành tại `main@9b41173` (12/12/2026): **ReconnectProtocol.Version=7**, PR #88 Arena Islands & Sprint đã merge cùng M5.4-A–E. Giữ explicit weapon kind/pending-contact state, absolute protection deadline, grace15s, BindingGeneration và baseline ACK/commit. Client/Dedicated phải rebuild cùng revision; v6 bị từ chối ở admission/resume. Directory REST protocolVersion5 / RoomOwnerClaim2 / `/v1/*` độc lập gameplay7.
+Current five-island parity extension: protocol **10**, validated charge cancellation, authoritative per-island
+weapon permissions, stage-stamped attacks, and prep duration in the reconnect
+baseline. Online and offline share the same pure-C# rules. See the
+[current gameplay contract](protocol.md#five-island-parity-extension--protocol-10-active)
+for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
+below do not override these approved gameplay changes or the baseline ACK fence.
+
+Baseline trước đó (`main@9b41173` / PR #88 Arena Islands & Sprint, PR #90 M5.4-A–E, và PR #94 NET-R02 protocol 8): giữ explicit weapon kind/pending-contact state, absolute protection deadline, grace15s, `BindingGeneration`, baseline ACK/commit, và `DedicatedRoomAdmissionRequest.ProtocolVersion`. Client/Dedicated phải rebuild cùng revision; phiên bản cũ (v9/v8/v7/v6) bị từ chối ở admission/resume. Directory REST protocolVersion5 / RoomOwnerClaim2 / `/v1/*` độc lập với gameplay protocol 10.
 
 `MovementInput` wire: `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`. Server `SprintRules.IsActive` dùng input finite/clamped/fresh, magnitude≥0,5; Shift không tự cấp speed. Focus loss/pause/reconnect/life/binding reset khóa input và đợi neutral release; timeout0,25s tắt Sprint. Speed×1,6/jump-height×1,35/throw×1,5 và upward3,5 m/s áp dụng qua shared rules. [Protocol hiện hành](protocol.md), [baseline/source/QA](../testing/arena-islands-sprint-baseline.md) có thông số và reset semantics; đề xuất M4 lịch sử dưới đây không override implementation.
 

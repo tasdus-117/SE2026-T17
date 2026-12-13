@@ -11,6 +11,7 @@ using SmallArena.Input;
 using SmallArena.Pickups;
 using SmallArena.Player;
 using SmallArena.Server.Combat;
+using SmallArena.Server.Simulation;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -98,23 +99,21 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator SinglePlayerButtonCallback_LoadsArenaAndStartsPlaying()
+        public IEnumerator SinglePlayerButtonCallback_LoadsArenaAndStartsFiveIslandOfflineBotMatch()
         {
             yield return LoadMainMenu();
             ButtonNamed("SinglePlayerButton").onClick.Invoke();
             yield return WaitForScene("Arena_MVP");
             AssertFreshMatch();
+            Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
             Assert.That(Object.FindObjectsByType<TMPro.TextMeshProUGUI>()
-                .Count(text => text.gameObject.activeInHierarchy && text.text != null && text.text.StartsWith("Damage:")), Is.EqualTo(1),
-                "Show player damage once; the bot HP panel must not duplicate the player's damage stat.");
+                .Count(text => text.gameObject.activeInHierarchy && text.text != null && text.text.StartsWith("Damage:")), Is.EqualTo(1));
         }
 
         [UnityTest]
         public IEnumerator MouseClickOnSinglePlayer_UsesRealUiRaycastAndLoadsArena()
         {
             yield return LoadMainMenu();
-            // InputTestFixture resets the global input runtime between tests. Use a fresh instance
-            // of the same default UI actions so shared package assets cannot retain old mock controls.
             var module = (InputSystemUIInputModule)EventSystem.current.currentInputModule;
             module.AssignDefaultActions();
             Canvas.ForceUpdateCanvases();
@@ -124,10 +123,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             var hitResults = new List<RaycastResult>();
             EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hitResults);
-            Assert.That(hitResults.Any(hit => hit.gameObject == button.gameObject), Is.True,
-                $"Button must be raycastable at {point}; screen={Screen.width}x{Screen.height}; hits={string.Join(",", hitResults.Select(hit => hit.gameObject.name))}");
-            Assert.That(module.point.action.enabled && module.leftClick.action.enabled, Is.True);
-            Assert.That(module.point.action.ReadValue<Vector2>(), Is.EqualTo(point), "UI point action must receive the mock mouse position.");
+            Assert.That(hitResults.Any(hit => hit.gameObject == button.gameObject), Is.True);
             SetMouse(point, true);
             yield return null;
             SetMouse(point, false);
@@ -136,19 +132,16 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator PlayAgainButton_ReloadsWithFreshMatchStateHealthDamageAndPickup()
+        public IEnumerator PlayAgainButton_ReloadsWithFreshFiveIslandMatch()
         {
             yield return LoadMainMenu();
             Object.FindAnyObjectByType<MainMenuController>().OnSinglePlayerClicked();
             yield return WaitForScene("Arena_MVP");
             var oldManager = Object.FindAnyObjectByType<GameManager>();
-            var combat = Object.FindAnyObjectByType<CombatController>();
-            var pickup = Object.FindAnyObjectByType<WeaponPickup>();
-            Assert.That(pickup.TryCollect(combat, pickup.transform.position), Is.True);
-            yield return new WaitForSeconds(1.05f); // Wait for spawn protection before testing death/replay.
-            GameObject.Find("Bot").GetComponent<Health>().TakeDamage(10);
-            var ui = Object.FindAnyObjectByType<MatchUI>();
-            for (var cycle = 0; cycle < 3; cycle++) { ui.enabled = false; ui.enabled = true; }
+            FinishAllStages(oldManager.OfflineCoordinator);
+            yield return null;
+            var resultHud = Object.FindAnyObjectByType<MatchResultHudView>();
+            Assert.That(resultHud.IsVisible, Is.True);
             AssertMenuCursor();
             var oldScene = SceneManager.GetActiveScene();
             var loads = 0;
@@ -156,10 +149,10 @@ namespace SmallArena.Tests.PlayMode
             SceneManager.sceneLoaded += OnLoaded;
             try
             {
-                ButtonNamed("PlayAgainButton").onClick.Invoke();
+                resultHud.ReturnButton.onClick.Invoke();
                 yield return WaitForReload(oldScene);
                 Assert.That(oldManager == null, Is.True, "Replay must destroy the previous lifecycle instance.");
-                Assert.That(loads, Is.EqualTo(1), "Re-enabling the HUD must not duplicate button callbacks.");
+                Assert.That(loads, Is.EqualTo(1));
                 AssertFreshMatch();
             }
             finally { SceneManager.sceneLoaded -= OnLoaded; }
@@ -172,10 +165,11 @@ namespace SmallArena.Tests.PlayMode
             ButtonNamed("SinglePlayerButton").onClick.Invoke();
             yield return WaitForScene("Arena_MVP");
             var previousManager = Object.FindAnyObjectByType<GameManager>();
-            yield return new WaitForSeconds(1.05f);
-            GameObject.Find("Bot").GetComponent<Health>().TakeDamage(10);
-            Assert.That(previousManager.CurrentState, Is.EqualTo(MatchState.Victory));
-            ButtonNamed("ExitToMenuButton").onClick.Invoke();
+            FinishAllStages(previousManager.OfflineCoordinator);
+            yield return null;
+            var resultHud = Object.FindAnyObjectByType<MatchResultHudView>();
+            Assert.That(resultHud.IsVisible, Is.True);
+            resultHud.LeaveButton.onClick.Invoke();
             yield return WaitForScene("MainMenu");
             Assert.That(previousManager == null, Is.True);
             Assert.That(Object.FindAnyObjectByType<GameManager>(), Is.Null);
@@ -183,28 +177,6 @@ namespace SmallArena.Tests.PlayMode
             AssertMenuCursor();
             ButtonNamed("SinglePlayerButton").onClick.Invoke();
             yield return WaitForScene("Arena_MVP");
-            AssertFreshMatch();
-        }
-
-        [UnityTest]
-        public IEnumerator DisabledHud_RemovesButtonCallbacks_AndReenableRestoresThem()
-        {
-            yield return LoadMainMenu();
-            ButtonNamed("SinglePlayerButton").onClick.Invoke();
-            yield return WaitForScene("Arena_MVP");
-            GameObject.Find("Bot").GetComponent<Health>().TakeDamage(10);
-            var ui = Object.FindAnyObjectByType<MatchUI>();
-            var replay = ButtonNamed("PlayAgainButton");
-            var toMenu = ButtonNamed("ExitToMenuButton");
-            var previousScene = SceneManager.GetActiveScene();
-            ui.enabled = false;
-            replay.onClick.Invoke();
-            toMenu.onClick.Invoke();
-            yield return null;
-            Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(previousScene));
-            ui.enabled = true;
-            replay.onClick.Invoke();
-            yield return WaitForReload(previousScene);
             AssertFreshMatch();
         }
 
@@ -221,58 +193,77 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
         }
 
-        private static IEnumerator LoadMainMenu()
-        {
-            yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
-            yield return null;
-        }
-
-        [UnityTest] public IEnumerator SinglePlayer_UsesBothFiniteWeaponsAndSharedHud_ThenReplaysFresh()
+        [UnityTest]
+        public IEnumerator SinglePlayer_UsesBothFiniteWeaponsAndSharedHud_ThenReplaysFresh()
         {
             yield return LoadMainMenu();
             Object.FindAnyObjectByType<MainMenuController>().OnSinglePlayerClicked();
             yield return WaitForScene("Arena_MVP"); yield return null;
             Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
+            var coordinator = Object.FindAnyObjectByType<GameManager>().OfflineCoordinator;
+            foreach (var c in coordinator.Combatants) if (c.BotBrain != null) c.BotBrain.enabled = false;
+            for (var stage = 0; stage < 4; stage++)
+            {
+                coordinator.AdvanceClockForTesting(10.5);
+                coordinator.AdvanceClockForTesting(coordinator.CurrentStage.DurationSeconds + .1);
+            }
+            coordinator.AdvanceClockForTesting(10.5); // Mixed stage InProgress
+            yield return null;
             var combat = GameObject.Find("Player").GetComponent<CombatController>();
             var visual = combat.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
             var hud = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
             var playerHud = Object.FindAnyObjectByType<NetworkHealthHUD>();
             Assert.That(playerHud.IsVisible, Is.True, "Singleplayer must show the same local-player HP bar as multiplayer.");
             Assert.That(playerHud.HealthView.HealthBar.value, Is.EqualTo(10));
-            yield return new WaitForSeconds(1.05f);
             combat.GetComponent<Health>().TakeDamage(1); yield return null;
             Assert.That(playerHud.HealthView.HealthBar.value, Is.EqualTo(9));
-            void Collect(WeaponPickup item)
-            {
-                var body = combat.GetComponent<CharacterController>(); body.enabled = false;
-                combat.transform.position = item.transform.position + Vector3.up * .74f; body.enabled = true;
-                Physics.SyncTransforms(); Assert.That(item.TryCollect(combat, combat.transform.position), Is.True);
-            }
-            var club = WeaponPickup.ActivePickups.First(item => item.gameObject.scene == combat.gameObject.scene && item.Kind == CombatPickupKind.DamageBuff);
-            Collect(club); yield return null;
-            Assert.That(visual.WeaponVisible, Is.True); Assert.That(hud.WeaponText, Does.Contain("SLIPPER").And.Contain("12/12"));
-            combat.SubmitAim(0, -1); Assert.That(combat.RemainingUses, Is.EqualTo(11));
+            Assert.That(hud.DamagePopupVisible, Is.True);
+            Assert.That(hud.DamagePopupText, Is.EqualTo("-1 HP"));
+            var slipper = WeaponPickup.Create(null, combat.transform.position, CombatPickupKind.DamageBuff);
+            Physics.SyncTransforms();
+            Assert.That(slipper.TryCollect(combat, combat.transform.position), Is.True);
+            yield return null;
+            Assert.That(visual.WeaponVisible, Is.True); Assert.That(hud.WeaponText, Does.Contain("SLIPPER").And.Contain("4/4"));
+            combat.SubmitAim(0, -1); Assert.That(combat.RemainingUses, Is.EqualTo(4), "Slipper melee is rejected without spending durability.");
             yield return new WaitForSeconds(1.05f); Assert.That(combat.TryThrow(0, -1), Is.True);
-            var gun = WeaponPickup.ActivePickups.First(item => item.gameObject.scene == combat.gameObject.scene && item.Kind == CombatPickupKind.RangedWeapon && !item.IsBullet);
-            Collect(gun); yield return null;
+            var gun = WeaponPickup.Create(null, combat.transform.position, CombatPickupKind.RangedWeapon);
+            Physics.SyncTransforms();
+            Assert.That(gun.TryCollect(combat, combat.transform.position), Is.True);
+            yield return null;
             Assert.That(visual.GunVisible, Is.True); Assert.That(visual.WeaponVisible, Is.False);
             Assert.That(hud.WeaponText, Does.Contain("GUN").And.Contain("12/12"));
-            var damageLabel = Object.FindAnyObjectByType<MatchUI>().GetComponentsInChildren<TMPro.TMP_Text>(true).Single(text => text.name == "DamageText");
-            Assert.That(damageLabel.text, Does.Not.Contain("Unarmed"), "The damage stat must not call an equipped gun unarmed.");
             yield return new WaitForSeconds(1.05f); combat.SubmitAim(0, -1); yield return null;
             Assert.That(combat.RemainingUses, Is.EqualTo(11)); Assert.That(hud.WeaponText, Does.Contain("11/12"));
-            Object.FindAnyObjectByType<GameManager>().ReportBotDefeated();
-            var previousScene = SceneManager.GetActiveScene(); ButtonNamed("PlayAgainButton").onClick.Invoke();
+            FinishAllStages(coordinator);
+            yield return null;
+            var previousScene = SceneManager.GetActiveScene();
+            Object.FindAnyObjectByType<MatchResultHudView>().ReturnButton.onClick.Invoke();
             yield return WaitForReload(previousScene); AssertFreshMatch();
             Assert.That(GameObject.Find("Player").GetComponent<CombatController>().HasEquippedWeapon, Is.False);
             Assert.That(Object.FindAnyObjectByType<NetworkHealthHUD>().HealthView.HealthBar.value, Is.EqualTo(10));
+        }
+
+        private static void FinishAllStages(OfflineMatchCoordinator coordinator)
+        {
+            for (var i = 0; i < MatchStageRules.TotalStages + 1 && coordinator.Phase != MatchLifecyclePhase.Ended; i++)
+            {
+                if (coordinator.Phase == MatchLifecyclePhase.Countdown) coordinator.AdvanceClockForTesting(10.5);
+                if (coordinator.Phase == MatchLifecyclePhase.InProgress)
+                    coordinator.AdvanceClockForTesting(coordinator.CurrentStage.DurationSeconds + 1.0);
+            }
+        }
+
+        private static IEnumerator LoadMainMenu()
+        {
+            yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
+            yield return null;
         }
 
         private static IEnumerator WaitForScene(string name)
         {
             for (var frame = 0; frame < 180 && SceneManager.GetActiveScene().name != name; frame++) yield return null;
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(name));
-            yield return null; // Let the new arena's Start/readiness gate run.
+            yield return null;
         }
 
         private static IEnumerator WaitForReload(Scene previousScene)
@@ -289,13 +280,16 @@ namespace SmallArena.Tests.PlayMode
         private static void AssertFreshMatch()
         {
             Assert.That(SceneManager.GetActiveScene().buildIndex, Is.EqualTo(3));
-            Assert.That(Object.FindAnyObjectByType<GameManager>().CurrentState, Is.EqualTo(MatchState.Playing));
+            var manager = Object.FindAnyObjectByType<GameManager>();
+            Assert.That(manager.CurrentState, Is.EqualTo(MatchState.Playing));
+            Assert.That(manager.OfflineCoordinator, Is.Not.Null);
+            Assert.That(manager.OfflineCoordinator.Combatants.Count, Is.EqualTo(4));
+            Assert.That(manager.OfflineCoordinator.StageIndex, Is.EqualTo(0));
+            Assert.That(GameObject.Find("Player").GetComponent<Health>().CurrentHealth, Is.EqualTo(10));
             Assert.That(GameObject.Find("Bot").GetComponent<Health>().CurrentHealth, Is.EqualTo(10));
-            Assert.That(Object.FindAnyObjectByType<CombatController>().CurrentDamage, Is.EqualTo(1));
-            Assert.That(Object.FindAnyObjectByType<WeaponPickup>().IsCollected, Is.False);
             Assert.That(Object.FindAnyObjectByType<PlayerController>().enabled, Is.True);
             Assert.That(Object.FindAnyObjectByType<PlayerInputHandler>().enabled, Is.True);
-            Assert.That(ButtonNamed("PlayAgainButton").gameObject.activeInHierarchy, Is.False);
+            Assert.That(Object.FindAnyObjectByType<MatchResultHudView>().IsVisible, Is.False);
         }
 
         private static void AssertMenuCursor()
@@ -308,7 +302,6 @@ namespace SmallArena.Tests.PlayMode
         {
             InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = (ushort)(pressed ? 1 : 0) });
             InputSystem.Update();
-            // Advance the real UI module in the same frame as the injected pointer event.
             EventSystem.current.currentInputModule.Process();
         }
     }

@@ -15,14 +15,15 @@ namespace SmallArena.Domain
         // Fixed scoring rule for TV2-009; this type does not execute scoring.
         public const int LethalOpponentHitScore = 1;
 
-        public GameplayConfiguration(string revision = SupportedRevision, int maxHealth = 100,
-            int shotDamage = 25, double shotCooldownSeconds = 0.5, double shotRangeMetres = 30,
+        public GameplayConfiguration(string revision = SupportedRevision, int maxHealth = 10,
+            int shotDamage = 1, double shotCooldownSeconds = 1, double shotRangeMetres = 1.8,
             double maxHorizontalSpeedMetresPerSecond = 5, double validInputTimeoutSeconds = 0.25,
-            double matchDurationSeconds = 180, double respawnDelaySeconds = 3,
+            double matchDurationSeconds = 180, double respawnDelaySeconds = 4,
             double minimumSafeSpawnDistanceMetres = 5, double spawnRetryIntervalSeconds = 0.5,
             double spawnProtectionSeconds = 1, double reconnectGraceSeconds = 15,
-            double countdownDurationSeconds = 3, int maximumLives = 0, double spawnGraceSeconds = 10,
-            double weaponRespawnDelaySeconds = 30, int targetKills = 0, double postMatchDurationSeconds = 10, bool enableRangedWeapons = false)
+            double countdownDurationSeconds = 10, int maximumLives = 0, double spawnGraceSeconds = 10,
+            double weaponRespawnDelaySeconds = 30, int targetKills = 0, double postMatchDurationSeconds = 10,
+            bool enableRangedWeapons = true, int stageCount = MatchStageRules.TotalStages)
         {
             if (!string.Equals(revision, SupportedRevision, StringComparison.Ordinal))
                 throw new ArgumentException("Unsupported gameplay revision.", nameof(revision));
@@ -44,6 +45,7 @@ namespace SmallArena.Domain
             RequireValue(postMatchDurationSeconds, nameof(postMatchDurationSeconds));
             if (targetKills < 0) throw new ArgumentOutOfRangeException(nameof(targetKills));
             if (maximumLives < 0) throw new ArgumentOutOfRangeException(nameof(maximumLives));
+            if (stageCount < 1 || stageCount > MatchStageRules.TotalStages) throw new ArgumentOutOfRangeException(nameof(stageCount));
             Revision = revision;
             MaxHealth = maxHealth;
             ShotDamage = shotDamage;
@@ -61,10 +63,11 @@ namespace SmallArena.Domain
             MaximumLives = maximumLives;
             SpawnGraceSeconds = spawnGraceSeconds;
             WeaponRespawnDelaySeconds = weaponRespawnDelaySeconds;
-            TargetKills = targetKills; PostMatchDurationSeconds = postMatchDurationSeconds; EnableRangedWeapons = enableRangedWeapons;
+            TargetKills = targetKills; PostMatchDurationSeconds = postMatchDurationSeconds; EnableRangedWeapons = enableRangedWeapons; StageCount = stageCount;
         }
 
         public bool EnableRangedWeapons { get; }
+        public int StageCount { get; }
         public string Revision { get; }
         public int MaxHealth { get; }
         public int ShotDamage { get; }

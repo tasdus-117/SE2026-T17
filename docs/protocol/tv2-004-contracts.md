@@ -1,6 +1,13 @@
 # TV2-004: input, shot, result and presentation contracts
 
-Current baseline `main@9b41173` (12-Dec-2026): [protocol 7](protocol.md) includes PR #88 Sprint on the five-island terrain and merged M5.4 Auth/Transport hardening. Movement wire order is `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`; admission/resume reject v6. This is independent of Directory REST5 / RoomOwnerClaim2 / HTTP `/v1/*`.
+Current five-island parity extension: [protocol **10**](protocol.md#five-island-parity-extension--protocol-10-active), validated charge cancellation, authoritative per-island
+weapon permissions, stage-stamped attacks, and prep duration in the reconnect
+baseline. Online and offline share the same pure-C# rules. See the
+[current gameplay contract](protocol.md#five-island-parity-extension--protocol-10-active)
+for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
+below do not override these approved gameplay changes or the baseline ACK fence.
+
+Prior baseline `main@9b41173` (12-Dec-2026, historical protocol 7/8): includes PR #88 Sprint on the five-island terrain, merged M5.4 Auth/Transport hardening, and PR #94 NET-R02 admission hardening. Movement wire order is `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`; admission/resume reject legacy versions. This is independent of Directory REST5 / RoomOwnerClaim2 / HTTP `/v1/*`.
 
 Server-authoritative `SprintRules.IsActive` requires fresh, finite, clamped movement magnitude ≥0.5; speed×1.6, jump-height×1.35, horizontal throw10→15 m/s, upward3.5 m/s for both throws (no FishGun projectile boost). Focus/pause/reconnect/lifecycle invalidation requires neutral release including Shift; stale life/binding and unacked baseline cannot act, timeout0.25s disables Sprint. See [source and QA](../testing/arena-islands-sprint-baseline.md). The expressive-combat extension retains distinct slipper,
 broom and fish-gun identity and scheduled equipped-melee contact. The approved

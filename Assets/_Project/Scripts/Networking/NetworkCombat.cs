@@ -23,7 +23,8 @@ namespace SmallArena.Networking
         public AttackExecutedEvent PendingAttack => pendingAttack;
         public bool HasEquippedWeapon => health != null && health.HasEquippedWeapon;
         public int RemainingUses => health != null ? health.RemainingWeaponUses : 0;
-        public int MaximumUses => HasEquippedWeapon ? EquippedWeapon == WeaponMode.Ranged ? WeaponProfile.Ranged.Magazine : CombatLoadout.ClubDurability : 0;
+        public int MaximumUses => HasEquippedWeapon ? EquippedWeapon == WeaponMode.Ranged ? WeaponProfile.Ranged.Magazine
+            : EquippedKind == WeaponKind.Slipper ? CombatLoadout.SlipperDurability : CombatLoadout.ClubDurability : 0;
         public bool CanPresentCombat => this != null && isActiveAndEnabled && health != null && health.CanAct;
         public bool AttackPoseActive => NetworkTime.time < attackPoseUntil;
         public event Action<AttackExecutedEvent> AttackExecuted;
@@ -66,6 +67,7 @@ namespace SmallArena.Networking
             if (pendingAttack.Sequence != 0 && (!health.CanAct || health.SessionId != pendingAttack.SessionId
                 || health.LifeId != pendingAttack.LifeId || !health.AcceptsBinding(pendingAttack.BindingGeneration)))
                 pendingAttack = default;
+            if (!health.CanAct || health.WeaponKind != WeaponKind.Slipper) ClearThrowCharge();
         }
         public override void OnStartClient() => OnDamageChanged?.Invoke(attackDamage);
         [Server]
@@ -74,6 +76,7 @@ namespace SmallArena.Networking
         [Server] public void ResetForLife()
         {
             if (!isServer) return;
+            ClearThrowCharge();
             if (health.IsLifecycleBound) health.RemoveCombatBuff();
             attackDamage = health.BaseDamage;
             if (!health.IsLifecycleBound) nextAttackTime = 0;
@@ -103,34 +106,38 @@ namespace SmallArena.Networking
         private void DamageChanged(int previous, int current) => OnDamageChanged?.Invoke(current);
 
         [Server] internal ShotRejection PerformShot(float aimX, float aimZ, out ShotOutcome outcome)
-            => PerformAimedShot(aimX, aimZ, 0, out outcome);
+            => PerformAimedShot(aimX, 0f, aimZ, 0, out outcome);
         [Server] internal ShotRejection PerformAimedShot(float aimX, float aimZ, float aimDistance, out ShotOutcome outcome)
+            => PerformAimedShot(aimX, 0f, aimZ, aimDistance, out outcome);
+        [Server] internal ShotRejection PerformAimedShot(float aimX, float aimY, float aimZ, float aimDistance, out ShotOutcome outcome)
         {
             LastExecution = default;
             outcome = ShotOutcome.Rejected;
             if (!isActiveAndEnabled) return ShotRejection.NotPlaying;
             if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return ShotRejection.InvalidAim;
-            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, aimZ, aimDistance, out outcome);
+            var clampedY = Ballistics.Finite(aimY) ? Mathf.Clamp(aimY, -0.6f, 0.6f) : 0f;
+            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, clampedY, aimZ, aimDistance, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(aimX, aimZ, out var dx, out var dz)) return ShotRejection.InvalidAim;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
             var origin = transform.position + ShotMuzzleOffset;
             facingDirection = new Vector3(dx, 0, dz);
             transform.rotation = Quaternion.LookRotation(facingDirection);
+            var rayDirection = new Vector3(dx, clampedY, dz).normalized;
             if (WeaponProfile.Windup(executingKind) > 0)
             {
-                LastExecution = ResolveExecution(origin, origin + facingDirection * executingRange, null, ShotOutcome.Missed, 0);
+                LastExecution = ResolveExecution(origin, origin + rayDirection * executingRange, null, ShotOutcome.Missed, 0);
                 var scheduled = LastExecution; scheduled.ContactAt = NetworkTime.time + WeaponProfile.Windup(executingKind);
                 LastExecution = scheduled; pendingDamage = executingDamage; pendingRange = executingRange;
                 pendingLegacy = false;
                 outcome = ShotOutcome.None; return ShotRejection.None;
             }
-            var hit = CombatRaycastTrace.Trace(transform, origin, facingDirection, executingRange);
+            var hit = CombatRaycastTrace.Trace(transform, origin, rayDirection, executingRange);
             var target = hit.Collider != null ? hit.Collider.GetComponentInParent<NetworkHealth>() : null;
             var validTarget = target != null && target != health && target.isServer && target.IsLifecycleBound
                 && target.SessionId == health.SessionId && target.LifeId > 0 && target.CanBeDamaged;
             outcome = !hit.Contact ? ShotOutcome.Missed : validTarget ? ShotOutcome.Hit : ShotOutcome.Blocked;
-            LastExecution = ResolveExecution(origin, hit.Point, validTarget ? target : null, outcome, executingDamage);
+            LastExecution = ResolveExecution(origin, hit.Point, validTarget ? target : null, outcome, executingDamage, rayDirection);
             outcome = ToShotOutcome(LastExecution.Outcome);
             return ShotRejection.None;
         }
@@ -183,7 +190,9 @@ namespace SmallArena.Networking
             if (NetworkTime.time < value.ContactAt) return;
             pendingAttack = default;
             var origin = transform.position + ShotMuzzleOffset;
+            var rayDirection = new Vector3(value.ImpactX - value.OriginX, value.ImpactY - value.OriginY, value.ImpactZ - value.OriginZ).normalized;
             var direction = new Vector3(value.ImpactX - value.OriginX, 0, value.ImpactZ - value.OriginZ).normalized;
+            if (rayDirection.sqrMagnitude < .000001f) rayDirection = direction;
             if (pendingLegacy)
             {
                 var center = origin + direction * Offset.z;
@@ -201,7 +210,7 @@ namespace SmallArena.Networking
                         || Physics.Linecast(origin, collider.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
                     var push = victim.transform.position - transform.position; push.y = 0;
                     if (push.sqrMagnitude < .000001f) push = direction;
-                    var hitResult = ResolveExecution(origin, collider.bounds.center, victim, ShotOutcome.Hit, pendingDamage, push);
+                    var hitResult = ResolveExecution(origin, collider.bounds.center, victim, ShotOutcome.Hit, pendingDamage, push, value.Kind, false, value.StageIndex);
                     if (hitResult.Damage > 0) result = hitResult;
                 }
                 result.Sequence = value.Sequence; result.BindingGeneration = value.BindingGeneration; result.Kind = value.Kind;
@@ -210,7 +219,7 @@ namespace SmallArena.Networking
                 if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
                 return;
             }
-            var hit = CombatRaycastTrace.Trace(transform, origin, direction, pendingRange);
+            var hit = CombatRaycastTrace.Trace(transform, origin, rayDirection, pendingRange);
             var target = hit.Collider != null ? hit.Collider.GetComponentInParent<NetworkHealth>() : null;
             value.OriginX = origin.x; value.OriginY = origin.y; value.OriginZ = origin.z;
             value.Damage = pendingDamage;
@@ -222,7 +231,7 @@ namespace SmallArena.Networking
             var validTarget = IsPendingTarget(target, value);
             PublishImpact(value, hit.Point, validTarget ? target : null, hit.Contact && !validTarget, impulseDirection);
         }
-        public override void OnStopServer() { health.OnLifecycleChanged -= InvalidatePending; pendingAttack = default; pendingTargetLives.Clear(); attackPoseUntil = 0; }
-        private void OnDisable() { if (isServer) { pendingAttack = default; pendingTargetLives.Clear(); } attackPoseUntil = 0; }
+        public override void OnStopServer() { health.OnLifecycleChanged -= InvalidatePending; pendingAttack = default; pendingTargetLives.Clear(); attackPoseUntil = 0; ClearThrowCharge(); }
+        private void OnDisable() { if (isServer) { pendingAttack = default; pendingTargetLives.Clear(); ClearThrowCharge(); } attackPoseUntil = 0; }
     }
 }
