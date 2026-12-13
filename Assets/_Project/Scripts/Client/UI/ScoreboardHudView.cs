@@ -17,6 +17,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private GameObject panel = null;
         [SerializeField] private TextMeshProUGUI rowsText = null;
         private InGameMenuController menu;
+        private MatchStandingsTable table;
         private GameObject kdPanel;
         private TextMeshProUGUI kdText;
         private IMatchHudState lastState;
@@ -27,7 +28,13 @@ namespace SmallArena.Client.UI
         public string RowsText => rowsText.text;
         public bool LocalKdVisible => kdPanel != null && kdPanel.activeSelf;
         public string LocalKdText => kdText != null ? kdText.text : "";
-        private void Awake() => menu = FindAnyObjectByType<InGameMenuController>();
+        private void Awake()
+        {
+            menu = FindAnyObjectByType<InGameMenuController>();
+            var heading = panel.transform.Find("Heading")?.GetComponent<TMP_Text>();
+            if (heading == null) foreach (var label in panel.GetComponentsInChildren<TMP_Text>(true)) if (label.name == "Heading") { heading = label; break; }
+            if (heading != null) { heading.text = "MATCH SCOREBOARD"; table = MatchStandingsTable.Ensure(panel, heading, rowsText); }
+        }
         private void OnEnable() => EnsureKdHud();
         private void OnDestroy()
         {
@@ -44,7 +51,8 @@ namespace SmallArena.Client.UI
             rect.sizeDelta = new Vector2(360f, 64f);
             var bg = kdPanel.GetComponent<Image>();
             bg.color = new Color(PocketArenaStyle.Surface.r, PocketArenaStyle.Surface.g, PocketArenaStyle.Surface.b, 0.92f);
-            bg.sprite = PocketArenaStyle.Rounded;
+            bg.sprite = null;
+            PocketArenaStyle.EnsureBorder(kdPanel, PocketArenaStyle.Border);
             bg.type = Image.Type.Sliced;
             bg.raycastTarget = false;
 
@@ -82,6 +90,7 @@ namespace SmallArena.Client.UI
                 rowsText.text = FormatRows(state.Scores, state.DisplayNameFor);
             }
 
+            if (show && table != null) table.Render(state);
             EnsureKdHud();
             kdPanel.SetActive(activeMatch);
             if (!activeMatch) return;

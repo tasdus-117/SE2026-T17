@@ -63,6 +63,26 @@ namespace SmallArena.Tools
             foreach (var path in new[] { "Assets/_Project/Scenes/Arena_MVP.unity", "Assets/_Project/Prefabs/UI/NetworkHUD.prefab", "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab" })
                 File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
         }
+        public static void UpgradeUiParity()
+        {
+            UpgradeRoomHud(); MenuPrefab();
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/Arena_MVP.unity");
+            foreach (var view in Object.FindObjectsByType<InGameMenuView>(FindObjectsInactive.Include)) view.EnsureDesignSystem();
+            EditorSceneManager.SaveScene(scene);
+            const string serverPath = "Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab";
+            var server = PrefabUtility.LoadPrefabContents(serverPath);
+            foreach (var component in server.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (component == null || component.GetType().Name != "ServerMatchLifecycleController") continue;
+                var serialized = new SerializedObject(component);
+                serialized.FindProperty("matchDurationSeconds").doubleValue = 60;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            PrefabUtility.SaveAsPrefabAsset(server, serverPath); PrefabUtility.UnloadPrefabContents(server);
+            AssetDatabase.SaveAssets();
+            foreach (var path in new[] { serverPath, "Assets/_Project/Scenes/Arena_MVP.unity", "Assets/_Project/Prefabs/UI/NetworkHUD.prefab", "Assets/_Project/Prefabs/UI/InGameMenu.prefab", "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab" })
+                File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
         public static void UpgradeSaMenu()
         {
             var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/MainMenu.unity");
@@ -140,7 +160,11 @@ namespace SmallArena.Tools
         private static void OnlineMenu(InGameMenuView view)
         {
             var pause = Field<GameObject>(view, "pausePanel").transform;
-            Bind(view, "pauseHint", Label(pause, "PauseHint", "", 510, 380, 900, 150, 22));
+            var hint = Field<TMP_Text>(view, "pauseHint");
+            if (hint == null) { hint = Label(pause, "PauseHint", "", 510, 380, 900, 150, 22); Bind(view, "pauseHint", hint); }
+            foreach (var text in pause.GetComponentsInChildren<TMP_Text>(true))
+                if (text.name == "PauseHint" && text != hint) Object.DestroyImmediate(text.gameObject);
+            hint.text = ""; hint.gameObject.SetActive(false);
         }
         private static Transform Find(Transform root, string name) => root == null ? null : root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
         private static T Field<T>(Object owner, string name) where T : Object => new SerializedObject(owner).FindProperty(name).objectReferenceValue as T;
@@ -437,8 +461,17 @@ namespace SmallArena.Tools
         {
             foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
             var local = Find(root, "LocalHealthPanel"); Rect(local, 48, 870, 480, 162);
-            TextAt(local, "HealthText", 24, 12, 432, 54, 36);
-            Rect(Find(local, "HealthBar"), 24, 78, 432, 20);
+            var backing = local.GetComponent<Image>(); backing.sprite = null; backing.color = PocketArenaStyle.Header;
+            PocketArenaStyle.EnsureBorder(local.gameObject, PocketArenaStyle.Border);
+            TextAt(local, "HealthText", 24, 12, 330, 54, 36);
+            Rect(Find(local, "HealthBar"), 24, 78, 330, 20);
+            var badge = Panel(local, "EquippedWeaponBadge", 374, 32, 82, 82, PocketArenaStyle.Surface);
+            badge.GetComponent<Image>().sprite = null; PocketArenaStyle.EnsureBorder(badge.gameObject, PocketArenaStyle.Border);
+            var icon = Find(badge, "WeaponIcon");
+            if (icon == null) { icon = new GameObject("WeaponIcon", typeof(RectTransform), typeof(Image)).transform; icon.SetParent(badge, false); }
+            Rect(icon, 9, 9, 64, 64); var graphic = icon.GetComponent<Image>(); graphic.preserveAspect = true; graphic.raycastTarget = false;
+            graphic.color = Color.white; graphic.type = Image.Type.Simple; graphic.sprite = WeaponIconCatalog.Load(WeaponIconCatalog.FistKey);
+            Bind(root.GetComponent<NetworkHealthHUD>(), "weaponIcon", graphic);
             TextAt(local, "NetworkDamageText", 24, 112, 432, 34, 26);
             var lifecycle = root.GetComponent<MatchLifecycleHudView>();
             var boundClock = lifecycle != null ? Field<TMP_Text>(lifecycle, "clockText") : null;
@@ -501,7 +534,11 @@ namespace SmallArena.Tools
                 ButtonAt(retBtn, 60, 580, 620, 84, true); PocketArenaStyle.SaButton(retBtn, true);
                 ButtonAt(leaveBtn, 820, 580, 620, 84); PocketArenaStyle.CancelButton(leaveBtn); Modal(result.gameObject);
             }
+            MatchStandingsTable.Ensure(board.gameObject, Find(board, "Heading").GetComponent<TMP_Text>(), Find(board, "Rows").GetComponent<TMP_Text>());
+            MatchStandingsTable.Ensure(result.gameObject, Find(result, "ResultHeader").GetComponent<TMP_Text>(), Find(result, "Standings").GetComponent<TMP_Text>(), Find(result, "LobbyCountdown").GetComponent<TMP_Text>(), Find(result, "ReturnToLobby").GetComponent<Button>(), Find(result, "LeaveMatch").GetComponent<Button>());
+            root.GetComponent<KillFeedHudView>()?.EnsureLayout();
         }
+
         private static void MenuPrefab()
         {
             const string path = "Assets/_Project/Prefabs/UI/InGameMenu.prefab";
@@ -522,6 +559,7 @@ namespace SmallArena.Tools
             var result = Field<GameObject>(view, "resultPanel").transform;
             TextAt(result, "MatchResultHeader", 510, 320, 900, 100, 64);
             ButtonAt(view.ResultReturnButton, 510, 540, 900, 84, true);
+            view.EnsureDesignSystem();
             PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
         }
         private static void Arena()

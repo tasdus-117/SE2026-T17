@@ -53,10 +53,11 @@ namespace SmallArena.Networking
     public static class MatchHudRegistry
     {
         public static IMatchHudState OfflineState { get; private set; }
-        public static void RegisterOffline(IMatchHudState state) => OfflineState = state;
+        public static event Action OfflineChanged;
+        public static void RegisterOffline(IMatchHudState state) { OfflineState = state; OfflineChanged?.Invoke(); }
         public static void UnregisterOffline(IMatchHudState state)
         {
-            if (ReferenceEquals(OfflineState, state)) OfflineState = null;
+            if (ReferenceEquals(OfflineState, state)) { OfflineState = null; OfflineChanged?.Invoke(); }
         }
     }
 
@@ -112,7 +113,13 @@ namespace SmallArena.Networking
         public string LocalParticipantId => LocalHealth != null ? LocalHealth.ParticipantId : "";
         public ParticipantLifeState LocalLifeState => LocalHealth != null ? LocalHealth.LifeState : ParticipantLifeState.Alive;
         public double LocalRespawnRemainingSeconds => LocalHealth != null ? LocalHealth.RespawnRemainingSeconds : 0;
-        public string DisplayNameFor(int slotIndex) => $"Player {slotIndex + 1}";
+        public string DisplayNameFor(int slotIndex)
+        {
+            if (NetworkManager.singleton is ArenaNetworkManager manager && manager.CurrentRoom.Members != null)
+                foreach (var member in manager.CurrentRoom.Members)
+                    if (member.SlotIndex == slotIndex && !string.IsNullOrWhiteSpace(member.DisplayName)) return member.DisplayName;
+            return "Guest";
+        }
         public void RequestReplay() { }
         [Server] public void Publish(MatchSessionRuntime session, double now, double returnDeadline = 0)
         {

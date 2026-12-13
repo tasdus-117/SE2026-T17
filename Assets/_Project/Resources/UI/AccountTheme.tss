@@ -107,3 +107,40 @@
 .sa-setting-row Slider .unity-base-field__input { min-height: 24px; }
 .sa-setting-row Slider .unity-base-text-field { width: 52px; min-width: 0; }
 .sa-setting-row Slider .unity-text-field__input { min-height: 24px; padding: 2px; font-size: 12px; }
+
+/* SA-UI AuthMenu: scoped so profile/settings controls retain their own layouts. */
+.account-root { background-color: #101923; color: #F1F4F7; }
+.account-screen { flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+.account-panel { width: 460px; min-width: 0; max-width: 100%; max-height: 100%; flex-shrink: 1; background-color: #1E2C3A; border-width: 1px; border-color: #344859; border-radius: 4px; }
+.account-card { padding: 24px 28px; background-color: #1E2C3A; border-radius: 4px; }
+.account-screen .auth-showcase { display: none; }
+.account-card .account-brand, .account-card .account-title, .account-card .unity-base-field__label { color: #F1F4F7; }
+.account-card .account-subtitle, .account-card .account-helper { color: #91A3B3; }
+.account-card Button { border-radius: 4px; border-color: #344859; }
+.account-card Button:focus { border-color: #ED7657; }
+.account-card Button.btn-primary { background-color: #ED7657; color: #0B131C; opacity: 1; }
+.account-card Button.btn-primary:hover { background-color: #F48C71; }
+.account-card Button.btn-primary:active { background-color: #D65E3F; }
+.account-card Button.btn-primary:disabled { background-color: #253645; color: #91A3B3; opacity: .45; }
+.account-card Button.account-secondary { background-color: #20252B; color: #F1F4F7; }
+.account-card Button.account-secondary:hover { background-color: #2B3139; }
+.account-card Button.account-secondary:active { background-color: #171B20; }
+.account-card .account-tabs Button { background-color: #0B131C; color: #91A3B3; border-color: #344859; }
+.account-card .account-tabs Button.selected { background-color: #253645; color: #ED7657; border-color: #ED7657; }
+.account-card .unity-text-field__input, .account-card .unity-base-text-field__input { background-color: #0B131C; color: #F1F4F7; border-color: #344859; border-radius: 4px; --unity-cursor-color: #F1F4F7; --unity-selection-color: rgba(237, 118, 87, .3); }
+.account-card .unity-text-field__input:focus, .account-card .unity-base-text-field__input:focus { background-color: #253645; border-color: #ED7657; }
+.account-card .unity-text-field.invalid .unity-text-field__input, .account-card .unity-text-field.invalid .unity-base-text-field__input,
+.account-card .unity-text-field.invalid:focus .unity-text-field__input, .account-card .unity-text-field.invalid .unity-text-field__input:focus,
+.account-card .unity-text-field.invalid .unity-base-text-field__input:focus { border-color: #EF6464; }
+.account-card .account-field-error { color: #EF6464; }
+
+.account-screen .account-field-error { font-size: 11px; color: #EF6464; }
+
+.account-root .account-card TextField.unity-text-field:focus > .unity-text-field__input,
+.account-root .account-card TextField.unity-text-field > .unity-text-field__input:focus,
+.account-root .account-card TextField.unity-text-field > .unity-base-text-field__input:focus { border-color: #ED7657; }
+.account-root .account-card TextField.unity-text-field.invalid > .unity-text-field__input,
+.account-root .account-card TextField.unity-text-field.invalid > .unity-base-text-field__input,
+.account-root .account-card TextField.unity-text-field.invalid:focus > .unity-text-field__input,
+.account-root .account-card TextField.unity-text-field.invalid > .unity-text-field__input:focus,
+.account-root .account-card TextField.unity-text-field.invalid > .unity-base-text-field__input:focus { border-color: #EF6464; }

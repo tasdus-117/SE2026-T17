@@ -31,6 +31,7 @@ namespace SmallArena.Client.UI
         {
             if (styled || pausePanel == null) return;
             styled = true;
+            if (pauseHint != null) { pauseHint.text = ""; pauseHint.gameObject.SetActive(false); }
 
             var bg = pausePanel.GetComponent<Image>();
             if (bg != null) bg.color = new Color(0.04f, 0.07f, 0.11f, 0.88f);
@@ -136,8 +137,7 @@ namespace SmallArena.Client.UI
         {
             EnsureDesignSystem();
             if (pauseHint == null) return;
-            var hint = SessionUiText.LeaveHint(mode, lanHost, true, dedicatedServer);
-            pauseHint.text = hint ?? "";
+            pauseHint.text = "";
             pauseHint.gameObject.SetActive(!string.IsNullOrWhiteSpace(pauseHint.text));
         }
 

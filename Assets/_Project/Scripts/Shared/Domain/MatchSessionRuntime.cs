@@ -58,11 +58,11 @@ namespace SmallArena.Domain
 
         public static readonly MatchStageDefinition[] Stages =
         {
-            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 180, StageWeaponPolicy.None, 0, 0),
-            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 180, StageWeaponPolicy.SlipperOnly, 1.0, MaxWeaponsPerIsland),
-            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 180, StageWeaponPolicy.BroomOnly, 12.0, MaxWeaponsPerIsland),
-            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 180, StageWeaponPolicy.FishGunOnly, 12.0, MaxWeaponsPerIsland),
-            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 5 phút", 300, StageWeaponPolicy.AllWeapons, 4.0, MaxWeaponsPerIsland)
+            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 60, StageWeaponPolicy.None, 0, 0),
+            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 60, StageWeaponPolicy.SlipperOnly, 1.0, MaxWeaponsPerIsland),
+            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 60, StageWeaponPolicy.BroomOnly, 12.0, MaxWeaponsPerIsland),
+            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 60, StageWeaponPolicy.FishGunOnly, 12.0, MaxWeaponsPerIsland),
+            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 2 phút", 120, StageWeaponPolicy.AllWeapons, 4.0, MaxWeaponsPerIsland)
         };
 
         public static MatchStageDefinition ForStage(int index)
@@ -408,8 +408,11 @@ namespace SmallArena.Domain
         {
             var official = MatchStageRules.ForStage(index).DurationSeconds;
             if (StageCount <= 1) return Configuration.MatchDurationSeconds;
-            if (Math.Abs(Configuration.MatchDurationSeconds - 180.0) < 1e-9) return official;
-            return Configuration.MatchDurationSeconds * (official / 180.0);
+            var baseDuration = MatchStageRules.ForStage(0).DurationSeconds;
+            // Existing authored 180s defaults still select official stage durations.
+            if (Math.Abs(Configuration.MatchDurationSeconds - 180.0) < 1e-9
+                || Math.Abs(Configuration.MatchDurationSeconds - baseDuration) < 1e-9) return official;
+            return Configuration.MatchDurationSeconds * (official / baseDuration);
         }
         private void AdvanceOrEndStage(double now)
         {

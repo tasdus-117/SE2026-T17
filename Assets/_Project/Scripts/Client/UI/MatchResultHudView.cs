@@ -19,6 +19,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private Button returnButton = null;
         [SerializeField] private Button leaveButton = null;
         private InGameMenuController menu;
+        private MatchStandingsTable table;
         public bool IsVisible => panel.activeSelf;
         public string HeaderText => headerText.text;
         public string StandingsText => standingsText.text;
@@ -28,12 +29,7 @@ namespace SmallArena.Client.UI
         private void Awake()
         {
             menu = FindAnyObjectByType<InGameMenuController>();
-            if (panel != null)
-            {
-                var img = panel.GetComponent<Image>();
-                if (img != null) { img.color = PocketArenaStyle.Background; img.sprite = PocketArenaStyle.Angular; img.type = Image.Type.Sliced; }
-                PocketArenaStyle.EnsureBorder(panel, PocketArenaStyle.Border);
-            }
+            table = MatchStandingsTable.Ensure(panel, headerText, standingsText, countdownText, returnButton, leaveButton);
             if (returnButton != null)
             {
                 PocketArenaStyle.SaButton(returnButton, true);
@@ -86,6 +82,10 @@ namespace SmallArena.Client.UI
             var row = state.Scores.FirstOrDefault(s => s.ParticipantId == localId);
             headerText.text = state.WinnerParticipantId == localId ? "VICTORY" : $"DEFEAT — Rank #{row.Rank}";
             standingsText.text = ScoreboardHudView.FormatRows(state.Scores, state.DisplayNameFor);
+            headerText.color = string.IsNullOrEmpty(state.WinnerParticipantId) ? PocketArenaStyle.Text
+                : state.WinnerParticipantId == localId ? PocketArenaStyle.Health : PocketArenaStyle.Error;
+            if (string.IsNullOrEmpty(state.WinnerParticipantId)) headerText.text = "DRAW";
+            table.Render(state);
             var returnLabel = returnButton != null ? returnButton.GetComponentInChildren<TextMeshProUGUI>() : null;
             if (state.IsOfflineMatch)
             {

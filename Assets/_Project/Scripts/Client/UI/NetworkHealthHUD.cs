@@ -4,6 +4,8 @@ using SmallArena.Networking;
 using UnityEngine;
 using TMPro;
 using SmallArena.Domain;
+using SmallArena.Protocol;
+using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
@@ -19,6 +21,10 @@ namespace SmallArena.Client.UI
         private readonly PlayerPresentationBinding presentation = new PlayerPresentationBinding();
         public PlayerPresentationSnapshot Presentation => presentation.State;
         public string PresentationText => presentationText != null ? presentationText.text : "";
+        [SerializeField] private Image weaponIcon = null;
+        private ICombatPresentationSource weaponSource;
+        private string weaponKey;
+        public Image WeaponIcon => weaponIcon;
         private NetworkHealth source;
         private IDamageSource combat;
         public string DamageText => damageText != null ? damageText.text : "";
@@ -31,6 +37,7 @@ namespace SmallArena.Client.UI
         }
         private void OnEnable()
         {
+            MatchHudRegistry.OfflineChanged += RefreshOffline;
             presentation.Changed += PresentationChanged;
             NetworkPlayer.OnLocalPlayerSpawned += Spawned;
             NetworkPlayer.OnLocalPlayerDespawned += Despawned;
@@ -51,10 +58,20 @@ namespace SmallArena.Client.UI
             panel.SetActive(observedHealth != null);
             if (controls != null) controls.SetActive(false);
             healthView.Bind(observedHealth);
+            weaponSource = source != null ? source.GetComponent<ICombatPresentationSource>() : offline ? offlineSource as ICombatPresentationSource : null;
+            weaponKey = null;
             if (combat != null) { combat.OnDamageChanged += DamageChanged; DamageChanged(combat.CurrentDamage); }
             if (source == null) return;
             source.OnResultChanged += ResultChanged;
             ResultChanged(source.Result);
+        }
+        private void RefreshOffline() { if (!NetworkClient.active) Bind(null); }
+        private void LateUpdate()
+        {
+            if (weaponIcon == null || weaponSource == null) return;
+            var key = WeaponIconCatalog.KeyFor(weaponSource.HasEquippedWeapon, weaponSource.EquippedWeapon, weaponSource.EquippedKind);
+            if (key == weaponKey) return;
+            weaponKey = key; weaponIcon.sprite = WeaponIconCatalog.Load(key); weaponIcon.enabled = weaponIcon.sprite != null;
         }
         private void DamageChanged(int damage)
         {
@@ -83,6 +100,7 @@ namespace SmallArena.Client.UI
         }
         private void OnDisable()
         {
+            MatchHudRegistry.OfflineChanged -= RefreshOffline;
             NetworkPlayer.OnLocalPlayerSpawned -= Spawned;
             NetworkPlayer.OnLocalPlayerDespawned -= Despawned;
             Bind(null, false);

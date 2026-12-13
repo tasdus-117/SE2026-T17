@@ -48,7 +48,7 @@ namespace SmallArena.Client.UI
         {
             var seconds = (int)Math.Ceiling(Math.Max(0, remainingSeconds));
             clockText.text = $"{seconds / 60:00}:{seconds % 60:00}";
-            clockText.color = remainingSeconds > 0 && remainingSeconds <= 5 ? PocketArenaStyle.Error : PocketArenaStyle.Text;
+            clockText.color = remainingSeconds > 0 && remainingSeconds <= 10 ? PocketArenaStyle.Error : PocketArenaStyle.Text;
         }
 
         private void OnEnable() => EnsureStageBanner();
@@ -72,7 +72,8 @@ namespace SmallArena.Client.UI
             rect.sizeDelta = new Vector2(760f, 112f);
             var bg = stageBannerPanel.GetComponent<Image>();
             bg.color = new Color(PocketArenaStyle.Surface.r, PocketArenaStyle.Surface.g, PocketArenaStyle.Surface.b, 0.92f);
-            bg.sprite = PocketArenaStyle.Rounded;
+            bg.sprite = null;
+            PocketArenaStyle.EnsureBorder(stageBannerPanel, PocketArenaStyle.Border);
             bg.type = Image.Type.Sliced;
             bg.raycastTarget = false;
 
