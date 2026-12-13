@@ -540,19 +540,16 @@ internal static class ArenaLayoutVerifier
         var menuCanvasObject = mainMenu.Named("MainMenuCanvas");
         Check(Id(Field(menuController.Data, "m_GameObject")) == menuCanvasObject.Id && Number(mainMenu.Component(menuCanvasObject, "Canvas").Data, "m_RenderMode") == 0,
             "Main menu controller and overlay Canvas must be wired.");
-        foreach (var buttonName in new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "TutorialButton", "LogoutButton" })
+        Check(!mainMenu.OfType("GameObject").Any(item => Text(item.Data, "m_Name") == "TutorialButton"), "TutorialButton must be replaced by LogoutButton.");
+        foreach (var buttonName in new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" })
         {
             var owner = mainMenu.Named(buttonName);
             var button = mainMenu.OfType("MonoBehaviour").Single(item => Id(Field(item.Data, "m_GameObject")) == owner.Id && Text(Map(Field(item.Data, "m_Script")), "guid") == buttonGuid);
-            var enabled = buttonName != "TutorialButton";
-            Check(Number(button.Data, "m_Interactable") == (enabled ? 1 : 0), "Menu option interactability mismatch.");
-            if (enabled)
-            {
-                var calls = Sequence(Field(Map(Field(Map(Field(button.Data, "m_OnClick")), "m_PersistentCalls")), "m_Calls")).Select(Map).ToArray();
-                Check(calls.Length == 1 && Id(Field(calls[0], "m_Target")) == menuController.Id, "Menu button callback target is incorrect.");
-                var method = buttonName == "SinglePlayerButton" ? "OnSinglePlayerClicked" : buttonName == "MultiplayerButton" ? "OnMultiplayerClicked" : buttonName == "SettingsButton" ? "OnSettingsClicked" : "OnLogoutClicked";
-                Check(Text(calls[0], "m_MethodName") == method, "Menu button callback method is incorrect.");
-            }
+            Check(Number(button.Data, "m_Interactable") == 1, "Menu option interactability mismatch.");
+            var calls = Sequence(Field(Map(Field(Map(Field(button.Data, "m_OnClick")), "m_PersistentCalls")), "m_Calls")).Select(Map).ToArray();
+            Check(calls.Length == 1 && Id(Field(calls[0], "m_Target")) == menuController.Id, "Menu button callback target is incorrect.");
+            var method = buttonName == "SinglePlayerButton" ? "OnSinglePlayerClicked" : buttonName == "MultiplayerButton" ? "OnMultiplayerClicked" : buttonName == "SettingsButton" ? "OnSettingsClicked" : "OnLogoutClicked";
+            Check(Text(calls[0], "m_MethodName") == method, "Menu button callback method is incorrect.");
         }
         Check(mainMenu.OfType("MonoBehaviour").Count(item => Text(Map(Field(item.Data, "m_Script")), "guid") == inputModuleGuid) == 1,
             "Main menu needs one Input System UI module.");

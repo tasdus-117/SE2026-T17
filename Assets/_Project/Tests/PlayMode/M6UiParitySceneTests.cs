@@ -77,6 +77,23 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.GetComponent<MatchResultHudView>().IsVisible,Is.True);
             Assert.That(hud.GetComponent<MatchResultHudView>().ReturnButton.GetComponentInChildren<TMP_Text>().text,Is.EqualTo("Play Again"));
         }
+        [UnityTest] public IEnumerator MainMenu_ReplacesTutorialWithLogoutButtonInNavigationStack()
+        {
+            yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
+            var buttons=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include);
+            Assert.That(buttons.Any(b=>b.name=="TutorialButton"),Is.False);
+            Assert.That(buttons.Any(b=>b.GetComponentInChildren<TMP_Text>(true)?.text?.IndexOf("Tutorial",System.StringComparison.OrdinalIgnoreCase)>=0),Is.False);
+            var logout=buttons.Single(b=>b.name=="LogoutButton");
+            var single=buttons.Single(b=>b.name=="SinglePlayerButton");
+            Assert.That(logout.gameObject.activeInHierarchy,Is.True);
+            Assert.That(logout.interactable,Is.True);
+            Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
+            Assert.That(logout.onClick.GetPersistentEventCount(),Is.GreaterThan(0));
+            Assert.That(logout.onClick.GetPersistentMethodName(0),Is.EqualTo("OnLogoutClicked"));
+            var logoutRect=(RectTransform)logout.transform; var singleRect=(RectTransform)single.transform;
+            Assert.That(logoutRect.anchorMin.x,Is.EqualTo(singleRect.anchorMin.x).Within(0.01f));
+            Assert.That(logoutRect.anchorMax.y,Is.LessThan(singleRect.anchorMin.y));
+        }
     }
     public sealed class M6UiParityGraphicalTests
     {
@@ -103,6 +120,25 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(PocketArenaStyle.Error));
                 field.RemoveFromClassList("invalid");
             }
+            if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
+            yield return null;
+        }
+        [UnityTest] public IEnumerator MainMenu_LogoutClearsSessionAndNavigatesToAuthMenu()
+        {
+            Assert.That(ClientAccountRuntime.CanCreateAccountView,Is.True,"Run this graphical fixture without -batchmode/-nographics.");
+            var runtime=ClientAccountRuntime.EnsureForMenu();
+            runtime.Store.EnterGuestMode();
+            yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null; yield return null;
+            var logout=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="LogoutButton");
+            Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
+            Assert.That(GameObject.Find("TutorialButton"),Is.Null);
+            logout.onClick.Invoke();
+            var deadline=Time.realtimeSinceStartup+5f;
+            while(SceneManager.GetActiveScene().name!="AuthMenu" && Time.realtimeSinceStartup<deadline) yield return null;
+            Assert.That(runtime.Store.IsGuestMode,Is.False);
+            Assert.That(runtime.Store.IsAuthenticated,Is.False);
+            Assert.That(runtime.Store.Current,Is.Null);
+            Assert.That(SceneManager.GetActiveScene().name,Is.EqualTo("AuthMenu"));
             if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
             yield return null;
         }

@@ -97,6 +97,9 @@ namespace SmallArena.Tools
             var settings = Find(controller.transform, "SettingsButton").GetComponent<Button>();
             if (settings.onClick.GetPersistentEventCount() == 0)
                 UnityEditor.Events.UnityEventTools.AddPersistentListener(settings.onClick, controller.OnSettingsClicked);
+            var logout = Find(controller.transform, "LogoutButton").GetComponent<Button>();
+            if (logout.onClick.GetPersistentEventCount() == 0)
+                UnityEditor.Events.UnityEventTools.AddPersistentListener(logout.onClick, controller.OnLogoutClicked);
             UpgradeCharacterStage();
         }
         private static void UpgradeCharacterStage()
@@ -252,7 +255,6 @@ namespace SmallArena.Tools
             Find(menu, "Subtitle").GetComponent<TMP_Text>().color = PocketArenaStyle.Muted;
             TextAt(menu, "Hint", 116, 870, 770, 72, 28, "Solo vs bot  /  Up to 4 players");
             var accent = Find(menu, "Accent"); if (accent != null) accent.gameObject.SetActive(false);
-            var tutorial = Find(menu, "TutorialButton"); if (tutorial != null) tutorial.gameObject.SetActive(false);
             ButtonAt(Find(menu, "SinglePlayerButton").GetComponent<Button>(), 120, 500, 480, 76);
             ButtonAt(Find(menu, "MultiplayerButton").GetComponent<Button>(), 120, 592, 480, 76);
             ButtonAt(Find(menu, "LogoutButton").GetComponent<Button>(), 120, 776, 480, 76);
