@@ -332,6 +332,7 @@ namespace SmallArena.Tools
             TextAt(panel, "PublicRoomTitle", 684, 408, 800, 80, 40);
             Bind(view, "listTitle", Find(panel, "PublicRoomTitle").GetComponent<TextMeshProUGUI>());
             ButtonAt(view.RefreshButton, 1560, 411, 237, 78);
+            PocketArenaStyle.CancelButton(view.RefreshButton);
             var viewport = Find(panel, "RoomListViewport"); Rect(viewport, 645, 510, 1191, 408);
             var empty = Find(panel, "NoRoomsLabel"); Rect(empty, 42, 275, 1107, 100); empty.GetComponent<TMP_Text>().fontSize = 30;
             empty.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;

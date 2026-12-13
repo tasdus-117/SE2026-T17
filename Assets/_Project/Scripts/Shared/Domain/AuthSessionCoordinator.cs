@@ -26,7 +26,7 @@ namespace SmallArena.Domain
         private static string MessageFor(int status, string code)
         {
             if (status == 401) return "Session expired or credentials invalid. Please sign in.";
-            if (code == "no_available_rooms") return "No rooms available. Try Create Room again later.";
+            if (code == "no_available_rooms") return "No dedicated rooms available. Try Create Room again later.";
             if (code == "active_room_quota") return "A room or reservation is already active. Leave the room or wait up to 30s before retrying.";
             if (code == "username_unavailable") return "Username is already in use.";
             if (status == 429) return "Too many attempts. Please wait before retrying.";

@@ -185,6 +185,8 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(reservedErr, Does.Contain("reserved"));
                     Assert.That(kb.TrySetBinding(up, "<Keyboard>/space", out var conflictErr), Is.False);
                     Assert.That(conflictErr, Does.Contain("Jump"));
+                    Assert.That(kb.TrySetBinding(jump, "<Keyboard>/rightShift", out var aliasError), Is.False);
+                    Assert.That(aliasError, Does.Contain("Sprint"));
                     Assert.That(kb.GetEffectivePath(up), Is.EqualTo("<Keyboard>/w"));
                     Assert.That(kb.TrySetBinding(up, "<Keyboard>/i", out var okErr), Is.True, okErr);
                     Assert.That(kb.GetEffectivePath(up), Is.EqualTo("<Keyboard>/i"));
@@ -207,6 +209,53 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(WeaponIconCatalog.KeyFor(true, SmallArena.Domain.WeaponMode.Melee, SmallArena.Domain.WeaponKind.Slipper), Is.EqualTo(WeaponIconCatalog.SlipperKey));
             Assert.That(WeaponIconCatalog.KeyFor(true, SmallArena.Domain.WeaponMode.Melee, SmallArena.Domain.WeaponKind.Broom), Is.EqualTo(WeaponIconCatalog.BroomKey));
             Assert.That(WeaponIconCatalog.KeyFor(true, SmallArena.Domain.WeaponMode.Ranged, SmallArena.Domain.WeaponKind.FishGun), Is.EqualTo(WeaponIconCatalog.FishGunKey));
+        }
+        [UnityTest]
+        public IEnumerator InteractiveAttackRebind_CapturesAndPersistsRightMouseButton()
+        {
+            var prefix = "SettingsUiTests.Mouse." + Guid.NewGuid().ToString("N") + ".";
+            var mouse = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            var attack = Array.Find(ClientKeybindService.Entries, e => e.Id == "attack");
+            try
+            {
+                using (var keys = new ClientKeybindService(prefix))
+                {
+                    var complete = false;
+                    keys.StartInteractiveRebind(attack, (ok, error) => { Assert.That(ok, Is.True, error); complete = true; });
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse, new UnityEngine.InputSystem.LowLevel.MouseState().WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Right));
+                    UnityEngine.InputSystem.InputSystem.Update();
+                    var deadline = Time.realtimeSinceStartup + 5;
+                    while (!complete && Time.realtimeSinceStartup < deadline) yield return null;
+                    Assert.That(complete, Is.True); Assert.That(keys.GetEffectivePath(attack), Is.EqualTo("<Mouse>/rightButton"));
+                }
+                using (var saved = new ClientKeybindService(prefix)) Assert.That(saved.GetEffectivePath(attack), Is.EqualTo("<Mouse>/rightButton"));
+            }
+            finally { UnityEngine.InputSystem.InputSystem.RemoveDevice(mouse); PlayerPrefs.DeleteKey(prefix + "Keybinds"); PlayerPrefs.Save(); }
+        }
+        [UnityTest]
+        public IEnumerator Escape_CancelsRebindWithoutClosingSettings_UntilNextPress()
+        {
+            yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
+            var menu = Object.FindAnyObjectByType<MainMenuController>();
+            var overlay = menu.gameObject.AddComponent<SettingsOverlayView>();
+            var graphical = ClientAccountRuntime.CanCreateAccountView;
+            if (graphical) { Assert.That(overlay.Show(), Is.True); overlay.SelectTab("Keybind"); }
+            var keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            var keys = ClientKeybindService.Shared;
+            try
+            {
+                keys.StartInteractiveRebind(Array.Find(ClientKeybindService.Entries, e => e.Id == "jump"), (ok, error) => Assert.That(ok, Is.False));
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                UnityEngine.InputSystem.InputSystem.Update();
+                Assert.That(keys.IsRebinding, Is.False); Assert.That(keys.WasRebindCancelledThisFrame, Is.True);
+                overlay.SendMessage("Update"); if (graphical) Assert.That(overlay.IsVisible, Is.True);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                UnityEngine.InputSystem.InputSystem.Update(); yield return null;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                UnityEngine.InputSystem.InputSystem.Update(); overlay.SendMessage("Update");
+                Assert.That(overlay.IsVisible, Is.False);
+            }
+            finally { keys.CancelRebind(); overlay.Close(); UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard); }
         }
     }
 }

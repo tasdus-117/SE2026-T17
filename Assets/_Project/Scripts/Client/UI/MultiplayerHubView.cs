@@ -242,7 +242,8 @@ namespace SmallArena.Client.UI
                 : online ? "No rooms found\nUse Create Room to start playing." : "No rooms found\nUse Host Room to start playing.";
             statusText.text = state.Status.Length > 0 ? state.Status
                 : state.ListStatus + (state.IsRefreshing ? (state.ListStatus.Length == 0 ? "" : "  ") + "Refreshing rooms..." : "");
-            statusText.color = state.ListStatus.Length > 0 ? PocketArenaStyle.Error : PocketArenaStyle.Muted;
+            statusText.gameObject.SetActive(true);
+            statusText.color = !state.Busy && (state.Status.Length > 0 || state.ListStatus.Length > 0) ? PocketArenaStyle.Error : PocketArenaStyle.Muted;
             hostButton.interactable = roomCodeInput.interactable = !state.Busy;
             refreshButton.interactable = !state.Busy;
             UpdateCodeJoinInteractable(state.Busy);
@@ -494,9 +495,9 @@ namespace SmallArena.Client.UI
             if (refreshButton != null)
             {
                 SaMenuLayout.Anchor(refreshButton.transform, 0.83f, 0.298f, 0.945f, 0.355f);
-                PocketArenaStyle.SaButton(refreshButton, false);
+                PocketArenaStyle.CancelButton(refreshButton);
                 PocketArenaStyle.EnsureBorder(refreshButton.gameObject, PocketArenaStyle.Border);
-                SetButtonLabel(refreshButton, "REFRESH", 18f, PocketArenaStyle.Text);
+                SetButtonLabel(refreshButton, "Refresh", 18f, PocketArenaStyle.Text);
             }
 
             // Column headers (ROOM / HOST | PLAYERS | STATUS | ACTION)

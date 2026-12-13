@@ -64,6 +64,11 @@ namespace SmallArena.Networking
                 cancelAuthenticatedRoomRequest = null;
                 if (failure != RoomJoinFailureReason.None) { DirectoryFailed(failure, true); return; }
                 try { JoinDedicatedRoom(room.Endpoint(), room.ownerKey, room.admissionTicket, room.allocationGeneration); }
+                catch (Exception error) when (error is InvalidOperationException || error is ArgumentException || error is System.Net.Sockets.SocketException)
+                {
+                    if (NetworkClient.active) StopClient();
+                    DirectoryFailed(RoomJoinFailureReason.ServiceUnavailable);
+                }
                 finally { room.ownerKey = room.admissionTicket = null; }
             });
             if (pendingDirectoryAction && !NetworkClient.active) cancelAuthenticatedRoomRequest = cancel;

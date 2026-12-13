@@ -93,6 +93,11 @@
 .account-tabs Button.selected { background-color: var(--sa-bg-card-hover); color: var(--sa-accent-coral); border-color: var(--sa-accent-coral); }
 .account-card .unity-text-field__input, .account-card .unity-base-text-field__input { border-radius: var(--sa-radius-input); background-color: var(--sa-bg-card); border-color: var(--sa-border); }
 .account-card .unity-text-field__input:focus, .account-card .unity-base-text-field__input:focus { border-color: var(--sa-accent-coral); background-color: var(--sa-bg-card-hover); }
+.account-card .unity-text-field.invalid .unity-text-field__input,
+.account-card .unity-text-field.invalid .unity-base-text-field__input,
+.account-card .unity-text-field.invalid:focus .unity-text-field__input,
+.account-card .unity-text-field.invalid .unity-text-field__input:focus,
+.account-card .unity-text-field.invalid .unity-base-text-field__input:focus { border-color: var(--sa-accent-danger); }
 .showcase-status { color: var(--sa-text-muted); background-color: var(--sa-bg-header); border-color: var(--sa-border); border-radius: var(--sa-radius-input); }
 .profile-nameplate:hover { border-color: var(--sa-text-muted); }
 .profile-nameplate:focus, .profile-nameplate .unity-text-field__input:focus, .profile-nameplate .unity-base-text-field__input:focus { border-color: var(--sa-accent-coral); }

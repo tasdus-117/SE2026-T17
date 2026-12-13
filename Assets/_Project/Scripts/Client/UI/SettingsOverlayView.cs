@@ -71,6 +71,7 @@ namespace SmallArena.Client.UI
         {
             if (!IsVisible || Keyboard.current == null || !Keyboard.current.escapeKey.wasPressedThisFrame) return;
             if (IsRebinding) { keybinds.CancelRebind(); return; }
+            if (keybinds.WasRebindCancelledThisFrame) return;
             Close();
         }
 

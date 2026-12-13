@@ -91,7 +91,7 @@ namespace SmallArena.Input
         {
             held = false;
             if (!CanCollectGameplayInput || PointerOverUI()) return false;
-            held = (punch != null && punch.IsPressed()) || (Mouse.current != null && Mouse.current.leftButton.isPressed);
+            held = punch != null && punch.IsPressed();
             return true;
         }
 

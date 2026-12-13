@@ -215,6 +215,60 @@ namespace SmallArena.Tests.PlayMode
                 }
             }
         }
+        [UnityTest]
+        public IEnumerator RawLegacyAndTruncatedAdmissions_RejectWithoutLoggingSecrets()
+        {
+            yield return Boot();
+            const string ownerSecret = "CANARY_OWNER_SECRET_999", ticketSecret = "CANARY_TICKET_SECRET_888";
+            var logs = new System.Text.StringBuilder();
+            Application.LogCallback capture = (message, stack, kind) => logs.Append(message).Append(stack);
+            Application.logMessageReceived += capture;
+            try
+            {
+                for (var sample = 0; sample < 6; sample++)
+                {
+                    var id = 50 + sample; transport.ConnectResumeVirtual(id);
+                    yield return Until(() => NetworkServer.connections.ContainsKey(id));
+                    using (var writer = NetworkWriterPool.Get())
+                    {
+                        var owner = sample < 3;
+                        if (sample == 2 || sample == 5) writer.WriteByte(255);
+                        else if (owner)
+                        {
+                            if (sample == 1) writer.Write(LobbyAdmissionRequest.CurrentVersion);
+                            writer.Write(RoomOwnerClaim.ContractVersion); writer.WriteString(manager.RoomInstanceId);
+                            writer.WriteString(Guid.NewGuid().ToString("N")); writer.WriteString(ownerSecret); writer.WriteString(ticketSecret);
+                            if (sample == 0) writer.Write((ulong)7); // Actual legacy shape omits the leading gameplay protocol.
+                        }
+                        else
+                        {
+                            writer.Write(sample == 3 ? 7 : LobbyAdmissionRequest.CurrentVersion);
+                            writer.WriteString(manager.CurrentRoomCode); writer.WriteString(manager.RoomInstanceId); writer.WriteString(ticketSecret);
+                            if (sample == 3) writer.Write((ulong)7);
+                        }
+                        using (var reader = NetworkReaderPool.Get(writer.ToArraySegment()))
+                        {
+                            object request = owner ? (object)reader.Read<DedicatedRoomAdmissionRequest>() : reader.Read<LobbyAdmissionRequest>();
+                            typeof(ArenaNetworkManager).GetMethod(owner ? "ReceiveDedicatedAdmission" : "ReceiveRoomAdmission",
+                                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                                .Invoke(manager, new[] { (object)NetworkServer.connections[id], request });
+                            Assert.That(reader.Remaining, Is.Zero);
+                        }
+                    }
+                    yield return Until(() => transport.RejectionTo(id) != null);
+                    Assert.That(transport.RejectionTo(id), Does.Contain("incompatible client"));
+                }
+                Assert.That(consumes, Is.Zero); Assert.That(server.Room.Count, Is.Zero);
+                var output = logs.ToString();
+                foreach (var canary in new[] { ownerSecret, ticketSecret })
+                {
+                    Assert.That(output, Does.Not.Contain(canary));
+                    var hex = BitConverter.ToString(System.Text.Encoding.UTF8.GetBytes(canary)).Replace("-", "");
+                    Assert.That(System.Text.RegularExpressions.Regex.Replace(output.ToUpperInvariant(), "[^0-9A-F]", ""), Does.Not.Contain(hex));
+                }
+            }
+            finally { Application.logMessageReceived -= capture; }
+        }
     }
 }
 #endif

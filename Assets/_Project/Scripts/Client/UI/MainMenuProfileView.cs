@@ -50,7 +50,12 @@ namespace SmallArena.Client.UI
             nameField = new TextField("DISPLAY NAME") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
             plate.Add(nameField);
             feedback = new Label { name = "DisplayNameFeedback", enableRichText = false }; feedback.AddToClassList("profile-feedback"); plate.Add(feedback);
-            nameField.RegisterValueChangedCallback(_ => { feedback.text = ""; feedback.RemoveFromClassList("sa-saved"); savedUntil = 0; nameField.RemoveFromClassList("invalid"); });
+            nameField.RegisterValueChangedCallback(e =>
+            {
+                // Caption Label changes also bubble through TextField when Refresh changes its read-only caption.
+                if (e.target != nameField) return;
+                feedback.text = ""; feedback.RemoveFromClassList("sa-saved"); savedUntil = 0; nameField.RemoveFromClassList("invalid");
+            });
             nameField.RegisterCallback<FocusOutEvent>(_ => Save());
             nameField.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Return) { Save(); e.StopPropagation(); } });
             runtime.Store.Changed += QueueRefresh; Refresh();

@@ -51,6 +51,8 @@ namespace SmallArena.Client
 
         public event Action Changed;
         public bool IsRebinding => activeRebind != null;
+        private int cancelledFrame = -1;
+        public bool WasRebindCancelledThisFrame => cancelledFrame == Time.frameCount;
 
         public ClientKeybindService(string preferencePrefix, InputActionAsset template = null)
         {
@@ -121,18 +123,18 @@ namespace SmallArena.Client
                 error = "That key is reserved for menu or display navigation.";
                 return false;
             }
-            foreach (var other in Entries)
-            {
-                if (other.Id == entry.Id) continue;
-                if (string.Equals(NormalizePath(GetEffectivePath(other)), normalized, StringComparison.OrdinalIgnoreCase))
-                {
-                    error = $"Already bound to {other.Label}. Choose another key or cancel.";
-                    return false;
-                }
-            }
             var action = FindAction(entry.ActionName);
             var idx = ResolveBindingIndex(action, entry);
             if (action == null || idx < 0) { error = "Action not found."; return false; }
+            foreach (var other in workingAsset.FindActionMap("Gameplay").actions)
+            {
+                for (var i = 0; i < other.bindings.Count; i++)
+                {
+                    if (other == action && i == idx || other.bindings[i].isComposite) continue;
+                    if (string.Equals(NormalizePath(other.bindings[i].effectivePath), normalized, StringComparison.OrdinalIgnoreCase))
+                    { error = $"Already bound to {other.name}. Choose another key or cancel."; return false; }
+                }
+            }
             action.ApplyBindingOverride(idx, normalized);
             SaveOverrides();
             Changed?.Invoke();
@@ -152,10 +154,14 @@ namespace SmallArena.Client
                 .WithControlsExcluding("<Mouse>/position")
                 .WithControlsExcluding("<Mouse>/delta")
                 .WithControlsExcluding("<Mouse>/scroll")
-                .WithControlsExcluding("<Pointer>")
+                .WithControlsExcluding("<Pointer>/position")
+                .WithControlsExcluding("<Pointer>/delta")
+                .WithControlsExcluding("<Pointer>/scroll")
+                .WithControlsExcluding("<Touchscreen>")
                 .WithCancelingThrough("<Keyboard>/escape")
                 .OnCancel(op =>
                 {
+                    cancelledFrame = Time.frameCount;
                     FinishRebind(op, action, idx, previousOverride, revert: true);
                     completed?.Invoke(false, "Rebind canceled.");
                 })

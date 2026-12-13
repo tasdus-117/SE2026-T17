@@ -207,6 +207,74 @@ namespace SmallArena.Tests.PlayMode
                 if (!ClientAccountRuntime.CanCreateAccountView) AssertNoAccountVisuals();
             }
         }
+        [UnityTest]
+        public IEnumerator RedesignedCreateRoom_RealRaycast_AllocatesAuthenticatedRoomAndShowsLobby()
+        {
+            using (var backend = new LoopbackAuthBackend())
+            {
+                manager.ConfigureOnlineDirectory(backend.Url); var account = ClientAccountRuntime.Ensure(manager);
+                var login = account.Auth.LoginAsync("player", "a long test passphrase");
+                yield return Until(() => login.IsCompleted); login.GetAwaiter().GetResult();
+                var refresh = account.Auth.RefreshAsync(); yield return Until(() => refresh.IsCompleted); refresh.GetAwaiter().GetResult();
+                var admitted = false;
+                transport.OnServerConnectedWithAddress = (id, address) =>
+                {
+                    transport.OnServerConnectedWithAddress = null;
+                    NetworkServer.Listen(4);
+                    NetworkServer.OnConnectedEvent = connection => connection.isAuthenticated = true;
+                    NetworkServer.RegisterHandler<DedicatedRoomAdmissionRequest>((connection, message) =>
+                    {
+                        Assert.That(message.ProtocolVersion, Is.EqualTo(8));
+                        Assert.That(message.Claim.RoomInstanceId, Is.EqualTo(backend.RoomId));
+                        Assert.That(message.Claim.RoomOwnerKey, Is.EqualTo(new string('o', 43)));
+                        Assert.That(message.AdmissionTicket, Is.EqualTo(new string('t', 43))); Assert.That(message.AllocationGeneration, Is.EqualTo(7));
+                        admitted = true;
+                        connection.Send(new LobbySnapshot { RoomCode = "ABC234", RoomInstanceId = backend.RoomId, LocalConnectionId = connection.connectionId,
+                            IsDedicatedServer = true, Phase = LobbyPhase.Waiting, Members = new[] { new LobbyMember { ConnectionId = connection.connectionId, IsHost = true, DisplayName = "Player" } } });
+                    });
+                    transport.OnServerConnectedWithAddress.Invoke(id, address);
+                };
+                OpenPanel(); var hub = Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+                var screen = hub.GetComponent<MultiplayerHubView>();
+                Assert.That(screen.RefreshButton.colors.normalColor, Is.EqualTo(PocketArenaStyle.Cancel));
+                yield return new WaitForSecondsRealtime(.3f); Canvas.ForceUpdateCanvases();
+                var button = screen.HostButton;
+                Assert.That(button.interactable, Is.True);
+                var point = RectTransformUtility.WorldToScreenPoint(null, button.GetComponent<RectTransform>().TransformPoint(button.GetComponent<RectTransform>().rect.center));
+                var pointer = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current) { position = point };
+                var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+                UnityEngine.EventSystems.EventSystem.current.RaycastAll(pointer, hits);
+                Assert.That(hits.Count, Is.GreaterThan(0));
+                var target = UnityEngine.EventSystems.ExecuteEvents.GetEventHandler<UnityEngine.EventSystems.IPointerClickHandler>(hits[0].gameObject);
+                Assert.That(target, Is.EqualTo(button.gameObject), "Create Room must not be covered by a decorative raycast target.");
+                UnityEngine.EventSystems.ExecuteEvents.Execute(target, pointer, UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
+                yield return Until(() => NetworkClient.active || account.LastError.Length > 0);
+                Assert.That(account.LastError, Is.Empty);
+                Assert.That(backend.AuthenticatedActions, Is.EqualTo(1)); Assert.That(backend.ValidIdempotencyKey, Is.True);
+                Assert.That(manager.networkAddress, Is.EqualTo("127.0.0.1")); Assert.That(transport.Port, Is.EqualTo(7778));
+                yield return Until(() => admitted && view.RoomVisible);
+                Assert.That(screen.Visible, Is.False);
+            }
+        }
+        [UnityTest]
+        public IEnumerator RedesignedCreateRoom_AllocationFailureIsReadableAndUnlocksWithoutHosting()
+        {
+            using (var backend = new LoopbackAuthBackend { RejectAllocations = true })
+            {
+                manager.ConfigureOnlineDirectory(backend.Url); var account = ClientAccountRuntime.Ensure(manager);
+                var login = account.Auth.LoginAsync("player", "a long test passphrase");
+                yield return Until(() => login.IsCompleted); login.GetAwaiter().GetResult();
+                OpenPanel(); var hub = Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+                var screen = hub.GetComponent<MultiplayerHubView>(); screen.HostButton.onClick.Invoke();
+                yield return Until(() => account.LastError.Length > 0);
+                yield return null;
+                Assert.That(screen.HostButton.interactable, Is.True);
+                Assert.That(screen.StatusText, Does.Contain("dedicated").IgnoreCase);
+                var status = (TMPro.TMP_Text)typeof(MultiplayerHubView).GetField("statusText", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(screen);
+                Assert.That(status.gameObject.activeInHierarchy, Is.True); Assert.That(status.color.a, Is.GreaterThan(.9f));
+                Assert.That(NetworkServer.active || NetworkClient.active, Is.False);
+            }
+        }
         internal sealed class LoopbackAuthBackend : IDisposable
         {
             private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
@@ -222,6 +290,7 @@ namespace SmallArena.Tests.PlayMode
             private string displayName = "Player";
             private int profileUpdates;
             private int logoutRequests;
+            public bool RejectAllocations;
             public int ProfileUpdates => Volatile.Read(ref profileUpdates);
             public int LogoutRequests => Volatile.Read(ref logoutRequests);
             private string Profile => JsonUtility.ToJson(new AuthProfileDto { id = new string('u', 43), username = "player", displayName = Volatile.Read(ref displayName) });
@@ -274,7 +343,8 @@ namespace SmallArena.Tests.PlayMode
                             }
                             else if (path == "/v1/rooms/allocate" || path.EndsWith("/tickets"))
                             {
-                                if (bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"code\":\"unauthorized\"}"; }
+                                if (path.EndsWith("allocate") && RejectAllocations) { status = 503; json = "{\"code\":\"no_available_rooms\"}"; }
+                                else if (bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"code\":\"unauthorized\"}"; }
                                 else
                                 {
                                     Interlocked.Increment(ref authenticatedActions);
@@ -386,7 +456,7 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(button.enabledSelf, Is.True, "Login readiness is nonempty credentials, not registration's minimum length.");
                     yield return new WaitForSecondsRealtime(.2f);
                     Assert.That(button.resolvedStyle.opacity, Is.EqualTo(1));
-                    Assert.That(button.resolvedStyle.backgroundColor.b, Is.GreaterThan(.8f));
+                    Assert.That(button.resolvedStyle.backgroundColor, Is.EqualTo((Color)new Color32(237, 118, 87, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
                     Assert.That(button.resolvedStyle.color.r, Is.LessThan(.2f), "SA-UI uses dark text on bright primary actions.");
                     accountView.SelectMode(true); password.value = "x";
                     Assert.That(button.enabledSelf, Is.False); Assert.That(passwordError.text, Does.Contain("1/15"));
@@ -395,7 +465,13 @@ namespace SmallArena.Tests.PlayMode
                     yield return null;
                     Assert.That(userError.resolvedStyle.fontSize, Is.EqualTo(11));
                     var border = user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor;
-                    Assert.That(border.r, Is.GreaterThan(.9f)); Assert.That(border.g, Is.LessThan(.4f));
+                    Assert.That(border, Is.EqualTo((Color)new Color32(239, 100, 100, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
+                    user.Focus(); yield return null;
+                    Assert.That(user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor,
+                        Is.EqualTo((Color)new Color32(239, 100, 100, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
+                    password.Focus(); yield return null;
+                    Assert.That(user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor,
+                        Is.EqualTo((Color)new Color32(239, 100, 100, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
                     user.value = "player"; Assert.That(userError.text, Is.Empty); Assert.That(button.enabledSelf, Is.True);
                     password.value = new string('x', 129); Assert.That(passwordError.text, Does.Contain("129/128")); Assert.That(button.enabledSelf, Is.False);
                     password.value = new string('x', 15); Assert.That(passwordError.text, Is.Empty); Assert.That(button.enabledSelf, Is.True);
@@ -559,17 +635,31 @@ namespace SmallArena.Tests.PlayMode
                 field.value = new string('N',24);
                 using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) field.SendEvent(enter);
                 view.Save(); // A concurrent focus-out/Enter must not duplicate a profile write.
-                yield return Until(() => runtime.Store.Current.DisplayName == new string('N',24)); yield return null;
-                Assert.That(backend.ProfileUpdates, Is.EqualTo(1)); Assert.That(root.Q<Label>("DisplayNameFeedback").text, Is.EqualTo("Saved"));
+                var feedback = root.Q<Label>("DisplayNameFeedback");
+                yield return Until(() => runtime.Store.Current.DisplayName == new string('N',24) && feedback.text == "Saved"); yield return null;
+                Assert.That(backend.ProfileUpdates, Is.EqualTo(1)); Assert.That(feedback.text, Is.EqualTo("Saved"));
+                var caption = field.label; field.label = caption + " "; field.label = caption;
+                Assert.That(feedback.text, Is.EqualTo("Saved"), "Caption changes are not edits to the display name.");
                 var artwork = view.GetComponentsInChildren<UnityEngine.UI.RawImage>(true);
                 var target = Array.Find(artwork, image => image.name == "CharacterArtwork"); var corners = new Vector3[4];
                 target.rectTransform.GetWorldCorners(corners);
                 var bottom = RectTransformUtility.WorldToScreenPoint(null, corners[0]);
                 var bound = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(bottom.x, Screen.height - bottom.y));
                 var plate = root.Q<VisualElement>("CharacterNameplate");
+                Assert.That(feedback.visible, Is.True); Assert.That(feedback.resolvedStyle.opacity, Is.GreaterThan(.9f));
+                Assert.That(feedback.worldBound.height, Is.GreaterThan(0));
+                Assert.That(feedback.contentRect.width, Is.GreaterThanOrEqualTo(feedback.MeasureTextSize("Saved", 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x - 1));
+                Assert.That(feedback.worldBound.xMin, Is.GreaterThanOrEqualTo(plate.worldBound.xMin));
+                Assert.That(feedback.worldBound.xMax, Is.LessThanOrEqualTo(plate.worldBound.xMax));
+                Assert.That(feedback.worldBound.yMax, Is.LessThanOrEqualTo(plate.worldBound.yMax));
                 Assert.That(plate.ClassListContains("sa-pill"), Is.False);
                 Assert.That(plate.Q(className: "sa-player-dot"), Is.Null);
-                Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(bound.y - 4));
+                Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin));
+                Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
+                if (bound.y + 8 + plate.worldBound.height + 42 <= root.worldBound.yMax)
+                    Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(bound.y - 4), "Anchor below the artwork when the footer has enough space.");
+                field.value = "Unsaved draft";
+                Assert.That(feedback.text, Is.Empty, "A real edit must still clear the saved confirmation.");
                 runtime.Store.EnterGuestMode(); yield return null;
                 Assert.That(field.value, Is.EqualTo("Guest")); Assert.That(field.isReadOnly, Is.True);
                 view.Save(); Assert.That(backend.ProfileUpdates, Is.EqualTo(1));
