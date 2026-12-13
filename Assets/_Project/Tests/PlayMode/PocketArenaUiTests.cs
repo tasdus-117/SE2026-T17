@@ -20,11 +20,11 @@ namespace SmallArena.Tests.PlayMode
     public sealed class PocketArenaUiTests : LobbyTestFixture
     {
         [TestCase(150, "02:30", false)]
-        [TestCase(5.01, "00:06", false)]
+        [TestCase(5.01, "00:06", true)]
         [TestCase(5, "00:05", true)]
         [TestCase(.1, "00:01", true)]
         [TestCase(0, "00:00", false)]
-        public void RoomTimer_IsTextOnlyWithFinalFiveSecondWarning(double seconds, string expected, bool danger)
+        public void RoomTimer_IsTextOnlyWithFinalTenSecondWarning(double seconds, string expected, bool danger)
         {
             var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/UI/NetworkHUD.prefab");
             var hud = Object.Instantiate(prefab);

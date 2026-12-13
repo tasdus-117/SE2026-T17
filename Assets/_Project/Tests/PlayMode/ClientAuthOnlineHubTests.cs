@@ -698,19 +698,12 @@ namespace SmallArena.Tests.PlayMode
                             root.style.width = size.x; root.style.height = size.y;
                             yield return null; yield return null; yield return null;
                             var left = root.Q<ScrollView>("AuthPanel"); var stage = root.Q<VisualElement>("AuthShowcase");
-                            Assert.That(left.worldBound.width, Is.EqualTo(380).Within(1));
-                            Assert.That(stage.worldBound.width, Is.EqualTo(size.x - 380).Within(1));
-                            Assert.That(stage.worldBound.xMin, Is.GreaterThanOrEqualTo(left.worldBound.xMax - 1));
+                            Assert.That(left.worldBound.width, Is.EqualTo(460).Within(1));
+                            Assert.That(left.worldBound.center.x, Is.EqualTo(root.worldBound.center.x).Within(2));
+                            Assert.That(stage.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
                             Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").worldBound.xMax, Is.LessThanOrEqualTo(left.worldBound.xMax));
-                            var area = root.Q<VisualElement>("ShowcaseArtArea"); var hero = root.Q<VisualElement>("ShowcaseHero");
-                            Assert.That(area.worldBound.yMin, Is.GreaterThanOrEqualTo(root.Q<VisualElement>("ShowcaseHeading").worldBound.yMax));
-                            foreach (var part in hero.Children())
-                            {
-                                Assert.That(part.worldBound.yMin, Is.GreaterThanOrEqualTo(area.worldBound.yMin - 1), part.name + " top");
-                                Assert.That(part.worldBound.yMax, Is.LessThanOrEqualTo(area.worldBound.yMax + 1), part.name + " bottom");
-                                Assert.That(part.worldBound.xMin, Is.GreaterThanOrEqualTo(area.worldBound.xMin - 1), part.name + " left");
-                                Assert.That(part.worldBound.xMax, Is.LessThanOrEqualTo(area.worldBound.xMax + 1), part.name + " right");
-                            }
+                            Assert.That(left.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin));
+                            Assert.That(left.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
                             if (size.y >= 720)
                             {
                                 Assert.That(left.verticalScroller.highValue, Is.LessThanOrEqualTo(1), "All form controls fit at 720p/1080p.");

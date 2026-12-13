@@ -67,7 +67,7 @@ namespace SmallArena.Tests.PlayMode
             var victim = proxy.Scores.Single(r => r.ParticipantId == other.ParticipantId);
             Assert.That(killer.Kills, Is.EqualTo(1)); Assert.That(killer.DamageDealt, Is.EqualTo(10)); Assert.That(victim.Deaths, Is.EqualTo(1));
             Assert.That(lifecycle.Session.ByConnection(1).DamageDealt, Is.EqualTo(10));
-            yield return Until(() => hud.GetComponent<KillFeedHudView>().FeedText.Contains("Player 1 eliminated Player 2"));
+            yield return Until(() => hud.GetComponent<KillFeedHudView>().FeedText.Contains(KillFeedHudView.FormatEntry("Player 1", "Player 2")));
         }
         [UnityTest] public IEnumerator FR205_ExactLethalCallbacksPublishOnceAndNewLifeCanDieAgain() => LethalCallbacks(7);
         [UnityTest] public IEnumerator FR205_OverkillCallbacksPublishOnceAndNewLifeCanDieAgain() => LethalCallbacks(int.MaxValue);

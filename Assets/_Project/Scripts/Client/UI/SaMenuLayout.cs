@@ -59,7 +59,7 @@ namespace SmallArena.Client.UI
             Anchor(wordmark.transform, 0.052f, 0.18f, 0.30f, 0.82f);
 
             var identity = EnsureLabel(header, "HeaderIdentity", "Guest", font, 22f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineRight);
-            Anchor(identity.transform, 0.56f, 0.22f, 0.76f, 0.78f);
+            Anchor(identity.transform, 0.65f, 0.22f, 0.85f, 0.78f);
 
             var settings = Find(root, "SettingsButton")?.GetComponent<Button>();
             if (settings == null)
@@ -68,8 +68,7 @@ namespace SmallArena.Client.UI
                 settings.name = "SettingsButton"; settings.onClick = new Button.ButtonClickedEvent();
             }
             if (Application.isPlaying && settings.onClick.GetPersistentEventCount() == 0) settings.onClick.AddListener(controller.OnSettingsClicked);
-            StyleHeaderButton(settings, "Settings", 0.775f, 0.86f);
-            StyleHeaderButton(logout, "Logout", 0.87f, 0.96f);
+            StyleHeaderButton(settings, "Settings", 0.865f, 0.96f);
 
             // 4. Left cinematic action panel (X: 4-42%, Y: 20-90%)
             var kicker = EnsureLabel(menu, "Kicker", "ENTER THE ARENA", font, 20f, FontStyles.Bold, PocketArenaStyle.Accent, TextAlignmentOptions.MidlineLeft);
@@ -116,16 +115,20 @@ namespace SmallArena.Client.UI
             if (single != null)
                 StyleActionButton(single, "SINGLE PLAYER", 0.04f, 0.69f, 0.385f, 0.78f, false, 30f);
 
-            // Tertiary: TUTORIAL — COMING SOON (Visible, non-interactable)
-            var tutorial = Find(root, "TutorialButton")?.GetComponent<Button>();
+            // Remove legacy Tutorial button if still present in an older scene instance
+            var tutorial = Find(root, "TutorialButton");
             if (tutorial != null)
             {
-                tutorial.gameObject.SetActive(true);
-                tutorial.interactable = false;
-                StyleActionButton(tutorial, "TUTORIAL   ·   COMING SOON", 0.04f, 0.805f, 0.385f, 0.878f, false, 24f);
-                var tLabel = tutorial.GetComponentInChildren<TMP_Text>(true);
-                if (tLabel != null) { tLabel.color = PocketArenaStyle.Muted; tLabel.fontStyle = FontStyles.Normal; }
+                tutorial.gameObject.SetActive(false);
+                if (Application.isPlaying) Object.Destroy(tutorial.gameObject);
+                else Object.DestroyImmediate(tutorial.gameObject);
             }
+
+            // Tertiary: Log out (replaces legacy Tutorial slot in the left navigation stack)
+            logout.gameObject.SetActive(true);
+            logout.interactable = true;
+            if (Application.isPlaying && logout.onClick.GetPersistentEventCount() == 0) logout.onClick.AddListener(controller.OnLogoutClicked);
+            StyleActionButton(logout, "Log out", 0.04f, 0.805f, 0.385f, 0.878f, false, 26f);
 
             // 5. Minimal footer (Y: 95-98%)
             var footerLeft = EnsureLabel(menu, "FooterLeft", "SMALL ARENA  ·  FIVE ISLANDS", font, 16f, FontStyles.Normal, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineLeft);
@@ -139,9 +142,8 @@ namespace SmallArena.Client.UI
             var badge = Find(root, "ArenaModeSummary");
             if (badge != null) { if (Application.isPlaying) Object.Destroy(badge.gameObject); else Object.DestroyImmediate(badge.gameObject); }
 
-            // Ensure header buttons stay above header background
+            // Ensure header button stays above header background
             settings.transform.SetAsLastSibling();
-            logout.transform.SetAsLastSibling();
         }
 
         private static void StyleActionButton(Button button, string text, float x0, float y0, float x1, float y1, bool primary, float fontSize)
