@@ -4,6 +4,7 @@ param(
     [ValidateRange(0, 65535)][int]$Port = 0,
     [ValidateRange(60, 3600)][int]$TimeoutSeconds = 900,
     [ValidateRange(5, 180)][int]$StepTimeoutSeconds = 90,
+    [ValidateSet('ThreeRounds','TimeoutTie','Reconnect','SprintEnvironment')][string]$Scenario = 'ThreeRounds',
     [string]$ExpectedCommit = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -35,8 +36,8 @@ function Assert-PortReleased {
 Assert-PortReleased
 $workers = @{}; $commands = @{}; $seen = @{}; $streams = @{}; $frameCaches = @{}; $observations = New-Object Collections.Generic.List[object]
 $summary = [ordered]@{ Run = $run; Commit = $ExpectedCommit; BinarySHA256 = $binaryHash; ContentSHA256 = $identity.ContentSHA256;
-    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 5; Topology = '1 host + 3 independent clients; localhost KCP';
-    Port = $Port; RoundsRequested = $Rounds; RoundsCompleted = 0; Result = 'Failed'; FailureCategory = ''; Error = ''; Cleanup = $false; Workers = @(); Observations = @() }
+    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 7; Topology = 'Not established'; IntendedTopology = '1 host + 3 independent clients; localhost KCP'; EstablishedPeerCount = 0;
+    Port = $Port; Scenario = $Scenario; RoundsRequested = $(if ($Scenario -eq 'ThreeRounds') { $Rounds } else { 1 }); RoundsCompleted = 0; Result = 'Failed'; FailureCategory = ''; Error = ''; Cleanup = $false; Workers = @(); Observations = @() }
 $summary.RunnerSources = @('Invoke-FourPlayerHarness.ps1','FourPlayerHarnessChecks.ps1','FourPlayerProcessJob.cs','Test-InvokeFourPlayerHarness.ps1') |
     ForEach-Object { @{ File = ('tools/' + $_); SHA256 = (Get-FileHash (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() } }
 $sourceArchive = Join-Path $directory 'runner-source'; New-Item -ItemType Directory -Path $sourceArchive | Out-Null
@@ -56,7 +57,7 @@ function Frame([int]$Id) {
     $frame = Read-FourPlayerSegments $prefix $streams[$Id]
     if ($null -ne $frame) {
         if ($frame.run -ne $run -or $frame.commit -ne $ExpectedCommit -or $frame.tooling -ne $identity.ToolingSHA256 -or $frame.process -ne $workers[$Id].Id) { throw "Infrastructure: stale/wrong worker identity $Id" }
-        if ($frame.telemetryVersion -ne 2 -or $frame.reconnectProtocol -ne 5 -or $frame.sampleInterval -ne .1) { throw 'Infrastructure: obsolete telemetry/protocol; rebuild all four players.' }
+        if ($frame.telemetryVersion -ne 2 -or $frame.reconnectProtocol -ne 7 -or $frame.sampleInterval -ne .1) { throw 'Infrastructure: obsolete telemetry/protocol; rebuild all four players.' }
         if ($Id -eq 0 -and ($frame.lootCount -gt 4 -or @($frame.loot | Where-Object kind -eq 'Ammo').Count)) { throw 'Product: authoritative world weapon cap exceeded or obsolete Ammo pickup spawned.' }
         if ($frame.fault) {
             $kind = if ($frame.fault.StartsWith('Infrastructure:')) { 'Infrastructure' } else { 'Product' }
@@ -72,7 +73,7 @@ function Frame([int]$Id) {
     return Resolve-FourPlayerFrame $frameCaches[$Id] $frame $watch.Elapsed.TotalSeconds
 }
 function Actor([int]$Observer, [int]$Slot) { $f = Frame $Observer; if ($null -ne $f) { return @($f.actors | Where-Object slot -eq $Slot)[0] } }
-function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category = 'Product') {
+function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category = 'Product', [int]$DeadlineSeconds = $StepTimeoutSeconds) {
     $step = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         Assert-FourPlayerDeadline $watch.Elapsed.TotalSeconds $TimeoutSeconds $job.TimedOut
@@ -84,7 +85,7 @@ function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category =
             }
         }
         if (& $Predicate) { Write-Host "PASS: $Label"; return }
-        if ($step.Elapsed.TotalSeconds -ge $StepTimeoutSeconds) {
+        if ($step.Elapsed.TotalSeconds -ge $DeadlineSeconds) {
             $available = @($workers.Keys | ForEach-Object { Frame $_ } | Where-Object { $null -ne $_ }).Count
             $kind = if ($available -lt $workers.Count) { 'Infrastructure' } else { $Category }
             throw "${kind}: step timeout: $Label; fresh worker snapshots=$available/$($workers.Count); inspect $directory"
@@ -94,6 +95,7 @@ function Wait-State([string]$Label, [scriptblock]$Predicate, [string]$Category =
 }
 function Send([int]$Id, [string]$Action, [hashtable]$Fields = @{}, [bool]$SkipAcknowledgement = $false) {
     if ($Action -eq 'arrange' -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(1,2,3))) { throw 'Infrastructure: combat fixture requires an explicitly observed non-host slot.' }
+    if ($Action -eq 'arrange' -and -not $Fields.ContainsKey('distance')) { $Fields['distance'] = 1.2 }
     if ($Action -eq 'loot' -and ($null -eq $Fields['slot'] -or $Fields['slot'] -notin @(0,1,2,3) -or -not $Fields['netId'])) { throw 'Infrastructure: pickup fixture requires owner slot and exact netId.' }
     if (-not $commands.ContainsKey($Id)) { $commands[$Id] = 0 }
     $commands[$Id]++
@@ -126,6 +128,8 @@ function Start-Round {
     Wait-State 'four avatars entered arena' { @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.scene -eq 'Arena_MVP' -and $_.avatars -eq 4 }).Count -eq 4 }
     Converge 'Countdown'
     Converge 'InProgress'
+    $startFrame = Frame 0
+    $script:roundStartFrame = @{ server = $startFrame.server; session = $startFrame.session; phase = $startFrame.phase; now = $startFrame.now; clock = $startFrame.clock }
     Wait-State 'all four participants Alive and can act' { @((Frame 0).actors | Where-Object { $_.canAct -and $_.hp -eq 10 }).Count -eq 4 }
     Start-Sleep -Milliseconds 1100 # Baseline spawn protection is 1 second; do not bypass it.
 }
@@ -175,10 +179,14 @@ try {
         $workers[$id] = $job.Start($playerPath, $arguments, $buildDirectory, (Join-Path $directory ("player-$id.stdout.log")), (Join-Path $directory ("player-$id.stderr.log")))
         $summary.Workers += @{ Role = $id; PID = $workers[$id].Id; Executable = $playerPath; Arguments = $arguments }
         Wait-State "process $id joined through MainMenu" { $f = Frame $id; $null -ne $f -and $f.connected -and $f.scene -eq 'MainMenu' -and $f.members.Count -eq $id + 1 } 'Infrastructure'
+        $summary.EstablishedPeerCount = $id + 1
     }
+    $summary.Topology = $summary.IntendedTopology
     Wait-State 'client ownership slot observed before fixture commands' { (Frame 1).localSlot -in @(1,2,3) }
     $victimSlot = (Frame 1).localSlot
     if ($victimSlot -eq 0) { throw 'Product: client owns host slot.' }
+    $needTeardownRound = $true
+    if ($Scenario -eq 'ThreeRounds') {
     for ($round = 1; $round -le $Rounds; $round++) {
         Lobby; Start-Round
         # Freeze ownership only after the complete roster and match baseline have converged.
@@ -186,24 +194,22 @@ try {
         if ($victimSlot -notin @(1,2,3)) { throw 'Product: invalid client participant binding.' }
         if (@((Frame 0).scores | Where-Object { $_.kills -ne 0 -or $_.deaths -ne 0 -or $_.damage -ne 0 -or $_.life -ne 1 }).Count) { throw 'Product: new round retained old score/life.' }
         if (@((Frame 0).actors | Where-Object { $_.hasWeapon -or $_.ammo -ne 0 -or $_.durability -ne 0 -or -not $_.bindingReady }).Count) { throw 'Product: new round retained loadout or a closed baseline barrier.' }
-        Wait-State 'initial Club and Gun, two fresh world weapons on all observers' {
-            @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.lootCount -eq 2 -and $_.freshSpawns.Count -eq 2 -and
-                @($_.loot | Where-Object { $_.kind -eq 'DamageBuff' -and -not $_.dropped }).Count -eq 1 -and
-                @($_.loot | Where-Object { $_.kind -eq 'RangedWeapon' -and -not $_.dropped }).Count -eq 1 }).Count -eq 4
+        Wait-State 'initial Slipper, FishGun and Broom on all observers' {
+            @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { Test-FourPlayerInitialWeapons $_ }).Count -eq 4
         }
         $initial = (Frame 0).loot
         Pickup 1 $victimSlot (@($initial | Where-Object kind -eq 'DamageBuff')[0].netId) 'Melee' 12
         Pickup 0 0 (@($initial | Where-Object kind -eq 'RangedWeapon')[0].netId) 'Ranged' 12
         Send 0 'arrange' @{ slot = $victimSlot }
         for ($use = 1; $use -le 12; $use++) {
-            Wait-State 'club cooldown elapsed' { (Actor 1 $victimSlot).cooldown -le 0 }
+            Wait-State 'slipper cooldown elapsed' { (Actor 1 $victimSlot).cooldown -le 0 }
             Send 1 'aimed' @{ moveZ = 1 }
-            Wait-State "club accepted miss $use consumes one finite use" {
+            Wait-State "slipper accepted miss $use consumes one finite use" {
                 @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
                     @($_.actors | Where-Object { $_.slot -eq $victimSlot -and $_.durability -eq 12 - $use -and $_.hasWeapon -eq ($use -lt 12) }).Count -eq 1 }).Count -eq 4
             }
         }
-        if (@((Frame 0).actors | Where-Object hp -ne 10).Count -or @((Frame 0).scores | Where-Object damage -ne 0).Count) { throw 'Product: club miss fixture damaged a participant.' }
+        if (@((Frame 0).actors | Where-Object hp -ne 10).Count -or @((Frame 0).scores | Where-Object damage -ne 0).Count) { throw 'Product: slipper miss fixture damaged a participant.' }
         Hit $victimSlot 9 1; Observe-Impact $false (Actor 0 $victimSlot).netId
         Wait-State 'accepted bullet consumes one round' { (Actor 0 0).ammo -eq 11 }
         Hit $victimSlot 8 2 'throw'; Observe-Impact $true (Actor 0 $victimSlot).netId
@@ -244,7 +250,8 @@ try {
                 if ($kill -eq 4) {
                     Wait-State 'periodic replenishment reaches four world weapons' { (Frame 0).lootCount -eq 4 }
                     $fresh = @((Frame 0).freshSpawns | Sort-Object firstSeen)
-                    for ($i = 2; $i -lt $fresh.Count; $i++) {
+                    # The first three fresh weapons are initial placement, not 30s renewals.
+                    for ($i = 3; $i -lt $fresh.Count; $i++) {
                         if ($fresh[$i].firstSeen - $fresh[$i - 1].firstSeen -lt 29.85) { throw 'Product: fresh replenishment interval is below 30s beyond sampling tolerance.' }
                     }
                     $freshCount = $fresh.Count; $renewalAt = $fresh[-1].firstSeen + 30.6
@@ -267,8 +274,85 @@ try {
         Write-Host "PASS: complete round $round; host 5 kills/50 damage; victory/defeat and rankings agree."
         Lobby
     }
+    } elseif ($Scenario -eq 'TimeoutTie') {
+        Lobby; Start-Round
+        Wait-State 'separate unchanged 180s timeout ends no-combat match' { (Frame 0).phase -eq 'Ended' } -DeadlineSeconds 190
+        $terminal = Frame 0
+        Assert-FourPlayerTimeoutDuration $roundStartFrame $terminal
+        Converge 'Ended'
+        foreach ($id in 0..3) { Assert-FourPlayerTimeoutTie (Frame $id) }
+        $summary.RoundsCompleted = 1
+        $observations.Add(@{ Label = 'TimeoutTie'; Expected = '180s; all zero; ranks slots0,1,2,3; slot0 winner, not Draw'; Start = $roundStartFrame; Terminal = $terminal; Actual = (Frame 0).scores })
+        Lobby
+    } elseif ($Scenario -eq 'Reconnect') {
+        Lobby; Start-Round; $needTeardownRound = $false
+        $victimSlot = (Frame 1).localSlot
+        Wait-State 'reconnect scenario initial weapons' { Test-FourPlayerInitialWeapons (Frame 0) }
+        $initial = (Frame 0).loot
+        Pickup 0 0 (@($initial | Where-Object kind -eq 'RangedWeapon')[0].netId) 'Ranged' 12
+        Pickup 1 $victimSlot (@($initial | Where-Object kind -eq 'Broom')[0].netId) 'Melee' 12
+        Send 0 'arrange' @{ slot = $victimSlot; distance = 10 }
+        $before = Actor 0 $victimSlot; $identityBefore = @((Frame 0).scores | Where-Object slot -eq $victimSlot)[0].participantId
+        Send 0 'aimed' @{ moveZ = 1 }
+        Wait-State 'actual projectile in flight before target transport disconnect' { @((Frame 0).loot | Where-Object bullet).Count -eq 1 -and (Actor 0 $victimSlot).hp -eq 10 }
+        $launch = @((Frame 0).actions | Where-Object { -not $_.impact -and -not $_.thrown } | Select-Object -Last 1)[0]
+        Send 1 'drop'
+        Wait-State 'authoritative retained old binding while matching projectile is still in flight' {
+            Test-FourPlayerRetainedFlightCheckpoint (Frame 0) $launch $before
+        } 'Infrastructure'
+        $observations.Add(@{ Label = 'Authoritative retained-flight ordering checkpoint'; Host = (Frame 0); Launch = $launch })
+        Wait-State 'independent client enters normal reconnect flow' { (Frame 1).reconnecting }
+        Wait-State 'matching baseline ACK and server commit restore current binding' {
+            $f = Frame 1; $a = Actor 1 $victimSlot
+            $f.connected -and $f.baselineReady -and -not $f.reconnecting -and -not $f.reconnectFailed -and $null -ne $a -and $a.bindingReady -and $a.generation -gt $before.generation
+        }
+        Converge 'InProgress'
+        Wait-State 'one retained-target projectile impact; same participant/body/life/weapon resources' {
+            @((0..3 | ForEach-Object { Frame $_ }) | Where-Object {
+                @($_.actors | Where-Object { $_.slot -eq $victimSlot -and $_.netId -eq $before.netId -and $_.life -eq $before.life -and $_.hp -eq 9 -and $_.durability -eq 12 -and $_.hasWeapon }).Count -eq 1 -and
+                @($_.scores | Where-Object { $_.slot -eq $victimSlot -and $_.participantId -eq $identityBefore -and $_.deaths -eq 0 }).Count -eq 1 -and
+                @($_.scores | Where-Object { $_.slot -eq 0 -and $_.damage -eq 1 -and $_.kills -eq 0 }).Count -eq 1 }).Count -eq 4
+        }
+        Wait-State 'server and continuously connected clients recorded exactly one flight impact' {
+            @((@(0,2,3) | ForEach-Object { Frame $_ }) | Where-Object {
+                @($_.actions | Where-Object { $_.impact -and $_.actor -eq $launch.actor -and $_.life -eq $launch.life -and $_.generation -eq $launch.generation -and $_.sequence -eq $launch.sequence -and $_.target -eq $before.netId -and $_.damage -eq 1 }).Count -eq 1 }).Count -eq 3
+        }
+        Send 0 'arrange' @{ slot = $victimSlot }
+        Wait-State 'restored client attack cooldown ready' { (Actor 1 $victimSlot).cooldown -le 0 }
+        Send 1 'aimed' @{ moveZ = 1 }
+        Wait-State 'fresh owning client attack works after baseline restoration' { (Actor 0 $victimSlot).durability -eq 11 }
+        $motionBefore = Actor 0 $victimSlot
+        Send 1 'move' @{ moveX = 0; moveZ = 1; seconds = .15 }
+        Wait-State 'fresh owning client movement works after baseline restoration' { [Math]::Abs((Actor 0 $victimSlot).z - $motionBefore.z) -gt .2 }
+        Wait-State 'restored client stopped' { -not (Frame 1).moveActive }
+        Send 0 'arrange' @{ slot = $victimSlot }
+        for ($hp = 8; $hp -ge 0; $hp--) { Hit $victimSlot $hp (10 - $hp) }
+        Wait-State 'one retained-life death and single host credit' { $f = Frame 0; @($f.scores | Where-Object { $_.slot -eq 0 -and $_.kills -eq 1 -and $_.damage -eq 10 }).Count -eq 1 -and @($f.scores | Where-Object { $_.slot -eq $victimSlot -and $_.deaths -eq 1 }).Count -eq 1 -and $f.feedCount -eq 1 }
+        Wait-State 'current-life respawn after reconnect is healthy and unarmed' { $a = Actor 0 $victimSlot; $a.hp -eq 10 -and $a.life -eq $before.life + 1 -and -not $a.hasWeapon }
+        Converge 'InProgress'
+        $observations.Add(@{ Label = 'Reconnect'; Expected = 'same body/life/resources; one impact; one later death/credit; fresh owning control'; Actual = (Frame 0).scores; ReconnectAttempts = (Frame 1).reconnectAttempts })
+    } elseif ($Scenario -eq 'SprintEnvironment') {
+        Lobby; Start-Round; $needTeardownRound = $false; $victimSlot = (Frame 1).localSlot
+        foreach ($sprinting in @($false,$true)) {
+            Send 0 'arrange' @{ slot = $victimSlot; distance = 6 }
+            $origin = Actor 0 0
+            Send 0 'move' @{ moveX = 0; moveZ = 1; seconds = .3; sprint = $sprinting }
+            Wait-State 'commanded movement completed' { -not (Frame 0).moveActive }
+            Start-Sleep -Milliseconds 350
+            $destination = Actor 0 0; $distance = $destination.z - $origin.z
+            $expected = if ($sprinting) { 2.4 } else { 1.5 }
+            if ([Math]::Abs($distance - $expected) -gt .5) { throw "Product: sprint=$sprinting observed distance=$distance; expected approx $expected for .3s intent" }
+            $observations.Add(@{ Label = 'Server pose movement'; Sprint = $sprinting; CommandSeconds = .3; ExpectedDistance = $expected; ActualDistance = $distance })
+        }
+        $life = (Actor 0 $victimSlot).life
+        Send 0 'fall' @{ slot = $victimSlot }
+        Wait-State 'actual production gap fall increments one environmental death without kill credit' { $f = Frame 0; @($f.scores | Where-Object { $_.slot -eq $victimSlot -and $_.deaths -eq 1 }).Count -eq 1 -and @($f.scores | Where-Object { $_.kills -ne 0 -or $_.damage -ne 0 }).Count -eq 0 -and $f.feedCount -eq 1 }
+        Wait-State 'environment-death respawn publishes exactly one new healthy life' { $a = Actor 0 $victimSlot; $a.life -eq $life + 1 -and $a.hp -eq 10 }
+        Converge 'InProgress'
+        $observations.Add(@{ Label = 'Gap fall and respawn'; Expected = 'one environmental death; zero kills/damage; healthy next life'; Actual = (Frame 0).scores })
+    }
     # A fourth partial match isolates teardown from the three completed acceptance rounds.
-    Start-Round
+    if ($needTeardownRound) { Start-Round }
     $leavingSlot = (Frame 3).localSlot
     Send 3 'leave'
     Wait-State 'departing client back at MainMenu with no network identities' { $f = Frame 3; -not $f.connected -and $f.scene -eq 'MainMenu' -and $f.identities -eq 0 }
@@ -307,5 +391,5 @@ finally {
     Write-Host ('Evidence: ' + $directory)
 }
 if ($summary.Result -ne 'Passed' -or -not $summary.Cleanup) { exit 1 }
-Write-Host 'PASS: four real processes; all exited 0; zero owned survivors; UDP port reusable. POST_PR60_V5_PENDING_SIGNOFF (#24).'
+Write-Host 'PASS: four real processes; all exited 0; zero owned survivors; UDP port reusable. TV2_010_V7_PENDING_SIGNOFF (#24).'
 exit 0

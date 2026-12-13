@@ -16,7 +16,7 @@ namespace SmallArena.Client.Verification
     // Files are the local controller protocol, not a replacement for Mirror Commands or replication.
     public sealed class FourPlayerAutomation : MonoBehaviour
     {
-        [Serializable] private sealed class Command { public int sequence = 0; public string action = ""; public int slot = 0; public uint netId = 0; public float moveX = 0, moveZ = 0; public float seconds = 0; }
+        [Serializable] private sealed class Command { public int sequence = 0; public string action = ""; public int slot = 0; public uint netId = 0; public float moveX = 0, moveZ = 0; public float seconds = 0, distance = 1.2f; public bool sprint = false; }
         [Serializable] private sealed class Actor
         {
             public int slot, hp, damage; public long life; public uint netId; public float x, y, z;
@@ -41,9 +41,10 @@ namespace SmallArena.Client.Verification
         [Serializable] private sealed class Member { public int ConnectionId, SlotIndex; public bool IsReady, IsHost; }
         [Serializable] private sealed class Snapshot
         {
-            public string run, commit, tooling, unity, scene, room, phase, session, winner, fault, roomCode;
+            public string run, commit, tooling, unity, scene, room, phase, session, winner, fault, roomCode, entryProbe;
             public int process, localSlot = -1, sequence, command, avatars, identities, lootCount, feedCount, serverConnections;
-            public bool connected, server, moveActive;
+            public bool connected, server, moveActive, reconnecting, reconnectFailed, baselineReady;
+            public int reconnectAttempts;
             public double now, clock, lastDeathAt;
             public Member[] members;
             public Actor[] actors; public Score[] scores;
@@ -58,6 +59,7 @@ namespace SmallArena.Client.Verification
         private int lastCommand, sample;
         private double nextSample, started, maxRuntime, moveUntil;
         private Vector2 move;
+        private bool sprint;
         private string fault;
         private bool entered;
         private readonly System.Collections.Generic.Dictionary<uint, Loot> freshSpawns = new System.Collections.Generic.Dictionary<uint, Loot>();
@@ -136,7 +138,7 @@ namespace SmallArena.Client.Verification
                     var movement = NetworkClient.localPlayer.GetComponent<NetworkMovement>();
                     if (moveUntil > 0)
                     {
-                        movement.SubmitInput(Time.realtimeSinceStartupAsDouble < moveUntil ? move : Vector2.zero, false);
+                        movement.SubmitInput(Time.realtimeSinceStartupAsDouble < moveUntil ? move : Vector2.zero, false, sprint);
                         if (Time.realtimeSinceStartupAsDouble >= moveUntil) moveUntil = 0;
                     }
                 }
@@ -153,7 +155,7 @@ namespace SmallArena.Client.Verification
             }
             catch (Exception error)
             {
-                fault = (error is IOException ? "Infrastructure: " : "Product: ") + error;
+                fault = (error is IOException || error.Message.StartsWith("Infrastructure:", StringComparison.Ordinal) ? "Infrastructure: " : "Product: ") + error;
                 // Never recursively try to write the same failed artifact from an exception path.
                 Console.Error.WriteLine("[FOUR_PLAYER_FAILURE] " + fault); Application.Quit(1);
             }
@@ -165,7 +167,12 @@ namespace SmallArena.Client.Verification
             {
                 case "ready": FindAnyObjectByType<LobbyRoomView>().ReadyButton.onClick.Invoke(); break;
                 case "start": FindAnyObjectByType<LobbyRoomView>().StartButton.onClick.Invoke(); break;
-                case "arrange": FourPlayerHarnessBridge.Arrange(0, command.slot, false); break;
+                case "arrange": FourPlayerHarnessBridge.Arrange(0, command.slot, false, command.distance); break;
+                case "fall": FourPlayerHarnessBridge.Fall(command.slot); break;
+                case "drop":
+                    if (NetworkClient.activeHost || !manager.HasReconnectCredentials) throw new InvalidOperationException("Independent retained client required.");
+                    move = Vector2.zero; moveUntil = 0; sprint = false;
+                    manager.transport.ClientDisconnect(); break;
                 case "loot": FourPlayerHarnessBridge.AtPickup(command.slot, command.netId); break;
                 case "pickup":
                     var item = NetworkClient.spawned.TryGetValue(command.netId, out var identity) ? identity.GetComponent<NetworkLootItem>() : null;
@@ -176,7 +183,7 @@ namespace SmallArena.Client.Verification
                 case "throw":
                     var combat = local.GetComponent<NetworkCombat>();
                     combat.RequestFacing(new Vector3(command.moveX, 0, command.moveZ)); combat.RequestThrow(); break;
-                case "move": move = new Vector2(command.moveX, command.moveZ); moveUntil = Time.realtimeSinceStartupAsDouble + command.seconds; break;
+                case "move": move = new Vector2(command.moveX, command.moveZ); sprint = command.sprint; moveUntil = Time.realtimeSinceStartupAsDouble + command.seconds; break;
                 case "leave":
                     var menu = FindAnyObjectByType<InGameMenuController>();
                     if (menu != null) menu.LeaveMatch(); else manager.LeaveRoom();
@@ -207,10 +214,15 @@ namespace SmallArena.Client.Verification
                 phase = state != null ? state.Phase.ToString() : "None", session = state != null ? state.SessionId : "",
                 winner = state != null ? state.WinnerParticipantId : "", fault = fault ?? "", sequence = ++sample, command = lastCommand,
                 roomCode = manager != null ? manager.CurrentRoomCode : "",
+                entryProbe = entered ? "entered" : "singleton=" + (NetworkManager.singleton != null)
+                    + ";roots=" + string.Join(",", FindObjectsByType<ArenaNetworkManager>(FindObjectsInactive.Include).Select(m => m.name + ":" + m.gameObject.activeInHierarchy + ":" + m.enabled))
+                    + ";menu=" + (FindAnyObjectByType<MainMenuController>() != null) + ";hub=" + (FindAnyObjectByType<MultiplayerHubView>() != null),
                 // Full event history is in combat JSONL; keep frequent snapshots bounded.
                 loot = items, freshSpawns = freshSpawns.Values.OrderBy(l => l.firstSeen).ToArray(), actionCount = actions.Count,
                 actions = actions.Skip(Math.Max(0, actions.Count - 16)).ToArray(),
                 connected = NetworkClient.isConnected, server = NetworkServer.active,
+                reconnecting = manager != null && manager.IsReconnecting, reconnectFailed = manager != null && manager.ReconnectFailed,
+                baselineReady = manager != null && manager.ClientBaselineReady, reconnectAttempts = manager != null ? manager.ReconnectAttempts : 0,
                 members = members == null ? Array.Empty<Member>() : members.Select(m => new Member { ConnectionId = m.ConnectionId,
                     SlotIndex = m.SlotIndex, IsReady = m.IsReady, IsHost = m.IsHost }).ToArray(),
                 localSlot = localSlot, now = NetworkTime.time,

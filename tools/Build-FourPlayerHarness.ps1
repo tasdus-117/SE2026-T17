@@ -38,7 +38,7 @@ $editorFolder = Join-Path $project 'Assets/_Project/Scripts/Editor/Build'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FourPlayerBuild.cs') -Destination (Join-Path $editorFolder 'FourPlayerBuild.cs')
 $identity = '#if SMALL_ARENA_FOUR_PLAYER_HARNESS' + "`n" + 'namespace SmallArena.Networking.Verification { public static class FourPlayerBuildIdentity { public const string Commit = "' + $resolvedCommit + '"; public const string Tooling = "' + $toolingHash + '"; } }' + "`n#endif`n"
 [IO.File]::WriteAllText((Join-Path $project 'Assets/_Project/Scripts/Networking/FourPlayerBuildIdentity.cs'), $identity)
-$identityReport = @{ Commit = $resolvedCommit; ToolingSHA256 = $toolingHash; ToolingFiles = $manifest; Instrumented = $true; TelemetryVersion = 2; SampleIntervalSeconds = .1; Oracle = 'POST_PR60_V5_PENDING_SIGNOFF (#24)' }
+$identityReport = @{ Commit = $resolvedCommit; ToolingSHA256 = $toolingHash; ToolingFiles = $manifest; Instrumented = $true; TelemetryVersion = 2; SampleIntervalSeconds = .1; Oracle = 'TV2_010_V7_PENDING_SIGNOFF (#24)' }
 $env:SMALL_ARENA_FOUR_PLAYER_BUILD = '1'
 $log = Join-Path $project 'Logs/FourPlayerBuild.log'
 New-Item -ItemType Directory -Path (Split-Path -Parent $log) -Force | Out-Null
