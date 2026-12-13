@@ -1950,7 +1950,7 @@ MonoBehaviour:
   m_fontMaterials: []
   m_fontColor32:
     serializedVersion: 2
-    rgba: 4294967295
+    rgba: 4294440177
   m_fontColor: {r: 0.94509804, g: 0.95686275, b: 0.96862745, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
@@ -3004,6 +3004,10 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 32750546826382326, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 1567765628433207121, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: matchMenu
       value:
@@ -3012,9 +3016,21 @@ PrefabInstance:
       propertyPath: offlineSource
       value:
       objectReference: {fileID: 2000004}
+    - target: {fileID: 3206395261912140729, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
+    - target: {fileID: 3217819897095079564, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 4289589290411360377, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_AdditionalShaderChannelsFlag
       value: 25
+      objectReference: {fileID: 0}
+    - target: {fileID: 5691350036398370954, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
       objectReference: {fileID: 0}
     - target: {fileID: 7389523686229651602, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_Name
@@ -3099,6 +3115,10 @@ PrefabInstance:
     - target: {fileID: 7893842751491288206, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8678135219507602914, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

@@ -55,10 +55,19 @@ namespace SmallArena.Tests.PlayMode
                 && (!configured || manager.ServerAllocationGeneration == 7));
         }
         [Serializable] private sealed class HeartbeatObservation { public DirectoryAdmissionReleaseDto[] releasedAdmissions = null; }
+        [Test]
+        public void GuestName_TruncatedWireIsSanitizedWithoutRawBufferException()
+        {
+            var writer = new NetworkWriter(); writer.WriteUShort(97); writer.WriteByte(1);
+            var reader = new NetworkReader(writer.ToArraySegment());
+            Assert.DoesNotThrow(() => Assert.That(reader.ReadGuestName().DisplayName, Is.Null));
+            Assert.That(reader.Remaining, Is.Zero);
+        }
         private IEnumerator Admit(int id, string ticket = Ticket, ulong generation = 7, string ownerKey = null, int protocolVersion = LobbyAdmissionRequest.CurrentVersion)
         {
             transport.ConnectResumeVirtual(id);
             yield return Until(() => NetworkServer.connections.ContainsKey(id));
+            transport.SendFromVirtual(id, new LobbyGuestNameRequest { DisplayName = "Spoofed Guest Name" });
             if (ownerKey != null)
                 transport.SendFromVirtual(id, new DedicatedRoomAdmissionRequest { ProtocolVersion = protocolVersion, AdmissionTicket = ticket, AllocationGeneration = generation,
                     Claim = new RoomOwnerClaim { Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = manager.RoomInstanceId,

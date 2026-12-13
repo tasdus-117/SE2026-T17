@@ -17,7 +17,7 @@ namespace SmallArena.Client.UI
         private bool styled;
         public Slider HealthBar => healthBar;
         public string HealthText => healthText.text;
-        private void EnsureStyle()
+        public void EnsureStyle()
         {
             if (styled) return;
             styled = true;
@@ -25,12 +25,21 @@ namespace SmallArena.Client.UI
             if (panelImg != null)
             {
                 panelImg.color = PocketArenaStyle.Surface;
-                panelImg.sprite = PocketArenaStyle.Angular;
-                panelImg.type = Image.Type.Sliced;
+                panelImg.sprite = null;
+                panelImg.type = Image.Type.Simple;
                 PocketArenaStyle.EnsureBorder(gameObject, PocketArenaStyle.Border);
             }
-            if (healthBar != null && healthBar.fillRect != null)
-                fillImage = healthBar.fillRect.GetComponent<Image>();
+            if (healthBar != null)
+            {
+                var backing = healthBar.GetComponent<Image>();
+                if (backing != null)
+                {
+                    backing.color = PocketArenaStyle.Header; backing.sprite = null; backing.type = Image.Type.Simple;
+                    PocketArenaStyle.EnsureBorder(backing.gameObject, PocketArenaStyle.Border);
+                }
+                if (healthBar.fillRect != null) fillImage = healthBar.fillRect.GetComponent<Image>();
+            }
+            if (fillImage != null) { fillImage.sprite = null; fillImage.type = Image.Type.Simple; fillImage.color = PocketArenaStyle.Health; }
             if (healthText != null) healthText.color = PocketArenaStyle.Text;
         }
         public void Bind(IHealthSource health)
@@ -64,7 +73,7 @@ namespace SmallArena.Client.UI
             healthBar.SetValueWithoutNotify(current);
             healthText.text = $"HP: {current}/{max}";
             if (fillImage != null)
-                fillImage.color = (max > 0 && current > 0 && current <= max * 0.3f) ? PocketArenaStyle.Error : PocketArenaStyle.Health;
+                fillImage.color = (max > 0 && current <= max * 0.3f) ? PocketArenaStyle.Error : PocketArenaStyle.Health;
         }
         private void OnDestroy() => Unsubscribe();
     }

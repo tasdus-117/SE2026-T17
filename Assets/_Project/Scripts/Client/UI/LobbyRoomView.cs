@@ -88,9 +88,10 @@ namespace SmallArena.Client.UI
             if (card != null)
             {
                 var cImg = card.GetComponent<Image>();
-                if (cImg != null) { cImg.color = PocketArenaStyle.Background; cImg.sprite = PocketArenaStyle.Angular; cImg.type = Image.Type.Sliced; }
+                if (cImg != null) { cImg.color = PocketArenaStyle.Surface; cImg.sprite = PocketArenaStyle.Angular; cImg.type = Image.Type.Sliced; }
                 PocketArenaStyle.EnsureBorder(card.gameObject, PocketArenaStyle.Border);
             }
+            if (errorText != null) { errorText.color = PocketArenaStyle.Text; errorText.richText = false; }
             if (dismissErrorButton != null)
             {
                 PocketArenaStyle.SaButton(dismissErrorButton, true);
@@ -170,7 +171,7 @@ namespace SmallArena.Client.UI
                     {
                     slotNames[index].richText = false;
                     slotNames[index].text = occupied
-                        ? $"{index + 1}. {(!string.IsNullOrEmpty(member.DisplayName) ? member.DisplayName : "Player " + (member.ConnectionId + 1))}{(member.IsLeader ? (onlineSession || snapshot.IsDedicatedServer ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
+                        ? $"{index + 1}. {(!string.IsNullOrEmpty(member.DisplayName) ? member.DisplayName : "Guest")}{(member.IsLeader ? (onlineSession || snapshot.IsDedicatedServer ? " (Leader)" : " (Host)") : "")}{(member.ConnectionId == snapshot.LocalConnectionId ? " (You)" : "")}"
                         : $"{index + 1}. Empty slot";
                 }
                 if (index < slotStatuses.Length && slotStatuses[index] != null)

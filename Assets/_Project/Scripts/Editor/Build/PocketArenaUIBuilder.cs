@@ -53,6 +53,16 @@ namespace SmallArena.Tools
                 File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
             Debug.Log("Pocket Arena UI upgrade saved; gameplay objects and network bindings retained.");
         }
+        public static void UpgradeRoomHud()
+        {
+            HudPrefab(); OverheadPrefab();
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/Arena_MVP.unity");
+            var hud = Object.FindAnyObjectByType<NetworkHealthHUD>();
+            if (hud != null) Hud(hud.transform);
+            EditorSceneManager.SaveScene(scene); AssetDatabase.SaveAssets();
+            foreach (var path in new[] { "Assets/_Project/Scenes/Arena_MVP.unity", "Assets/_Project/Prefabs/UI/NetworkHUD.prefab", "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab" })
+                File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
         public static void UpgradeSaMenu()
         {
             var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/MainMenu.unity");
@@ -419,11 +429,13 @@ namespace SmallArena.Tools
         {
             const string path = "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab";
             var root = PrefabUtility.LoadPrefabContents(path); Style(root.transform);
+            foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
             foreach (var graphic in root.GetComponentsInChildren<Graphic>(true)) graphic.raycastTarget = false;
             PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
         }
         private static void Hud(Transform root)
         {
+            foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
             var local = Find(root, "LocalHealthPanel"); Rect(local, 48, 870, 480, 162);
             TextAt(local, "HealthText", 24, 12, 432, 54, 36);
             Rect(Find(local, "HealthBar"), 24, 78, 432, 20);
@@ -439,9 +451,11 @@ namespace SmallArena.Tools
                 foreach (var label in root.GetComponentsInChildren<TMP_Text>(true))
                     if (label.name == "MatchClock" && label.transform != clock || label.name == "MatchPhase" && label.transform != phase)
                         Object.DestroyImmediate(label.gameObject);
-                var plate = Panel(root, "ClockPlate", 780, 42, 360, 144, PocketArenaStyle.Header);
-                plate.GetComponent<Image>().sprite = PocketArenaStyle.Angular;
-                PocketArenaStyle.EnsureBorder(plate.gameObject, PocketArenaStyle.Border);
+                var plate = Find(root, "ClockPlate");
+                if (plate == null) { plate = new GameObject("ClockPlate", typeof(RectTransform)).transform; plate.SetParent(root, false); }
+                Rect(plate, 780, 42, 360, 144);
+                foreach (var outline in plate.GetComponents<Outline>()) Object.DestroyImmediate(outline);
+                Object.DestroyImmediate(plate.GetComponent<Image>());
                 clock.SetParent(plate, false); phase.SetParent(plate, false);
                 TextAt(plate, "MatchClock", 30, 8, 300, 70, 54); clock.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
                 TextAt(plate, "MatchPhase", 12, 80, 336, 55, 24); phase.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;

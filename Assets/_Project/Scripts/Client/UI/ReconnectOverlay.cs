@@ -52,7 +52,7 @@ namespace SmallArena.Client.UI
             var panel = new GameObject("Reconnect", typeof(RectTransform), typeof(Image)); panel.transform.SetParent(canvas.transform, false);
             panel.GetComponent<RectTransform>().sizeDelta = new Vector2(920, 420);
             var panelImg = panel.GetComponent<Image>();
-            panelImg.color = PocketArenaStyle.Background;
+            panelImg.color = PocketArenaStyle.Surface;
             panelImg.sprite = PocketArenaStyle.Angular; panelImg.type = Image.Type.Sliced;
             PocketArenaStyle.EnsureBorder(panel, PocketArenaStyle.Border);
             var bar = new GameObject("AccentBar", typeof(RectTransform), typeof(Image)); bar.transform.SetParent(panel.transform, false);

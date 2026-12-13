@@ -31,6 +31,8 @@ namespace SmallArena.Networking
         public LobbyMember[] Members;
     }
 
+    // Optional Guest presentation message; existing v8 admission layouts remain unchanged.
+    public struct LobbyGuestNameRequest : NetworkMessage { public string DisplayName; }
     public struct LobbyReadyRequest : NetworkMessage { public bool IsReady; }
     public struct LobbyAdmissionRequest : NetworkMessage
     {
@@ -61,6 +63,24 @@ namespace SmallArena.Networking
 
     public static class LobbyAdmissionSerialization
     {
+        public static void WriteGuestName(this NetworkWriter writer, LobbyGuestNameRequest value) => writer.WriteString(value.DisplayName);
+        public static LobbyGuestNameRequest ReadGuestName(this NetworkReader reader)
+        {
+            try
+            {
+                if (reader.Remaining >= sizeof(ushort))
+                {
+                    var position = reader.Position;
+                    var size = reader.ReadUShort();
+                    if (size <= 97 && (size == 0 || reader.Remaining >= size - 1))
+                    { reader.Position = position; return new LobbyGuestNameRequest { DisplayName = reader.ReadString() }; }
+                }
+            }
+            catch (ArgumentException) { }
+            // Never let malformed presentation bytes trigger Mirror's raw-buffer exception logger.
+            reader.Position = reader.Capacity;
+            return default;
+        }
         public static void WriteLobbyAdmission(this NetworkWriter writer, LobbyAdmissionRequest value)
         {
             writer.Write(value.Version); writer.WriteString(value.RoomCode); writer.WriteString(value.RoomInstanceId);
