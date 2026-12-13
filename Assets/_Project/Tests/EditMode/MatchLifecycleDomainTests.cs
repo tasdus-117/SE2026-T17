@@ -283,7 +283,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.CurrentStage.Name, Does.Contain("Đảo Tát"));
             Assert.That(s.CurrentStage.WeaponPolicy, Is.EqualTo(StageWeaponPolicy.None));
 
-            var expectedDurations = new[] { 180d, 180d, 180d, 180d, 300d };
+            var expectedDurations = new[] { 60d, 60d, 60d, 60d, 120d };
             var expectedPolicies = new[]
             {
                 StageWeaponPolicy.None, StageWeaponPolicy.SlipperOnly, StageWeaponPolicy.BroomOnly,

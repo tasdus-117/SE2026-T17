@@ -118,7 +118,7 @@ namespace SmallArena.Networking
             if (NetworkManager.singleton is ArenaNetworkManager manager && manager.CurrentRoom.Members != null)
                 foreach (var member in manager.CurrentRoom.Members)
                     if (member.SlotIndex == slotIndex && !string.IsNullOrWhiteSpace(member.DisplayName)) return member.DisplayName;
-            return "Guest";
+            return $"Player {slotIndex + 1}";
         }
         public void RequestReplay() { }
         [Server] public void Publish(MatchSessionRuntime session, double now, double returnDeadline = 0)

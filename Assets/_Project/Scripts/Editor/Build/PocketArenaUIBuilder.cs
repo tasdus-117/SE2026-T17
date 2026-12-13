@@ -462,19 +462,25 @@ namespace SmallArena.Tools
         private static void Hud(Transform root)
         {
             foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
-            var local = Find(root, "LocalHealthPanel"); Rect(local, 48, 870, 480, 162);
-            var backing = local.GetComponent<Image>(); backing.sprite = null; backing.color = PocketArenaStyle.Header;
-            PocketArenaStyle.EnsureBorder(local.gameObject, PocketArenaStyle.Border);
-            TextAt(local, "HealthText", 24, 12, 330, 54, 36);
-            Rect(Find(local, "HealthBar"), 24, 78, 330, 20);
-            var badge = Panel(local, "EquippedWeaponBadge", 374, 32, 82, 82, PocketArenaStyle.Surface);
-            badge.GetComponent<Image>().sprite = null; PocketArenaStyle.EnsureBorder(badge.gameObject, PocketArenaStyle.Border);
-            var icon = Find(badge, "WeaponIcon");
-            if (icon == null) { icon = new GameObject("WeaponIcon", typeof(RectTransform), typeof(Image)).transform; icon.SetParent(badge, false); }
-            Rect(icon, 9, 9, 64, 64); var graphic = icon.GetComponent<Image>(); graphic.preserveAspect = true; graphic.raycastTarget = false;
-            graphic.color = Color.white; graphic.type = Image.Type.Simple; graphic.sprite = WeaponIconCatalog.Load(WeaponIconCatalog.FistKey);
-            Bind(root.GetComponent<NetworkHealthHUD>(), "weaponIcon", graphic);
-            TextAt(local, "NetworkDamageText", 24, 112, 432, 34, 26);
+            var local = Find(root, "LocalHealthPanel");
+            if (local != null)
+            {
+                Rect(local, 48, 870, 480, 162);
+                var backing = local.GetComponent<Image>() ?? local.gameObject.AddComponent<Image>();
+                backing.sprite = null; backing.color = PocketArenaStyle.Header;
+                PocketArenaStyle.EnsureBorder(local.gameObject, PocketArenaStyle.Border);
+                TextAt(local, "HealthText", 24, 12, 330, 54, 36);
+                Rect(Find(local, "HealthBar"), 24, 78, 330, 20);
+                var badge = Panel(local, "EquippedWeaponBadge", 374, 32, 82, 82, PocketArenaStyle.Surface);
+                badge.GetComponent<Image>().sprite = null; PocketArenaStyle.EnsureBorder(badge.gameObject, PocketArenaStyle.Border);
+                var icon = Find(badge, "WeaponIcon");
+                if (icon == null) { icon = new GameObject("WeaponIcon", typeof(RectTransform), typeof(Image)).transform; icon.SetParent(badge, false); }
+                Rect(icon, 9, 9, 64, 64); var graphic = icon.GetComponent<Image>(); graphic.preserveAspect = true; graphic.raycastTarget = false;
+                graphic.color = Color.white; graphic.type = Image.Type.Simple; graphic.sprite = WeaponIconCatalog.Load(WeaponIconCatalog.FistKey);
+                var healthHud = root.GetComponent<NetworkHealthHUD>();
+                if (healthHud != null) Bind(healthHud, "weaponIcon", graphic);
+                TextAt(local, "NetworkDamageText", 24, 112, 432, 34, 26);
+            }
             var lifecycle = root.GetComponent<MatchLifecycleHudView>();
             var boundClock = lifecycle != null ? Field<TMP_Text>(lifecycle, "clockText") : null;
             var boundPhase = lifecycle != null ? Field<TMP_Text>(lifecycle, "phaseText") : null;
@@ -536,8 +542,20 @@ namespace SmallArena.Tools
                 ButtonAt(retBtn, 60, 580, 620, 84, true); PocketArenaStyle.SaButton(retBtn, true);
                 ButtonAt(leaveBtn, 820, 580, 620, 84); PocketArenaStyle.CancelButton(leaveBtn); Modal(result.gameObject);
             }
-            MatchStandingsTable.Ensure(board.gameObject, Find(board, "Heading").GetComponent<TMP_Text>(), Find(board, "Rows").GetComponent<TMP_Text>());
-            MatchStandingsTable.Ensure(result.gameObject, Find(result, "ResultHeader").GetComponent<TMP_Text>(), Find(result, "Standings").GetComponent<TMP_Text>(), Find(result, "LobbyCountdown").GetComponent<TMP_Text>(), Find(result, "ReturnToLobby").GetComponent<Button>(), Find(result, "LeaveMatch").GetComponent<Button>());
+            if (board != null)
+            {
+                var heading = Find(board, "Heading")?.GetComponent<TMP_Text>();
+                var rows = Find(board, "Rows")?.GetComponent<TMP_Text>();
+                if (heading != null && rows != null) MatchStandingsTable.Ensure(board.gameObject, heading, rows);
+            }
+            if (result != null)
+            {
+                var header = Find(result, "ResultHeader")?.GetComponent<TMP_Text>();
+                var standings = Find(result, "Standings")?.GetComponent<TMP_Text>();
+                if (header != null && standings != null)
+                    MatchStandingsTable.Ensure(result.gameObject, header, standings, Find(result, "LobbyCountdown")?.GetComponent<TMP_Text>(),
+                        Find(result, "ReturnToLobby")?.GetComponent<Button>(), Find(result, "LeaveMatch")?.GetComponent<Button>());
+            }
             root.GetComponent<KillFeedHudView>()?.EnsureLayout();
         }
 

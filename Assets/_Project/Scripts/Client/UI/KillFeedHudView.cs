@@ -20,7 +20,8 @@ namespace SmallArena.Client.UI
         private readonly TMP_Text[] labels = new TMP_Text[5];
         private readonly Image[] icons = new Image[5];
         private readonly CanvasGroup[] groups = new CanvasGroup[5];
-        private double nextRefresh;
+        private readonly StringBuilder aggregate = new StringBuilder(128);
+        private int activeRowCount;
         private struct Evidence { public int Slot; public double Time; public WeaponKind Kind; }
         public string FeedText => feedText != null ? feedText.text : "";
         public static string HighlightName(string name)
@@ -65,7 +66,6 @@ namespace SmallArena.Client.UI
             if (state == null || value.Outcome != HitOutcome.Elimination || (!state.IsOfflineMatch && state.SessionId != value.SessionId)) return;
             if (impacts.Count == 8) impacts.RemoveAt(0);
             impacts.Add(new Evidence { Slot = slot, Time = state.FeedClockNow, Kind = value.Kind });
-            nextRefresh = 0;
         }
         private static readonly Color32 TextShadowColor = new Color32(11, 19, 28, 217);
         public void EnsureLayout()
@@ -113,11 +113,20 @@ namespace SmallArena.Client.UI
         }
         private void Update()
         {
-            if (Time.unscaledTimeAsDouble < nextRefresh) return;
-            nextRefresh = Time.unscaledTimeAsDouble + .1; EnsureLayout();
+            EnsureLayout();
             var state = lifecycleHud != null ? lifecycleHud.ActiveState : null;
-            var aggregate = new StringBuilder(); var count = 0;
-            if (state != null) for (var n = state.Feed.Count - 1; n >= 0 && count < labels.Length; n--)
+            if (state == null || state.Feed.Count == 0)
+            {
+                if (activeRowCount > 0 || (feedText != null && feedText.text.Length > 0))
+                {
+                    for (var i = 0; i < labels.Length; i++) groups[i].gameObject.SetActive(false);
+                    activeRowCount = 0;
+                    if (feedText != null) feedText.text = "";
+                }
+                return;
+            }
+            aggregate.Clear(); var count = 0;
+            for (var n = state.Feed.Count - 1; n >= 0 && count < labels.Length; n--)
             {
                 var entry = state.Feed[n]; var remaining = 4 - (state.FeedClockNow - entry.ServerTime);
                 if (remaining <= 0) continue;
@@ -139,7 +148,8 @@ namespace SmallArena.Client.UI
                 count++;
             }
             for (var i = count; i < labels.Length; i++) groups[i].gameObject.SetActive(false);
-            feedText.text = aggregate.ToString();
+            activeRowCount = count;
+            if (feedText != null) feedText.text = count == 0 ? "" : aggregate.ToString();
         }
         private void OnDisable()
         {

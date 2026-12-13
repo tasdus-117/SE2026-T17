@@ -150,7 +150,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(botHealth.CurrentHealth, Is.Zero);
             Assert.That(scoreboardHud.LocalKdText, Does.Contain("K 1").And.Contain("D 0").And.Contain("+1"));
             var feedHud = Object.FindAnyObjectByType<KillFeedHudView>();
-            Assert.That(feedHud.FeedText, Does.Contain("You eliminated Bot 1"));
+            Assert.That(feedHud.FeedText, Does.Contain(KillFeedHudView.FormatEntry("Guest", "Bot 1")));
         }
 
         [UnityTest]

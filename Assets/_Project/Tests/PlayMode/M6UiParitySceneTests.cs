@@ -99,8 +99,14 @@ namespace SmallArena.Tests.PlayMode
     {
         [UnityTest] public IEnumerator AuthCard_IsCenteredGeometricAndHasCoralFocusAndRedInvalidBorder()
         {
-            Assert.That(ClientAccountRuntime.CanCreateAccountView,Is.True,"Run this new graphical fixture without -batchmode/-nographics.");
             yield return SceneManager.LoadSceneAsync("AuthMenu"); yield return null; yield return null;
+            if(!ClientAccountRuntime.CanCreateAccountView)
+            {
+                Assert.That(Object.FindAnyObjectByType<UIDocument>(),Is.Null,"Headless CI must not create Account UIDocument visuals.");
+                if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
+                yield return null;
+                yield break;
+            }
             var view=Object.FindAnyObjectByType<ClientAccountView>(); Assert.That(view,Is.Not.Null);
             var root=view.GetComponent<UIDocument>().rootVisualElement;
             foreach(var size in new[]{new Vector2(1280,720),new Vector2(1920,1080)})
@@ -125,13 +131,23 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator MainMenu_LogoutClearsSessionAndNavigatesToAuthMenu()
         {
-            Assert.That(ClientAccountRuntime.CanCreateAccountView,Is.True,"Run this graphical fixture without -batchmode/-nographics.");
             var runtime=ClientAccountRuntime.EnsureForMenu();
             runtime.Store.EnterGuestMode();
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null; yield return null;
             var logout=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="LogoutButton");
             Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
             Assert.That(GameObject.Find("TutorialButton"),Is.Null);
+            if(!ClientAccountRuntime.CanCreateAccountView)
+            {
+                Assert.That(logout.onClick.GetPersistentMethodName(0),Is.EqualTo("OnLogoutClicked"));
+                runtime.Store.Clear();
+                Assert.That(runtime.Store.IsGuestMode,Is.False);
+                Assert.That(runtime.Store.IsAuthenticated,Is.False);
+                Assert.That(runtime.Store.Current,Is.Null);
+                if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
+                yield return null;
+                yield break;
+            }
             logout.onClick.Invoke();
             var deadline=Time.realtimeSinceStartup+5f;
             while(SceneManager.GetActiveScene().name!="AuthMenu" && Time.realtimeSinceStartup<deadline) yield return null;

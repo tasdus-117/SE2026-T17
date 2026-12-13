@@ -127,7 +127,8 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return OfflineArena(); Escape();
             var hint = view.GetComponentsInChildren<TMPro.TMP_Text>(true).Single(t => t.name == "PauseHint");
-            Assert.That(hint.text, Does.Contain("ends this solo match"));
+            Assert.That(hint.text, Is.Empty);
+            Assert.That(hint.gameObject.activeSelf, Is.False);
         }
 
         [UnityTest]
@@ -136,11 +137,14 @@ namespace SmallArena.Tests.PlayMode
             yield return HostArena(true);
             yield return Until(() => manager.ClientBaselineReady); Escape();
             var hint = view.GetComponentsInChildren<TMPro.TMP_Text>(true).Single(t => t.name == "PauseHint");
-            Assert.That(hint.text, Does.Contain("closes the room for everyone"));
+            Assert.That(hint.text, Is.Empty);
+            Assert.That(hint.gameObject.activeSelf, Is.False);
             view.SetSessionContext(SmallArena.Domain.RoomSessionMode.Lan, false);
-            Assert.That(hint.text, Does.Contain("host keeps the room open"));
+            Assert.That(hint.text, Is.Empty);
+            Assert.That(hint.gameObject.activeSelf, Is.False);
             view.SetSessionContext(SmallArena.Domain.RoomSessionMode.Online, true);
-            Assert.That(hint.text, Does.Contain("dedicated room stays open").And.Not.Contain("closes"));
+            Assert.That(hint.text, Is.Empty);
+            Assert.That(hint.gameObject.activeSelf, Is.False);
         }
 
         [UnityTest]
