@@ -26,6 +26,9 @@ namespace SmallArena.Server.Combat
         public event Action<int, int> OnHealthChanged;
         public event Action OnDeath;
         public Func<Health, Health, int, bool> DamageAuthority { get; set; }
+        public Func<Health, Health, int, SmallArena.Protocol.AttackExecutedEvent, bool> CombatDamageAuthority { get; set; }
+        public bool TakeCombatDamageFrom(Health attacker, int amount, SmallArena.Protocol.AttackExecutedEvent action)
+            => CombatDamageAuthority != null ? CombatDamageAuthority(attacker, this, amount, action) : TakeDamageFrom(attacker, amount);
 
         private void Awake() => ClampHealth();
 

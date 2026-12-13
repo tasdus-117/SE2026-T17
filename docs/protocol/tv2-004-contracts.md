@@ -1,5 +1,13 @@
 # TV2-004: input, shot, result and presentation contracts
 
+Current five-island parity extension: protocol **9**, authoritative per-island
+weapon permissions, stage-stamped attacks, and prep duration in the reconnect
+baseline. Online and offline share the same pure-C# rules. See the
+[current gameplay contract](protocol.md#five-island-parity-extension--protocol-9)
+for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
+below do not override these approved gameplay changes or the baseline ACK fence.
+
+
 Current expressive-combat extension: [protocol 6](protocol.md) adds distinct slipper,
 broom and fish-gun identity and scheduled equipped-melee contact. The approved
 slipper/broom tuning supersedes historical equipped-club timing/range below;

@@ -219,6 +219,12 @@ namespace SmallArena.Server.Combat
                 return;
             }
 
+            if (!MatchStageRules.AllowsAttack(coordinator.StageIndex, WeaponKind.Unarmed, false))
+            {
+                PatrolIsland(island, now, out moveDir);
+                return;
+            }
+
             // Unarmed (Stage 1 "Đảo Tát" or fallback when no weapon is on the floor): chase, strafe, slap face!
             if (distance > 1.55f)
             {
@@ -276,7 +282,8 @@ namespace SmallArena.Server.Combat
                 return;
             }
 
-            if (!hasLos || now < nextActionThinkAt) return;
+            if (!hasLos) { moveDir = (strafe * .85f + dirToTarget * .45f).normalized; return; }
+            if (now < nextActionThinkAt) return;
 
             if (distance <= 4.8f)
             {

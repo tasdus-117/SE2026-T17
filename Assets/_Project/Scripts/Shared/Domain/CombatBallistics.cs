@@ -120,6 +120,8 @@ namespace SmallArena.Domain
     {
         public const int ClubDurability = 12;
         public const int SlipperDurability = 4;
+        public static int DurabilityAfterThrowHit(int remaining, bool dealtDamage)
+            => Math.Max(0, remaining - (dealtDamage ? 1 : 0));
         public static readonly CombatLoadout Empty = new CombatLoadout(WeaponMode.Melee, false, 0, 0);
         private CombatLoadout(WeaponMode mode, bool ownsRanged, int ammo, int durability, WeaponKind kind = WeaponKind.Unarmed)
         { Mode = mode; OwnsRanged = ownsRanged; Ammo = ammo; Durability = durability; Kind = kind; }

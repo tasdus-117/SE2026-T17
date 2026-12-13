@@ -226,7 +226,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => lifecycle.Session != null && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(lifecycle.Session.SessionId, Is.Not.EqualTo(id)); Assert.That(lifecycle.Session.Participants.All(p => p.Kills == 0 && p.Deaths == 0 && p.DamageDealt == 0), Is.True);
             Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.Zero); Assert.That(lifecycle.ReplicatedState.WinnerParticipantId, Is.Empty);
-            yield return Until(() => manager.GetComponent<SmallArena.Server.Combat.ServerLootRespawnController>().MapItem != null);
+            Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False, "Fresh stage 1 must not spawn weapons.");
         }
         [UnityTest] public IEnumerator OnlyHostCanReturnEarly_AndOnlyAfterMatchEnded()
         {

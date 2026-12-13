@@ -1,5 +1,64 @@
 # Khung tài liệu giao thức
 
+## Five-island parity extension — protocol 9
+
+This branch implements the approved five-island match for online multiplayer and
+socket-free offline play (one player and three bots). Both use `MatchSessionRuntime`,
+`MatchStageRules`, `CombatLoadout`, `SlipperChargeRules`, and `HitZoneResolver`.
+The older milestone contracts below are historical where this section supersedes them.
+
+| Island | Duration | Authorized damage | Pickup interval |
+| --- | --- | --- | --- |
+| Đảo Tát | 180s | Unarmed melee only | None |
+| Đảo Dép | 180s | Slipper throws only | Slipper 1s |
+| Đảo Chổi | 180s | Broom | Broom 12s |
+| Đảo Súng | 180s | FishGun | FishGun 12s |
+| Đảo Tổng Lực | 300s | All weapon kinds | Slipper 1s; Broom/FishGun 12s each |
+
+Every stage begins with 10s prep: clear prior pickups/flights/charge, reset HP and
+loadouts, place combatants randomly on the active island, then unlock gameplay.
+Placement failure leaves the body/input locked and retries; there is no other-island
+fallback. The announcement appears only during prep elapsed [0,4); late reconnects
+and HUD re-enabling do not restart it. MaxHealth is 10; respawn delay is 4s.
+
+`StageWeaponSpawnSchedule` is shared between adapters. First pickup is due one
+interval after combat begins. A common cap of four includes uncollected ground
+and thrown weapons, excludes equipped weapons and bullets. Mixed-stage due kinds
+rotate fairly. Failed placement retains eligibility; full caps never accumulate
+catch-up bursts. Each successful spawn restarts that kind's interval. Before a
+throw consumes its held weapon, both adapters check the same world-cap rule. A
+full cap reserves room by retiring a stationary ground pickup, never a flight;
+if no ground slot can be reclaimed, reject without spending the held weapon or
+cooldown. This keeps all four equipped players able to throw after ground refill.
+
+Requests and impacts both validate stage, phase and weapon permission. A rejected
+attack spends no cooldown/ammo/durability and deals no damage. In particular, unarmed
+attacks on islands 2?4 and slipper melee are rejected. Environmental/fall damage
+retains its independent authority path. Throw charge uses server receipt times,
+clamped to 1.2s; charged slipper base damage is 1/2/3. Slipper durability starts at
+four and decreases only once per accepted damaging throw impact; misses, cover and
+rejected/protected contacts do not consume a use.
+
+Hit zones use capsule-relative impact height and victim facing: face +1, slipper
+head +1, broom rear +2, fish-gun head +4. There are no extra body colliders. Scores
+accumulate across all stages: kills minus deaths, then kills descending, actual
+damage dealt descending, slot ascending. Environmental death adds a death without
+crediting an opponent kill. Final standings after stage 5 determine the winner.
+
+Protocol 9 supersedes the branch's v8: `AttackExecutedEvent.StageIndex` retains
+launch context; `MatchBaselineSnapshot.PrepDurationSeconds` accompanies its existing
+StageIndex/StageCount/PhaseDeadline. Rebuild matching peers together. Ownership,
+BindingGeneration, ShotRequestGate, replay/sequence checks and exact baseline ACK
+input lock remain mandatory. Prep countdown and announcement use the authoritative
+phase clock; clients never transition the match or calculate gameplay damage.
+
+Offline bots use the same participant/loadout/cooldown/HP rules and human movement,
+sprint, jump, collision and knockback parameters. They prioritize the permitted
+pickup on weapon islands; unarmed attacks there are never submitted. HUD consumers
+are shared: timer, four-second announcement, damage/bonus feedback, charge meter,
+local K/D/Score and held-Tab roster. Menu entry does not start a Mirror session.
+
+
 ## Arena islands & sprint — protocol 7
 
 `ReconnectProtocol.Version` is bumped `6 -> 7` because `MovementInput` adds `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v6 peers are rejected at the admission and reconnect handshake.

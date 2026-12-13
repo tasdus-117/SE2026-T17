@@ -52,7 +52,7 @@ namespace SmallArena.Tests.PlayMode
                 yield return Until(() => hits.Count == 2);
                 var attacker = lifecycle.Session.ByParticipant(shooter.ParticipantId);
                 var victim = lifecycle.Session.ByParticipant(target.ParticipantId);
-                Assert.That(target.CurrentHealth, Is.Zero); Assert.That(target.LifeId, Is.EqualTo(1));
+                Assert.That(target.CurrentHealth, Is.Zero); Assert.That(target.LifeId, Is.EqualTo(5));
                 Assert.That(attacker.DamageDealt, Is.EqualTo(1)); Assert.That(attacker.Kills, Is.EqualTo(1));
                 Assert.That(victim.Deaths, Is.EqualTo(1)); Assert.That(deaths, Is.EqualTo(1));
                 Assert.That(lifecycle.ReplicatedState.Feed.Count, Is.EqualTo(1));
@@ -265,16 +265,16 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(target.CanBeDamaged,Is.True); Assert.That(target.TakeDamageFrom(shooter,1),Is.True);
             Assert.That(target.CurrentHealth,Is.EqualTo(9));
         }
-        [UnityTest] public IEnumerator ExpressiveSlipperContactWaitsForWindupAndLastUseKeepsProfile()
+        [UnityTest] public IEnumerator ExpressiveBroomContactWaitsForWindupAndLastUseKeepsProfile()
         {
-            yield return Live(); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
-            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
+            yield return Live(); target.GetComponent<NetworkCombat>().PublishMovementFacing(Vector3.right); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.Broom, 0, 1, 0)), Is.True);
             shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
             yield return Until(() => shooter.Durability == 0);
             Assert.That(target.CurrentHealth, Is.EqualTo(10), "Acceptance consumes the last use, but contact waits for wind-up.");
             yield return Until(() => confirmed.HasValue);
             Assert.That(target.CurrentHealth, Is.EqualTo(8));
-            Assert.That(confirmed.Value.Kind, Is.EqualTo(WeaponKind.Slipper));
+            Assert.That(confirmed.Value.Kind, Is.EqualTo(WeaponKind.Broom));
             Assert.That(shooter.HasEquippedWeapon, Is.False);
         }
         [UnityTest] public IEnumerator ExpressiveBroomHitsBeyondSlipperReachWithCapturedLastUse()
@@ -333,12 +333,12 @@ namespace SmallArena.Tests.PlayMode
             if (id == 2 && type == NetworkMessages.GetId<SessionCredentialMessage>()) credential = reader.Read<SessionCredentialMessage>().Value;
             if (id == 5 && type == NetworkMessages.GetId<ReconnectBaselineMessage>()) baseline = reader.Read<ReconnectBaselineMessage>().Value;
         }
-        private IEnumerator Live(double respawn = 3, double lootDelay = 30, double protection = .01)
+        private IEnumerator Live(double respawn = 3, double lootDelay = 30, double protection = .01, int stage = 4)
         {
             confirmed = null; baseline = null; credential = default; covers.Clear(); transport.MessageToVirtual += Observe;
             yield return Host(); lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
-                countdownDurationSeconds: .1, spawnProtectionSeconds: protection, respawnDelaySeconds: respawn, matchDurationSeconds: 60, enableRangedWeapons: true, weaponRespawnDelaySeconds: lootDelay, stageCount: 1),
+                countdownDurationSeconds: .1, spawnProtectionSeconds: protection, respawnDelaySeconds: respawn, matchDurationSeconds: 60, enableRangedWeapons: true, weaponRespawnDelaySeconds: lootDelay, stageCount: 5),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             Connect(2); yield return Until(() => server.Room.Count == 2 && credential.ReconnectToken != null);
             ReadyRemote(2, true); view.ReadyButton.onClick.Invoke(); yield return Until(() => view.StartButton.interactable);
@@ -346,6 +346,7 @@ namespace SmallArena.Tests.PlayMode
             transport.SendFromVirtual(2, new ReadyMessage()); transport.SendFromVirtual(2, new AddPlayerMessage());
             yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             shooter = NetworkClient.localPlayer.GetComponent<NetworkHealth>(); target = NetworkServer.connections[2].identity.GetComponent<NetworkHealth>();
+            yield return EnterStage(stage);
             yield return Until(() => shooter.CanBeDamaged && target.CanBeDamaged);
             foreach (var arena in Object.FindObjectsByType<ArenaObstacles>())
                 foreach (var collider in arena.GetComponentsInChildren<Collider>())
@@ -353,13 +354,94 @@ namespace SmallArena.Tests.PlayMode
                     { covers.Add(collider); collider.enabled = false; }
             shooter.GetComponent<NetworkCombat>().HitConfirmed += Hit;
         }
+        // Force only the existing timer-expiry transition; Mirror's unscaled clock cannot be fast-forwarded.
+        // Dedicated stage tests verify real durations. No production stage selector or authorization bypass.
+        private IEnumerator EnterStage(int stage)
+        {
+            var transition = typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", BindingFlags.NonPublic | BindingFlags.Instance);
+            while (lifecycle.Session.StageIndex < stage)
+            {
+                transition.Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+                yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
+            }
+            Assert.That(lifecycle.Session.StageIndex, Is.EqualTo(stage));
+        }
+
         private void Hit(HitConfirmedMessage message) => confirmed = message.Attack;
+        [UnityTest] public IEnumerator BlockedStageSpawnStaysLockedUntilValidPlacementExists()
+        {
+            yield return Live(stage: 0);
+            var island = ArenaTerrain.Islands[1];
+            var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube); blocker.layer = 6;
+            blocker.transform.position = new Vector3((float)island.CenterX, 1.5f, (float)island.CenterZ);
+            blocker.transform.localScale = new Vector3((float)island.SizeX + 4, 3, (float)island.SizeZ + 4);
+            Physics.SyncTransforms();
+            try
+            {
+                yield return EnterStage(1); yield return null;
+                Assert.That(shooter.CanAct || target.CanAct, Is.False);
+                Assert.That(shooter.GetComponent<CharacterController>().enabled, Is.False);
+                Assert.That(target.GetComponent<CharacterController>().enabled, Is.False);
+                blocker.SetActive(false); Physics.SyncTransforms();
+                yield return Until(() => shooter.CanAct && target.CanAct);
+                Assert.That(island.Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
+                Assert.That(island.Contains(target.transform.position.x, target.transform.position.z), Is.True);
+            }
+            finally { Object.Destroy(blocker); }
+        }
+
+        [UnityTest] public IEnumerator StageWeaponGateRejectsUnarmedCommandsAndForgedOldStageImpacts()
+        {
+            yield return Live(stage: 1);
+            for (var stage = 1; stage <= 4; stage++)
+            {
+                yield return EnterStage(stage);
+                yield return Until(() => shooter.CanBeDamaged && target.CanBeDamaged);
+                Arrange();
+                var combat = shooter.GetComponent<NetworkCombat>();
+                var previous = combat.LastExecution.Sequence;
+                var hp = target.CurrentHealth;
+                var deadline = lifecycle.Session.ByParticipant(shooter.ParticipantId).Character.NextShotAtSeconds;
+                if (stage < 4)
+                {
+                    shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                    yield return null; yield return null;
+                    Assert.That(combat.LastExecution.Sequence, Is.LessThanOrEqualTo(previous), "Forbidden unarmed command cannot execute.");
+                    Assert.That(target.CurrentHealth, Is.EqualTo(hp));
+                    Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).Character.NextShotAtSeconds, Is.EqualTo(deadline));
+                    var wrong = stage == 1 ? CombatPickupKind.Broom : CombatPickupKind.DamageBuff;
+                    Assert.That(combat.ApplyPickup(wrong), Is.False);
+                }
+                var allowed = stage == 1 ? CombatPickupKind.DamageBuff : stage == 2 ? CombatPickupKind.Broom : CombatPickupKind.RangedWeapon;
+                yield return Equip(shooter, allowed);
+                Arrange();
+                if (stage == 1) combat.RequestThrow();
+                else shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => combat.LastExecution.Sequence > previous);
+                Assert.That(combat.LastExecution.Kind, Is.EqualTo(WeaponProfile.KindOf(allowed)));
+            }
+            var action = new AttackExecutedEvent { SessionId = shooter.SessionId, LifeId = shooter.LifeId,
+                BindingGeneration = shooter.BindingGeneration, StageIndex = 3, Kind = WeaponKind.FishGun,
+                Damage = 9, Weapon = WeaponMode.Ranged };
+            var finalHp = target.CurrentHealth;
+            Assert.That(shooter.GetComponent<NetworkCombat>().PublishImpact(action, target.transform.position, target, false), Is.Zero);
+            Assert.That(target.CurrentHealth, Is.EqualTo(finalHp));
+            action.StageIndex = 4; action.LifeId--;
+            Assert.That(shooter.GetComponent<NetworkCombat>().PublishImpact(action, target.transform.position, target, false), Is.Zero);
+            Assert.That(target.CurrentHealth, Is.EqualTo(finalHp));
+        }
+
         private static void Place(NetworkHealth health, Vector3 position)
         { health.GetComponent<NetworkTransformReliable>().ServerTeleport(position, Quaternion.identity); Physics.SyncTransforms(); }
+        private NetworkLootItem CreatePickup(CombatPickupKind kind, Vector3 position)
+        {
+            var prefab = manager.GetComponent<ArenaLootSpawner>().LootPrefab;
+            var item = Object.Instantiate(prefab, position, Quaternion.identity).GetComponent<NetworkLootItem>();
+            item.ConfigureKind(kind); NetworkServer.Spawn(item.gameObject); return item;
+        }
         private IEnumerator Equip(NetworkHealth player, CombatPickupKind kind)
         {
-            NetworkLootItem item = null;
-            yield return Until(() => (item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.Kind == kind)) != null);
+            var item = CreatePickup(kind, player.transform.position);
             Place(player, item.transform.position + Vector3.up * .74f);
             if (player.isLocalPlayer) { player.GetComponent<NetworkPlayer>().RequestPickup(item.netId); yield return Until(() => item == null); }
             else Assert.That(item.TryCollectServer(player.GetComponent<NetworkPlayer>()), Is.True);
@@ -404,7 +486,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator RightOrbitShotUsesCameraCentreRegardlessOfPointer() => OrbitShotUsesHorizontalCameraCentre(20);
         [UnityTest] public IEnumerator IdleLookLeavesFacingUntilAttackAndThrowUsesCameraAim()
         {
-            yield return Live(); yield return Equip(shooter, CombatPickupKind.DamageBuff); Arrange();
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.Broom); Arrange();
             InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
             var camera = new GameObject("Idle look camera").AddComponent<Camera>();
             camera.transform.position = shooter.transform.position + new Vector3(0, 4.5f, -6);
@@ -424,8 +506,8 @@ namespace SmallArena.Tests.PlayMode
         }
         private IEnumerator LegacyMeleeFeedback(bool buffed, bool elimination)
         {
-            yield return Live();
-            if (buffed) yield return Equip(shooter, CombatPickupKind.DamageBuff);
+            yield return Live(); target.GetComponent<NetworkCombat>().PublishMovementFacing(Vector3.right);
+            if (buffed) yield return Equip(shooter, CombatPickupKind.Broom);
             Arrange(); Place(target, shooter.transform.position + Vector3.forward);
             target.gameObject.AddComponent<BoxCollider>(); Physics.SyncTransforms();
             if (elimination) Assert.That(target.TakeDamage(9), Is.True);
@@ -626,7 +708,8 @@ namespace SmallArena.Tests.PlayMode
             yield return Live();
             InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
             var item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
-                .First(i => i != null && i.Kind == CombatPickupKind.DamageBuff && !i.IsFlying);
+                .FirstOrDefault(i => i != null && i.Kind == CombatPickupKind.DamageBuff && !i.IsFlying)
+                ?? CreatePickup(CombatPickupKind.DamageBuff, shooter.transform.position);
             Place(shooter, item.transform.position + Vector3.up * .74f);
             yield return null; yield return null;
             Assert.That(shooter.HasEquippedWeapon, Is.False);
@@ -720,7 +803,7 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator BuffedEliminationAwardsActualDamageAndDistinctKillFeedback()
         {
-            yield return Live(); yield return Equip(shooter, CombatPickupKind.DamageBuff); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.Broom); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
             Assert.That(target.TakeDamage(8), Is.True);
             yield return Until(() => shooter.GetComponent<NetworkShotIntentAdapter>().CanSubmit);
             shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1); yield return Until(() => confirmed.HasValue);
@@ -832,8 +915,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator FiniteClubLastHitKeepsTwoDamageAndBreaksWithoutPickup()
         {
-            yield return Live(); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
-            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
+            yield return Live(); target.GetComponent<NetworkCombat>().PublishMovementFacing(Vector3.right); Arrange(); Place(target, shooter.transform.position + Vector3.forward);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.Broom, 0, 1, 0)), Is.True);
             shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
             yield return Until(() => confirmed.HasValue);
             Assert.That(target.CurrentHealth, Is.EqualTo(8)); Assert.That(confirmed.Value.Damage, Is.EqualTo(2));
@@ -848,7 +931,7 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Live(); Arrange();
             Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 0, 0)), Is.True);
-            var item = NetworkServer.spawned.Values.Select(i=>i.GetComponent<NetworkLootItem>()).First(i=>i!=null && !i.IsBullet);
+            var item = CreatePickup(CombatPickupKind.Broom, shooter.transform.position);
             Place(shooter, item.transform.position + Vector3.up * .74f);
             Assert.That(item.TryCollectServer(shooter.GetComponent<NetworkPlayer>()), Is.False);
             Assert.That(item.IsCollected, Is.False); Assert.That(shooter.OwnsRangedWeapon, Is.True);
@@ -866,7 +949,8 @@ namespace SmallArena.Tests.PlayMode
             for(var i=0;i<items.Length;i++) for(var j=i+1;j<items.Length;j++)
                 Assert.That(Vector2.Distance(new Vector2(items[i].transform.position.x,items[i].transform.position.z),
                     new Vector2(items[j].transform.position.x,items[j].transform.position.z)),Is.GreaterThanOrEqualTo(2));
-            yield return new WaitForSeconds(.7f);
+            yield return Until(() => NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null) == 4);
+            yield return new WaitForSeconds(1.2f);
             Assert.That(NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null),Is.EqualTo(4));
             lifecycle.ResetForLobby(); yield return new WaitForSeconds(.6f);
             Assert.That(NetworkServer.spawned.Values.Any(i=>i.GetComponent<NetworkLootItem>()!=null),Is.False);
@@ -1097,14 +1181,14 @@ namespace SmallArena.Tests.PlayMode
             // Stage 3 (Đảo Chổi): clears old slippers, teleports to Islands[2], spawns only Broom.
             yield return Until(() => lifecycle.Session.StageIndex == 2 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(ArenaTerrain.Islands[2].Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
-            yield return Until(() => NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>()?.Kind == CombatPickupKind.Broom));
-            Assert.That(NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null).All(i => i.Kind == CombatPickupKind.Broom), Is.True);
+            Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False,
+                "A 1.4s accelerated stage cannot reach the authoritative 12s broom spawn deadline.");
 
             // Stage 4 (Đảo Súng): teleports to Islands[3], spawns only FishGun.
             yield return Until(() => lifecycle.Session.StageIndex == 3 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(ArenaTerrain.Islands[3].Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
-            yield return Until(() => NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>()?.Kind == CombatPickupKind.RangedWeapon));
-            Assert.That(NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).Where(i => i != null).All(i => i.Kind == CombatPickupKind.RangedWeapon), Is.True);
+            Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False,
+                "A 1.4s accelerated stage cannot reach the authoritative 12s gun spawn deadline.");
 
             // Stage 5 (Đảo Tổng Lực): teleports to Islands[4] and ends match after Stage 5 finishes.
             yield return Until(() => lifecycle.Session.StageIndex == 4 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);

@@ -16,7 +16,7 @@ namespace SmallArena.Networking
             facingDirection = new Vector3(direction.x, 0, direction.z).normalized;
             transform.rotation = Quaternion.LookRotation(facingDirection);
         }
-        public Func<bool> ServerCanLaunch;
+        public Func<bool> ServerCanLaunch, ServerCanThrow;
         public Action<AttackExecutedEvent, CombatWeaponDrop?> ServerLaunch;
         private readonly ShotRequestGate facingGate = new ShotRequestGate(), throwGate = new ShotRequestGate(), chargeGate = new ShotRequestGate();
         private ulong localFacingSequence, localThrowSequence, localChargeSequence, executionSequence;
@@ -60,14 +60,15 @@ namespace SmallArena.Networking
         }
         [Command(channel = Channels.Reliable)] private void CmdBeginThrowCharge(ShotIntent intent, NetworkConnectionToClient sender = null)
         {
-            if (!ValidAction(intent, sender, chargeGate) || health.WeaponKind != WeaponKind.Slipper) return;
+            if (!ValidAction(intent, sender, chargeGate) || health.WeaponKind != WeaponKind.Slipper
+                || !health.AllowsStageAttack(health.WeaponKind, true) || chargeLifeId != 0) return;
             chargeStartServerTime = NetworkTime.localTime;
             chargeLifeId = health.LifeId;
             chargeBinding = health.BindingGeneration;
         }
         [Command(channel = Channels.Reliable)] private void CmdThrow(ShotIntent intent, NetworkConnectionToClient sender = null)
         {
-            if (!ValidAction(intent, sender, throwGate) || ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return;
+            if (!ValidAction(intent, sender, throwGate) || ServerLaunch == null || ServerCanThrow?.Invoke() != true) return;
             var weapon = health.WeaponMode;
             var kind = health.WeaponKind;
             var chargeFraction = 0f;
@@ -82,7 +83,7 @@ namespace SmallArena.Networking
             pendingDrop = drop;
             var origin = MuzzlePosition;
             LastExecution = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
-                Weapon = weapon, Kind = kind, IsThrow = true, ChargeFraction = chargeFraction, Outcome = HitOutcome.Missed,
+                Weapon = weapon, Kind = kind, IsThrow = true, StageIndex = health.ServerStageIndex, ChargeFraction = chargeFraction, Outcome = HitOutcome.Missed,
                 OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
                 ImpactX = origin.x + facingDirection.x * 10, ImpactY = origin.y + clampedAimY * 10, ImpactZ = origin.z + facingDirection.z * 10 };
             PublishExecution(sender, intent.Sequence, intent.BindingGeneration);

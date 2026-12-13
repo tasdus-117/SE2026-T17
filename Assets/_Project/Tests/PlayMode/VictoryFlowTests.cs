@@ -202,11 +202,18 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator Readiness_RejectsEquippedGunAndDisabledHud()
         {
             yield return LoadArena(advancePastPrep: true, freezeBots: true);
+            var coordinator = manager.OfflineCoordinator;
+            while (coordinator.StageIndex < 4)
+            {
+                if (coordinator.Phase == MatchLifecyclePhase.Countdown) coordinator.AdvanceClockForTesting(10.5);
+                coordinator.AdvanceClockForTesting(coordinator.CurrentStage.DurationSeconds + .1);
+            }
+            coordinator.AdvanceClockForTesting(10.5);
             legacyUi.gameObject.SetActive(true);
             var probe = manager.GetComponent<OfflineMatchReadinessProbe>();
             Assert.That(combat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
             Assert.That(probe.ValidateReadiness().IsReady, Is.False);
-            combat.ResetForLife();
+            Assert.That(combat.TryThrow(1, 0), Is.True);
             legacyUi.enabled = false;
             Assert.That(probe.ValidateReadiness().IsReady, Is.False);
         }

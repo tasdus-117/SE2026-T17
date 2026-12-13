@@ -193,7 +193,7 @@ namespace SmallArena.Server.Sessions
                 SnapshotId = Guid.NewGuid().ToString("N"), BindingGeneration = binding.Session.BindingGeneration, StateRevision = match != null ? match.StateRevision : 0,
                 ServerSampleTime = Now, GraceDeadline = binding.Session.GraceDeadline, ConfigurationRevision = session?.Configuration.Revision ?? GameplayConfiguration.SupportedRevision,
                 MatchPhase = session?.Phase ?? MatchLifecyclePhase.WaitingForPlayers, RemainingSeconds = session?.ClockRemaining(Now) ?? 0,
-                PhaseDeadline = session?.PhaseDeadline ?? 0, PostMatchDeadline = lifecycle?.PostMatchDeadline ?? 0, WinnerId = session?.WinnerParticipantId ?? "",
+                PhaseDeadline = session?.PhaseDeadline ?? 0, PrepDurationSeconds = session?.Configuration.CountdownDurationSeconds ?? 0, PostMatchDeadline = lifecycle?.PostMatchDeadline ?? 0, WinnerId = session?.WinnerParticipantId ?? "",
                 IsLobby = session == null, LocalNetId = binding.Actor != null ? binding.Actor.netId : 0, MatchNetId = match != null ? match.netId : 0,
                 ObstaclesNetId = arena != null ? arena.netId : 0, HasObstacleSeed = arena != null && arena.HasObstacleSeed, ObstacleSeed = arena != null ? arena.ObstacleSeed : 0,
                 StageIndex = session?.StageIndex ?? 0, StageCount = session?.StageCount ?? MatchStageRules.TotalStages,

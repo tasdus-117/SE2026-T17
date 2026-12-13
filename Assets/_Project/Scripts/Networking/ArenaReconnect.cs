@@ -228,7 +228,8 @@ namespace SmallArena.Networking
             }
             var match = matchIdentity.GetComponent<NetworkMatchController>();
             if (match == null || match.SessionId != snapshot.MatchSessionId || match.Scores.Count < snapshot.Participants.Length) return BaselineWaiting("scoreboard");
-            if (match.StateRevision == snapshot.StateRevision && match.StageIndex != snapshot.StageIndex) return BaselineWaiting("stage state");
+            if (match.StateRevision == snapshot.StateRevision && (match.StageIndex != snapshot.StageIndex
+                || match.PrepDurationSeconds != snapshot.PrepDurationSeconds)) return BaselineWaiting("stage state");
             foreach (var participant in snapshot.Participants)
             {
                 var rowFound = false;

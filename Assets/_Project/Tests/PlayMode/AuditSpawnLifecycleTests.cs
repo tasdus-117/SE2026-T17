@@ -96,6 +96,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Object.FindAnyObjectByType<MatchResultHudView>().IsVisible, Is.False);
             Assert.That(lifecycle.ReplicatedState.Phase, Is.EqualTo(MatchLifecyclePhase.WaitingForPlayers));
             Spawn(2);
+            yield return Until(() => session.Phase == MatchLifecyclePhase.InProgress);
+            Assert.That(host.CurrentHealth, Is.EqualTo(10));
+            Assert.That(session.Participants.Sum(p => p.Deaths), Is.Zero, "Stage preparation rescues pre-start falls with a valid island spawn.");
+            Place(host.netIdentity, new Vector3(-3, -6, -3));
             yield return Until(() => host.LifeId == 2 && host.CurrentHealth == 10);
             Assert.That(session.ByConnection(0).Deaths, Is.EqualTo(1));
             Assert.That(session.Participants.Sum(p => p.Kills), Is.Zero);

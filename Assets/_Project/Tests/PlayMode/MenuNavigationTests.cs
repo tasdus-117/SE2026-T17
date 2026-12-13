@@ -193,7 +193,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
             var coordinator = Object.FindAnyObjectByType<GameManager>().OfflineCoordinator;
             foreach (var c in coordinator.Combatants) if (c.BotBrain != null) c.BotBrain.enabled = false;
-            coordinator.AdvanceClockForTesting(10.5); // Stage 1 InProgress
+            for (var stage = 0; stage < 4; stage++)
+            {
+                coordinator.AdvanceClockForTesting(10.5);
+                coordinator.AdvanceClockForTesting(coordinator.CurrentStage.DurationSeconds + .1);
+            }
+            coordinator.AdvanceClockForTesting(10.5); // Mixed stage InProgress
             yield return null;
             var combat = GameObject.Find("Player").GetComponent<CombatController>();
             var visual = combat.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
@@ -210,7 +215,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(slipper.TryCollect(combat, combat.transform.position), Is.True);
             yield return null;
             Assert.That(visual.WeaponVisible, Is.True); Assert.That(hud.WeaponText, Does.Contain("SLIPPER").And.Contain("4/4"));
-            combat.SubmitAim(0, -1); Assert.That(combat.RemainingUses, Is.EqualTo(3));
+            combat.SubmitAim(0, -1); Assert.That(combat.RemainingUses, Is.EqualTo(4), "Slipper melee is rejected without spending durability.");
             yield return new WaitForSeconds(1.05f); Assert.That(combat.TryThrow(0, -1), Is.True);
             var gun = WeaponPickup.Create(null, combat.transform.position, CombatPickupKind.RangedWeapon);
             Physics.SyncTransforms();

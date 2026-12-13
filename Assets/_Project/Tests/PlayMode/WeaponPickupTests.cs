@@ -276,19 +276,23 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator BuffedPunch_ReducesFreshBotFromTenToEight()
         {
+            pickup.ConfigureKind(CombatPickupKind.Broom);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.E);
             yield return null;
             AssertCollected();
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(10));
             SetKeys(Key.J);
             yield return null;yield return WaitForMeleeContact(10);
-            Assert.That(combat.RemainingUses,Is.EqualTo(3),"Collected slipper attack must be accepted.");
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Collected broom attack must be accepted.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(8));
         }
 
         [UnityTest]
         public IEnumerator PickupDuringPunchCooldown_BuffsWithoutResettingBotHealthOrCooldown()
         {
+            pickup.ConfigureKind(CombatPickupKind.Broom);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.J);
             yield return null;
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(9));
@@ -301,17 +305,19 @@ namespace SmallArena.Tests.PlayMode
             for (var frame = 0; frame < 64; frame++) yield return null;
             SetKeys(Key.J);
             yield return null;yield return WaitForMeleeContact(9);
-            Assert.That(combat.RemainingUses,Is.EqualTo(3),"Cooldown must expire before the equipped attack.");
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Cooldown must expire before the equipped attack.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(7));
         }
 
         [UnityTest]
         public IEnumerator SameFrameEAndJ_UsesBuffForThatPunch()
         {
+            pickup.ConfigureKind(CombatPickupKind.Broom);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.E, Key.J);
             yield return null;yield return WaitForMeleeContact(10);
             AssertCollected();
-            Assert.That(combat.RemainingUses,Is.EqualTo(3),"Same-frame pickup precedes accepted attack.");
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Same-frame pickup precedes accepted attack.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(8));
         }
 
@@ -329,6 +335,8 @@ namespace SmallArena.Tests.PlayMode
                 {
                     foreach (var c in arenaManager.OfflineCoordinator.Combatants)
                         if (c.BotBrain != null) c.BotBrain.enabled = false;
+                    arenaManager.OfflineCoordinator.AdvanceClockForTesting(10.5);
+                    arenaManager.OfflineCoordinator.AdvanceClockForTesting(181);
                     arenaManager.OfflineCoordinator.AdvanceClockForTesting(10.5);
                 }
                 var arenaPlayer = roots.Single(item => item.name == "Player");

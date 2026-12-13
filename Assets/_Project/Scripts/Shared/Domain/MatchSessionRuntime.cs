@@ -31,7 +31,30 @@ namespace SmallArena.Domain
     {
         public const int TotalStages = 5;
         public const double PrepDurationSeconds = 10.0;
+        public const double BannerDurationSeconds = 4.0;
         public const int MaxWeaponsPerIsland = 4;
+
+        public static int ThrowSlotsToFree(int activeWeapons) => Math.Max(0, activeWeapons - MaxWeaponsPerIsland + 1);
+
+        public static bool AllowsAttack(int stageIndex, WeaponKind kind, bool isThrow)
+        {
+            if (stageIndex < 0 || stageIndex >= TotalStages || kind < WeaponKind.Unarmed || kind > WeaponKind.Broom
+                || kind == WeaponKind.Unarmed && isThrow || kind == WeaponKind.Slipper && !isThrow) return false;
+            return stageIndex == 4 || stageIndex == 0 && kind == WeaponKind.Unarmed
+                || stageIndex == 1 && kind == WeaponKind.Slipper
+                || stageIndex == 2 && kind == WeaponKind.Broom || stageIndex == 3 && kind == WeaponKind.FishGun;
+        }
+
+        public static bool AllowsPickup(int stageIndex, CombatPickupKind kind)
+            => (kind == CombatPickupKind.DamageBuff || kind == CombatPickupKind.Broom || kind == CombatPickupKind.RangedWeapon)
+                && AllowsAttack(stageIndex, WeaponProfile.KindOf(kind), kind == CombatPickupKind.DamageBuff);
+
+        public static double SpawnIntervalSeconds(int stageIndex, CombatPickupKind kind)
+            => !AllowsPickup(stageIndex, kind) ? 0 : kind == CombatPickupKind.DamageBuff ? 1 : 12;
+
+        public static bool ShowsBanner(MatchLifecyclePhase phase, double prepElapsedSeconds)
+            => phase == MatchLifecyclePhase.Countdown && Ballistics.Finite(prepElapsedSeconds)
+                && prepElapsedSeconds >= 0 && prepElapsedSeconds < BannerDurationSeconds;
 
         public static readonly MatchStageDefinition[] Stages =
         {
@@ -45,6 +68,48 @@ namespace SmallArena.Domain
         public static MatchStageDefinition ForStage(int index)
             => Stages[index < 0 ? 0 : index >= Stages.Length ? Stages.Length - 1 : index];
     }
+    public sealed class StageWeaponSpawnSchedule
+    {
+        private static readonly CombatPickupKind[] Kinds = { CombatPickupKind.DamageBuff, CombatPickupKind.Broom, CombatPickupKind.RangedWeapon };
+        private readonly double[] due = new double[3];
+        private int stage = -1, cursor;
+
+        public void Reset(int stageIndex, double startsAt)
+        {
+            stage = stageIndex; cursor = 0;
+            for (var i = 0; i < Kinds.Length; i++)
+            {
+                var interval = MatchStageRules.SpawnIntervalSeconds(stage, Kinds[i]);
+                due[i] = interval > 0 ? startsAt + interval : double.PositiveInfinity;
+            }
+        }
+
+        public bool TrySelect(int stageIndex, MatchLifecyclePhase phase, double now, int activeCount, out CombatPickupKind kind)
+        {
+            kind = default;
+            if (stage != stageIndex || phase != MatchLifecyclePhase.InProgress || !Ballistics.Finite(now)
+                || activeCount < 0 || activeCount >= MatchStageRules.MaxWeaponsPerIsland) return false;
+            for (var n = 0; n < Kinds.Length; n++)
+            {
+                var i = (cursor + n) % Kinds.Length;
+                if (now < due[i]) continue;
+                kind = Kinds[i]; return true;
+            }
+            return false;
+        }
+
+        public void ConfirmSpawn(CombatPickupKind kind, double now)
+        {
+            for (var i = 0; i < Kinds.Length; i++)
+                if (Kinds[i] == kind)
+                {
+                    var interval = MatchStageRules.SpawnIntervalSeconds(stage, kind);
+                    due[i] = interval > 0 ? now + interval : double.PositiveInfinity;
+                    cursor = (i + 1) % Kinds.Length; return;
+                }
+        }
+    }
+
     public readonly struct MatchElimination
     {
         public MatchElimination(string attackerId, string victimId, double time) { AttackerId = attackerId; VictimId = victimId; ServerTime = time; }
@@ -233,12 +298,13 @@ namespace SmallArena.Domain
         public bool TryAttack(string id, long lifeId, double now)
         {
             Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || !p.Character.TryBeginAttack(lifeId, now, out var next)) return false;
+            if (!CanAct(p, now) || !MatchStageRules.AllowsAttack(StageIndex, p.Character.Loadout.Kind, false)
+                || !p.Character.TryBeginAttack(lifeId, now, out var next)) return false;
             p.Character = next; return true;
         }
         public bool TryCombatPickup(string id, CombatPickupKind kind, double now)
         {
-            Observe(now); var p = ByParticipant(id); if (!CanAct(p, now)) return false;
+            Observe(now); var p = ByParticipant(id); if (!CanAct(p, now) || !MatchStageRules.AllowsPickup(StageIndex, kind)) return false;
             var next = p.Character.Loadout.Pickup(kind, Configuration.EnableRangedWeapons);
             if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithLoadout(next); return true;
@@ -252,7 +318,8 @@ namespace SmallArena.Domain
         public bool TryThrowWeapon(string id, long life, double now, out CombatWeaponDrop drop)
         {
             drop = default; Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || p.LifeId != life || now < p.Character.NextShotAtSeconds || now < p.Character.ProtectionUntilSeconds) return false;
+            if (!CanAct(p, now) || p.LifeId != life || now < p.Character.NextShotAtSeconds || now < p.Character.ProtectionUntilSeconds
+                || !MatchStageRules.AllowsAttack(StageIndex, p.Character.Loadout.Kind, true)) return false;
             var previous = p.Character.Loadout; var next = previous.DropEquipped();
             if (ReferenceEquals(previous, next)) return false;
             var deadline = OnlineMatch.AddDuration(now, WeaponProfile.Melee.Cooldown);
@@ -263,7 +330,8 @@ namespace SmallArena.Domain
         public bool TryRecoverWeapon(string id, CombatWeaponDrop drop, double now)
         {
             Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return false;
+            if (!CanAct(p, now) || !MatchStageRules.AllowsPickup(StageIndex, drop.Kind)
+                || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return false;
             var next = p.Character.Loadout.Recover(drop, Configuration.EnableRangedWeapons);
             if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithCombat(next, Math.Max(p.Character.NextShotAtSeconds, drop.NextAttackAt)); return true;
@@ -274,6 +342,14 @@ namespace SmallArena.Domain
             var next = p.Character.Loadout.WithoutBuff(); if (ReferenceEquals(next, p.Character.Loadout)) return false;
             p.Character = p.Character.WithLoadout(next); return true;
         }
+        public bool TryCombatDamage(string victimId, long victimLifeId, int amount, double now,
+            string attackerId, long attackerLifeId, int attackStageIndex, WeaponKind kind, bool isThrow)
+        {
+            Observe(now);
+            return attackerId != null && attackStageIndex == StageIndex && MatchStageRules.AllowsAttack(StageIndex, kind, isThrow)
+                && TryDamage(victimId, victimLifeId, amount, now, attackerId, attackerLifeId);
+        }
+
         public bool TryDamage(string id, long lifeId, int amount, double now, string attackerId = null, long attackerLifeId = 0)
         {
             Observe(now); var p = ByParticipant(id);

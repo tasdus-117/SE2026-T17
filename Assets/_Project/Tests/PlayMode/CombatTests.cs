@@ -282,6 +282,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator SetDamage_ChangesSubsequentPunchWithoutResettingHealth()
         {
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             health.TakeDamage(3);
             combat.SetDamage(2);
             Assert.That(combat.CurrentDamage, Is.EqualTo(2));
@@ -289,7 +290,7 @@ namespace SmallArena.Tests.PlayMode
             SetKeys(Key.J);
             yield return null;
             yield return WaitForMeleeContact(health,7);
-            Assert.That(combat.RemainingUses,Is.EqualTo(3),"Equipped keyboard attack must be accepted before contact.");
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Equipped keyboard attack must be accepted before contact.");
             Assert.That(health.CurrentHealth, Is.EqualTo(5));
         }
 
@@ -299,11 +300,11 @@ namespace SmallArena.Tests.PlayMode
             bot.transform.position += Vector3.forward * 5;
             Physics.SyncTransforms();
             combat.SetDamage(2);
-            for (var attack = 0; attack < 4; attack++)
+            for (var attack = 0; attack < 12; attack++)
             {
                 SetKeys(Key.J);
                 yield return null;
-                Assert.That(combat.CurrentDamage, Is.EqualTo(attack == 3 ? 1 : 2));
+                Assert.That(combat.CurrentDamage, Is.EqualTo(attack == 11 ? 1 : 2));
                 SetKeys();
                 for (var frame = 0; frame < 64; frame++) yield return null;
             }
@@ -313,10 +314,11 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator LastClubUse_DealsTwoDamage_AndRejectedCooldownDoesNotSpendUses()
         {
-            Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 1, 0)), Is.True);
+            bot.transform.rotation = Quaternion.Euler(0, 90, 0);
+            Assert.That(combat.TryRecoverWeapon(new CombatWeaponDrop(CombatPickupKind.Broom, 0, 1, 0)), Is.True);
             combat.SubmitAim(0, 1);
             Assert.That(combat.RemainingUses,Is.Zero,"The last use must be accepted before contact.");
-            Assert.That(health.CurrentHealth, Is.EqualTo(10), "Last-use slipper must wait for contact.");
+            Assert.That(health.CurrentHealth, Is.EqualTo(10), "Last-use broom must wait for contact.");
             yield return WaitForMeleeContact(health,10);
             Assert.That(health.CurrentHealth, Is.EqualTo(8));
             Assert.That(combat.HasEquippedWeapon, Is.False);

@@ -35,6 +35,7 @@ namespace SmallArena.Networking
         int ActiveIslandIndex { get; }
         double DisplayClock { get; }
         double CountdownRemaining { get; }
+        double PrepElapsedSeconds { get; }
         double PostMatchRemaining { get; }
         string WinnerParticipantId { get; }
         System.Collections.Generic.IReadOnlyList<MatchScoreEntry> Scores { get; }
@@ -75,6 +76,7 @@ namespace SmallArena.Networking
         }
         [SyncVar] private double matchClock;
         [SyncVar] private double phaseDeadline;
+        [SyncVar] private double prepDuration;
         [SyncVar] private double sampledAt;
         [SyncVar] private string winnerId = "";
         [SyncVar] private double postMatchDeadline;
@@ -98,6 +100,8 @@ namespace SmallArena.Networking
         public string SessionId => sessionId;
         public MatchLifecyclePhase Phase => phase;
         public double MatchClock => matchClock;
+        public double PrepDurationSeconds => prepDuration;
+        public double PrepElapsedSeconds => phase == MatchLifecyclePhase.Countdown ? Math.Max(0, prepDuration - CountdownRemaining) : prepDuration;
         public double CountdownRemaining => phase == MatchLifecyclePhase.Countdown ? Math.Max(0, phaseDeadline - NetworkTime.time) : 0;
         public double DisplayClock => phase == MatchLifecyclePhase.InProgress
             ? Math.Max(0, matchClock - Math.Max(0, NetworkTime.time - sampledAt)) : matchClock;
@@ -116,7 +120,7 @@ namespace SmallArena.Networking
             stateRevision++;
             sessionId = session.SessionId; phase = session.Phase;
             stageIndex = session.StageIndex; stageCount = session.StageCount;
-            phaseDeadline = session.PhaseDeadline; matchClock = session.ClockRemaining(now); sampledAt = now;
+            phaseDeadline = session.PhaseDeadline; prepDuration = session.Configuration.CountdownDurationSeconds; matchClock = session.ClockRemaining(now); sampledAt = now;
             winnerId = session.WinnerParticipantId; postMatchDeadline = returnDeadline;
             var standings = session.ComputeFinalStandings();
             for (var i = 0; i < standings.Count; i++)

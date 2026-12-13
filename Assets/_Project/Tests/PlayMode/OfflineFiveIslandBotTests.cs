@@ -110,10 +110,15 @@ namespace SmallArena.Tests.PlayMode
                 }
 
                 // End 10s prep -> enter InProgress.
-                coordinator.AdvanceClockForTesting(10.5);
+                coordinator.AdvanceClockForTesting(4.1);
+                yield return null;
+                Assert.That(lifecycleHud.StageBannerVisible, Is.False, "Banner hides after four seconds while prep continues.");
+                Assert.That(coordinator.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
+                coordinator.AdvanceClockForTesting(6.4);
                 yield return null;
                 Assert.That(coordinator.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
                 Assert.That(playerCombat.CanInteract, Is.True);
+                Assert.That(lifecycleHud.StageBannerVisible, Is.False, "Island announcement never persists in combat.");
                 Assert.That(coordinator.DisplayClock, Is.InRange(def.DurationSeconds - 2.0, def.DurationSeconds + 0.5));
 
                 // End stage duration -> advance to next stage (or Ended after Stage 5).
@@ -160,6 +165,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator OfflineSlipper_RmbChargeScalesDamage_ShowsChargeBar_AndDurabilityDecrementsOnlyOnHit()
         {
             yield return LoadOfflineMatch(freezeBots: true);
+            EnterOfflineStage(4);
             coordinator.AdvanceClockForTesting(10.5);
             yield return null;
             var hud = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
@@ -177,11 +183,12 @@ namespace SmallArena.Tests.PlayMode
             Teleport(bot1, new Vector3(6f, (float)ArenaTerrain.Height(6, 0) + 1.05f, 0f));
             ClearObstaclesAround(Vector3.zero, 10f);
             Assert.That(playerCombat.TryThrow(0f, 0f, 1f), Is.True);
+            var missedThrow = WeaponPickup.ActivePickups.Single(p => p != null && p.IsFlying && !p.IsBullet);
             WeaponPickup landed = null;
             for (var i = 0; i < 150 && landed == null; i++)
             {
                 yield return new WaitForFixedUpdate();
-                landed = WeaponPickup.ActivePickups.FirstOrDefault(p => p != null && p.IsRuntimeSpawned && !p.IsCollected && !p.IsFlying && !p.IsBullet && p.Kind == CombatPickupKind.DamageBuff);
+                landed = missedThrow != null && !missedThrow.IsFlying ? missedThrow : null;
             }
             Assert.That(landed, Is.Not.Null, "Missed Slipper must land cleanly on the island.");
             Assert.That(landed.StoredDurability, Is.EqualTo(4), "Missing a Slipper throw must preserve full durability (4).");
@@ -204,6 +211,7 @@ namespace SmallArena.Tests.PlayMode
 
             var hpBefore = coordinator.Combatants[1].Health.CurrentHealth;
             Assert.That(playerCombat.TryThrow(0f, 0f, 1f), Is.True);
+            var chargedThrow = WeaponPickup.ActivePickups.Single(p => p != null && p.IsFlying && !p.IsBullet);
             InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 0 });
             InputSystem.Update();
             for (var i = 0; i < 60 && coordinator.Combatants[1].Health.CurrentHealth == hpBefore; i++)
@@ -211,7 +219,7 @@ namespace SmallArena.Tests.PlayMode
             var dealt = hpBefore - coordinator.Combatants[1].Health.CurrentHealth;
             Assert.That(dealt, Is.GreaterThanOrEqualTo(3), "Full-charge Slipper throw must deal >= 3 damage.");
 
-            var afterHit = WeaponPickup.ActivePickups.FirstOrDefault(p => p != null && p.IsRuntimeSpawned && !p.IsCollected && !p.IsBullet && p.Kind == CombatPickupKind.DamageBuff);
+            var afterHit = chargedThrow;
             Assert.That(afterHit, Is.Not.Null);
             Assert.That(afterHit.StoredDurability, Is.EqualTo(3), "Hitting a target with Slipper must decrement durability 4 -> 3.");
         }
@@ -220,6 +228,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator OfflineHitZones_AwardFaceButtAndHeadshotBonuses_AndTabScoreboardSortsByKillMinusDeath()
         {
             yield return LoadOfflineMatch(freezeBots: true);
+            EnterOfflineStage(4);
             coordinator.AdvanceClockForTesting(10.5);
             yield return null;
             var hud = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
@@ -252,7 +261,8 @@ namespace SmallArena.Tests.PlayMode
 
             // 3) FishGun Headshot -> 1 base + 4 Headshot bonus = 5 damage (eliminates 4 HP bot1!) + HEADSHOT! callout.
             yield return new WaitForSeconds(1.05f);
-            playerCombat.ResetForLife();
+            Assert.That(playerCombat.TryThrow(1f, 0f), Is.True);
+            yield return new WaitForSeconds(1.05f);
             Assert.That(playerCombat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
             Teleport(player, new Vector3(0f, centerY, -3.0f));
             Teleport(bot1.Root, new Vector3(0f, centerY, 0f));
@@ -289,6 +299,168 @@ namespace SmallArena.Tests.PlayMode
 
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             InputSystem.Update();
+        }
+
+        [UnityTest]
+        public IEnumerator BlockedNewIslandKeepsBodiesLockedAndRetriesAfterObstacleClears()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            coordinator.AdvanceClockForTesting(10.1);
+            var island = ArenaTerrain.Islands[1];
+            var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube); blocker.layer = 6;
+            blocker.transform.position = new Vector3((float)island.CenterX, 1.5f, (float)island.CenterZ);
+            blocker.transform.localScale = new Vector3((float)island.SizeX + 4, 3, (float)island.SizeZ + 4);
+            Physics.SyncTransforms();
+            try
+            {
+                coordinator.AdvanceClockForTesting(181);
+                coordinator.AdvanceClockForTesting(10.1);
+                yield return null;
+                Assert.That(coordinator.StageIndex, Is.EqualTo(1));
+                Assert.That(coordinator.Combatants.All(c => !c.Placed && !c.Controller.enabled && !c.Combat.CanInteract), Is.True);
+                blocker.SetActive(false); Physics.SyncTransforms();
+                coordinator.AdvanceClockForTesting(.6);
+                yield return null;
+                Assert.That(coordinator.Combatants.All(c => c.Placed && c.Combat.CanInteract), Is.True);
+                foreach (var actor in coordinator.Combatants)
+                    Assert.That(island.Contains(actor.Root.transform.position.x, actor.Root.transform.position.z), Is.True);
+            }
+            finally { Object.Destroy(blocker); }
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineBulletCannotDamageTheVictimsReplacementLife()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            EnterOfflineStage(4); coordinator.AdvanceClockForTesting(10.1);
+            yield return null;
+            var victim = coordinator.Combatants[1];
+            var state = coordinator.Session.ByParticipant(victim.ParticipantId);
+            var previousLife = state.LifeId;
+            ClearObstaclesAround(Vector3.zero, 10);
+            var y = (float)ArenaTerrain.Height(0, 0) + 1.05f;
+            Teleport(player, new Vector3(0, y, -3));
+            Teleport(victim.Root, new Vector3(0, y, 0));
+            Assert.That(playerCombat.TryApplyPickup(CombatPickupKind.RangedWeapon), Is.True);
+            playerCombat.SubmitAim(0, 1);
+            Assert.That(playerCombat.RemainingUses, Is.EqualTo(11));
+            Assert.That(victim.Health.TakeDamage(10), Is.True);
+            coordinator.AdvanceClockForTesting(4.1);
+            coordinator.AdvanceClockForTesting(1.1);
+            Assert.That(state.LifeId, Is.EqualTo(previousLife + 1));
+            Teleport(victim.Root, new Vector3(0, y, 0));
+            for (var step = 0; step < 20; step++) yield return new WaitForFixedUpdate();
+            Assert.That(victim.Health.CurrentHealth, Is.EqualTo(10));
+            Assert.That(coordinator.Session.ByParticipant(coordinator.LocalParticipantId).Kills, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator DamagePopupIncludesTheLethalHealthDeductionAndExpires()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            coordinator.AdvanceClockForTesting(10.1); yield return null;
+            var feedback = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
+            Assert.That(playerHealth.TakeDamage(9), Is.True); yield return null;
+            Assert.That(feedback.DamagePopupVisible, Is.True);
+            Assert.That(feedback.DamagePopupText, Does.Contain("-9 HP"));
+            Assert.That(playerHealth.TakeDamage(1), Is.True); yield return null;
+            Assert.That(playerHealth.IsDead, Is.True);
+            Assert.That(feedback.DamagePopupVisible, Is.True);
+            Assert.That(feedback.DamagePopupText, Does.Contain("-1 HP"));
+            Assert.That(feedback.ChargeBarVisible, Is.False);
+            yield return new WaitForSecondsRealtime(1);
+            Assert.That(feedback.DamagePopupVisible, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator ThrowAfterGroundRefillsKeepsFourWorldWeaponCap()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            EnterOfflineStage(1); coordinator.AdvanceClockForTesting(10.1); yield return null;
+            var loot = player.GetComponent<SmallArena.Server.Combat.OfflineLootRespawnController>();
+            for (var frame = 0; frame < 420 && loot.ActivePickupCount < 4; frame++) yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
+            var item = WeaponPickup.ActivePickups.First(p => p != null && !p.IsBullet && !p.IsCollected);
+            Teleport(player, item.transform.position);
+            Assert.That(item.TryCollect(playerCombat, player.transform.position), Is.True);
+            for (var frame = 0; frame < 150 && loot.ActivePickupCount < 4; frame++) yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
+            Assert.That(playerCombat.TryThrow(1, 0), Is.True);
+            yield return null;
+            Assert.That(loot.ActivePickupCount, Is.LessThanOrEqualTo(4));
+        }
+
+        [UnityTest]
+        public IEnumerator BotsUsePermittedCombatActionsAcrossEveryIslandThroughTheSharedRuntime()
+        {
+            yield return LoadOfflineMatch(freezeBots: false);
+            var attacks = new int[5];
+            foreach (var actor in coordinator.Combatants.Skip(1))
+                actor.Combat.AttackExecuted += action =>
+                {
+                    Assert.That(action.StageIndex, Is.EqualTo(coordinator.StageIndex));
+                    Assert.That(MatchStageRules.AllowsAttack(action.StageIndex, action.Kind, action.IsThrow), Is.True);
+                    attacks[action.StageIndex]++;
+                };
+            for (var stage = 0; stage < 5; stage++)
+            {
+                EnterOfflineStage(stage);
+                var beforePrep = attacks[stage];
+                coordinator.AdvanceClockForTesting(4.1); yield return null;
+                Assert.That(attacks[stage], Is.EqualTo(beforePrep), "Bots cannot execute during preparation.");
+                coordinator.AdvanceClockForTesting(6.4); yield return null;
+                for (var frame = 0; frame < 3600 && attacks[stage] == 0; frame++) yield return null;
+                Assert.That(attacks[stage], Is.GreaterThan(0), $"Stage {stage}: phase={coordinator.Phase}, pickups={player.GetComponent<SmallArena.Server.Combat.OfflineLootRespawnController>().ActivePickupCount}, bots=" + string.Join(";", coordinator.Combatants.Skip(1).Select(c => $"{c.Root.transform.position} hp={c.Health.CurrentHealth} weapon={c.Combat.EquippedKind} uses={c.Combat.RemainingUses} placed={c.Placed} can={c.Combat.CanInteract}")));
+                foreach (var actor in coordinator.Combatants)
+                {
+                    var participant = coordinator.Session.ByParticipant(actor.ParticipantId);
+                    Assert.That(actor.Combat.RemainingUses, Is.EqualTo(participant.Character.Loadout.RemainingUses));
+                    Assert.That(actor.Health.CurrentHealth, Is.EqualTo(participant.Character.Health));
+                }
+            }
+        }
+
+        private void EnterOfflineStage(int stage)
+        {
+            while (coordinator.StageIndex < stage)
+            {
+                if (coordinator.Phase == MatchLifecyclePhase.Countdown) coordinator.AdvanceClockForTesting(10.1);
+                coordinator.AdvanceClockForTesting(coordinator.CurrentStage.DurationSeconds + .1);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WeaponIslandsRejectUnarmedAndWrongPickupsAndProjectSessionLoadout()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            for (var stage = 1; stage <= 4; stage++)
+            {
+                EnterOfflineStage(stage);
+                coordinator.AdvanceClockForTesting(10.1);
+                yield return null;
+                var p = coordinator.Session.ByParticipant(coordinator.LocalParticipantId);
+                var victim = coordinator.Combatants[1].Health;
+                var hp = victim.CurrentHealth;
+                Assert.That(playerCombat.CanPunch, Is.EqualTo(stage == 4));
+                if (stage < 4)
+                {
+                    playerCombat.SubmitAim(0, 1);
+                    yield return null;
+                    Assert.That(victim.CurrentHealth, Is.EqualTo(hp));
+                    Assert.That(p.Character.NextShotAtSeconds, Is.Zero);
+                }
+                var kind = stage == 1 ? CombatPickupKind.DamageBuff : stage == 2 ? CombatPickupKind.Broom : CombatPickupKind.RangedWeapon;
+                var wrong = stage == 1 ? CombatPickupKind.Broom : CombatPickupKind.DamageBuff;
+                if (stage < 4) Assert.That(playerCombat.TryApplyPickup(wrong), Is.False);
+                Assert.That(playerCombat.TryApplyPickup(kind), Is.True);
+                Assert.That(playerCombat.EquippedKind, Is.EqualTo(p.Character.Loadout.Kind));
+                Assert.That(playerCombat.RemainingUses, Is.EqualTo(p.Character.Loadout.RemainingUses));
+                Assert.That(playerCombat.TryThrow(1, 0), Is.True);
+                Assert.That(p.Character.Loadout.HasWeapon, Is.False);
+                Assert.That(playerCombat.HasEquippedWeapon, Is.False);
+                Assert.That(playerCombat.CooldownRemaining, Is.GreaterThan(0));
+                Assert.That(playerCombat.TryThrow(1, 0), Is.False);
+            }
         }
 
         [UnityTest]

@@ -23,7 +23,7 @@ namespace SmallArena.Tests.PlayMode
         private NetworkHealth ServerOwner => ownerServer.GetComponent<NetworkHealth>();
         private NetworkHealth ServerOther => otherServer.GetComponent<NetworkHealth>();
         private IEnumerator StartSession(int lives = 0, double duration = 8, double countdown = .5,
-            double speed = 5, double timeout = .25, double respawn = .3, double protection = .01, double separation = 1)
+            double speed = 5, double timeout = .25, double respawn = .3, double protection = .01, double separation = 1, int stages = 1)
         {
             yield return StartWorld();
             NetworkClient.localPlayer.GetComponent<NetworkMovement>().SubmitInput(Vector2.zero, false);
@@ -39,11 +39,24 @@ namespace SmallArena.Tests.PlayMode
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1,
                 matchDurationSeconds: duration, respawnDelaySeconds: respawn, minimumSafeSpawnDistanceMetres: separation,
                 maxHorizontalSpeedMetresPerSecond: speed, validInputTimeoutSeconds: timeout,
-                spawnProtectionSeconds: protection, countdownDurationSeconds: countdown, maximumLives: lives, stageCount: 1), prefab, floor.GetComponent<BoxCollider>());
+                spawnProtectionSeconds: protection, countdownDurationSeconds: countdown, maximumLives: lives, stageCount: stages), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("native-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             yield return Until(() => owner.IsLifecycleBound && other.IsLifecycleBound && owner.MatchPhase == MatchLifecyclePhase.Countdown);
         }
         private IEnumerator Live() => Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && owner.CanAct && other.CanAct);
+
+        private IEnumerator EnterWeaponStage(int stage, bool waitForCombat = true)
+        {
+            yield return Live();
+            while (lifecycle.Session.StageIndex < stage)
+            {
+                typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+                if (lifecycle.Session.StageIndex == stage && !waitForCombat) yield break;
+                yield return Live();
+            }
+            Arrange(false);
+        }
 
         // Drive the production Update at deterministic monotonic times, without a frame
         // between the before/at/after assertions. Reflection is confined to the test clock.
@@ -322,7 +335,8 @@ namespace SmallArena.Tests.PlayMode
 
         [UnityTest] public IEnumerator CountdownRejectsPickupCommand_AndLiveAcceptsSameItem()
         {
-            yield return StartSession(countdown: 1);
+            yield return StartSession(countdown: 1, stages: 5);
+            yield return EnterWeaponStage(1, false);
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
             NetworkClient.RegisterPrefab(prefab);
             var item = Track(Object.Instantiate(prefab, ownerServer.transform.position, Quaternion.identity)); NetworkServer.Spawn(item);
@@ -379,7 +393,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator LethalHitRespawnsWithFullHealthNewLifeAndResetBuff()
         {
-            yield return StartSession(); yield return Live();
+            yield return StartSession(stages: 5); yield return EnterWeaponStage(4);
+            var oldLife = other.LifeId;
             var lootPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
             NetworkClient.RegisterPrefab(lootPrefab);
             var loot = Track(Object.Instantiate(lootPrefab, otherServer.transform.position, Quaternion.identity)); NetworkServer.Spawn(loot);
@@ -391,7 +406,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(otherServer.GetComponent<CharacterController>().enabled, Is.False);
             Assert.That(ServerOther.GetComponent<NetworkCombat>().CurrentDamage, Is.EqualTo(1));
             AttackVirtual(Vector3.forward); Assert.That(ServerOwner.CurrentHealth, Is.EqualTo(10));
-            yield return Until(() => other.LifeId == 2 && other.CanAct);
+            yield return Until(() => other.LifeId == oldLife + 1 && other.CanAct);
             Assert.That(other.CurrentHealth, Is.EqualTo(10)); Assert.That(otherServer.GetComponent<CharacterController>().enabled, Is.True);
             Assert.That(Vector3.Distance(otherServer.transform.position, new Vector3(1003, 1.04f, 1003)), Is.LessThan(.1f));
         }

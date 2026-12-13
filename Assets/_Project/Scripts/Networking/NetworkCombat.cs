@@ -210,7 +210,7 @@ namespace SmallArena.Networking
                         || Physics.Linecast(origin, collider.bounds.center, 1 << 6, QueryTriggerInteraction.Ignore)) continue;
                     var push = victim.transform.position - transform.position; push.y = 0;
                     if (push.sqrMagnitude < .000001f) push = direction;
-                    var hitResult = ResolveExecution(origin, collider.bounds.center, victim, ShotOutcome.Hit, pendingDamage, push);
+                    var hitResult = ResolveExecution(origin, collider.bounds.center, victim, ShotOutcome.Hit, pendingDamage, push, value.Kind, false, value.StageIndex);
                     if (hitResult.Damage > 0) result = hitResult;
                 }
                 result.Sequence = value.Sequence; result.BindingGeneration = value.BindingGeneration; result.Kind = value.Kind;

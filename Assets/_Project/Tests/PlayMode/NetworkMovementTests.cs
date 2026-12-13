@@ -728,7 +728,7 @@ namespace SmallArena.Tests.PlayMode
 
         [Test]
         public void MovementInputWireChange_BumpsReconnectProtocolVersionToSeven()
-            => Assert.That(ReconnectProtocol.Version, Is.EqualTo(8));
+            => Assert.That(ReconnectProtocol.Version, Is.EqualTo(9));
 
         [UnityTest]
         public IEnumerator SprintIntent_NearZeroMoveInput_NeverActivatesSprintOrBoostsJumpHeight()

@@ -1,6 +1,14 @@
 # M4.0 — Room Directory/Code và Retained-Session Reconnect
 
-Current expressive-combat extension: reconnect version **6**, explicit weapon
+Current five-island parity extension: protocol **9**, authoritative per-island
+weapon permissions, stage-stamped attacks, and prep duration in the reconnect
+baseline. Online and offline share the same pure-C# rules. See the
+[current gameplay contract](protocol.md#five-island-parity-extension--protocol-9)
+for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
+below do not override these approved gameplay changes or the baseline ACK fence.
+
+
+Historical expressive-combat extension: reconnect version **6**, explicit weapon
 kind/pending-contact state, and the original absolute protection deadline. Matching
 rebuilt binaries are required. See [current protocol](protocol.md); the historical
 M4 proposal below does not override this approved equipped-melee change.

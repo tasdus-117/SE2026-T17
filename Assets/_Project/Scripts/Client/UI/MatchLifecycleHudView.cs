@@ -33,6 +33,8 @@ namespace SmallArena.Client.UI
 
         private void OnEnable() => EnsureStageBanner();
 
+        private void OnDisable() { if (stageBannerPanel != null) stageBannerPanel.SetActive(false); }
+
         private void OnDestroy()
         {
             if (stageBannerPanel != null) { Destroy(stageBannerPanel); stageBannerPanel = null; }
@@ -107,7 +109,7 @@ namespace SmallArena.Client.UI
                 : active.LocalLifeState == ParticipantLifeState.Eliminated ? "ELIMINATED" : "";
 
             EnsureStageBanner();
-            var showBanner = active.Phase == MatchLifecyclePhase.Countdown || active.Phase == MatchLifecyclePhase.InProgress;
+            var showBanner = MatchStageRules.ShowsBanner(active.Phase, active.PrepElapsedSeconds);
             stageBannerPanel.SetActive(showBanner);
             if (!showBanner) return;
             if (lastStageIndex != active.StageIndex || lastBannerPhase != active.Phase || lastCountdownSec != countdownSec)
@@ -116,24 +118,12 @@ namespace SmallArena.Client.UI
                 lastBannerPhase = active.Phase;
                 lastCountdownSec = countdownSec;
                 var rect = stageBannerPanel.GetComponent<RectTransform>();
-                if (active.Phase == MatchLifecyclePhase.Countdown)
-                {
-                    rect.anchoredPosition = new Vector2(0f, -135f);
-                    rect.sizeDelta = new Vector2(820f, 118f);
-                    stageTitleText.fontSize = 36f;
-                    stageTitleText.text = active.StageName;
-                    stageSubtitleText.gameObject.SetActive(true);
-                    stageSubtitleText.text = $"{active.StageSubtitle}  •  Chuẩn bị: {countdownSec}s";
-                }
-                else
-                {
-                    rect.anchoredPosition = new Vector2(0f, -92f);
-                    rect.sizeDelta = new Vector2(460f, 44f);
-                    stageTitleText.fontSize = 22f;
-                    stageTitleText.text = $"{active.StageName} ({active.StageIndex + 1}/{active.StageCount})";
-                    stageSubtitleText.gameObject.SetActive(false);
-                    stageSubtitleText.text = "";
-                }
+                rect.anchoredPosition = new Vector2(0f, -135f);
+                rect.sizeDelta = new Vector2(800f, 118f);
+                stageTitleText.fontSize = 34f;
+                stageTitleText.text = active.StageName;
+                stageSubtitleText.gameObject.SetActive(true);
+                stageSubtitleText.text = $"{active.StageSubtitle}  •  Chuẩn bị: {countdownSec}s";
             }
         }
     }

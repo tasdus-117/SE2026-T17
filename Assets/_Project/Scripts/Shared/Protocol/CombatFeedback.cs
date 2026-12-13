@@ -13,7 +13,7 @@ namespace SmallArena.Protocol
         public double ContactAt;
         public HitOutcome Outcome;
         public HitZone HitZone;
-        public int Damage;
+        public int Damage, StageIndex;
         public bool IsThrow;
         public float ChargeFraction;
         public double ServerTime;

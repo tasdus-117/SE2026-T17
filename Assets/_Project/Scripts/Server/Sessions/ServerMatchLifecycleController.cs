@@ -38,6 +38,7 @@ namespace SmallArena.Server.Sessions
         private readonly Dictionary<int, NetworkHealth> actors = new Dictionary<int, NetworkHealth>();
         private readonly Dictionary<int, long> publishedLives = new Dictionary<int, long>();
         private readonly Dictionary<int, double> nextSpawnAttempt = new Dictionary<int, double>();
+        private readonly HashSet<int> pendingStageSpawns = new HashSet<int>();
         private readonly System.Random spawnRandom = new System.Random();
         public MatchSessionRuntime Session { get; private set; }
         public NetworkMatchController ReplicatedState => replicated;
@@ -120,8 +121,17 @@ namespace SmallArena.Server.Sessions
                 if (Session == null || !Session.TryThrowWeapon(p.ParticipantId, p.LifeId, ServerNow, out var drop)) return null;
                 Publish(); return (CombatWeaponDrop?)drop;
             }, drop => { var ok = Session != null && Session.TryRecoverWeapon(p.ParticipantId, drop, ServerNow); if (ok) Publish(); return ok; });
+            health.BindStageRuntime(Session, (amount, attacker, action) =>
+            {
+                if (manager.IsDedicatedDraining || Session == null || action.SessionId != Session.SessionId
+                    || !attacker.AcceptsBinding(action.BindingGeneration)
+                    || !Session.TryCombatDamage(p.ParticipantId, p.LifeId, amount, ServerNow, attacker.ParticipantId,
+                        action.LifeId, action.StageIndex, action.Kind, action.IsThrow)) return false;
+                Publish(); return true;
+            });
             var combat = player.GetComponent<NetworkCombat>();
             combat.ServerCanLaunch = () => combatFlights.CanLaunch;
+            combat.ServerCanThrow = () => combatFlights.CanThrow;
             combat.ServerLaunch = (action, drop) => combatFlights.Launch(health, action, drop);
             health.BindDamageEligibility(() => !manager.IsDedicatedDraining && Session != null && Session.CanReceiveDamage(p, ServerNow));
             if (IsFiveIslandFloor(arenaFloor) && TryFindSpawnPosition(health, p.SlotIndex, out var spawnPosition, null))
@@ -158,24 +168,32 @@ namespace SmallArena.Server.Sessions
             combatFlights?.Clear();
             GetComponent<ServerLootRespawnController>()?.ClearForStageTransition();
             nextSpawnAttempt.Clear();
-            if (stageIndex <= 0 || Session == null || arenaFloor == null || !arenaFloor.enabled) return;
+            pendingStageSpawns.Clear();
+            if (Session == null || arenaFloor == null || !arenaFloor.enabled
+                || stageIndex == 0 && !IsFiveIslandFloor(arenaFloor)) return;
             var reserved = new List<Vector3>(4);
             foreach (var p in Session.Participants)
             {
                 if (p.ConnectionState == SessionConnectionState.Expired || !p.IsSpawned
                     || !actors.TryGetValue(p.ConnectionId, out var actor) || actor == null) continue;
-                if (!TryFindSpawnPosition(actor, p.SlotIndex, out var position, reserved)) continue;
-                reserved.Add(position);
-                var controller = actor.GetComponent<CharacterController>();
-                controller.enabled = false;
+                actor.PublishPlacementReady(false);
+                actor.GetComponent<CharacterController>().enabled = false;
                 actor.GetComponent<ServerPlayerMovement>().ClearRuntimeInput();
                 actor.GetComponent<NetworkCombat>()?.ResetForLife();
-                actor.transform.SetPositionAndRotation(position, Quaternion.identity);
-                Physics.SyncTransforms();
-                actor.GetComponent<NetworkTransformReliable>().ServerTeleport(position, Quaternion.identity);
-                controller.enabled = p.LifeState == ParticipantLifeState.Alive;
-                Physics.SyncTransforms();
+                if (!PlaceOnStageIsland(actor, p.SlotIndex, reserved)) pendingStageSpawns.Add(p.ConnectionId);
             }
+        }
+        private bool PlaceOnStageIsland(NetworkHealth actor, int slot, List<Vector3> reserved)
+        {
+            if (!TryFindSpawnPosition(actor, slot, out var position, reserved)) return false;
+            reserved?.Add(position);
+            actor.transform.SetPositionAndRotation(position, Quaternion.identity);
+            Physics.SyncTransforms();
+            actor.GetComponent<NetworkTransformReliable>().ServerTeleport(position, Quaternion.identity);
+            actor.GetComponent<CharacterController>().enabled = true;
+            actor.PublishPlacementReady(true);
+            Physics.SyncTransforms();
+            return true;
         }
         private static bool IsFiveIslandFloor(Collider floor)
         {
@@ -195,6 +213,16 @@ namespace SmallArena.Server.Sessions
             if (!NetworkServer.active || manager.IsDedicatedDraining || Session == null) return;
             var now = ServerNow;
             Session.Tick(now);
+            foreach (var p in Session.Participants)
+            {
+                if (!pendingStageSpawns.Contains(p.ConnectionId) || !p.IsSpawned || !p.IsConnected
+                    || Session.Phase == MatchLifecyclePhase.Ended
+                    || nextSpawnAttempt.TryGetValue(p.ConnectionId, out var retryAt) && now < retryAt
+                    || !actors.TryGetValue(p.ConnectionId, out var actor) || actor == null) continue;
+                nextSpawnAttempt[p.ConnectionId] = now + Session.Configuration.SpawnRetryIntervalSeconds;
+                if (PlaceOnStageIsland(actor, p.SlotIndex, null))
+                { pendingStageSpawns.Remove(p.ConnectionId); nextSpawnAttempt.Remove(p.ConnectionId); }
+            }
             foreach (var p in Session.Participants)
             {
                 if (p.ConnectionState == SessionConnectionState.Expired && connections.TryGetValue(p.ConnectionId, out var conn))
@@ -309,7 +337,7 @@ namespace SmallArena.Server.Sessions
                 var lifeChanged = !publishedLives.TryGetValue(p.ConnectionId, out var life) || life != p.LifeId;
                 if (lifeChanged || p.LifeState != ParticipantLifeState.Alive) actor.GetComponent<NetworkCombat>().ResetForLife();
                 publishedLives[p.ConnectionId] = p.LifeId;
-                actor.GetComponent<CharacterController>().enabled = p.ConnectionState != SessionConnectionState.Expired && p.LifeState == ParticipantLifeState.Alive;
+                actor.GetComponent<CharacterController>().enabled = !pendingStageSpawns.Contains(p.ConnectionId) && p.ConnectionState != SessionConnectionState.Expired && p.LifeState == ParticipantLifeState.Alive;
                 if (!actor.CanAct && !actor.IsRetainedBody) actor.GetComponent<ServerPlayerMovement>().ClearRuntimeInput();
             }
             if (replicated != null) replicated.Publish(Session, ServerNow, postMatchDeadline);
@@ -334,6 +362,7 @@ namespace SmallArena.Server.Sessions
             if (!Session.RebindConnection(p.ParticipantId, connection.connectionId, generation, ServerNow)) return false;
             var publishedLife = publishedLives.TryGetValue(old, out var priorLife) ? priorLife : p.LifeId;
             actors.Remove(old); publishedLives.Remove(old); nextSpawnAttempt.Remove(old);
+            if (pendingStageSpawns.Remove(old)) pendingStageSpawns.Add(connection.connectionId);
             publishedLives[connection.connectionId] = publishedLife;
             actors[connection.connectionId] = actor; connections[connection.connectionId] = connection; Publish(); return true;
         }
@@ -353,7 +382,7 @@ namespace SmallArena.Server.Sessions
         {
             combatFlights?.Clear();
             if (Session != null) { Session.Eliminated -= Eliminated; Session.StageTransitioned -= StageTransitioned; Session.Teardown(ServerNow); }
-            Session = null; connections.Clear(); actors.Clear(); publishedLives.Clear(); nextSpawnAttempt.Clear();
+            Session = null; pendingStageSpawns.Clear(); connections.Clear(); actors.Clear(); publishedLives.Clear(); nextSpawnAttempt.Clear();
             postMatchDeadline = 0;
             arenaFloor = null;
             if (replicated != null && NetworkServer.active) NetworkServer.Destroy(replicated.gameObject);

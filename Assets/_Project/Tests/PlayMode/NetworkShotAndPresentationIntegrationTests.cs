@@ -27,7 +27,7 @@ namespace SmallArena.Tests.PlayMode
         private ServerMatchLifecycleController lifecycle;
         private NetworkShotIntentAdapter sink;
         private NetworkPlayerPresentationAdapter source;
-        private IEnumerator Begin(int target = 0, double cooldown = .1, bool waitForLive = true, GameplayConfiguration rules = null)
+        private IEnumerator Begin(int target = 0, double cooldown = .1, bool waitForLive = true, GameplayConfiguration rules = null, int stages = 1)
         {
             yield return StartWorld();
             var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)); floor.layer = 6;
@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
             lifecycle = manager.gameObject.AddComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(rules ?? new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: cooldown,
                 shotRangeMetres: 3, countdownDurationSeconds: .2, matchDurationSeconds: 30, respawnDelaySeconds: .3,
-                minimumSafeSpawnDistanceMetres: .5, spawnProtectionSeconds: .01, targetKills: target, stageCount: 1), prefab, floor.GetComponent<BoxCollider>());
+                minimumSafeSpawnDistanceMetres: .5, spawnProtectionSeconds: .01, targetKills: target, stageCount: stages), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("adapter-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             sink = NetworkClient.localPlayer.GetComponent<NetworkShotIntentAdapter>();
             source = NetworkClient.localPlayer.GetComponent<NetworkPlayerPresentationAdapter>();
@@ -244,12 +244,23 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator LiveSnapshotsReplicateBuffHpClockScoresAndVictoryDefeat()
         {
-            yield return Begin(target: 1); var context = source.Current.Context;
+            yield return Begin(target: 1, stages: 5);
+            while (lifecycle.Session.StageIndex < 4)
+            {
+                typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+                yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && sink.CanSubmit && other.CanAct
+                    && owner.LifeId == lifecycle.Session.ByConnection(1).LifeId);
+            }
+            yield return Until(() => source.Current.RemainingSeconds > 30);
+            SideTarget();
+            var context = source.Current.Context;
             Assert.That(source.Current.Health, Is.EqualTo(10)); Assert.That(source.Current.MaxHealth, Is.EqualTo(10));
             var before = source.Current.RemainingSeconds; yield return new WaitForSeconds(.1f);
             Assert.That(source.Current.RemainingSeconds, Is.LessThan(before));
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab"); NetworkClient.RegisterPrefab(prefab);
-            var item = Track(Object.Instantiate(prefab, ownerServer.transform.position, Quaternion.identity)); NetworkServer.Spawn(item);
+            var item = Track(Object.Instantiate(prefab, ownerServer.transform.position, Quaternion.identity));
+            item.GetComponent<NetworkLootItem>().ConfigureKind(CombatPickupKind.Broom); NetworkServer.Spawn(item);
             NetworkClient.localPlayer.GetComponent<NetworkPlayer>().RequestPickup(item.GetComponent<NetworkIdentity>().netId);
             yield return Until(() => source.Current.IsWeaponBuffed && source.Current.WeaponDamage == 2);
             for (var n = 0; n < 6 && other.CurrentHealth > 0; n++)

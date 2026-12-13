@@ -65,6 +65,9 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(visual.DisplayedSlot, Is.EqualTo(0)); Assert.That(botVisual.DisplayedSlot, Is.EqualTo(1));
             Assert.That(bot2Visual.DisplayedSlot, Is.EqualTo(2)); Assert.That(bot3Visual.DisplayedSlot, Is.EqualTo(3));
             Assert.That(visual.WeaponVisible, Is.False);
+            coordinator.AdvanceClockForTesting(181);
+            coordinator.AdvanceClockForTesting(10.5);
+            yield return null;
             var pickup = SmallArena.Pickups.WeaponPickup.Create(null, player.transform.position, CombatPickupKind.DamageBuff);
             var combat = player.GetComponent<SmallArena.Player.CombatController>();
             Physics.SyncTransforms();

@@ -28,6 +28,8 @@ namespace SmallArena.Server.Simulation
             public CharacterController Controller;
             public IMatchGameplayParticipant[] GameplayParticipants;
             public IMatchGameplayParticipant[] InputParticipants;
+            public bool Placed;
+            public double NextPlacementAttempt;
             public bool PermissionsInitialized;
             public bool LastCanAct;
             public bool LastInputAllowed;
@@ -38,6 +40,7 @@ namespace SmallArena.Server.Simulation
         private WeaponPickup pickupTemplate;
         private OfflineLootRespawnController lootController;
         private readonly List<Combatant> combatants = new List<Combatant>(4);
+        private readonly List<Health> combatHealth = new List<Health>(4);
         private readonly Dictionary<Health, Combatant> byHealth = new Dictionary<Health, Combatant>(4);
         private readonly List<MatchScoreEntry> scores = new List<MatchScoreEntry>(4);
         private readonly List<MatchKillFeedEntry> feed = new List<MatchKillFeedEntry>(5);
@@ -68,6 +71,8 @@ namespace SmallArena.Server.Simulation
         public int ActiveIslandIndex => CurrentStage.IslandIndex;
         public double DisplayClock => Phase == MatchLifecyclePhase.InProgress
             ? Math.Max(0, cachedClock - Math.Max(0, MatchNow - sampledAt)) : cachedClock;
+        public double PrepElapsedSeconds => Phase == MatchLifecyclePhase.Countdown && Session != null
+            ? Math.Max(0, Session.Configuration.CountdownDurationSeconds - CountdownRemaining) : 0;
         public double CountdownRemaining => Phase == MatchLifecyclePhase.Countdown && Session != null
             ? Math.Max(0, Session.PhaseDeadline - MatchNow) : 0;
         public double PostMatchRemaining => 0;
@@ -137,7 +142,7 @@ namespace SmallArena.Server.Simulation
             if (lootController != null)
             {
                 lootController.Configure(arenaFloor, pickupTemplate);
-                lootController.ConfigureStageMode(() => Phase, () => CurrentStage);
+                lootController.ConfigureStageMode(() => Phase, () => CurrentStage, () => Session.Match.StartedAtSeconds ?? MatchNow, () => MatchNow);
                 lootController.ClearForStageTransition();
             }
 
@@ -194,6 +199,8 @@ namespace SmallArena.Server.Simulation
             }
 
             health.DamageAuthority = RouteDamage;
+            health.CombatDamageAuthority = RouteCombatDamage;
+            combat.BindRuntime(Session, "offline/" + slot, () => MatchNow, combatHealth);
             health.ResetForStage(Session.Configuration.MaxHealth);
 
             var entry = new Combatant
@@ -210,7 +217,7 @@ namespace SmallArena.Server.Simulation
                 InputParticipants = inputParticipants
             };
             combatants.Add(entry);
-            byHealth[health] = entry;
+            byHealth[health] = entry; combatHealth.Add(health);
         }
 
         public void AdvanceClockForTesting(double seconds)
@@ -232,6 +239,16 @@ namespace SmallArena.Server.Simulation
             Session.Tick(now);
 
             var changed = previousPhase != Session.Phase || previousStage != Session.StageIndex;
+            if (Session.Phase != MatchLifecyclePhase.Ended)
+                for (var i = 0; i < combatants.Count; i++)
+                {
+                    var c = combatants[i];
+                    if (c.Placed || now < c.NextPlacementAttempt) continue;
+                    c.NextPlacementAttempt = now + Session.Configuration.SpawnRetryIntervalSeconds;
+                    if (!TryFindSpawnPosition(c.Health, out var position, null)) continue;
+                    TeleportCombatant(c, position, enableController: true);
+                    c.Placed = true; changed = true;
+                }
 
             if (Session.Phase == MatchLifecyclePhase.InProgress)
             {
@@ -242,13 +259,13 @@ namespace SmallArena.Server.Simulation
                     if (p == null || p.LifeState != ParticipantLifeState.Respawning || p.RespawnRemainingSeconds(now) > 0)
                         continue;
 
-                    if (TryFindSpawnPosition(c.Health, out var position, null))
+                    if (TryFindSpawnPosition(c.Health, out var position, null)
+                        && Session.TryRespawn(p.ParticipantId, p.LifeId, now, true))
                     {
                         TeleportCombatant(c, position, enableController: true);
                         c.Combat?.ResetForLife();
                         c.Health.ResetForRespawn(Time.timeAsDouble, Session.Configuration.MaxHealth);
-                        if (Session.TryRespawn(p.ParticipantId, p.LifeId, now, true))
-                            changed = true;
+                        changed = true;
                     }
                 }
             }
@@ -267,7 +284,10 @@ namespace SmallArena.Server.Simulation
             }
         }
 
-        private bool RouteDamage(Health attacker, Health victim, int amount)
+        private bool RouteDamage(Health attacker, Health victim, int amount) => RouteDamageCore(attacker, victim, amount, null);
+        private bool RouteCombatDamage(Health attacker, Health victim, int amount, AttackExecutedEvent action)
+            => RouteDamageCore(attacker, victim, amount, action);
+        private bool RouteDamageCore(Health attacker, Health victim, int amount, AttackExecutedEvent? action)
         {
             if (!initialized || Session == null || !byHealth.TryGetValue(victim, out var victimEntry)) return false;
             var now = MatchNow;
@@ -277,7 +297,12 @@ namespace SmallArena.Server.Simulation
             if (attacker != null && byHealth.TryGetValue(attacker, out var attackerEntry))
                 ap = Session.ByParticipant(attackerEntry.ParticipantId);
 
-            if (!Session.TryDamage(vp.ParticipantId, vp.LifeId, amount, now, ap?.ParticipantId, ap?.LifeId ?? 0))
+            var accepted = action.HasValue
+                ? ap != null && action.Value.SessionId == Session.SessionId
+                    && Session.TryCombatDamage(vp.ParticipantId, vp.LifeId, amount, now, ap.ParticipantId,
+                        action.Value.LifeId, action.Value.StageIndex, action.Value.Kind, action.Value.IsThrow)
+                : Session.TryDamage(vp.ParticipantId, vp.LifeId, amount, now, ap?.ParticipantId, ap?.LifeId ?? 0);
+            if (!accepted)
                 return false;
 
             var died = vp.LifeState != ParticipantLifeState.Alive;
@@ -330,10 +355,13 @@ namespace SmallArena.Server.Simulation
             for (var i = 0; i < combatants.Count; i++)
             {
                 var c = combatants[i];
+                c.Placed = false; c.NextPlacementAttempt = 0;
+                if (c.Controller != null) c.Controller.enabled = false;
                 if (TryFindSpawnPosition(c.Health, out var position, reserved))
                 {
                     reserved.Add(position);
                     TeleportCombatant(c, position, enableController: true);
+                    c.Placed = true;
                 }
             }
         }
@@ -357,7 +385,7 @@ namespace SmallArena.Server.Simulation
             {
                 var c = combatants[i];
                 var p = Session.ByParticipant(c.ParticipantId);
-                var alive = p != null && p.LifeState == ParticipantLifeState.Alive && !c.Health.IsDead;
+                var alive = c.Placed && p != null && p.LifeState == ParticipantLifeState.Alive && !c.Health.IsDead;
                 var canAct = inProgress && alive;
 
                 if (c.Controller != null && c.Controller.enabled != alive) c.Controller.enabled = alive;
@@ -373,7 +401,7 @@ namespace SmallArena.Server.Simulation
                 }
                 else
                 {
-                    var inputAllowed = Session.Phase != MatchLifecyclePhase.Ended;
+                    var inputAllowed = c.Placed && Session.Phase != MatchLifecyclePhase.Ended;
                     if (!c.PermissionsInitialized || c.LastCanAct != canAct)
                     {
                         c.LastCanAct = canAct;
@@ -491,9 +519,8 @@ namespace SmallArena.Server.Simulation
                 if (ValidateCandidate(x + centerOffset.x, z + centerOffset.z, 0.5, out position)) return true;
             }
 
-            var fallbackY = (float)ArenaTerrain.Height(island.CenterX, island.CenterZ) + halfHeight + 0.08f;
-            position = new Vector3((float)island.CenterX, fallbackY, (float)island.CenterZ) - centerOffset;
-            return true;
+            position = default;
+            return false;
         }
 
         private void Cleanup()
@@ -508,11 +535,13 @@ namespace SmallArena.Server.Simulation
             }
             for (var i = 0; i < combatants.Count; i++)
             {
-                if (combatants[i].Health != null) combatants[i].Health.DamageAuthority = null;
+                if (combatants[i].Health != null)
+                { combatants[i].Health.DamageAuthority = null; combatants[i].Health.CombatDamageAuthority = null; }
+                combatants[i].Combat?.BindRuntime(null, null, null);
                 combatants[i].Combat?.ClearFlights();
             }
             combatants.Clear();
-            byHealth.Clear();
+            byHealth.Clear(); combatHealth.Clear();
             initialized = false;
         }
 

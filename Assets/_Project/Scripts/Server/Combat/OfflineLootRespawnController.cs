@@ -20,6 +20,10 @@ namespace SmallArena.Server.Combat
         private Func<MatchLifecyclePhase> stagePhaseProvider;
         private Func<MatchStageDefinition> stageDefinitionProvider;
         private double nextPlacement, nextRenewal;
+        private Func<double> stageStartProvider, stageClockProvider;
+        private readonly StageWeaponSpawnSchedule stageSpawns = new StageWeaponSpawnSchedule();
+        private int scheduledStage = -1;
+        private double scheduledStart;
         private readonly List<WeaponPickup> spawned = new List<WeaponPickup>(4);
         private readonly List<Vector3> players = new List<Vector3>(4);
         private readonly List<Vector3> pickups = new List<Vector3>(4);
@@ -40,13 +44,15 @@ namespace SmallArena.Server.Combat
         {
             arenaFloor = floor; initialPickup = initial; BindTemplate();
         }
-        public void ConfigureStageMode(Func<MatchLifecyclePhase> phaseProvider, Func<MatchStageDefinition> stageProvider)
+        public void ConfigureStageMode(Func<MatchLifecyclePhase> phaseProvider, Func<MatchStageDefinition> stageProvider, Func<double> startProvider, Func<double> clockProvider)
         {
+            stageStartProvider = startProvider; stageClockProvider = clockProvider;
             stagePhaseProvider = phaseProvider;
             stageDefinitionProvider = stageProvider;
             stageDriven = phaseProvider != null && stageProvider != null;
             nextPlacement = 0;
             nextRenewal = 0;
+            scheduledStage = -1;
         }
         public void ClearForStageTransition()
         {
@@ -64,6 +70,7 @@ namespace SmallArena.Server.Combat
             if (initialPickup != null) initialPickup.gameObject.SetActive(false);
             nextPlacement = 0;
             nextRenewal = 0;
+            scheduledStage = -1;
         }
         private void Awake() => BindTemplate();
         private void BindTemplate()
@@ -98,7 +105,7 @@ namespace SmallArena.Server.Combat
             var now = Time.timeAsDouble;
             if (stageDriven)
             {
-                UpdateStageLoot(now);
+                UpdateStageLoot(stageClockProvider());
                 return;
             }
             if (now < nextPlacement || initialGunPlaced && initialBroomPlaced && now < nextRenewal) return;
@@ -118,28 +125,20 @@ namespace SmallArena.Server.Combat
             if (stagePhaseProvider == null || stageDefinitionProvider == null) return;
             if (stagePhaseProvider() != MatchLifecyclePhase.InProgress) return;
             var stage = stageDefinitionProvider();
-            if (stage.WeaponPolicy == StageWeaponPolicy.None || stage.MaxActiveWeapons <= 0) return;
-            if (now < nextPlacement || now < nextRenewal) return;
+            var start = stageStartProvider();
+            if (scheduledStage != stage.StageIndex || scheduledStart != start)
+            {
+                scheduledStage = stage.StageIndex; scheduledStart = start;
+                stageSpawns.Reset(scheduledStage, start);
+            }
+            if (now < nextPlacement) return;
             nextPlacement = now + .25;
-            if (ActivePickupCount >= stage.MaxActiveWeapons) return;
+            if (!stageSpawns.TrySelect(stage.StageIndex, stagePhaseProvider(), now, ActivePickupCount, out var kind)) return;
             CollectOccupancy();
             if (!LootSpawnPlacement.TrySelect(arenaFloor, players, pickups, random.Next(), out var position, out _, stage.IslandIndex)) return;
-            var kind = PickStageWeapon(stage.WeaponPolicy);
             var created = WeaponPickup.Create(initialPickup, position, kind, arenaFloor.transform);
             spawned.Add(created);
-            nextRenewal = now + stage.WeaponSpawnIntervalSeconds;
-        }
-        private CombatPickupKind PickStageWeapon(StageWeaponPolicy policy)
-        {
-            switch (policy)
-            {
-                case StageWeaponPolicy.SlipperOnly: return CombatPickupKind.DamageBuff;
-                case StageWeaponPolicy.BroomOnly: return CombatPickupKind.Broom;
-                case StageWeaponPolicy.FishGunOnly: return CombatPickupKind.RangedWeapon;
-                default:
-                    var roll = random.Next(3);
-                    return roll == 0 ? CombatPickupKind.DamageBuff : roll == 1 ? CombatPickupKind.Broom : CombatPickupKind.RangedWeapon;
-            }
+            stageSpawns.ConfirmSpawn(kind, now);
         }
         private void CollectOccupancy()
         {

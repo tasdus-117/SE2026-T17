@@ -80,7 +80,7 @@ namespace SmallArena.Client.UI
         private void BindSource(ICombatPresentationSource next, IHealthSource nextHealth, NetworkHealth nextNetworkHealth)
         {
             if (healthSource != null) healthSource.OnHealthChanged -= HpChanged;
-            if (health != null) health.OnLifecycleChanged -= Clear;
+            if (health != null) health.OnLifecycleChanged -= LifecycleChanged;
             if (combat != null) { combat.AttackExecuted -= Attack; combat.ImpactConfirmed -= Confirmed; }
             health = nextNetworkHealth; combat = next; healthSource = nextHealth;
             observedActor = next is Component component ? component.transform : null;
@@ -89,10 +89,21 @@ namespace SmallArena.Client.UI
                 ?? (health != null ? health.GetComponent<ISlipperChargePresentationSource>()
                     : next is Component comp ? comp.GetComponent<ISlipperChargePresentationSource>() : null);
             if (healthSource != null) { previousHp = healthSource.CurrentHealth; healthSource.OnHealthChanged += HpChanged; }
-            if (health != null) health.OnLifecycleChanged += Clear;
+            if (health != null) health.OnLifecycleChanged += LifecycleChanged;
             if (combat != null) { combat.AttackExecuted += Attack; combat.ImpactConfirmed += Confirmed; }
             Clear();
         }
+        private void LifecycleChanged()
+        {
+            var keepDamage = health != null && health.IsDead && health.IsBindingReady;
+            var until = damagePopupUntil; var started = damagePopupStarted;
+            Clear();
+            if (keepDamage) { damagePopupUntil = until; damagePopupStarted = started; }
+        }
+        private bool DamageFeedbackAllowed => combat != null && healthSource != null
+            && (health != null ? health.isLocalPlayer && health.IsBindingReady && !health.IsRetainedBody
+                && (!(NetworkManager.singleton is ArenaNetworkManager manager) || manager.ClientBaselineReady)
+                : !NetworkClient.active && !NetworkServer.active);
         private void Clear()
         {
             markerUntil = injuryUntil = damagePopupUntil = damagePopupStarted = 0; LastHit = null; LastHitZone = HitZone.Body;
@@ -124,7 +135,7 @@ namespace SmallArena.Client.UI
         }
         private void HpChanged(int hp, int max)
         {
-            if (hp < previousHp && Allowed)
+            if (hp < previousHp && DamageFeedbackAllowed)
             {
                 var delta = previousHp - hp;
                 var now = Time.unscaledTimeAsDouble;
@@ -190,15 +201,9 @@ namespace SmallArena.Client.UI
         private void Update()
         {
             var allowed = Allowed && (menu == null || !menu.IsPaused);
-            canvas.SetActive(allowed);
-            if (!allowed) { Clear(); return; }
             var now = Time.unscaledTimeAsDouble;
-            if (now >= nextPickupQuery)
-            {
-                nextPickupQuery = now + .1;
-                UpdatePickupPrompt();
-            }
-            marker.enabled = now < markerUntil; injury.enabled = now < injuryUntil;
+            var damageVisible = DamageFeedbackAllowed && now < damagePopupUntil && (menu == null || !menu.IsPaused);
+            canvas.SetActive(allowed || damageVisible);
             if (damagePopup != null)
             {
                 var showDamage = now < damagePopupUntil;
@@ -212,6 +217,20 @@ namespace SmallArena.Client.UI
                     damagePopup.color = color;
                 }
             }
+            weaponLabel.enabled = cooldown.enabled = allowed;
+            if (!allowed)
+            {
+                marker.enabled = injury.enabled = false;
+                usageBar.SetActive(false); chargeBar.SetActive(false); pickupPlate.SetActive(false);
+                if (!damageVisible) Clear();
+                return;
+            }
+            if (now >= nextPickupQuery)
+            {
+                nextPickupQuery = now + .1;
+                UpdatePickupPrompt();
+            }
+            marker.enabled = now < markerUntil; injury.enabled = now < injuryUntil;
             if (chargeBar != null)
             {
                 var charging = chargeSource != null && chargeSource.IsChargingSlipper;
