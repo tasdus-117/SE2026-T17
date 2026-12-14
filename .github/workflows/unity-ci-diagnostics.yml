@@ -1,0 +1,119 @@
+name: Unity CI Diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_filter:
+        description: 'Optional Unity PlayMode -testFilter (leave empty for full PlayMode)'
+        required: false
+        default: 'SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.;SmallArena.Tests.PlayMode.SlapComboAndHandsTests.;SmallArena.Tests.PlayMode.VictoryFlowTests.'
+      clean_cache:
+        description: 'Skip restoring Unity Library cache to test cold import'
+        required: false
+        type: boolean
+        default: false
+  schedule:
+    # Weekly Sunday 20:00 UTC cold-cache & determinism verification on main.
+    - cron: '0 20 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  playmode-stress:
+    name: PlayMode Determinism Diagnostics
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore Windows test Library cache
+        if: ${{ github.event_name != 'schedule' && inputs.clean_cache != true }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: Library
+          key: windows-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-6000.6.8f1-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json', 'ProjectSettings/**') }}-${{ github.sha }}
+          restore-keys: |
+            windows-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-6000.6.8f1-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json', 'ProjectSettings/**') }}-
+      - name: Check Unity license configuration
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if (-not $env:UNITY_LICENSE -or -not $env:UNITY_EMAIL -or -not $env:UNITY_PASSWORD) {
+            throw 'Configure UNITY_LICENSE, UNITY_EMAIL and UNITY_PASSWORD in repository Actions secrets.'
+          }
+      - name: Ensure Docker daemon is ready
+        shell: pwsh
+        run: |
+          $service = Get-Service -Name docker -ErrorAction SilentlyContinue
+          if ($service -and $service.Status -ne 'Running') { Start-Service -Name docker -ErrorAction SilentlyContinue }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          do {
+            docker info 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 2
+          } while ($timer.Elapsed.TotalSeconds -lt 60)
+          throw 'Docker daemon did not become ready within 60 seconds.'
+      - name: Resolve Editor image digest
+        id: image
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content ProjectSettings/ProjectVersion.txt -Raw), '(?m)^m_EditorVersion:\s*(\S+)').Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+[abfp]\d+$') { throw 'Invalid Unity Editor version.' }
+          $tag = "unityci/editor:windows-$version-windows-il2cpp-3"
+          docker pull $tag
+          if ($LASTEXITCODE -ne 0) { throw "Cannot pull Editor image $tag" }
+          $image = docker image inspect --format '{{index .RepoDigests 0}}' $tag
+          if ($LASTEXITCODE -ne 0 -or $image -notmatch '^unityci/editor@sha256:[a-f0-9]{64}$') { throw 'Cannot resolve immutable Editor image digest.' }
+          "image=$image" >> $env:GITHUB_OUTPUT
+      - name: Configure diagnostic parameters
+        id: cfg
+        env:
+          INPUT_FILTER: ${{ inputs.test_filter }}
+        shell: pwsh
+        run: |
+          $params = '-nographics'
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_FILTER)) {
+            $params += " -testFilter $($env:INPUT_FILTER)"
+          }
+          "custom_params=$params" >> $env:GITHUB_OUTPUT
+          "run_start_utc=$((Get-Date).ToUniversalTime().ToString('o'))" >> $env:GITHUB_OUTPUT
+      - name: Run PlayMode diagnostics
+        uses: game-ci/unity-test-runner@fa6ced25861c16ef56187828c43f76d00df43a23 # v4.3.2
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          customImage: ${{ steps.image.outputs.image }}
+          testMode: playmode
+          artifactsPath: TestResults/Diagnostics
+          customParameters: ${{ steps.cfg.outputs.custom_params }}
+      - name: Validate PlayMode diagnostics XML
+        if: ${{ always() && !cancelled() }}
+        env:
+          INPUT_FILTER: ${{ inputs.test_filter }}
+          RUN_START_UTC: ${{ steps.cfg.outputs.run_start_utc }}
+        shell: pwsh
+        run: |
+          $argsList = @('-ResultsRoot', 'TestResults/Diagnostics', '-TestPlatform', 'playmode', '-MinPassedCount', '1', '-MinProjectPassedCount', '1', '-NotOlderThanUtc', $env:RUN_START_UTC)
+          if ([string]::IsNullOrWhiteSpace($env:INPUT_FILTER)) {
+            $argsList += @('-InventoryPath', 'tools/unity-test-inventory.json', '-RequireExactInventory')
+          }
+          & ./tools/Assert-UnityTestResults.ps1 @argsList
+      - name: Upload diagnostic results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unity-playmode-diagnostics-${{ github.run_id }}
+          path: TestResults/Diagnostics
+          if-no-files-found: warn
+          retention-days: 7

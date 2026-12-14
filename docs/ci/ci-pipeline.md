@@ -558,3 +558,48 @@ CI vẫn chỉ **Phase1 + Phase2**, không thêm smoke/harness. Project pass flo
 **261/406**, zero project skips, XML `always()` và strict compilation giữ nguyên.
 Local syntax/logic/package regression không thay bằng chứng native Windows Docker
 build/test/license trên Actions; không gán kết quả lịch sử thành lượt chạy mới.
+
+## 8. CI-AUDIT-01 — Toàn vẹn Gate, Determinism & Tối ưu Hiệu năng (15/12/2026)
+
+### Khắc phục tính toàn vẹn & danh mục kiểm thử
+
+- **`CI Quality Gate` bắt buộc `go`:** Job `quality` bổ sung `go` vào `needs` và kiểm tra
+  tường minh `GO_RESULT == 'success'`, ngăn lỗi Go auth/room-directory lọt qua gate tổng hợp.
+- **Concurrency an toàn cho `main`:** `cancel-in-progress: ${{ github.event_name != 'push' }}`
+  hủy lượt PR bị thay thế nhưng không bao giờ hủy lượt chạy trên `main`.
+- **Exact Project Test Inventory (`tools/unity-test-inventory.json`):** Thay vì chỉ dựa
+  vào ngưỡng sàn cũ `261/406`, `Assert-UnityTestResults.ps1` hỗ trợ `-InventoryPath` +
+  `-RequireExactInventory`, `-NotOlderThanUtc` (chống dùng lại XML cũ), và `-XmlPaths`
+  (hợp nhất nhiều PlayMode shard, từ chối trùng lặp test giữa các shard).
+  Cập nhật danh mục tường minh bằng `./tools/Update-UnityTestInventory.ps1` (mặc định từ chối
+  giảm số lượng test nếu không truyền `-AllowRemovals`).
+- **Tự kiểm tra negative-path (`tools/Test-AssertUnityTestResults.ps1`):** Mở rộng lên
+  **67 ca** kiểm chứng XML thiếu/rỗng/hỏng/DTD, stale timestamp, thiếu test trong inventory,
+  test mới chưa khai báo (`-RequireExactInventory`), inventory hỏng/thiếu, và shard trùng/thiếu.
+
+### Tối ưu hiệu năng & phân tách Workload
+
+- **Tách song song trên `windows-2022` (không đưa lại Linux cross-build OOM exit 137):**
+  - `unity-editmode`: chạy native `EditMode` (`547` ca project), kiểm exact inventory, chạy
+    gộp 4 gate trong Editor qua 1 container duy nhất (`Invoke-UnityCIGate.ps1 -Gate All`), rồi
+    build & đóng gói Windows x64 Mono.
+  - `unity-playmode` (`shard: [1, 2]`): chạy song song 2 shard PlayMode phân tách tuyệt đối
+    bằng `tools/Get-UnityPlayModeShardFilter.ps1` (neo regex `^<escaped>\.`), dùng
+    `actions/cache/restore` chỉ đọc để tránh tranh chấp ghi cache.
+  - `quality` (`CI Quality Gate`): tải 2 artifact XML shard (~50 KB) trên `ubuntu-24.04` và
+    kiểm hợp nhất 100% `819` ca project PlayMode khớp `tools/unity-test-inventory.json`.
+- **Workflow chẩn đoán tách biệt (`.github/workflows/unity-ci-diagnostics.yml`):** Chạy
+  `workflow_dispatch` hoặc lịch Chủ nhật hằng tuần cho cold-cache / stress test mà không làm
+  chậm PR CI.
+
+### Khắc phục Determinism (PR #102 & latent flakes)
+
+- `OfflineFiveIslandBotTests.cs`: thiết lập kịch bản rượt đuổi tường minh trước khi hết pha
+  chuẩn bị trong `StageWeaponSpawns_MatchPerIslandRules_AndBotsActAndPickUpOnIsland2` và
+  thêm `ParkUnusedBots` cho 3 ca còn lại trên Đảo 4.
+- `VictoryFlowTests.cs`: thêm `ParkUnusedBots(1)` trong `Slaps_EliminateBot_CreditKillsAndScore_AndRespawnBotAfter4s`.
+- `NetworkCombatBallisticsTests.cs`: cố định `Time.captureDeltaTime = 1f / 60f` (khôi phục
+  trong `finally`) cho 2 ca kiểm pose `BeanVisual` (`ExpressiveAcceptedBroomKeepsCapturedHeadingWhenThrowAimChanges`,
+  `AcceptedShotShowsGunAndRemoteDrivenPoseAndThrowHidesGun`) để tránh GC spike `> 0,25s` làm
+  trượt khung pose, và kiểm trực tiếp `NextShotAtSeconds > LastExecution.ServerTime` thay cho
+  `CooldownRemaining > 0` vốn nhạy cảm với trễ wall-clock `NetworkTime.time`.
