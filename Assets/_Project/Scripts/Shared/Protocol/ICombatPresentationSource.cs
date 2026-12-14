@@ -8,6 +8,7 @@ namespace SmallArena.Protocol
     {
         WeaponMode EquippedWeapon { get; }
         WeaponKind EquippedKind { get; }
+        int StageIndex { get; }
         bool HasEquippedWeapon { get; }
         int RemainingUses { get; }
         int MaximumUses { get; }
@@ -33,7 +34,7 @@ namespace SmallArena.Protocol
     public interface ICombatMotionSource
     {
         double ProtectionUntil { get; }
-        event Action<float, float, bool> ImpulseAccepted;
+        event Action<float, float, bool, float, float> ImpulseAccepted;
     }
 
     public interface ISlipperChargePresentationSource

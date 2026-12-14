@@ -7,6 +7,10 @@ namespace SmallArena.Client.Presentation
     public sealed partial class BeanVisual
     {
         private GameObject broom, deathEyes, tongue, angel;
+#if !UNITY_SERVER
+        private GameObject leftSlapHand, rightSlapHand;
+        private MaterialPropertyBlock slapHandProperties;
+#endif
         private Transform smile, tooth, fishTail, bristles;
         private Vector3 fishScale, slipperScale, broomScale;
         private ICombatMotionSource motionSource;
@@ -46,6 +50,150 @@ namespace SmallArena.Client.Presentation
                 if (gun != null) { fishTail = gun.transform.Find("Tail"); fishScale = gun.transform.localScale; }
                 bristles = broom.transform.Find("Bristles");
             }
+            EnsureSlapHands();
+        }
+
+        private void EnsureSlapHands()
+        {
+#if !UNITY_SERVER
+            if (leftSlapHand != null && rightSlapHand != null) return;
+            if (propMaterial == null) propMaterial = CombatModels.Material();
+            if (slapHandProperties == null) slapHandProperties = new MaterialPropertyBlock();
+            var baseColor = slotMaterials != null && slotMaterials.Length > 0 && slotMaterials[0] != null
+                ? ReadBaseColor(slotMaterials[0]) : new Color(0.95f, 0.55f, 0.25f);
+            if (leftSlapHand == null) { leftSlapHand = CombatModels.BuildSlapHand(transform, propMaterial, true, baseColor); leftSlapHand.SetActive(false); }
+            if (rightSlapHand == null) { rightSlapHand = CombatModels.BuildSlapHand(transform, propMaterial, false, baseColor); rightSlapHand.SetActive(false); }
+#endif
+        }
+
+        private static Color ReadBaseColor(Material mat)
+            => mat == null ? Color.white : mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : mat.color;
+
+        private void TintSlapHandsForSlot(Material slotMaterial)
+        {
+#if !UNITY_SERVER
+            if (leftSlapHand == null && rightSlapHand == null) return;
+            if (slapHandProperties == null) slapHandProperties = new MaterialPropertyBlock();
+            var color = ReadBaseColor(slotMaterial);
+            CombatModels.TintSlapHand(leftSlapHand, color, slapHandProperties);
+            CombatModels.TintSlapHand(rightSlapHand, color, slapHandProperties);
+#endif
+        }
+
+        private void SetSlapHandsActive(bool active)
+        {
+#if !UNITY_SERVER
+            if (active && (leftSlapHand == null || rightSlapHand == null)) EnsureSlapHands();
+            if (leftSlapHand != null && leftSlapHand.activeSelf != active) leftSlapHand.SetActive(active);
+            if (rightSlapHand != null && rightSlapHand.activeSelf != active) rightSlapHand.SetActive(active);
+#endif
+        }
+
+        private void UpdateSlapHands(bool active)
+        {
+#if !UNITY_SERVER
+            if (!active || leftSlapHand == null || rightSlapHand == null || limbPoses == null || limbPoses.Length <= RightArm) return;
+
+            // Anchor each giant hand cleanly to the distal tip of LeftArm/RightArm on the 1,1,1 Bean root (zero non-uniform arm scale shear).
+            PositionHandAtArmTip(leftSlapHand.transform, limbPoses[LeftArm], true);
+            PositionHandAtArmTip(rightSlapHand.transform, limbPoses[RightArm], false);
+
+            var step = CombatPoseActive && !action.IsThrow && action.Kind == WeaponKind.Unarmed ? action.ComboStep : SlapComboStep.None;
+            if (step == SlapComboStep.None) return;
+
+            var age = Mathf.Max(0f, (float)(Time.timeAsDouble - actionStarted));
+            if (step == SlapComboStep.LeftSlap || step == SlapComboStep.RightSlap)
+            {
+                var isLeft = step == SlapComboStep.LeftSlap;
+                var sign = isLeft ? -1f : 1f;
+                var hand = isLeft ? leftSlapHand.transform : rightSlapHand.transform;
+                var offHand = isLeft ? rightSlapHand.transform : leftSlapHand.transform;
+                var duration = (float)SlapComboRules.SingleSlapPoseSeconds;
+
+                // Wide backswing -> snappy cross-body slap -> follow-through return.
+                float sweep, lift, pop, twist;
+                if (age < 0.07f)
+                {
+                    var u = Mathf.SmoothStep(0f, 1f, age / 0.07f);
+                    sweep = Mathf.Lerp(0f, -68f, u); lift = 0.24f * u; pop = 1f + 0.14f * u; twist = -14f * u;
+                }
+                else if (age < 0.17f)
+                {
+                    var u = Mathf.SmoothStep(0f, 1f, (age - 0.07f) / 0.10f);
+                    sweep = Mathf.Lerp(-68f, 58f, u); lift = Mathf.Lerp(0.24f, 0.10f, u); pop = 1.14f + 0.16f * Mathf.Sin(u * Mathf.PI); twist = Mathf.Lerp(-14f, 26f, u);
+                }
+                else
+                {
+                    var u = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((age - 0.17f) / Mathf.Max(0.01f, duration - 0.17f)));
+                    sweep = Mathf.Lerp(58f, 0f, u); lift = Mathf.Lerp(0.10f, 0f, u); pop = Mathf.Lerp(1.14f, 1f, u); twist = Mathf.Lerp(26f, 0f, u);
+                }
+
+                var arcRad = sweep * Mathf.Deg2Rad;
+                var reach = 0.62f;
+                hand.localPosition = new Vector3(sign * (0.58f - Mathf.Sin(arcRad) * 0.56f), 0.02f + lift, 0.18f + Mathf.Cos(arcRad) * reach);
+                hand.localRotation = Quaternion.Euler(-82f, -sign * (sweep * 0.85f), sign * (22f + sweep * 0.35f));
+                hand.localScale = Vector3.one * pop;
+                offHand.localPosition += new Vector3(-sign * 0.08f, -0.04f, -0.10f);
+                transform.localRotation *= Quaternion.Euler(0f, -sign * twist, sign * twist * 0.22f);
+            }
+            else if (step == SlapComboStep.DoubleClap)
+            {
+                var windup = (float)SlapComboRules.DoubleClapWindupSeconds;
+                var anticipation = windup * .55f;
+                var duration = (float)SlapComboRules.DoubleClapPoseSeconds;
+                float spread, forward, scalePop, squash, lean;
+                if (age < anticipation)
+                {
+                    // Wide dramatic windup flaring both giant hands outward.
+                    var u = Mathf.SmoothStep(0f, 1f, age / Mathf.Max(0.01f, anticipation));
+                    spread = Mathf.Lerp(0.62f, 1.08f, u);
+                    forward = Mathf.Lerp(0.18f, -0.12f, u);
+                    scalePop = Mathf.Lerp(1f, 1.18f, u);
+                    squash = -0.08f * u; // Inhale stretch.
+                    lean = -10f * u;
+                }
+                else if (age < windup)
+                {
+                    // Slam inward together at exact authoritative contact!
+                    var u = Mathf.SmoothStep(0f, 1f, (age - anticipation) / Mathf.Max(.01f, windup - anticipation));
+                    spread = Mathf.Lerp(1.08f, 0.12f, u);
+                    forward = Mathf.Lerp(-0.12f, 0.88f, u);
+                    scalePop = 1.18f + 0.18f * Mathf.Sin(u * Mathf.PI);
+                    squash = Mathf.Lerp(-0.08f, 0.16f, u); // Exaggerated squash on clap!
+                    lean = Mathf.Lerp(-10f, 15f, u);
+                }
+                else
+                {
+                    // Comedic recoil & settle back to rest.
+                    var u = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((age - windup) / Mathf.Max(0.01f, duration - windup)));
+                    spread = Mathf.Lerp(0.12f, 0.56f, u);
+                    forward = Mathf.Lerp(0.88f, 0.16f, u);
+                    scalePop = Mathf.Lerp(1.18f, 1f, u);
+                    squash = Mathf.Lerp(0.16f, 0f, u);
+                    lean = Mathf.Lerp(15f, 0f, u);
+                }
+
+                leftSlapHand.transform.localPosition = new Vector3(-spread, 0.12f, forward);
+                rightSlapHand.transform.localPosition = new Vector3(spread, 0.12f, forward);
+                var yaw = Mathf.Lerp(82f, 8f, Mathf.InverseLerp(1.08f, 0.12f, spread));
+                leftSlapHand.transform.localRotation = Quaternion.Euler(-85f, yaw, 90f);
+                rightSlapHand.transform.localRotation = Quaternion.Euler(-85f, -yaw, -90f);
+                leftSlapHand.transform.localScale = Vector3.one * scalePop;
+                rightSlapHand.transform.localScale = Vector3.one * scalePop;
+                transform.localRotation *= Quaternion.Euler(lean, 0f, 0f);
+                transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1f + squash * 0.75f, 1f - squash, 1f + squash * 0.75f));
+            }
+#endif
+        }
+
+        private static void PositionHandAtArmTip(Transform hand, RestPose armPose, bool isLeft)
+        {
+            if (armPose.Target == null) return;
+            var side = isLeft ? -1f : 1f;
+            var tipOffset = armPose.Target.localRotation * (Vector3.down * (armPose.Scale.y * 0.48f));
+            hand.localPosition = armPose.Target.localPosition + tipOffset + new Vector3(side * 0.08f, -0.02f, 0.14f);
+            hand.localRotation = armPose.Target.localRotation * Quaternion.Euler(-38f, side * 18f, side * 12f);
+            hand.localScale = Vector3.one;
         }
 
         private void InitializeCombatVisuals()

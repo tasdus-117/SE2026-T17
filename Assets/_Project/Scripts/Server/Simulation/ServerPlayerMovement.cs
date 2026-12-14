@@ -31,7 +31,11 @@ namespace SmallArena.Server.Simulation
         private uint lastJumpSequence;
         private double lastInputTime;
         private readonly SmallArena.Domain.CombatImpulse impulse = new SmallArena.Domain.CombatImpulse();
-        private void AcceptImpulse(float x, float z, bool recoil) => impulse.Push(x, z, NetworkTime.localTime, recoil);
+        private void AcceptImpulse(float x, float z, bool recoil, float speed, float duration)
+        {
+            if (!recoil && speed > 0f && duration > 0f) impulse.Push(x, z, NetworkTime.localTime, speed, duration);
+            else impulse.Push(x, z, NetworkTime.localTime, recoil);
+        }
 
         public uint SimulationTick { get; private set; }
         public uint LastAcceptedSequence => lastSequence;

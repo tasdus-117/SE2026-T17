@@ -46,11 +46,11 @@ namespace SmallArena.Networking
             LastExecution = ResolveExecution(origin, origin + direction * (float)health.ShotRangeMetres, null, ShotOutcome.Missed, 0);
             outcome = ShotOutcome.None; return ShotRejection.None;
         }
-        private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage, Vector3 incoming = default, WeaponKind? kindOverride = null, bool isThrow = false, int? attackStageIndex = null)
+        private AttackExecutedEvent ResolveExecution(Vector3 origin, Vector3 impact, NetworkHealth target, ShotOutcome outcome, int damage, Vector3 incoming = default, WeaponKind? kindOverride = null, bool isThrow = false, int? attackStageIndex = null, SlapComboStep comboStep = SlapComboStep.None)
         {
             var activeKind = kindOverride ?? executingKind;
             var result = new AttackExecutedEvent { SessionId = health.SessionId, ShooterNetId = netId, LifeId = health.LifeId,
-                Weapon = executingWeapon, Kind = activeKind, IsThrow = isThrow, StageIndex = attackStageIndex ?? health.ServerStageIndex,
+                Weapon = executingWeapon, Kind = activeKind, ComboStep = comboStep, IsThrow = isThrow, StageIndex = attackStageIndex ?? health.ServerStageIndex,
                 BindingGeneration = health.BindingGeneration, OriginX = origin.x, OriginY = origin.y, OriginZ = origin.z,
                 ImpactX = impact.x, ImpactY = impact.y, ImpactZ = impact.z,
                 Outcome = outcome == ShotOutcome.Blocked ? HitOutcome.BlockedByObstacle : HitOutcome.Missed };
@@ -73,7 +73,12 @@ namespace SmallArena.Networking
             {
                 var direction = incoming.sqrMagnitude > .000001f ? incoming : target.transform.position - transform.position;
                 if (Vector3.ProjectOnPlane(direction, Vector3.up).sqrMagnitude < .000001f) direction = facingDirection;
-                target.ApplyCombatImpulse(direction);
+                if (comboStep != SlapComboStep.None)
+                {
+                    SlapComboRules.KnockbackFor(comboStep, out var kbSpeed, out var kbDuration);
+                    target.ApplyCombatImpulse(direction, false, (float)kbSpeed, (float)kbDuration);
+                }
+                else target.ApplyCombatImpulse(direction);
             }
             return result;
         }
@@ -106,10 +111,11 @@ namespace SmallArena.Networking
             if (!health.CanAct || launch.SessionId != health.SessionId || launch.LifeId != health.LifeId
                 || !health.AcceptsBinding(launch.BindingGeneration) || launch.StageIndex != health.ServerStageIndex) return 0;
             var result = ResolveExecution(new Vector3(launch.OriginX, launch.OriginY, launch.OriginZ), point, target,
-                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage, incoming, launch.Kind, launch.IsThrow, launch.StageIndex);
+                blocked ? ShotOutcome.Blocked : target != null ? ShotOutcome.Hit : ShotOutcome.Missed, launch.Damage, incoming, launch.Kind, launch.IsThrow, launch.StageIndex, launch.ComboStep);
             result.Sequence = launch.Sequence; result.BindingGeneration = launch.BindingGeneration; result.IsThrow = launch.IsThrow;
             result.Weapon = launch.Weapon; result.ServerTime = NetworkTime.time;
             result.Kind = launch.Kind;
+            result.ComboStep = launch.ComboStep;
             result.ChargeFraction = launch.ChargeFraction;
             result.ContactAt = launch.ContactAt;
             RpcImpact(result);

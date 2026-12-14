@@ -34,6 +34,7 @@ namespace SmallArena.Server.Combat
         private double nextStrafeFlipAt;
         private double chargeReleaseAt;
         private double nextActionThinkAt;
+        private int slapComboRemaining;
         private Vector3 patrolTarget;
         private double nextPatrolAt;
 
@@ -87,10 +88,11 @@ namespace SmallArena.Server.Combat
             ClearMotion();
         }
 
-        private void AcceptImpulse(float x, float z, bool recoil)
+        private void AcceptImpulse(float x, float z, bool recoil, float speed, float duration)
         {
             if (!gameplayAllowed) return;
-            impulse.Push(x, z, Time.timeAsDouble, recoil);
+            if (!recoil && speed > 0f && duration > 0f) impulse.Push(x, z, Time.timeAsDouble, speed, duration);
+            else impulse.Push(x, z, Time.timeAsDouble, recoil);
         }
 
         private void ClearMotion()
@@ -98,6 +100,7 @@ namespace SmallArena.Server.Combat
             IsSprinting = false;
             verticalVelocity = 0f;
             chargeReleaseAt = 0;
+            slapComboRemaining = 0;
             impulse.Clear();
             combat?.CancelSlipperCharge();
         }
@@ -232,13 +235,33 @@ namespace SmallArena.Server.Combat
                 moveDir = strafe * 0.6f;
             }
 
-            if (distance <= 1.75f && combat.CanPunch && now >= nextActionThinkAt)
+            if (distance <= 1.80f && combat.CanPunch && now >= nextActionThinkAt)
             {
                 var aim = ApplySpread(dirToTarget, 3.5f);
                 // Aim slightly upward toward upper capsule / face when confronting opponent.
                 var aimY = rng.NextDouble() < 0.65 ? 0.14f : 0f;
-                combat.SubmitAim3D(aim.x, aimY, aim.z);
-                nextActionThinkAt = now + 0.18 + rng.NextDouble() * 0.18;
+                if (SlapComboRules.IsEnabled(coordinator.StageIndex, WeaponKind.Unarmed))
+                {
+                    if (slapComboRemaining <= 0) slapComboRemaining = rng.NextDouble() < 0.80 ? 3 : 1;
+                    if (slapComboRemaining > 1)
+                    {
+                        combat.SubmitSecondarySlap(aim.x, aimY, aim.z);
+                        slapComboRemaining--;
+                        // Stay inside [0.20s, 0.45s] click window so bots execute authentic rhythmic 3-hit combos.
+                        nextActionThinkAt = now + 0.24 + rng.NextDouble() * 0.06;
+                    }
+                    else
+                    {
+                        combat.SubmitSecondarySlap(aim.x, aimY, aim.z);
+                        slapComboRemaining = 0;
+                        nextActionThinkAt = now + 0.28 + rng.NextDouble() * 0.16;
+                    }
+                }
+                else
+                {
+                    combat.SubmitAim3D(aim.x, aimY, aim.z);
+                    nextActionThinkAt = now + 0.18 + rng.NextDouble() * 0.18;
+                }
             }
         }
 

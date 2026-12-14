@@ -29,8 +29,9 @@ namespace SmallArena.Client
             shots = GetComponent<NetworkShotIntentAdapter>();
             combat = GetComponent<NetworkCombat>();
         }
-        private void OnEnable() { if (input != null) input.GameplayInvalidated += ResetRequest; }
-        private void OnDisable() { if (input != null) input.GameplayInvalidated -= ResetRequest; ResetRequest(); }
+        private void OnEnable() { if (input != null) input.GameplayInvalidated += InvalidateInput; }
+        private void OnDisable() { if (input != null) input.GameplayInvalidated -= InvalidateInput; InvalidateInput(); }
+        private void InvalidateInput() { ResetRequest(); combat?.RequestResetSlapCombo(); }
         private void CancelCharge()
         {
             if (chargingSlipper && combat != null) combat.RequestCancelThrowCharge();
@@ -43,6 +44,7 @@ namespace SmallArena.Client
             var holdingSlipper = health != null && health.IsLifecycleBound && health.WeaponKind == WeaponKind.Slipper;
             var throwPressed = input.ConsumeThrowPressed();
             var mouseThrowPressed = holdingSlipper && input.ConsumeMousePunchPressed();
+            var secondaryPressed = input.ConsumeSecondaryPressed();
             var attackPressed = input.ConsumePunchPressed(health != null && !health.IsLifecycleBound);
             var interactPressed = input.ConsumeInteractPressed();
             if (health == null || !health.CanAct || !input.CanCollectGameplayInput)
@@ -91,6 +93,12 @@ namespace SmallArena.Client
                 return;
             }
             CancelCharge();
+            if (secondaryPressed && health.IsLifecycleBound && health.WeaponKind == WeaponKind.Unarmed
+                && SlapComboRules.IsEnabled(health.StageIndex, health.WeaponKind))
+            {
+                shots?.SubmitSecondarySlap(aim.x, aimY, aim.z);
+                return;
+            }
             // Consume early clicks without queuing them. This is traffic control, never hit authority.
             if (attackPressed && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
             {

@@ -9,5 +9,6 @@ namespace SmallArena.Protocol
         public long LifeId;
         public uint BindingGeneration;
         public float AimDistance;
+        public bool IsSecondarySlap;
     }
 }

@@ -98,11 +98,15 @@ namespace SmallArena.Domain
             && LifeState == CharacterLifeState.Alive && serverTimeSeconds >= ProtectionUntilSeconds;
 
         public bool TryBeginAttack(long expectedLifeId, double serverTimeSeconds, out OnlineCharacterState next)
+            => TryBeginAttack(expectedLifeId, serverTimeSeconds, null, out next);
+
+        public bool TryBeginAttack(long expectedLifeId, double serverTimeSeconds, double? cooldownOverride, out OnlineCharacterState next)
         {
             next = this;
             if (expectedLifeId != LifeId || !Loadout.HasAmmunition || !CanFire(serverTimeSeconds)) return false;
+            var cooldown = cooldownOverride ?? (Loadout.HasWeapon ? Loadout.Profile.Cooldown : Match.Configuration.ShotCooldownSeconds);
             next = new OnlineCharacterState(Match, ParticipantId, LifeId, LifeState, ConnectionState, Health,
-                Score, Deaths, OnlineMatch.AddDuration(serverTimeSeconds, Loadout.HasWeapon ? Loadout.Profile.Cooldown : Match.Configuration.ShotCooldownSeconds),
+                Score, Deaths, OnlineMatch.AddDuration(serverTimeSeconds, cooldown),
                 ProtectionUntilSeconds, RespawnAtSeconds, Loadout.Consume());
             return true;
         }

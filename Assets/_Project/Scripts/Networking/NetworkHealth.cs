@@ -27,16 +27,18 @@ namespace SmallArena.Networking
         [SyncVar] private double shotRange = 1.8;
         [SyncVar] private WeaponMode weaponMode;
         [SyncVar] private WeaponKind weaponKind;
+        [SyncVar] private int stageIndex;
         [SyncVar] private double protectionUntil;
         public WeaponKind WeaponKind => weaponKind;
+        public int StageIndex => stageIndex;
         public double ProtectionUntil => protectionUntil;
         public bool IsSpawnProtected => !IsDead && NetworkTime.time < protectionUntil;
-        public event Action<float, float, bool> ImpulseAccepted;
-        [Server] public void ApplyCombatImpulse(Vector3 direction, bool recoil = false)
+        public event Action<float, float, bool, float, float> ImpulseAccepted;
+        [Server] public void ApplyCombatImpulse(Vector3 direction, bool recoil = false, float speed = 0f, float duration = 0f)
         {
             if (!isServer || IsDead || !CanAct && !IsRetainedBody) return;
             if (!recoil && IsSpawnProtected) return;
-            ImpulseAccepted?.Invoke(direction.x, direction.z, recoil);
+            ImpulseAccepted?.Invoke(direction.x, direction.z, recoil, speed, duration);
         }
         [SyncVar] private int ammunition;
         [SyncVar] private bool ownsRanged;
@@ -84,14 +86,16 @@ namespace SmallArena.Networking
         }
         private void BindingChanged(uint previous, uint current) => OnLifecycleChanged?.Invoke();
         private void BindingReadyChanged(bool previous, bool current) => OnLifecycleChanged?.Invoke();
+        public delegate bool RuntimeSlapAttackHandler(bool isSecondarySlap, out SlapComboStep comboStep);
         private Func<int, NetworkHealth, bool> runtimeDamage;
         private Func<bool> runtimeAttack;
+        private RuntimeSlapAttackHandler runtimeSlapAttack;
         private MatchSessionRuntime stageSession;
         private Func<int, NetworkHealth, SmallArena.Protocol.AttackExecutedEvent, bool> runtimeCombatDamage;
         public int ServerStageIndex => stageSession?.StageIndex ?? 0;
         [Server] public void BindStageRuntime(MatchSessionRuntime session,
             Func<int, NetworkHealth, SmallArena.Protocol.AttackExecutedEvent, bool> damage)
-        { stageSession = session; runtimeCombatDamage = damage; }
+        { stageSession = session; runtimeCombatDamage = damage; stageIndex = session?.StageIndex ?? 0; }
         public bool AllowsStagePickup(CombatPickupKind kind)
             => !IsLifecycleBound || stageSession != null && MatchStageRules.AllowsPickup(stageSession.StageIndex, kind);
         public bool AllowsStageAttack(WeaponKind kind, bool isThrow)
@@ -170,12 +174,24 @@ namespace SmallArena.Networking
             return true;
         }
         [Server] public void BindDamageEligibility(Func<bool> eligible) { runtimeCanReceiveDamage = eligible; }
-        [Server] public void BindRuntime(Func<bool> canAct, Func<int, NetworkHealth, bool> damage, Func<bool> attack)
+        [Server] public void BindRuntime(Func<bool> canAct, Func<int, NetworkHealth, bool> damage, Func<bool> attack, RuntimeSlapAttackHandler slapAttack = null)
         {
             if (!isServer) return;
-            runtimeCanAct = canAct; runtimeDamage = damage; runtimeAttack = attack;
+            runtimeCanAct = canAct; runtimeDamage = damage; runtimeAttack = attack; runtimeSlapAttack = slapAttack;
         }
-        [Server] public bool TryBeginRuntimeAttack() => isServer && (!IsLifecycleBound || runtimeAttack != null && runtimeAttack());
+        [Server] public bool TryBeginRuntimeAttack() => TryBeginRuntimeAttack(false, out _);
+        [Server] public void ResetRuntimeSlapCombo()
+        {
+            if (isServer) stageSession?.ResetSlapCombo(ParticipantId, LifeId, BindingGeneration);
+        }
+        [Server] public bool TryBeginRuntimeAttack(bool isSecondarySlap, out SlapComboStep comboStep)
+        {
+            comboStep = SlapComboStep.None;
+            if (!isServer) return false;
+            if (!IsLifecycleBound) return true;
+            if (runtimeSlapAttack != null) return runtimeSlapAttack(isSecondarySlap, out comboStep);
+            return !isSecondarySlap && runtimeAttack != null && runtimeAttack();
+        }
         [Server] public void PublishRuntime(MatchParticipantRuntime participant, GameplayConfiguration configuration, MatchLifecyclePhase phase,
             PlayerMatchResult outcome = PlayerMatchResult.Playing)
         {
@@ -190,6 +206,7 @@ namespace SmallArena.Networking
             maxHealth = configuration.MaxHealth; currentHealth = participant.Character.Health;
             weaponMode = participant.Character.Loadout.Mode; ammunition = participant.Character.Loadout.Ammo;
             weaponKind = participant.Character.Loadout.Kind;
+            stageIndex = stageSession?.StageIndex ?? 0;
             protectionUntil = participant.Character.ProtectionUntilSeconds;
             ownsRanged = participant.Character.Loadout.OwnsRanged; damageBonus = participant.Character.Loadout.DamageBonus;
             durability = participant.Character.Loadout.Durability;

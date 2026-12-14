@@ -105,16 +105,16 @@ namespace SmallArena.Server.Combat
             if (now < nextCombatPlacement) return;
             nextCombatPlacement = now + .25;
             combatItems.RemoveAll(item => item == null);
-            var count = 0;
-            foreach (var identity in NetworkServer.spawned.Values)
-                if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected) count++;
-            if (!stageSpawns.TrySelect(current.StageIndex, current.Phase, now, count, out var pickupKind)
-                || !TrySelectPosition(random.Next(), out var spot, stage.IslandIndex)) return;
-            var spawned = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
-            spawned.ConfigureKind(pickupKind);
-            NetworkServer.Spawn(spawned.gameObject);
-            combatItems.Add(spawned);
-            combatItemsSpawned++;
+            if (!stageSpawns.TrySelect(current.StageIndex, current.Phase, now, combatItems.Count, out var pickupKind)
+                || !TrySelectPositions(random.Next(), stage.IslandIndex, current.WeaponSpawnPlayerCount, out var positions)) return;
+            for (var i = 0; i < positions.Length; i++)
+            {
+                var spawned = Instantiate(spawner.LootPrefab, positions[i], Quaternion.identity).GetComponent<NetworkLootItem>();
+                spawned.ConfigureKind(pickupKind);
+                NetworkServer.Spawn(spawned.gameObject);
+                combatItems.Add(spawned);
+                combatItemsSpawned++;
+            }
             stageSpawns.ConfirmSpawn(pickupKind, now);
         }
 
@@ -201,6 +201,13 @@ namespace SmallArena.Server.Combat
         [Server] public bool TrySelectPosition(int seed, out Vector3 position, int activeIslandIndex)
         {
             position = default;
+            if (!TrySelectPositions(seed, activeIslandIndex, 1, out var positions)) return false;
+            position = positions[0];
+            return true;
+        }
+        private bool TrySelectPositions(int seed, int activeIslandIndex, int count, out Vector3[] positions)
+        {
+            positions = Array.Empty<Vector3>();
             if (!NetworkServer.active || lifecycle.Session == null) return false;
             Physics.SyncTransforms();
             var players = new List<Vector3>(4);
@@ -214,7 +221,7 @@ namespace SmallArena.Server.Combat
                     pickups.Add(item.transform.position);
             }
             LastPlayers = players.ToArray();
-            var result = LootSpawnPlacement.TrySelect(lifecycle.ArenaFloor, players, pickups, seed, out position, out var candidates, activeIslandIndex);
+            var result = LootSpawnPlacement.TrySelectBatch(lifecycle.ArenaFloor, players, pickups, seed, count, out positions, out var candidates, activeIslandIndex);
             LastCandidates = candidates; return result;
         }
         private void OnDisable()

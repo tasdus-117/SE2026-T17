@@ -56,22 +56,24 @@ namespace SmallArena.Networking
         internal void ClearFeedback() => feedback.SetContext("", 0, MatchLifecyclePhase.WaitingForPlayers, ParticipantLifeState.Disconnected);
         public bool IsSlipperEquipped => health != null && health.WeaponKind == WeaponKind.Slipper;
         public bool IsRangedEquipped => health != null && health.WeaponMode == WeaponMode.Ranged;
-        public void SubmitAim(float worldX, float worldZ) => Submit(worldX, 0f, worldZ, 0);
-        public void SubmitAim3D(float worldX, float worldY, float worldZ, float aimDistance = 0f) => Submit(worldX, worldY, worldZ, aimDistance);
+        public void SubmitAim(float worldX, float worldZ) => Submit(worldX, 0f, worldZ, 0, false);
+        public void SubmitAim3D(float worldX, float worldY, float worldZ, float aimDistance = 0f) => Submit(worldX, worldY, worldZ, aimDistance, false);
+        public void SubmitSecondarySlap(float worldX, float worldY, float worldZ) => Submit(worldX, worldY, worldZ, 0f, true);
         public void SubmitAimPoint(float worldX, float worldZ)
         {
             var origin = transform.position + NetworkCombat.ShotMuzzleOffset;
             var x = (double)worldX - origin.x; var z = (double)worldZ - origin.z;
-            Submit((float)x, 0f, (float)z, (float)Math.Min(WeaponProfile.Ranged.Range, Math.Sqrt(x * x + z * z)));
+            Submit((float)x, 0f, (float)z, (float)Math.Min(WeaponProfile.Ranged.Range, Math.Sqrt(x * x + z * z)), false);
         }
-        private void Submit(float worldX, float worldY, float worldZ, float aimDistance)
+        private void Submit(float worldX, float worldY, float worldZ, float aimDistance, bool isSecondarySlap)
         {
             if (!CanSubmit || sequence == ulong.MaxValue) return;
             if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range
                 || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var dx, out var dz)) return;
             var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.6f, 0.6f) : 0f;
             CmdSubmitShot(new ShotIntent { AimX = dx, AimY = clampedY, AimZ = dz, Timestamp = NetworkTime.predictedTime,
-                Sequence = ++sequence, LifeId = health.LifeId, BindingGeneration = health.BindingGeneration, AimDistance = aimDistance });
+                Sequence = ++sequence, LifeId = health.LifeId, BindingGeneration = health.BindingGeneration, AimDistance = aimDistance,
+                IsSecondarySlap = isSecondarySlap });
         }
         [Command(channel = Channels.Reliable, requiresAuthority = true)]
         private void CmdSubmitShot(ShotIntent intent, NetworkConnectionToClient sender = null)
@@ -88,7 +90,7 @@ namespace SmallArena.Networking
             var outcome = ShotOutcome.Rejected;
             if (rejection == ShotRejection.None)
             {
-                rejection = combat.PerformAimedShot(intent.AimX, intent.AimY, intent.AimZ, intent.AimDistance, out outcome);
+                rejection = combat.PerformAimedShot(intent.AimX, intent.AimY, intent.AimZ, intent.AimDistance, intent.IsSecondarySlap, out outcome);
                 if (rejection == ShotRejection.None) combat.PublishExecution(sender, intent.Sequence, intent.BindingGeneration);
             }
             TargetFeedback(sender, health.SessionId, intent.LifeId, intent.Sequence, intent.BindingGeneration, outcome, rejection);

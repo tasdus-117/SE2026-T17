@@ -146,7 +146,7 @@ namespace SmallArena.Tests.PlayMode
             for (var i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
             Assert.That(Vector3.Distance(bot1.transform.position, startPos), Is.GreaterThan(0.3f), "Bots must move and pursue targets.");
 
-            // Stage 2 (Đảo Dép): spawns Slippers every 1s on Island 2 (cap 4).
+            // Stage 2 (Đảo Dép): each wave supplies the player and all three bots.
             coordinator.AdvanceClockForTesting(181.0);
             coordinator.AdvanceClockForTesting(10.5);
             yield return new WaitForSeconds(1.6f);
@@ -158,7 +158,6 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(item.Kind, Is.EqualTo(CombatPickupKind.DamageBuff));
                 Assert.That(ArenaTerrain.Islands[1].Contains(item.transform.position.x, item.transform.position.z, 0.0), Is.True);
             }
-            Assert.That(stage2Items.Length, Is.LessThanOrEqualTo(MatchStageRules.MaxWeaponsPerIsland));
         }
 
         [UnityTest]
@@ -373,21 +372,26 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ThrowAfterGroundRefillsKeepsFourWorldWeaponCap()
+        public IEnumerator OfflineWavesSpawnFourDistinctWeaponsAndThrowPreservesOldWaves()
         {
             yield return LoadOfflineMatch(freezeBots: true);
             EnterOfflineStage(1); coordinator.AdvanceClockForTesting(10.1); yield return null;
             var loot = player.GetComponent<SmallArena.Server.Combat.OfflineLootRespawnController>();
-            for (var frame = 0; frame < 420 && loot.ActivePickupCount < 4; frame++) yield return null;
+            for (var frame = 0; frame < 420 && loot.ActivePickupCount == 0; frame++) yield return null;
             Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
             var item = WeaponPickup.ActivePickups.First(p => p != null && !p.IsBullet && !p.IsCollected);
             Teleport(player, item.transform.position);
             Assert.That(item.TryCollect(playerCombat, player.transform.position), Is.True);
-            for (var frame = 0; frame < 150 && loot.ActivePickupCount < 4; frame++) yield return null;
-            Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
+            for (var frame = 0; frame < 150 && loot.ActivePickupCount < 7; frame++) yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(7), "Second wave must add four after the first collection.");
+            var previousItems = WeaponPickup.ActivePickups.Where(p => p != null && !p.IsBullet && !p.IsCollected).ToArray();
+            for (var a = 0; a < previousItems.Length; a++)
+                for (var b = a + 1; b < previousItems.Length; b++)
+                    Assert.That(Vector2.Distance(new Vector2(previousItems[a].transform.position.x, previousItems[a].transform.position.z),
+                        new Vector2(previousItems[b].transform.position.x, previousItems[b].transform.position.z)), Is.GreaterThanOrEqualTo(2f));
             Assert.That(playerCombat.TryThrow(1, 0), Is.True);
             yield return null;
-            Assert.That(loot.ActivePickupCount, Is.LessThanOrEqualTo(4));
+            Assert.That(previousItems.All(p => p != null && !p.IsCollected), Is.True, "Throw must preserve accumulated weapons.");
         }
 
         [UnityTest]

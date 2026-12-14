@@ -16,7 +16,7 @@ namespace SmallArena.Server.Sessions
     {
         [SerializeField] private bool enableRangedWeapons = true;
         [SerializeField] private GameObject matchStatePrefab = null;
-        [SerializeField, Min(1)] private float matchDurationSeconds = 60;
+        [SerializeField, Min(1)] private float matchDurationSeconds = 180;
         [SerializeField, Min(0)] private float countdownSeconds = 10;
         [SerializeField, Min(.01f)] private float respawnSeconds = 4;
         [SerializeField, Min(0)] private int maximumLives = 0;
@@ -111,7 +111,8 @@ namespace SmallArena.Server.Sessions
             var health = player.GetComponent<NetworkHealth>();
             actors.Add(conn.connectionId, health);
             health.BindRuntime(() => !manager.IsDedicatedDraining && Session != null && Session.CanAct(p, ServerNow),
-                (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p));
+                (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p),
+                (bool isSecondarySlap, out SlapComboStep step) => BeginAttack(p, isSecondarySlap, out step));
             health.BindCombat(kind => { var ok = Session != null && Session.TryCombatPickup(p.ParticipantId, kind, ServerNow); if (ok) Publish(); return ok; },
                 () => { var ok = Session != null && Session.ToggleWeapon(p.ParticipantId, ServerNow); if (ok) Publish(); return ok; },
                 () => { var ok = Session != null && Session.RemoveCombatBuff(p.ParticipantId); if (ok) Publish(); return ok; });
@@ -148,10 +149,13 @@ namespace SmallArena.Server.Sessions
             EnsureState(); Publish();
         }
         private bool BeginAttack(MatchParticipantRuntime participant)
+            => BeginAttack(participant, false, out _);
+        private bool BeginAttack(MatchParticipantRuntime participant, bool isSecondarySlap, out SlapComboStep comboStep)
         {
+            comboStep = SlapComboStep.None;
             // Sample the monotonic server clock once for both eligibility and commit.
             var now = ServerNow;
-            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now)) return false;
+            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now, isSecondarySlap, out comboStep)) return false;
             Publish();
             return true;
         }

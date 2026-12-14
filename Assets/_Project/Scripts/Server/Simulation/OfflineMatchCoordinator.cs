@@ -142,7 +142,8 @@ namespace SmallArena.Server.Simulation
             if (lootController != null)
             {
                 lootController.Configure(arenaFloor, pickupTemplate);
-                lootController.ConfigureStageMode(() => Phase, () => CurrentStage, () => Session.Match.StartedAtSeconds ?? MatchNow, () => MatchNow);
+                lootController.ConfigureStageMode(() => Phase, () => CurrentStage, () => Session.Match.StartedAtSeconds ?? MatchNow,
+                    () => MatchNow, () => Session.WeaponSpawnPlayerCount);
                 lootController.ClearForStageTransition();
             }
 

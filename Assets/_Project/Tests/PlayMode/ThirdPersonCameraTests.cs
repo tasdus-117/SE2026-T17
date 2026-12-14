@@ -233,6 +233,11 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(sceneFollow.enabled && occlusion.enabled, Is.True);
             Assert.That(Vector3.Distance(sceneCamera.transform.position, player.transform.position + Offset), Is.LessThan(0.01f));
             yield return null; // Let offline readiness run after checking the saved initial pose.
+            // This fixture moves the camera target manually; combat must not kill it during framing checks.
+            var coordinator = Object.FindObjectsByType<SmallArena.Server.Simulation.OfflineMatchCoordinator>()
+                .Single(item => item.Combatants.Any(actor => actor.Root == player));
+            foreach (var actor in coordinator.Combatants)
+                if (actor.BotBrain != null) actor.BotBrain.enabled = false;
             player.GetComponent<PlayerController>().enabled = false;
             var character = player.GetComponent<CharacterController>();
 
@@ -251,6 +256,7 @@ namespace SmallArena.Tests.PlayMode
             // Exercise a moving target at 5 m/s with a jump-height vertical arc.
             for (var frame = 0; frame < 180; frame++)
             {
+                Assert.That(character.enabled, Is.True, "Camera framing requires a live target.");
                 var height = 1f + 1.2f * Mathf.Max(0f, Mathf.Sin(frame * Mathf.PI / 60f));
                 character.Move(new Vector3(0f, height - player.transform.position.y, -5f / 60f));
                 yield return null;

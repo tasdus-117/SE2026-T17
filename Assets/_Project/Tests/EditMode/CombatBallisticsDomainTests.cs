@@ -53,7 +53,7 @@ namespace SmallArena.Tests.EditMode
             impulse.Push(0, 1, 0, false); impulse.Push(-1, 0, .01, false);
             var p = impulse.Step(.19, .18); Assert.That(p.X, Is.EqualTo(-.36).Within(1e-9)); Assert.That(p.Z, Is.Zero);
         }
-        private const double Stage5 = 240;
+        private const double Stage5 = 720;
         [Test] public void SlipperRejectsMeleeAndThrowPreservesDurabilityOnLaunch()
         {
             var match = Match(); var p = match.ByParticipant("A");
@@ -438,8 +438,260 @@ namespace SmallArena.Tests.EditMode
             match.BindSpawn(1, 0); match.BindSpawn(2, 0); match.Tick(0);
             for (var stage = 0; stage < 4; stage++) match.Tick(match.Match.DeadlineSeconds.Value);
             Assert.That(match.StageIndex, Is.EqualTo(4));
-            Assert.That(match.Match.DeadlineSeconds, Is.EqualTo(Stage5 + 120));
+            Assert.That(match.Match.DeadlineSeconds, Is.EqualTo(Stage5 + 300));
             return match;
+        }
+    }
+
+    public sealed class SlapComboDomainTests
+    {
+        private static MatchSessionRuntime StartStage(int targetStage)
+        {
+            var match = new MatchSessionRuntime("slap-combo", new GameplayConfiguration(
+                maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
+                countdownDurationSeconds: 0, spawnProtectionSeconds: .01, respawnDelaySeconds: .2,
+                enableRangedWeapons: true, stageCount: MatchStageRules.TotalStages));
+            match.AddParticipant("A", 1, 0, 0);
+            match.AddParticipant("B", 2, 1, 0);
+            match.LockRoster(0);
+            match.BindSpawn(1, 0);
+            match.BindSpawn(2, 0);
+            match.Tick(0);
+            for (var s = 0; s < targetStage; s++) match.Tick(match.Match.DeadlineSeconds.Value);
+            Assert.That(match.StageIndex, Is.EqualTo(targetStage));
+            return match;
+        }
+
+        [TestCase(0, WeaponKind.Unarmed, true)]
+        [TestCase(4, WeaponKind.Unarmed, true)]
+        [TestCase(1, WeaponKind.Unarmed, false)]
+        [TestCase(2, WeaponKind.Unarmed, false)]
+        [TestCase(3, WeaponKind.Unarmed, false)]
+        [TestCase(0, WeaponKind.Slipper, false)]
+        [TestCase(4, WeaponKind.Slipper, false)]
+        [TestCase(4, WeaponKind.Broom, false)]
+        [TestCase(4, WeaponKind.FishGun, false)]
+        public void StageAndWeaponGateActivatesStrictlyOnStagesZeroAndFourUnarmed(int stage, WeaponKind kind, bool expected)
+            => Assert.That(SlapComboRules.IsEnabled(stage, kind), Is.EqualTo(expected));
+
+        [TestCase(0)]
+        [TestCase(4)]
+        public void ThreeValidRmbClicksWithinOneSecondTriggerLeftRightAndDoubleClapWithRecovery(int stage)
+        {
+            var match = StartStage(stage);
+            var a = match.ByParticipant("A");
+            var t0 = (match.Match.StartedAtSeconds ?? 0) + 1.0;
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0, true, out var step1), Is.True);
+            Assert.That(step1, Is.EqualTo(SlapComboStep.LeftSlap));
+            Assert.That(SlapComboRules.BaseDamage(step1), Is.EqualTo(1));
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.25, true, out var step2), Is.True);
+            Assert.That(step2, Is.EqualTo(SlapComboStep.RightSlap));
+            Assert.That(SlapComboRules.BaseDamage(step2), Is.EqualTo(1));
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.55, true, out var step3), Is.True);
+            Assert.That(step3, Is.EqualTo(SlapComboStep.DoubleClap));
+            Assert.That(SlapComboRules.BaseDamage(step3), Is.EqualTo(2));
+            Assert.That(a.Character.NextShotAtSeconds, Is.EqualTo(t0 + 0.55 + SlapComboRules.FinisherRecoveryCooldownSeconds).Within(1e-9));
+
+            // Blocked during recovery cooldown.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.55 + 0.40, true, out var blocked), Is.False);
+            Assert.That(blocked, Is.EqualTo(SlapComboStep.None));
+
+            // Fresh chain resumes cleanly after recovery.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.55 + SlapComboRules.FinisherRecoveryCooldownSeconds, true, out var next), Is.True);
+            Assert.That(next, Is.EqualTo(SlapComboStep.LeftSlap));
+        }
+
+        [Test]
+        public void SlowRmbClicksResetChainAndOnlyAlternateLeftRightNeverDoubleClap()
+        {
+            var match = StartStage(0);
+            var a = match.ByParticipant("A");
+            var t0 = 1.0;
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0, true, out var s1), Is.True);
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.55, true, out var s2), Is.True);
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 1.10, true, out var s3), Is.True);
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 1.65, true, out var s4), Is.True);
+
+            Assert.That(new[] { s1, s2, s3, s4 }, Is.EqualTo(new[]
+            {
+                SlapComboStep.LeftSlap, SlapComboStep.RightSlap, SlapComboStep.LeftSlap, SlapComboStep.RightSlap
+            }));
+        }
+
+        [Test]
+        public void SpamClicksBelowMinimumIntervalAreRejectedWithoutBreakingActiveChain()
+        {
+            var match = StartStage(0);
+            var a = match.ByParticipant("A");
+            var t0 = 1.0;
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0, true, out var s1), Is.True);
+            Assert.That(s1, Is.EqualTo(SlapComboStep.LeftSlap));
+
+            // Instant spam (< 0.20s) rejected.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.05, true, out var spam1), Is.False);
+            Assert.That(spam1, Is.EqualTo(SlapComboStep.None));
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.19, true, out var spam2), Is.False);
+            Assert.That(spam2, Is.EqualTo(SlapComboStep.None));
+
+            // Valid rhythmic clicks still complete the 3-hit combo.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.22, true, out var s2), Is.True);
+            Assert.That(s2, Is.EqualTo(SlapComboStep.RightSlap));
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.50, true, out var s3), Is.True);
+            Assert.That(s3, Is.EqualTo(SlapComboStep.DoubleClap));
+        }
+
+        [Test]
+        public void TotalSpanExceedingOneSecondResetsChainEvenIfWithinIndividualGapCheck()
+        {
+            var state = new SlapComboState();
+            Assert.That(state.TryAdvance(0.0, true, out var s1), Is.True);
+            Assert.That(s1, Is.EqualTo(SlapComboStep.LeftSlap));
+            Assert.That(state.TryAdvance(0.45, true, out var s2), Is.True);
+            Assert.That(s2, Is.EqualTo(SlapComboStep.RightSlap));
+            // 1.01s exceeds 1.0s total span -> resets to single slap, never DoubleClap.
+            Assert.That(state.TryAdvance(1.01, true, out var s3), Is.True);
+            Assert.That(s3, Is.EqualTo(SlapComboStep.LeftSlap));
+        }
+
+        [Test]
+        public void LmbNeverUnlocksHitThreeAndResetsInProgressRmbChain()
+        {
+            var match = StartStage(0);
+            var a = match.ByParticipant("A");
+            var t0 = 1.0;
+
+            // Start RMB chain (Hit 1 -> Hit 2).
+            Assert.That(match.TryAttack("A", a.LifeId, t0, true, out var r1), Is.True);
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.25, true, out var r2), Is.True);
+            Assert.That(r1, Is.EqualTo(SlapComboStep.LeftSlap));
+            Assert.That(r2, Is.EqualTo(SlapComboStep.RightSlap));
+
+            // LMB interrupts chain -> cannot trigger DoubleClap and commits full 1.0s M3 cooldown.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.50, false, out var lmb1), Is.True);
+            Assert.That(lmb1, Is.Not.EqualTo(SlapComboStep.DoubleClap));
+            Assert.That(a.Character.NextShotAtSeconds, Is.EqualTo(t0 + 1.50).Within(1e-9));
+
+            // Repeated LMB attacks only alternate Left/Right and never reach DoubleClap.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 1.50, false, out var lmb2), Is.True);
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 2.50, false, out var lmb3), Is.True);
+            Assert.That(lmb2, Is.Not.EqualTo(SlapComboStep.DoubleClap));
+            Assert.That(lmb3, Is.Not.EqualTo(SlapComboStep.DoubleClap));
+            Assert.That(lmb2, Is.Not.EqualTo(lmb1));
+            Assert.That(lmb3, Is.Not.EqualTo(lmb2));
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public void StagesOneThroughThreeRejectSecondarySlapCombo(int stage)
+        {
+            var match = StartStage(stage);
+            var a = match.ByParticipant("A");
+            var t = (match.Match.StartedAtSeconds ?? 0) + 1.0;
+            Assert.That(match.TryAttack("A", a.LifeId, t, true, out var step), Is.False);
+            Assert.That(step, Is.EqualTo(SlapComboStep.None));
+        }
+
+        [Test]
+        public void ComboStateResetsOnPickupDeathRespawnReconnectAndStageSwitch()
+        {
+            // 1) Pickup reset on Stage 4.
+            var stage4 = StartStage(4);
+            var a4 = stage4.ByParticipant("A");
+            var t4 = (stage4.Match.StartedAtSeconds ?? 0) + 1.0;
+            Assert.That(stage4.TryAttack("A", a4.LifeId, t4, true, out _), Is.True);
+            Assert.That(stage4.TryAttack("A", a4.LifeId, t4 + 0.25, true, out _), Is.True);
+            Assert.That(stage4.TryCombatPickup("A", CombatPickupKind.DamageBuff, t4 + 0.30), Is.True);
+            // Secondary slap rejected while armed with Slipper.
+            Assert.That(stage4.TryAttack("A", a4.LifeId, t4 + 0.50, true, out var armedStep), Is.False);
+            Assert.That(armedStep, Is.EqualTo(SlapComboStep.None));
+            // Drop weapon -> fresh chain starts at Hit 1, never Hit 3.
+            Assert.That(stage4.TryThrowWeapon("A", a4.LifeId, t4 + 0.50, out _), Is.True);
+            Assert.That(stage4.TryAttack("A", a4.LifeId, t4 + 1.55, true, out var afterDrop), Is.True);
+            Assert.That(afterDrop, Is.EqualTo(SlapComboStep.LeftSlap));
+
+            // 2) Death + Respawn reset on Stage 0.
+            var stage0 = StartStage(0);
+            var a0 = stage0.ByParticipant("A");
+            Assert.That(stage0.TryAttack("A", a0.LifeId, 1.0, true, out _), Is.True);
+            Assert.That(stage0.TryAttack("A", a0.LifeId, 1.25, true, out _), Is.True);
+            Assert.That(stage0.TryDamage("A", a0.LifeId, 10, 1.30), Is.True);
+            Assert.That(stage0.TryRespawn("A", a0.LifeId, 1.55, true), Is.True);
+            Assert.That(stage0.TryAttack("A", a0.LifeId, 1.60, true, out var postRespawn), Is.True);
+            Assert.That(postRespawn, Is.EqualTo(SlapComboStep.LeftSlap));
+
+            // 3) Reconnect reset.
+            stage0.AssignPlayerSession(1, "sess-a", 1);
+            Assert.That(stage0.TryAttack("A", a0.LifeId, 1.85, true, out var mid2), Is.True);
+            Assert.That(mid2, Is.EqualTo(SlapComboStep.RightSlap));
+            Assert.That(stage0.RetainConnection(1, 1.90), Is.True);
+            Assert.That(stage0.RebindConnection("A", 9, 2, 1.92), Is.True);
+            Assert.That(stage0.CommitBinding("A", 2, 1.95), Is.True);
+            Assert.That(stage0.TryAttack("A", a0.LifeId, 2.10, true, out var postReconnect), Is.True);
+            Assert.That(postReconnect, Is.EqualTo(SlapComboStep.LeftSlap));
+        }
+
+        [Test]
+        public void ComboResetRequiresCurrentLifeAndBindingAndPreservesRecoveryDeadline()
+        {
+            var match = StartStage(0);
+            match.AssignPlayerSession(1, "slap-reset-session", 1);
+            var a = match.ByParticipant("A");
+            Assert.That(match.TryAttack("A", a.LifeId, 1, true, out _), Is.True);
+            Assert.That(match.TryAttack("A", a.LifeId, 1.25, true, out _), Is.True);
+            Assert.That(match.ResetSlapCombo("A", a.LifeId + 1, 1), Is.False);
+            Assert.That(match.ResetSlapCombo("A", a.LifeId, 2), Is.False);
+            Assert.That(match.TryAttack("A", a.LifeId, 1.5, true, out var clap), Is.True);
+            Assert.That(clap, Is.EqualTo(SlapComboStep.DoubleClap), "Stale resets must not alter the current chain.");
+            var deadline = a.Character.NextShotAtSeconds;
+            Assert.That(match.ResetSlapCombo("A", a.LifeId, 1), Is.True);
+            Assert.That(a.Character.NextShotAtSeconds, Is.EqualTo(deadline));
+            Assert.That(match.TryAttack("A", a.LifeId, 1.75, true, out _), Is.False,
+                "Resetting input must not bypass the finisher recovery.");
+            Assert.That(match.TryAttack("A", a.LifeId, deadline, true, out var fresh), Is.True);
+            Assert.That(fresh, Is.EqualTo(SlapComboStep.LeftSlap));
+        }
+
+        [Test]
+        public void DamageWithFaceBonusMatchesOneOneTwoBaseline()
+        {
+            var faceBonus = HitZoneResolver.BonusDamage(WeaponKind.Unarmed, false, HitZone.Face);
+            Assert.That(faceBonus, Is.EqualTo(1));
+            Assert.That(SlapComboRules.BaseDamage(SlapComboStep.LeftSlap) + faceBonus, Is.EqualTo(2));
+            Assert.That(SlapComboRules.BaseDamage(SlapComboStep.RightSlap) + faceBonus, Is.EqualTo(2));
+            Assert.That(SlapComboRules.BaseDamage(SlapComboStep.DoubleClap) + faceBonus, Is.EqualTo(3));
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        [TestCase(120)]
+        public void CombatImpulseScalesLightAndStrongSlapKnockbackDeterministically(int rate)
+        {
+            SlapComboRules.KnockbackFor(SlapComboStep.LeftSlap, out var lightSpeed, out var lightDuration);
+            SlapComboRules.KnockbackFor(SlapComboStep.DoubleClap, out var strongSpeed, out var strongDuration);
+            Assert.That(strongSpeed, Is.GreaterThan(lightSpeed * 2.0));
+
+            double Integrate(double speed, double duration)
+            {
+                var imp = new CombatImpulse();
+                imp.Push(1, 0, 0, speed, duration);
+                double total = 0;
+                for (var i = 0; i < rate; i++)
+                    total += imp.Step((double)(i + 1) / rate, 1.0 / rate).X;
+                return total;
+            }
+
+            var lightDist = Integrate(lightSpeed, lightDuration);
+            var strongDist = Integrate(strongSpeed, strongDuration);
+            Assert.That(lightDist, Is.EqualTo(0.5 * lightSpeed * lightDuration).Within(1e-6));
+            Assert.That(strongDist, Is.EqualTo(0.5 * strongSpeed * strongDuration).Within(1e-6));
+            Assert.That(strongDist, Is.GreaterThan(2.5), "Strong clap knockback must easily push targets off island edges.");
+            Assert.That(lightDist, Is.InRange(0.4, 0.8), "Light slap knockback must stay crisp and modest.");
         }
     }
 }
