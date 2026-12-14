@@ -19,6 +19,7 @@ namespace SmallArena.Tests.PlayMode
     {
         public WeaponMode EquippedWeapon { get; set; } = WeaponMode.Ranged;
         public WeaponKind EquippedKind { get; set; } = WeaponKind.FishGun;
+        public int StageIndex { get; set; } = 0;
         public bool HasEquippedWeapon { get; set; } = true;
         public int RemainingUses { get; set; } = 12;
         public int MaximumUses => HasEquippedWeapon ? 12 : 0;

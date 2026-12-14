@@ -19,6 +19,7 @@ namespace SmallArena.Networking
             && (health.IsLifecycleBound || attackDamage == health.BaseDamage);
         public WeaponMode EquippedWeapon => health != null ? health.WeaponMode : WeaponMode.Melee;
         public WeaponKind EquippedKind => health != null ? health.WeaponKind : WeaponKind.Unarmed;
+        public int StageIndex => health != null ? health.StageIndex : 0;
         [SyncVar] private AttackExecutedEvent pendingAttack = default;
         public AttackExecutedEvent PendingAttack => pendingAttack;
         public bool HasEquippedWeapon => health != null && health.HasEquippedWeapon;
@@ -33,21 +34,38 @@ namespace SmallArena.Networking
         private int executingDamage;
         private WeaponMode executingWeapon;
         private WeaponKind executingKind;
+        private SlapComboStep executingComboStep;
         private float executingRange;
         private int pendingDamage;
         private float pendingRange;
         private bool pendingLegacy;
-        private readonly Dictionary<uint, long> pendingTargetLives = new Dictionary<uint, long>(4);
+        private readonly List<MeleeHitGeometry.SlapArcContact> slapContacts = new List<MeleeHitGeometry.SlapArcContact>(8);
+        private readonly Dictionary<uint, (long Life, uint Binding)> pendingTargetLives = new Dictionary<uint, (long, uint)>(4);
         private void CapturePendingTargetLives()
         {
             pendingTargetLives.Clear();
             foreach (var identity in NetworkServer.spawned.Values)
                 if (identity.TryGetComponent<NetworkHealth>(out var target) && target.SessionId == health.SessionId)
-                    pendingTargetLives[target.netId] = target.LifeId;
+                    pendingTargetLives[target.netId] = (target.LifeId, target.BindingGeneration);
         }
         private bool IsPendingTarget(NetworkHealth target, AttackExecutedEvent action) => target != null
-            && target.SessionId == action.SessionId && pendingTargetLives.TryGetValue(target.netId, out var life)
-            && target.LifeId == life;
+            && target.SessionId == action.SessionId && pendingTargetLives.TryGetValue(target.netId, out var accepted)
+            && target.LifeId == accepted.Life
+            && (action.ComboStep == SlapComboStep.None || target.BindingGeneration == accepted.Binding);
+        private readonly ShotRequestGate slapResetGate = new ShotRequestGate();
+        private ulong localSlapResetSequence;
+        public void RequestResetSlapCombo()
+        {
+            if (CanRequest && SlapComboRules.IsEnabled(StageIndex, EquippedKind) && localSlapResetSequence < ulong.MaxValue)
+                CmdResetSlapCombo(new ShotIntent { LifeId = health.LifeId, BindingGeneration = health.BindingGeneration,
+                    Timestamp = NetworkTime.predictedTime, Sequence = ++localSlapResetSequence });
+        }
+        [Command(channel = Channels.Reliable)]
+        private void CmdResetSlapCombo(ShotIntent intent, NetworkConnectionToClient sender = null)
+        {
+            if (!ValidAction(intent, sender, slapResetGate)) return;
+            health.ResetRuntimeSlapCombo();
+        }
         public event Action<int> OnDamageChanged;
         private static readonly Vector3 Offset = MeleeHitGeometry.Offset;
         private const float Radius = MeleeHitGeometry.Radius;
@@ -83,54 +101,68 @@ namespace SmallArena.Networking
         }
         // Bound combat only mirrors the deadline committed by the match runtime.
         [Server] public void PublishRuntimeDeadline(double deadline) { if (isServer) nextAttackTime = deadline; }
-        private bool TryBeginAttack()
+        private bool TryBeginAttack(bool isSecondarySlap = false)
         {
             if (!isServer || !isActiveAndEnabled) return false;
             // Runtime publication can break the last club and clear its bonus before hit resolution.
             var damage = attackDamage; var weapon = health.WeaponMode;
             var kind = health.WeaponKind; var range = (float)health.ShotRangeMetres;
+            var step = SlapComboStep.None;
             if (health.IsLifecycleBound)
             {
-                if (!health.TryBeginRuntimeAttack()) return false;
-                executingDamage = damage; executingWeapon = weapon; executingKind = kind; executingRange = range;
-                attackPoseUntil = NetworkTime.time + WeaponProfile.PoseSeconds(kind);
-                return true;
+                if (!health.TryBeginRuntimeAttack(isSecondarySlap, out step)) return false;
             }
-            var now = NetworkTime.localTime;
-            if (now < nextAttackTime) return false;
-            nextAttackTime = now + health.AttackCooldownSeconds;
-            executingDamage = damage; executingWeapon = weapon; executingKind = kind; executingRange = range;
-            attackPoseUntil = NetworkTime.time + WeaponProfile.PoseSeconds(kind);
+            else
+            {
+                var now = NetworkTime.localTime;
+                if (now < nextAttackTime || isSecondarySlap) return false;
+                nextAttackTime = now + health.AttackCooldownSeconds;
+            }
+            executingComboStep = step;
+            executingDamage = step != SlapComboStep.None && isSecondarySlap ? SlapComboRules.BaseDamage(step) : damage;
+            executingWeapon = weapon; executingKind = kind;
+            executingRange = step != SlapComboStep.None ? (float)SlapComboRules.ReachFor(step, range) : range;
+            attackPoseUntil = NetworkTime.time + (step != SlapComboStep.None ? SlapComboRules.PoseSeconds(step) : WeaponProfile.PoseSeconds(kind));
             return true;
         }
         private void DamageChanged(int previous, int current) => OnDamageChanged?.Invoke(current);
 
         [Server] internal ShotRejection PerformShot(float aimX, float aimZ, out ShotOutcome outcome)
-            => PerformAimedShot(aimX, 0f, aimZ, 0, out outcome);
+            => PerformAimedShot(aimX, 0f, aimZ, 0, false, out outcome);
         [Server] internal ShotRejection PerformAimedShot(float aimX, float aimZ, float aimDistance, out ShotOutcome outcome)
-            => PerformAimedShot(aimX, 0f, aimZ, aimDistance, out outcome);
+            => PerformAimedShot(aimX, 0f, aimZ, aimDistance, false, out outcome);
         [Server] internal ShotRejection PerformAimedShot(float aimX, float aimY, float aimZ, float aimDistance, out ShotOutcome outcome)
+            => PerformAimedShot(aimX, aimY, aimZ, aimDistance, false, out outcome);
+        [Server] internal ShotRejection PerformAimedShot(float aimX, float aimY, float aimZ, float aimDistance, bool isSecondarySlap, out ShotOutcome outcome)
         {
             LastExecution = default;
             outcome = ShotOutcome.Rejected;
             if (!isActiveAndEnabled) return ShotRejection.NotPlaying;
             if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return ShotRejection.InvalidAim;
             var clampedY = Ballistics.Finite(aimY) ? Mathf.Clamp(aimY, -0.6f, 0.6f) : 0f;
-            if (health.WeaponMode == WeaponMode.Ranged) return PerformRanged(aimX, clampedY, aimZ, aimDistance, out outcome);
+            if (health.WeaponMode == WeaponMode.Ranged)
+                return isSecondarySlap ? ShotRejection.NotPlaying : PerformRanged(aimX, clampedY, aimZ, aimDistance, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(aimX, aimZ, out var dx, out var dz)) return ShotRejection.InvalidAim;
-            if (!TryBeginAttack()) return ShotRejection.Cooldown;
+            if (!TryBeginAttack(isSecondarySlap)) return ShotRejection.Cooldown;
             var origin = transform.position + ShotMuzzleOffset;
             facingDirection = new Vector3(dx, 0, dz);
             transform.rotation = Quaternion.LookRotation(facingDirection);
             var rayDirection = new Vector3(dx, clampedY, dz).normalized;
-            if (WeaponProfile.Windup(executingKind) > 0)
+            var windup = executingComboStep != SlapComboStep.None ? SlapComboRules.WindupSeconds(executingComboStep) : WeaponProfile.Windup(executingKind);
+            if (windup > 0)
             {
-                LastExecution = ResolveExecution(origin, origin + rayDirection * executingRange, null, ShotOutcome.Missed, 0);
-                var scheduled = LastExecution; scheduled.ContactAt = NetworkTime.time + WeaponProfile.Windup(executingKind);
+                LastExecution = ResolveExecution(origin, origin + rayDirection * executingRange, null, ShotOutcome.Missed, 0, default, executingKind, false, health.ServerStageIndex, executingComboStep);
+                var scheduled = LastExecution; scheduled.ContactAt = NetworkTime.time + windup;
                 LastExecution = scheduled; pendingDamage = executingDamage; pendingRange = executingRange;
                 pendingLegacy = false;
                 outcome = ShotOutcome.None; return ShotRejection.None;
+            }
+            if (executingComboStep != SlapComboStep.None)
+            {
+                LastExecution = ResolveSlapArcExecution(origin, rayDirection, executingComboStep, executingRange, executingDamage, health.ServerStageIndex, false, default);
+                outcome = ToShotOutcome(LastExecution.Outcome);
+                return ShotRejection.None;
             }
             var hit = CombatRaycastTrace.Trace(transform, origin, rayDirection, executingRange);
             var target = hit.Collider != null ? hit.Collider.GetComponentInParent<NetworkHealth>() : null;
@@ -140,6 +172,36 @@ namespace SmallArena.Networking
             LastExecution = ResolveExecution(origin, hit.Point, validTarget ? target : null, outcome, executingDamage, rayDirection);
             outcome = ToShotOutcome(LastExecution.Outcome);
             return ShotRejection.None;
+        }
+
+        private AttackExecutedEvent ResolveSlapArcExecution(Vector3 origin, Vector3 rayDirection, SlapComboStep step, float range,
+            int damage, int stageIndex, bool checkPendingLives, AttackExecutedEvent scheduled)
+        {
+            MeleeHitGeometry.ResolveSlapArc(transform, origin, rayDirection, step, range, (1 << 7) | (1 << 8),
+                slapContacts, out var blocked, out var blockedPoint);
+            var result = ResolveExecution(origin, blocked ? blockedPoint : origin + rayDirection * range, null,
+                blocked ? ShotOutcome.Blocked : ShotOutcome.Missed, 0, rayDirection, WeaponKind.Unarmed, false, stageIndex, step);
+            damaged.Clear();
+            var anyHit = false;
+            for (var i = 0; i < slapContacts.Count; i++)
+            {
+                if (!health.CanAct) break;
+                var contact = slapContacts[i];
+                var victim = contact.Collider != null ? contact.Collider.GetComponentInParent<NetworkHealth>() : null;
+                if (victim == null || victim == health || !victim.isServer || !victim.IsLifecycleBound
+                    || victim.SessionId != health.SessionId || victim.LifeId <= 0 || !victim.CanBeDamaged
+                    || !damaged.Add(victim)) continue;
+                if (checkPendingLives && !IsPendingTarget(victim, scheduled)) continue;
+                var push = victim.transform.position - transform.position; push.y = 0f;
+                if (push.sqrMagnitude < 0.000001f) push = new Vector3(rayDirection.x, 0f, rayDirection.z);
+                var hitResult = ResolveExecution(origin, contact.Point, victim, ShotOutcome.Hit, damage, push,
+                    WeaponKind.Unarmed, false, stageIndex, step);
+                if (hitResult.Damage > 0)
+                {
+                    if (!anyHit) { result = hitResult; anyHit = true; }
+                }
+            }
+            return result;
         }
 
         [Server]
@@ -217,6 +279,16 @@ namespace SmallArena.Networking
                 result.ServerTime = NetworkTime.time; result.ContactAt = value.ContactAt;
                 RpcImpact(result);
                 if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
+                return;
+            }
+            if (value.ComboStep != SlapComboStep.None)
+            {
+                var slapResult = ResolveSlapArcExecution(origin, rayDirection, value.ComboStep, pendingRange, pendingDamage, value.StageIndex, true, value);
+                slapResult.Sequence = value.Sequence; slapResult.BindingGeneration = value.BindingGeneration;
+                slapResult.Kind = value.Kind; slapResult.ComboStep = value.ComboStep;
+                slapResult.ServerTime = NetworkTime.time; slapResult.ContactAt = value.ContactAt;
+                RpcImpact(slapResult);
+                if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = slapResult });
                 return;
             }
             var hit = CombatRaycastTrace.Trace(transform, origin, rayDirection, pendingRange);

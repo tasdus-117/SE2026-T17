@@ -30,6 +30,7 @@ namespace SmallArena.Input
         private bool jumpPressed;
         private bool punchPressed;
         private bool mousePunchPressed;
+        private bool secondaryPressed;
         private Mouse punchMouse;
         private readonly List<RaycastResult> uiHits = new List<RaycastResult>();
         private EventSystem pointerEventSystem;
@@ -136,6 +137,7 @@ namespace SmallArena.Input
         public bool ConsumePunchPressed() => ConsumePunchPressed(true);
         public bool ConsumeKeyboardAttackPressed() => ConsumePunchPressed(false);
         public bool ConsumeMousePunchPressed() => Consume(ref mousePunchPressed) && LifecycleAllowsInput && !PointerOverUI();
+        public bool ConsumeSecondaryPressed() => Consume(ref secondaryPressed) && LifecycleAllowsInput && !PointerOverUI();
         public bool ConsumePunchPressed(bool includeMouse)
         {
             var keyboard = Consume(ref punchPressed);
@@ -217,6 +219,7 @@ namespace SmallArena.Input
             punch.performed += OnPunch;
             interact.performed += OnInteract;
             if (throwWeapon != null) throwWeapon.performed += OnThrow;
+            if (chargeThrow != null) chargeThrow.performed += OnSecondary;
             gameplay.Enable();
             AvailabilityChanged?.Invoke();
         }
@@ -240,6 +243,7 @@ namespace SmallArena.Input
             if (punch != null) punch.performed -= OnPunch;
             if (interact != null) interact.performed -= OnInteract;
             if (throwWeapon != null) throwWeapon.performed -= OnThrow;
+            if (chargeThrow != null) chargeThrow.performed -= OnSecondary;
             gameplay?.Disable();
             ClearInput();
             AvailabilityChanged?.Invoke();
@@ -317,6 +321,7 @@ namespace SmallArena.Input
             if (context.ReadValueAsButton()) interactPressed = true;
         }
         private void OnThrow(InputAction.CallbackContext context) { if (context.ReadValueAsButton()) throwPressed = true; }
+        private void OnSecondary(InputAction.CallbackContext context) { if (context.ReadValueAsButton()) secondaryPressed = true; }
 
         private void ReconnectChanged() => InvalidateContext();
         private void Update()
@@ -350,6 +355,7 @@ namespace SmallArena.Input
             jumpPressed = false;
             punchPressed = false;
             mousePunchPressed = false;
+            secondaryPressed = false;
             punchMouse = null;
             interactPressed = false;
             throwPressed = false;

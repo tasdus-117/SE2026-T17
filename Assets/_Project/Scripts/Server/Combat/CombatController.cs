@@ -43,6 +43,7 @@ namespace SmallArena.Player
             => session == null || target != null && lives.TryGetValue(target, out var life)
                 && target.TryGetComponent<CombatController>(out var combat) && combat.Participant?.LifeId == life;
         private MatchParticipantRuntime Participant => session?.ByParticipant(participantId);
+        internal bool IsStageBound => session != null;
         private double MatchNow => matchClock != null ? matchClock() : Time.timeAsDouble;
         private double nextAttackAt { get => Participant?.Character.NextShotAtSeconds ?? localNextAttackAt; set => localNextAttackAt = value; }
         public void BindRuntime(MatchSessionRuntime runtime, string id, Func<double> clock, IReadOnlyList<Health> targets = null)
@@ -62,6 +63,9 @@ namespace SmallArena.Player
         public void ConfigurePickupTemplate(WeaponPickup template, Transform parent = null)
         { PickupTemplate = template; RoundObjectParent = parent; }
         private readonly HashSet<Health> damagedTargets = new HashSet<Health>();
+        private readonly SlapComboState standaloneSlapCombo = new SlapComboState();
+        private readonly List<MeleeHitGeometry.SlapArcContact> slapContacts = new List<MeleeHitGeometry.SlapArcContact>(8);
+        public int StageIndex => session?.StageIndex ?? 4;
         public int CurrentDamage => loadout.Mode == WeaponMode.Ranged ? WeaponProfile.Ranged.Damage : WeaponProfile.Melee.Damage + loadout.DamageBonus;
         public bool IsCombatReady => isActiveAndEnabled && !matchEnded;
         internal bool CanSimulate => isActiveAndEnabled && netIdentity == null && gameplayAllowed && !matchEnded
@@ -121,7 +125,9 @@ namespace SmallArena.Player
         }
         private void SetLoadout(CombatLoadout value)
         {
-            var previous = CurrentDamage; standaloneLoadout = value;
+            var previous = CurrentDamage;
+            if (standaloneLoadout.Kind != value.Kind) standaloneSlapCombo.Reset();
+            standaloneLoadout = value;
             if (previous != CurrentDamage) OnDamageChanged?.Invoke(CurrentDamage);
         }
         public void ConfigureBotDriver(WeaponPickup template, Transform parent = null, ISprintStateSource sprint = null)
@@ -136,6 +142,7 @@ namespace SmallArena.Player
         public void ResetForLife()
         {
             CancelSlipperCharge();
+            standaloneSlapCombo.Reset();
             poseUntil = 0;
             pendingMelee = default;
             nextAttackAt = 0;
@@ -155,11 +162,26 @@ namespace SmallArena.Player
         public bool TryPickupNearby() => CanInteract && TryCollectNearbyPickup();
         public void EndMatch() { matchEnded = true; StopActions(); }
         public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) StopActions(); }
-        private void StopActions() { CancelSlipperCharge(); poseUntil = 0; pendingMelee = default; flights?.Clear(); Invalidated?.Invoke(); }
+        private void StopActions() { CancelSlipperCharge(); standaloneSlapCombo.Reset(); poseUntil = 0; pendingMelee = default; flights?.Clear(); Invalidated?.Invoke(); }
         private void Reset() => BindInput();
         private void Awake() { BindInput(); flights = new OfflineCombatFlights(this); }
-        private void OnEnable() { if (health != null) health.OnDeath += StopActions; }
-        private void OnDisable() { if (health != null) health.OnDeath -= StopActions; StopActions(); }
+        private void OnEnable()
+        {
+            if (health != null) health.OnDeath += StopActions;
+            if (inputSource is IWeaponInputSource input) input.GameplayInvalidated += ResetSlapCombo;
+        }
+        private void OnDisable()
+        {
+            if (health != null) health.OnDeath -= StopActions;
+            if (inputSource is IWeaponInputSource input) input.GameplayInvalidated -= ResetSlapCombo;
+            StopActions();
+        }
+        private void ResetSlapCombo()
+        {
+            standaloneSlapCombo.Reset();
+            var participant = Participant;
+            if (participant != null) session.ResetSlapCombo(participantId, participant.LifeId, participant.BindingGeneration);
+        }
         private void BindInput()
         {
             netIdentity = GetComponent<NetworkIdentity>(); health = GetComponent<Health>();
@@ -178,6 +200,7 @@ namespace SmallArena.Player
             var holdingSlipper = loadout.Kind == WeaponKind.Slipper;
             var throwPressed = weaponInput != null && weaponInput.ConsumeThrowPressed();
             var mouseThrowPressed = holdingSlipper && slipperInput != null && slipperInput.ConsumeMousePunchPressed();
+            var secondaryPressed = slipperInput != null && slipperInput.ConsumeSecondaryPressed();
             var attack = weaponInput != null ? weaponInput.ConsumeKeyboardAttackPressed() : inputSource.ConsumePunchPressed();
             if (!CanInteract || !InputAllowed)
             {
@@ -201,11 +224,13 @@ namespace SmallArena.Player
                 if (rmbHeld && !chargingSlipper) BeginSlipperCharge();
                 else if (!rmbHeld && chargingSlipper) TryThrow(aim.x, aimY, aim.z);
                 else if (mouseThrowPressed && !chargingSlipper) TryThrow(aim.x, aimY, aim.z);
-                else if (attack && !chargingSlipper) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null);
+                else if (attack && !chargingSlipper) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null, false);
                 return;
             }
             CancelSlipperCharge();
-            if (attack) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null);
+            if (secondaryPressed && loadout.Kind == WeaponKind.Unarmed && SlapComboRules.IsEnabled(StageIndex, loadout.Kind))
+                SubmitSecondarySlap(aim.x, aimY, aim.z);
+            else if (attack) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null, false);
         }
         private void FixedUpdate()
         {
@@ -216,51 +241,73 @@ namespace SmallArena.Player
                 var value = pendingMelee; pendingMelee = default;
                 var rayDir = new Vector3(value.ImpactX - value.OriginX, value.ImpactY - value.OriginY, value.ImpactZ - value.OriginZ).normalized;
                 if (rayDir.sqrMagnitude < .000001f) rayDir = transform.forward;
-                var resolved = ResolveMelee(value, rayDir, (float)WeaponProfile.For(value.Kind).Range, pendingLegacy);
+                var baseRange = (float)WeaponProfile.For(value.Kind).Range;
+                var range = value.ComboStep != SlapComboStep.None ? (float)SlapComboRules.ReachFor(value.ComboStep, baseRange) : baseRange;
+                var resolved = ResolveMelee(value, rayDir, range, pendingLegacy);
                 ImpactConfirmed?.Invoke(resolved);
             }
         }
         public void SubmitAim(float worldX, float worldZ)
-            => SubmitAttack(worldX, 0f, worldZ, 0f, false);
+            => SubmitAttack(worldX, 0f, worldZ, 0f, false, false);
         public void SubmitAim3D(float worldX, float worldY, float worldZ, float aimDistance = 0f)
-            => SubmitAttack(worldX, worldY, worldZ, aimDistance, false);
-        private void SubmitAttack(float worldX, float worldY, float worldZ, float aimDistance, bool legacyMelee)
+            => SubmitAttack(worldX, worldY, worldZ, aimDistance, false, false);
+        public void SubmitSecondarySlap(float worldX, float worldY, float worldZ)
+            => SubmitAttack(worldX, worldY, worldZ, 0f, false, true);
+        private void SubmitAttack(float worldX, float worldY, float worldZ, float aimDistance, bool legacyMelee, bool isSecondarySlap)
         {
             if (!CanPunch || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var x, out var z)) return;
             var weapon = loadout.Mode;
             var kind = loadout.Kind; var profile = loadout.Profile;
+            var damage = CurrentDamage;
+            var slapEnabled = SlapComboRules.IsEnabled(StageIndex, kind);
+            if (isSecondarySlap && !slapEnabled) return;
             if (weapon == WeaponMode.Ranged && !flights.CanLaunch) return;
-            var damage = CurrentDamage; var direction = new Vector3(x, 0, z);
+            var direction = new Vector3(x, 0, z);
             var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.6f, 0.6f) : 0f;
             var rayDirection = new Vector3(x, clampedY, z).normalized;
-            transform.rotation = Quaternion.LookRotation(direction);
+            var comboStep = SlapComboStep.None;
             if (session != null)
             {
-                if (!session.TryAttack(participantId, Participant.LifeId, MatchNow)) return;
+                if (!session.TryAttack(participantId, Participant.LifeId, MatchNow, isSecondarySlap, out comboStep)) return;
             }
-            else nextAttackAt = MatchNow + profile.Cooldown;
-            poseUntil = Time.timeAsDouble + WeaponProfile.PoseSeconds(kind);
+            else
+            {
+                var cooldown = profile.Cooldown;
+                if (slapEnabled)
+                {
+                    if (!standaloneSlapCombo.TryAdvance(MatchNow, isSecondarySlap, out comboStep)) return;
+                    if (isSecondarySlap) cooldown = SlapComboRules.CooldownAfter(comboStep);
+                }
+                else standaloneSlapCombo.Reset();
+                nextAttackAt = MatchNow + cooldown;
+            }
+            transform.rotation = Quaternion.LookRotation(direction);
+            if (comboStep != SlapComboStep.None && isSecondarySlap) damage = SlapComboRules.BaseDamage(comboStep);
+            var range = comboStep != SlapComboStep.None ? (float)SlapComboRules.ReachFor(comboStep, profile.Range) : (float)profile.Range;
+            poseUntil = Time.timeAsDouble + (comboStep != SlapComboStep.None ? SlapComboRules.PoseSeconds(comboStep) : WeaponProfile.PoseSeconds(kind));
             if (session == null) SetLoadout(loadout.Consume());
             var origin = transform.position + new Vector3(0, .25f, 0);
-            var action = CreateAction(weapon, origin, origin + rayDirection * (float)profile.Range, damage, false);
+            var action = CreateAction(weapon, origin, origin + rayDirection * range, damage, false);
             action.Kind = kind;
+            action.ComboStep = comboStep;
             if (weapon == WeaponMode.Ranged)
             {
                 var muzzle = origin - Vector3.Cross(Vector3.up, direction) * .42f + direction * .65f;
                 var launchDir = aimDistance > 0f ? (origin + rayDirection * aimDistance - muzzle).normalized : rayDirection;
                 action.OriginX = muzzle.x; action.OriginY = muzzle.y; action.OriginZ = muzzle.z;
-                action.ImpactX = muzzle.x + launchDir.x * (float)profile.Range;
-                action.ImpactY = muzzle.y + launchDir.y * (float)profile.Range;
-                action.ImpactZ = muzzle.z + launchDir.z * (float)profile.Range;
+                action.ImpactX = muzzle.x + launchDir.x * range;
+                action.ImpactY = muzzle.y + launchDir.y * range;
+                action.ImpactZ = muzzle.z + launchDir.z * range;
                 flights.Launch(action, launchDir, null); health?.ApplyCombatImpulse(-direction, true); AttackExecuted?.Invoke(action); return;
             }
-            if (WeaponProfile.Windup(kind) > 0)
+            var windup = comboStep != SlapComboStep.None ? SlapComboRules.WindupSeconds(comboStep) : WeaponProfile.Windup(kind);
+            if (windup > 0)
             {
-                action.ContactAt = action.ServerTime + WeaponProfile.Windup(kind);
+                action.ContactAt = action.ServerTime + windup;
                 CaptureTargetLives(pendingLives);
                 pendingMelee = action; pendingLegacy = legacyMelee; AttackExecuted?.Invoke(action); return;
             }
-            action = ResolveMelee(action, rayDirection, (float)profile.Range, legacyMelee);
+            action = ResolveMelee(action, rayDirection, range, legacyMelee);
             AttackExecuted?.Invoke(action);
             ImpactConfirmed?.Invoke(action);
         }
@@ -270,6 +317,29 @@ namespace SmallArena.Player
             var origin = transform.position + new Vector3(0, .25f, 0); var damage = action.Damage;
             var horizontal = new Vector3(rayDirection.x, 0f, rayDirection.z).normalized;
             if (horizontal.sqrMagnitude < .000001f) horizontal = transform.forward;
+            if (!legacyMelee && action.ComboStep != SlapComboStep.None)
+            {
+                MeleeHitGeometry.ResolveSlapArc(transform, origin, rayDirection, action.ComboStep, range, targetLayerMask,
+                    slapContacts, out var blocked, out var blockedPoint);
+                var result = ResolveImpact(action, blocked ? blockedPoint : origin + rayDirection * range, null, blocked, rayDirection);
+                damagedTargets.Clear();
+                var anyHit = false;
+                for (var i = 0; i < slapContacts.Count; i++)
+                {
+                    if (!CanInteract) break;
+                    var contact = slapContacts[i];
+                    var target = contact.Collider != null ? contact.Collider.GetComponentInParent<Health>() : null;
+                    if (target == null || target == health || target.IsDead
+                        || action.ContactAt > action.ServerTime && !MatchesTargetLife(target, pendingLives)
+                        || !damagedTargets.Add(target)) continue;
+                    var push = target.transform.position - transform.position; push.y = 0f;
+                    if (push.sqrMagnitude < .000001f) push = horizontal;
+                    var candidate = action; candidate.Damage = damage;
+                    var resolved = ResolveImpact(candidate, contact.Point, target, false, push);
+                    if (resolved.Damage > 0 && !anyHit) { result = resolved; anyHit = true; }
+                }
+                return result;
+            }
             if (!legacyMelee)
             {
                 var trace = CombatRaycastTrace.Trace(transform, origin, rayDirection, range);
@@ -361,7 +431,15 @@ namespace SmallArena.Player
                 action.Outcome = target.IsDead ? HitOutcome.Elimination : totalDamage > 1 || zone != HitZone.Body ? HitOutcome.Buffed : HitOutcome.Normal;
                 var direction = incoming.sqrMagnitude > .000001f ? incoming : target.transform.position - transform.position;
                 if (Vector3.ProjectOnPlane(direction, Vector3.up).sqrMagnitude < .000001f) direction = transform.forward;
-                if (!target.IsDead && action.Damage > 0) target.ApplyCombatImpulse(direction);
+                if (!target.IsDead && action.Damage > 0)
+                {
+                    if (action.ComboStep != SlapComboStep.None)
+                    {
+                        SlapComboRules.KnockbackFor(action.ComboStep, out var kbSpeed, out var kbDuration);
+                        target.ApplyCombatImpulse(direction, false, (float)kbSpeed, (float)kbDuration);
+                    }
+                    else target.ApplyCombatImpulse(direction);
+                }
             }
             return action;
         }

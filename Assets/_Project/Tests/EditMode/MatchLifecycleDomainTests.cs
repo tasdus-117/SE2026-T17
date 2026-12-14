@@ -29,13 +29,14 @@ namespace SmallArena.Tests.EditMode
                     }
         }
 
-        [Test] public void SharedSpawnScheduleUsesIntervalsFairCapAndNoCatchupBurst()
+        [Test] public void SharedSpawnScheduleUsesIntervalsWithoutGroundCapOrCatchupBurst()
         {
             var schedule = new StageWeaponSpawnSchedule();
             schedule.Reset(4, 10);
             Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.Countdown, 12, 0, out _), Is.False);
             Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 10.999, 0, out _), Is.False);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 11, 4, out _), Is.False);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 11, 12, out _), Is.True,
+                "Existing weapons must not suppress the next wave.");
             Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 22, 0, out var first), Is.True);
             Assert.That(first, Is.EqualTo(CombatPickupKind.DamageBuff)); schedule.ConfirmSpawn(first, 22);
             Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 22, 1, out var second), Is.True);
@@ -49,6 +50,25 @@ namespace SmallArena.Tests.EditMode
             Assert.That(broom, Is.EqualTo(CombatPickupKind.Broom));
             Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 42, 0, out var retry), Is.True);
             Assert.That(retry, Is.EqualTo(broom), "A failed placement does not consume its due spawn.");
+        }
+
+        [Test] public void WeaponWaveCountsSpawnedPlayersDuringRespawnAndGraceButExcludesDepartedPlayers()
+        {
+            var s = new MatchSessionRuntime("wave-roster", new GameplayConfiguration(countdownDurationSeconds: 0, spawnProtectionSeconds: .01));
+            for (var i = 0; i < 4; i++) s.AddParticipant("P" + i, i + 1, i, 0);
+            s.LockRoster(0);
+            for (var i = 0; i < 4; i++) s.BindSpawn(i + 1, 0);
+            s.Tick(0);
+            Assert.That(s.WeaponSpawnPlayerCount, Is.EqualTo(4));
+            var first = s.ByParticipant("P0");
+            Assert.That(s.TryDamage("P0", first.LifeId, 10, 1), Is.True);
+            Assert.That(s.WeaponSpawnPlayerCount, Is.EqualTo(4), "Respawning players still need their share.");
+            Assert.That(s.RetainConnection(2, 1), Is.True);
+            Assert.That(s.WeaponSpawnPlayerCount, Is.EqualTo(4), "Reconnect grace must preserve the player's share.");
+            Assert.That(s.ExpireRetainedParticipant("P1", 2), Is.True);
+            Assert.That(s.WeaponSpawnPlayerCount, Is.EqualTo(3));
+            Assert.That(s.Disconnect(3, 2), Is.True);
+            Assert.That(s.WeaponSpawnPlayerCount, Is.EqualTo(2));
         }
 
         [TestCase(0, true)] [TestCase(3.999, true)] [TestCase(4, false)] [TestCase(9.999, false)]
@@ -283,14 +303,14 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.CurrentStage.Name, Does.Contain("Đảo Tát"));
             Assert.That(s.CurrentStage.WeaponPolicy, Is.EqualTo(StageWeaponPolicy.None));
 
-            var expectedDurations = new[] { 60d, 60d, 60d, 60d, 120d };
+            var expectedDurations = new[] { 180d, 180d, 180d, 180d, 300d };
             var expectedPolicies = new[]
             {
                 StageWeaponPolicy.None, StageWeaponPolicy.SlipperOnly, StageWeaponPolicy.BroomOnly,
                 StageWeaponPolicy.FishGunOnly, StageWeaponPolicy.AllWeapons
             };
             var expectedIntervals = new[] { 0d, 1d, 12d, 12d, 4d };
-            var expectedCaps = new[] { 0, 4, 4, 4, 4 };
+            var expectedCaps = new[] { 0, int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue };
             var now = 0d;
             for (var stage = 0; stage < 5; stage++)
             {

@@ -21,6 +21,7 @@ namespace SmallArena.Server.Combat
         private Func<MatchStageDefinition> stageDefinitionProvider;
         private double nextPlacement, nextRenewal;
         private Func<double> stageStartProvider, stageClockProvider;
+        private Func<int> stagePlayerCountProvider;
         private readonly StageWeaponSpawnSchedule stageSpawns = new StageWeaponSpawnSchedule();
         private int scheduledStage = -1;
         private double scheduledStart;
@@ -44,12 +45,14 @@ namespace SmallArena.Server.Combat
         {
             arenaFloor = floor; initialPickup = initial; BindTemplate();
         }
-        public void ConfigureStageMode(Func<MatchLifecyclePhase> phaseProvider, Func<MatchStageDefinition> stageProvider, Func<double> startProvider, Func<double> clockProvider)
+        public void ConfigureStageMode(Func<MatchLifecyclePhase> phaseProvider, Func<MatchStageDefinition> stageProvider,
+            Func<double> startProvider, Func<double> clockProvider, Func<int> playerCountProvider)
         {
+            stagePlayerCountProvider = playerCountProvider;
             stageStartProvider = startProvider; stageClockProvider = clockProvider;
             stagePhaseProvider = phaseProvider;
             stageDefinitionProvider = stageProvider;
-            stageDriven = phaseProvider != null && stageProvider != null;
+            stageDriven = phaseProvider != null && stageProvider != null && playerCountProvider != null;
             nextPlacement = 0;
             nextRenewal = 0;
             scheduledStage = -1;
@@ -135,9 +138,10 @@ namespace SmallArena.Server.Combat
             nextPlacement = now + .25;
             if (!stageSpawns.TrySelect(stage.StageIndex, stagePhaseProvider(), now, ActivePickupCount, out var kind)) return;
             CollectOccupancy();
-            if (!LootSpawnPlacement.TrySelect(arenaFloor, players, pickups, random.Next(), out var position, out _, stage.IslandIndex)) return;
-            var created = WeaponPickup.Create(initialPickup, position, kind, arenaFloor.transform);
-            spawned.Add(created);
+            if (!LootSpawnPlacement.TrySelectBatch(arenaFloor, players, pickups, random.Next(), stagePlayerCountProvider(),
+                out var positions, out _, stage.IslandIndex)) return;
+            for (var i = 0; i < positions.Length; i++)
+                spawned.Add(WeaponPickup.Create(initialPickup, positions[i], kind, arenaFloor.transform));
             stageSpawns.ConfirmSpawn(kind, now);
         }
         private void CollectOccupancy()

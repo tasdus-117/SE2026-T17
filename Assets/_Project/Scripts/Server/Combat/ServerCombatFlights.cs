@@ -30,29 +30,9 @@ namespace SmallArena.Server.Combat
         { this.lifecycle = lifecycle; this.spawner = spawner; this.loot = loot; }
         public bool CanLaunch => NetworkServer.active && lifecycle.Session?.Phase == MatchLifecyclePhase.InProgress
             && spawner != null && spawner.LootPrefab != null && flights.Count < Ballistics.MaximumRoundObjects;
-        public bool CanThrow => CanLaunch && MakeThrowRoom(false);
-        private bool MakeThrowRoom(bool reserve)
-        {
-            var active = 0; var grounded = 0;
-            foreach (var identity in NetworkServer.spawned.Values)
-                if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected)
-                { active++; if (!item.IsFlying) grounded++; }
-            var needed = MatchStageRules.ThrowSlotsToFree(active);
-            if (grounded < needed) return false;
-            if (!reserve) return true;
-            for (var n = 0; n < needed; n++)
-            {
-                NetworkLootItem oldest = null;
-                foreach (var identity in NetworkServer.spawned.Values)
-                    if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected && !item.IsFlying
-                        && (oldest == null || item.netId < oldest.netId)) oldest = item;
-                if (oldest != null) NetworkServer.Destroy(oldest.gameObject);
-            }
-            return true;
-        }
+        public bool CanThrow => CanLaunch;
         public void Launch(NetworkHealth attacker, AttackExecutedEvent action, CombatWeaponDrop? drop)
         {
-            if (action.IsThrow && !MakeThrowRoom(true)) return;
             var rawDir = new Vector3(action.ImpactX - action.OriginX, action.IsThrow ? 0 : action.ImpactY - action.OriginY, action.ImpactZ - action.OriginZ);
             var direction = rawDir.sqrMagnitude > .000001f ? rawDir.normalized : attacker.transform.forward;
             var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);

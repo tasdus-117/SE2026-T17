@@ -26,8 +26,12 @@ namespace SmallArena.Client
         private ICombatPresentationSource combatPresentation;
         private ICombatMotionSource motionSource;
         private readonly CombatImpulse impulse = new CombatImpulse();
-        private void AcceptImpulse(float x, float z, bool recoil)
-        { if (netIdentity == null) impulse.Push(x, z, Time.timeAsDouble, recoil); }
+        private void AcceptImpulse(float x, float z, bool recoil, float speed, float duration)
+        {
+            if (netIdentity != null) return;
+            if (!recoil && speed > 0f && duration > 0f) impulse.Push(x, z, Time.timeAsDouble, speed, duration);
+            else impulse.Push(x, z, Time.timeAsDouble, recoil);
+        }
 
         public bool IsMovementReady => isActiveAndEnabled && characterController != null
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;

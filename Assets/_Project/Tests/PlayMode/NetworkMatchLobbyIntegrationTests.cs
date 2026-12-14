@@ -32,7 +32,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(player.ParticipantId, Is.EqualTo(member.ParticipantId)); Assert.That(player.SlotIndex, Is.EqualTo(member.SlotIndex));
             Assert.That(player.LifeId, Is.EqualTo(1)); Assert.That(player.CurrentHealth, Is.EqualTo(10));
             yield return Until(() => runtime.Session.Phase == MatchLifecyclePhase.InProgress);
-            Assert.That(player.CanAct, Is.True); Assert.That(runtime.Session.ClockRemaining(NetworkTime.localTime), Is.InRange(59, 60));
+            Assert.That(player.CanAct, Is.True); Assert.That(runtime.Session.ClockRemaining(NetworkTime.localTime), Is.InRange(179, 180));
         }
         [UnityTest] public IEnumerator LobbyDisconnectBeforeGuestSpawnReleasesBindingAndReturnsInsufficientRosterToLobby()
         {

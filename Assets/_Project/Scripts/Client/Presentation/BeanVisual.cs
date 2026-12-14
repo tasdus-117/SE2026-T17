@@ -66,6 +66,17 @@ namespace SmallArena.Client.Presentation
         }
         public int DisplayedSlot => appliedSlot;
         public bool WeaponVisible => stick != null && stick.activeSelf;
+        public bool SlapHandsVisible
+        {
+            get
+            {
+#if UNITY_SERVER
+                return false;
+#else
+                return leftSlapHand != null && leftSlapHand.activeSelf && rightSlapHand != null && rightSlapHand.activeSelf;
+#endif
+            }
+        }
 
         private void Awake()
         {
@@ -149,7 +160,7 @@ namespace SmallArena.Client.Presentation
             if (value.Sequence != 0 && action.Sequence == value.Sequence && action.LifeId == value.LifeId
                 && action.SessionId == value.SessionId && action.BindingGeneration == value.BindingGeneration) return;
             var age = Mathf.Max(0, (float)(VisualNow - value.ServerTime));
-            var duration = value.IsThrow ? .5 : WeaponProfile.PoseSeconds(value.Kind);
+            var duration = value.IsThrow ? .5 : value.ComboStep != SlapComboStep.None ? SlapComboRules.PoseSeconds(value.ComboStep) : WeaponProfile.PoseSeconds(value.Kind);
             if (age >= duration) return;
             action = value; actionStarted = Time.timeAsDouble - age;
             actionUntil = actionStarted + duration;
@@ -169,18 +180,21 @@ namespace SmallArena.Client.Presentation
                 // Reassign asset references on this instance, never mutate the shared material.
                 foreach (var renderer in skin) renderer.sharedMaterial = slotMaterials[slot];
                 appliedSlot = slot;
+                TintSlapHandsForSlot(slotMaterials[slot]);
             }
             var alive = health != null ? !health.IsDead : offlineHealth == null || offlineHealth.CurrentHealth > 0;
             if (combat != null && combat.PendingAttack.Sequence != 0) ObserveAction(combat.PendingAttack);
             if (combatSource != null && !combatSource.CanPresentCombat) actionUntil = 0;
             if (combatSource != null && combatSource.HasEquippedWeapon && action.IsThrow) actionUntil = 0;
             var kind = CombatPoseActive ? action.Kind : combatSource != null ? combatSource.EquippedKind : WeaponKind.Unarmed;
-            var equipped = alive && combatSource != null && (combatSource.HasEquippedWeapon || CombatPoseActive && !action.IsThrow);
+            var equipped = alive && combatSource != null && (combatSource.HasEquippedWeapon || CombatPoseActive && !action.IsThrow && action.Kind != WeaponKind.Unarmed);
             var ranged = equipped && kind == WeaponKind.FishGun;
             var buffed = equipped && !ranged;
+            var slapHandsActive = alive && !equipped && combatSource != null && SlapComboRules.IsEnabled(combatSource.StageIndex, combatSource.EquippedKind);
             if (gun != null) gun.SetActive(ranged);
             if (stick != null) stick.SetActive(equipped && kind == WeaponKind.Slipper);
             if (broom != null) broom.SetActive(equipped && kind == WeaponKind.Broom);
+            SetSlapHandsActive(slapHandsActive);
             if (muzzleFlash != null) muzzleFlash.SetActive(ranged && CombatPoseActive && !action.IsThrow && action.Weapon == WeaponMode.Ranged && Time.timeAsDouble - actionStarted < .08);
             var delta = actor == transform ? Vector3.zero : actor.position - previous; previous = actor.position;
             var dt = Time.deltaTime;
@@ -190,7 +204,7 @@ namespace SmallArena.Client.Presentation
             if (!alive || terminal || newLife || dt <= 0 || dt > .25f || delta.sqrMagnitude > 6.25f)
             {
                 if (newLife) { hurtUntil = 0; deathStarted = 0; }
-                ResetMotion(); UpdateExpressions(alive); return;
+                ResetMotion(); UpdateSlapHands(slapHandsActive); UpdateExpressions(alive); return;
             }
             var observedVelocity = delta / dt;
             if (health != null && health.isServer && observedController != null && observedController.enabled)
@@ -305,6 +319,7 @@ namespace SmallArena.Client.Presentation
             foreach (var eye in eyePoses)
                 if (eye.Target != null) eye.Target.localScale = Vector3.Scale(eye.Scale, new Vector3(1, openness, 1));
             AnimateWeapon(kind);
+            UpdateSlapHands(slapHandsActive);
             UpdateExpressions(alive);
         }
         private void ResetMotion()
@@ -333,6 +348,7 @@ namespace SmallArena.Client.Presentation
             if (stick != null) stick.SetActive(false);
             if (gun != null) gun.SetActive(false);
             if (broom != null) broom.SetActive(false);
+            SetSlapHandsActive(false);
         }
         private void OnDestroy() { if (propMaterial != null) Destroy(propMaterial); }
     }
