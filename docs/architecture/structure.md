@@ -66,6 +66,8 @@ Runtime không cho pure client mô phỏng CharacterController hoặc ghi offici
 
 Quy tắc cụ thể của combat nằm gần combat; chỉ tách kiểm tra dùng lại sang Validation. Không xây hai bộ quy tắc mâu thuẫn.
 
+Spawn/respawn reserves the complete player clearance AABB against generated obstacles' actual world-space collider bounds, in both offline and server stage placement. Exact capsule collision checks remain additional validation. See [arena spawn clearance regression](../testing/arena-spawn-clearance.md) for the invariant, seed diagnostics and reproduction.
+
 ## Scripts/Networking
 
 Đây là lớp nối code game với Mirror, dùng ở hai phía theo trách nhiệm.

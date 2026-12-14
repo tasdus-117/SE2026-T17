@@ -28,6 +28,7 @@ namespace SmallArena.Server.Sessions
         private GameplayConfiguration configuration;
         private NetworkMatchController replicated;
         private Collider arenaFloor;
+        private ArenaObstacles arenaObstacles;
         private double postMatchDeadline;
         private double lastServerTime;
         private ServerCombatFlights combatFlights;
@@ -50,6 +51,8 @@ namespace SmallArena.Server.Sessions
             if (Session != null) throw new InvalidOperationException("Configure before starting a session.");
             configuration = value ?? throw new ArgumentNullException(nameof(value)); matchStatePrefab = statePrefab;
             arenaFloor = floor;
+            var arena = floor != null ? FindAnyObjectByType<ArenaObstacles>() : null;
+            arenaObstacles = arena != null && arena.FloorCollider == floor ? arena : null;
         }
         private void OnEnable()
         {
@@ -90,7 +93,7 @@ namespace SmallArena.Server.Sessions
             if (Session != null && (scene == "Arena_MVP" || scene.EndsWith("Arena_MVP.unity")))
             {
                 foreach (var arena in FindObjectsByType<ArenaObstacles>())
-                    if (arena.isServer) { arenaFloor = arena.FloorCollider; break; }
+                    if (arena.isServer) { arenaFloor = arena.FloorCollider; arenaObstacles = arena; break; }
                 EnsureState();
             }
         }
@@ -290,6 +293,8 @@ namespace SmallArena.Server.Sessions
                 else if (actors.Values.Any(a => a != null && a != actor && a.CanAct
                     && Vector3.Distance(candidate, a.transform.position) < minDistance)) return false;
                 var center = resolved + centerOffset;
+                if (arenaObstacles != null && arenaObstacles.BlocksSpawnClearance(
+                    new Bounds(center, new Vector3(radius * 2, halfHeight * 2, radius * 2)))) return false;
                 var segment = halfHeight - radius;
                 if (Physics.OverlapCapsule(center + Vector3.up * segment, center - Vector3.up * segment, radius,
                     (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c.gameObject != actor.gameObject && c != arenaFloor)) return false;
