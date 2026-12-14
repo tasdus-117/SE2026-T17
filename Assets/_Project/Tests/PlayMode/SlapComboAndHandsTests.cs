@@ -109,6 +109,20 @@ namespace SmallArena.Tests.PlayMode
             Physics.SyncTransforms();
         }
 
+        private void ParkUnusedBots(params int[] activeSlots)
+        {
+            var slot = 0;
+            for (var i = 1; i < coordinator.Combatants.Count; i++)
+            {
+                if (Array.IndexOf(activeSlots, i) >= 0) continue;
+                // Authored Island-0 diagonal pads (±6, -6): >3m cliff margin, flat footing, >7.6m behind the attacker.
+                var x = slot++ % 2 == 0 ? 6f : -6f;
+                const float z = -6f;
+                var y = (float)ArenaTerrain.Height(x, z) + 1.05f;
+                Teleport(coordinator.Combatants[i].Root, new Vector3(x, y, z));
+            }
+        }
+
         [UnityTest]
         public IEnumerator Offline_FocusLossResetsSlapChain() => OfflineInputReset(true);
 
@@ -205,6 +219,7 @@ namespace SmallArena.Tests.PlayMode
             var victim = coordinator.Combatants[1];
             var y = (float)ArenaTerrain.Height(0, 0) + 1.05f;
             ClearObstaclesAround(Vector3.zero, 10);
+            ParkUnusedBots(1);
             Teleport(player, new Vector3(0, y, -1.2f));
             Teleport(victim.Root, new Vector3(0, y, 0));
             victim.Root.transform.rotation = Quaternion.LookRotation(Vector3.right);
@@ -294,6 +309,7 @@ namespace SmallArena.Tests.PlayMode
 
             var centerY = (float)ArenaTerrain.Height(0, 0) + 1.05f;
             ClearObstaclesAround(Vector3.zero, 10f);
+            ParkUnusedBots(1);
             Teleport(player, new Vector3(0f, centerY, -1.2f));
             Teleport(bot1.Root, new Vector3(0f, centerY, 0f));
             bot1.Root.transform.rotation = Quaternion.LookRotation(Vector3.forward); // Facing away -> Body hits (1 / 1 / 2 DMG).
@@ -444,6 +460,46 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(botSteps, Does.Contain(SlapComboStep.DoubleClap), "Offline bot must execute genuine 3-hit slap combo via CombatController.");
             }
             finally { bot1.Combat.AttackExecuted -= onBotAttack; }
+        }
+
+        [UnityTest]
+        public IEnumerator Offline_LayerSixObstacleBlocksBehindTarget_WhileUnobstructedFrontTargetStillTakesHit()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            coordinator.AdvanceClockForTesting(10.5);
+            yield return null;
+
+            var blockedBot = coordinator.Combatants[1];
+            var frontBot = coordinator.Combatants[2];
+            ParkUnusedBots(1, 2);
+
+            var centerY = (float)ArenaTerrain.Height(0, 0) + 1.05f;
+            ClearObstaclesAround(Vector3.zero, 10f);
+            Teleport(player, new Vector3(0f, centerY, -1.2f));
+            Teleport(blockedBot.Root, new Vector3(0f, centerY, 0f));
+            Teleport(frontBot.Root, new Vector3(-0.35f, centerY, -0.95f));
+            blockedBot.Root.transform.rotation = Quaternion.LookRotation(Vector3.forward);
+            frontBot.Root.transform.rotation = Quaternion.LookRotation(Vector3.forward);
+
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.layer = 6;
+            wall.transform.position = new Vector3(0f, centerY, -0.55f);
+            wall.transform.localScale = new Vector3(3f, 3f, 0.2f);
+            Physics.SyncTransforms();
+            try
+            {
+                AttackExecutedEvent observed = default;
+                Action<AttackExecutedEvent> capture = e => observed = e;
+                playerCombat.ImpactConfirmed += capture;
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                yield return null;
+                playerCombat.ImpactConfirmed -= capture;
+
+                Assert.That(blockedBot.Health.CurrentHealth, Is.EqualTo(10), "Target behind Layer-6 wall must remain protected.");
+                Assert.That(frontBot.Health.CurrentHealth, Is.EqualTo(9), "Unobstructed target in front of wall must take slap damage.");
+                Assert.That(observed.Outcome, Is.EqualTo(HitOutcome.Normal));
+            }
+            finally { Object.Destroy(wall); }
         }
     }
 
