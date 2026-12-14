@@ -514,13 +514,15 @@ namespace SmallArena.Tests.PlayMode
         {
             var names = new[] { "Player", "Bot", "Bot 2", "Bot 3" };
             var barriers = ObstacleColliders();
+            var seed = Entity("ArenaObstacles").GetComponent<ArenaObstacles>().ObstacleSeed;
+            Debug.Log($"SPAWN_LAYOUT obstacleSeed={seed}");
             for (var first = 0; first < names.Length; first++)
             {
                 for (var second = first + 1; second < names.Length; second++)
                     Assert.That(BoundsOf(names[first]).Intersects(BoundsOf(names[second])), Is.False,
                         $"{names[first]} and {names[second]} must not overlap.");
                 foreach (var barrier in barriers)
-                    Assert.That(BoundsOf(names[first]).Intersects(barrier.bounds), Is.False, barrier.name);
+                    Assert.That(BoundsOf(names[first]).Intersects(barrier.bounds), Is.False, $"{names[first]} / {barrier.name}; obstacleSeed={seed}; spawn={BoundsOf(names[first])}; obstacle={barrier.bounds}");
             }
 
             var playerBounds = BoundsOf("Player");

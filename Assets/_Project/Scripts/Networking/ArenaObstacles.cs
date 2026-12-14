@@ -41,6 +41,16 @@ namespace SmallArena.Networking
         public int ObstacleSeed => obstacleSeed;
         public bool HasObstacleSeed => hasObstacleSeed;
         private List<ArenaObstacle> offlineLayout = new List<ArenaObstacle>();
+        private readonly List<Collider> generatedColliders = new List<Collider>();
+
+        public bool BlocksSpawnClearance(Bounds clearance)
+        {
+            // Reserve the whole spawn volume, including capsule AABB corners that exact physics queries miss.
+            foreach (var collider in generatedColliders)
+                if (collider != null && collider.enabled && collider.gameObject.activeInHierarchy
+                    && clearance.Intersects(collider.bounds)) return true;
+            return false;
+        }
         public IReadOnlyList<ArenaObstacle> Layout => NetworkServer.active || NetworkClient.active ? networkLayout : offlineLayout;
         public IReadOnlyList<Bounds> ReservedBounds => GetReservations();
         public Collider FloorCollider => floor;
@@ -187,6 +197,7 @@ namespace SmallArena.Networking
 
         private void RenderLayout()
         {
+            generatedColliders.Clear();
             foreach (Transform child in transform)
             { child.gameObject.SetActive(false); Destroy(child.gameObject); }
             foreach (var obstacle in Layout)
@@ -204,6 +215,7 @@ namespace SmallArena.Networking
 #else
                 var root = GameObject.CreatePrimitive(obstacle.Shape);
 #endif
+                generatedColliders.Add(root.GetComponent<Collider>());
                 root.name = "Obstacle_" + obstacle.Shape;
                 root.layer = LayerMask.NameToLayer("Environment");
                 root.transform.SetParent(transform, false);
