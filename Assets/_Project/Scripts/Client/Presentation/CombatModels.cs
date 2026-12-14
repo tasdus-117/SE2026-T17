@@ -57,6 +57,55 @@ namespace SmallArena.Client.Presentation
         }
         public static GameObject Named(Transform parent, Material material, string name, Color color, Vector3 position, Vector3 scale, PrimitiveType shape = PrimitiveType.Cube)
         { var part = Part(parent, material, color, position, scale, shape); part.name = name; return part; }
+#if !UNITY_SERVER
+        public static GameObject BuildSlapHand(Transform parent, Material material, bool isLeft, Color baseColor)
+        {
+            var side = isLeft ? -1f : 1f;
+            var root = new GameObject(isLeft ? "LeftSlapHand" : "RightSlapHand");
+            root.layer = 0;
+            root.transform.SetParent(parent, false);
+            var palmColor = Color.Lerp(baseColor, Color.white, 0.22f);
+            var padColor = Color.Lerp(baseColor, new Color(1f, 0.86f, 0.78f), 0.45f);
+            var cuffColor = Color.Lerp(baseColor, new Color(0.14f, 0.14f, 0.22f), 0.35f);
+
+            var cuff = Named(root.transform, material, "WristCuff", cuffColor, new Vector3(0f, 0.02f, -0.02f), new Vector3(0.24f, 0.11f, 0.20f), PrimitiveType.Sphere);
+            var palm = Named(root.transform, material, "Palm", palmColor, new Vector3(0f, -0.16f, 0.06f), new Vector3(0.42f, 0.36f, 0.14f), PrimitiveType.Sphere);
+            var pad = Named(root.transform, material, "PalmPad", padColor, new Vector3(0f, -0.17f, 0.11f), new Vector3(0.32f, 0.26f, 0.07f), PrimitiveType.Sphere);
+            var thumb = Named(root.transform, material, "Thumb", palmColor, new Vector3(-side * 0.24f, -0.12f, 0.08f), new Vector3(0.11f, 0.22f, 0.10f), PrimitiveType.Capsule);
+            thumb.transform.localRotation = Quaternion.Euler(10f, 0f, -side * 42f);
+
+            // 4 chunky splayed fingers for clear comedic slap silhouette.
+            var fingerOffsets = new[] { -0.15f, -0.05f, 0.05f, 0.15f };
+            var fingerLengths = new[] { 0.22f, 0.26f, 0.25f, 0.20f };
+            for (var i = 0; i < 4; i++)
+            {
+                var x = fingerOffsets[i] * side;
+                var finger = Named(root.transform, material, "Finger" + i, palmColor,
+                    new Vector3(x, -0.37f - (fingerLengths[i] - 0.20f) * 0.35f, 0.08f),
+                    new Vector3(0.095f, fingerLengths[i], 0.095f), PrimitiveType.Capsule);
+                finger.transform.localRotation = Quaternion.Euler(-12f, 0f, x * -65f);
+            }
+
+            cuff.layer = palm.layer = pad.layer = thumb.layer = 0;
+            for (var i = 0; i < root.transform.childCount; i++) root.transform.GetChild(i).gameObject.layer = 0;
+            return root;
+        }
+        public static void TintSlapHand(GameObject hand, Color baseColor, MaterialPropertyBlock block)
+        {
+            if (hand == null || block == null) return;
+            var palmColor = Color.Lerp(baseColor, Color.white, 0.22f);
+            var padColor = Color.Lerp(baseColor, new Color(1f, 0.86f, 0.78f), 0.45f);
+            var cuffColor = Color.Lerp(baseColor, new Color(0.14f, 0.14f, 0.22f), 0.35f);
+            for (var i = 0; i < hand.transform.childCount; i++)
+            {
+                var child = hand.transform.GetChild(i);
+                if (!child.TryGetComponent<Renderer>(out var r)) continue;
+                var c = child.name == "PalmPad" ? padColor : child.name == "WristCuff" ? cuffColor : palmColor;
+                block.SetColor("_BaseColor", c); block.SetColor("_Color", c);
+                r.SetPropertyBlock(block);
+            }
+        }
+#endif
         public static GameObject Part(Transform parent, Material material, Color color, Vector3 position, Vector3 scale, PrimitiveType shape = PrimitiveType.Cube)
         {
             var part = GameObject.CreatePrimitive(shape); part.layer = 2; part.transform.SetParent(parent, false);

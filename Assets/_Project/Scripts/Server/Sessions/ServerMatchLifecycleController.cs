@@ -16,7 +16,7 @@ namespace SmallArena.Server.Sessions
     {
         [SerializeField] private bool enableRangedWeapons = true;
         [SerializeField] private GameObject matchStatePrefab = null;
-        [SerializeField, Min(1)] private float matchDurationSeconds = 60;
+        [SerializeField, Min(1)] private float matchDurationSeconds = 180;
         [SerializeField, Min(0)] private float countdownSeconds = 10;
         [SerializeField, Min(.01f)] private float respawnSeconds = 4;
         [SerializeField, Min(0)] private int maximumLives = 0;
@@ -28,6 +28,7 @@ namespace SmallArena.Server.Sessions
         private GameplayConfiguration configuration;
         private NetworkMatchController replicated;
         private Collider arenaFloor;
+        private ArenaObstacles arenaObstacles;
         private double postMatchDeadline;
         private double lastServerTime;
         private ServerCombatFlights combatFlights;
@@ -50,6 +51,8 @@ namespace SmallArena.Server.Sessions
             if (Session != null) throw new InvalidOperationException("Configure before starting a session.");
             configuration = value ?? throw new ArgumentNullException(nameof(value)); matchStatePrefab = statePrefab;
             arenaFloor = floor;
+            var arena = floor != null ? FindAnyObjectByType<ArenaObstacles>() : null;
+            arenaObstacles = arena != null && arena.FloorCollider == floor ? arena : null;
         }
         private void OnEnable()
         {
@@ -90,7 +93,7 @@ namespace SmallArena.Server.Sessions
             if (Session != null && (scene == "Arena_MVP" || scene.EndsWith("Arena_MVP.unity")))
             {
                 foreach (var arena in FindObjectsByType<ArenaObstacles>())
-                    if (arena.isServer) { arenaFloor = arena.FloorCollider; break; }
+                    if (arena.isServer) { arenaFloor = arena.FloorCollider; arenaObstacles = arena; break; }
                 EnsureState();
             }
         }
@@ -111,7 +114,8 @@ namespace SmallArena.Server.Sessions
             var health = player.GetComponent<NetworkHealth>();
             actors.Add(conn.connectionId, health);
             health.BindRuntime(() => !manager.IsDedicatedDraining && Session != null && Session.CanAct(p, ServerNow),
-                (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p));
+                (amount, attacker) => Damage(p, amount, attacker), () => BeginAttack(p),
+                (bool isSecondarySlap, out SlapComboStep step) => BeginAttack(p, isSecondarySlap, out step));
             health.BindCombat(kind => { var ok = Session != null && Session.TryCombatPickup(p.ParticipantId, kind, ServerNow); if (ok) Publish(); return ok; },
                 () => { var ok = Session != null && Session.ToggleWeapon(p.ParticipantId, ServerNow); if (ok) Publish(); return ok; },
                 () => { var ok = Session != null && Session.RemoveCombatBuff(p.ParticipantId); if (ok) Publish(); return ok; });
@@ -148,10 +152,13 @@ namespace SmallArena.Server.Sessions
             EnsureState(); Publish();
         }
         private bool BeginAttack(MatchParticipantRuntime participant)
+            => BeginAttack(participant, false, out _);
+        private bool BeginAttack(MatchParticipantRuntime participant, bool isSecondarySlap, out SlapComboStep comboStep)
         {
+            comboStep = SlapComboStep.None;
             // Sample the monotonic server clock once for both eligibility and commit.
             var now = ServerNow;
-            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now)) return false;
+            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now, isSecondarySlap, out comboStep)) return false;
             Publish();
             return true;
         }
@@ -290,6 +297,8 @@ namespace SmallArena.Server.Sessions
                 else if (actors.Values.Any(a => a != null && a != actor && a.CanAct
                     && Vector3.Distance(candidate, a.transform.position) < minDistance)) return false;
                 var center = resolved + centerOffset;
+                if (arenaObstacles != null && arenaObstacles.BlocksSpawnClearance(
+                    new Bounds(center, new Vector3(radius * 2, halfHeight * 2, radius * 2)))) return false;
                 var segment = halfHeight - radius;
                 if (Physics.OverlapCapsule(center + Vector3.up * segment, center - Vector3.up * segment, radius,
                     (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore).Any(c => c.gameObject != actor.gameObject && c != arenaFloor)) return false;

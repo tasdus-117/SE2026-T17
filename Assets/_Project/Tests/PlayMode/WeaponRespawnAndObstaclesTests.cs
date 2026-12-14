@@ -22,18 +22,43 @@ namespace SmallArena.Tests.PlayMode
         private NetworkHealth host, guest;
         private NetworkLootItem[] Items => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
             .Where(i => i != null && !i.IsBullet && !i.IsCollected).ToArray();
-        private IEnumerator Begin(int stage = 1)
+
+        [Test] public void BatchPlacementFailsWithoutPartialResultsWhenOnlyOneSpotFits()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = new Vector3(4000, -.1f, 4000);
+            floor.transform.localScale = new Vector3(3, .2f, 3);
+            try
+            {
+                Physics.SyncTransforms();
+                Assert.That(LootSpawnPlacement.TrySelectBatch(floor.GetComponent<Collider>(), Array.Empty<Vector3>(),
+                    Array.Empty<Vector3>(), 17, 1, out var single, out _, -1), Is.True);
+                Assert.That(single.Length, Is.EqualTo(1));
+                Assert.That(LootSpawnPlacement.TrySelectBatch(floor.GetComponent<Collider>(), Array.Empty<Vector3>(),
+                    Array.Empty<Vector3>(), 17, 2, out var batch, out _, -1), Is.False);
+                Assert.That(batch, Is.Empty, "A cramped island must retry the entire wave, not expose a partial spawn.");
+            }
+            finally { Object.DestroyImmediate(floor); }
+        }
+        private IEnumerator Begin(int stage = 1, int playerCount = 2)
         {
             yield return Host();
             lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(countdownDurationSeconds: .2, matchDurationSeconds: 90,
                 respawnDelaySeconds: 4, spawnProtectionSeconds: .01),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
-            Connect(2); yield return Until(() => server.Room.Count == 2);
-            ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
+            for (var id = 2; id <= playerCount; id++) Connect(id);
+            yield return Until(() => server.Room.Count == playerCount);
+            for (var id = 2; id <= playerCount; id++) ReadyRemote(id, true);
+            view.ReadyButton.onClick.Invoke();
             yield return Until(() => view.StartButton.interactable); manager.RequestRoomStart();
             yield return Until(() => NetworkClient.localPlayer != null);
-            transport.SendFromVirtual(2, new ReadyMessage()); transport.SendFromVirtual(2, new AddPlayerMessage());
+            for (var id = 2; id <= playerCount; id++)
+            {
+                transport.SendFromVirtual(id, new ReadyMessage());
+                transport.SendFromVirtual(id, new AddPlayerMessage());
+            }
             yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             host = NetworkClient.localPlayer.GetComponent<NetworkHealth>();
             guest = NetworkServer.connections[2].identity.GetComponent<NetworkHealth>();
@@ -70,31 +95,41 @@ namespace SmallArena.Tests.PlayMode
             yield return Begin(0); yield return new WaitForSeconds(1.2f);
             Assert.That(Items, Is.Empty);
         }
-        [UnityTest] public IEnumerator SlippersSpawnEverySecondUpToFourAtValidPositions()
+        [UnityTest] public IEnumerator TwoPlayerWavesSpawnTwoDistinctWeaponsAndAccumulate() => AssertWaves(2);
+        [UnityTest] public IEnumerator ThreePlayerWavesSpawnThreeDistinctWeaponsAndAccumulate() => AssertWaves(3);
+        [UnityTest] public IEnumerator FourPlayerWavesSpawnFourDistinctWeaponsAndAccumulate() => AssertWaves(4);
+        private IEnumerator AssertWaves(int playerCount)
         {
-            yield return Begin();
+            yield return Begin(playerCount: playerCount);
             var started = lifecycle.Session.Match.StartedAtSeconds.Value;
             Assert.That(Items, Is.Empty);
-            for (var count = 1; count <= 4; count++)
+            uint[] previousIds = Array.Empty<uint>();
+            for (var wave = 1; wave <= 3; wave++)
             {
-                var expected = count;
-                yield return Until(() => Items.Length == expected);
-                Assert.That(NetworkTime.localTime - started, Is.GreaterThanOrEqualTo(count));
+                var expected = wave * playerCount;
+                var previousCount = (wave - 1) * playerCount;
+                yield return Until(() => Items.Length > previousCount);
+                Assert.That(Items.Length, Is.EqualTo(expected), "Each spawn must commit one full player-sized wave.");
+                Assert.That(NetworkTime.localTime - started, Is.GreaterThanOrEqualTo(wave));
                 Assert.That(Items.All(i => i.Kind == CombatPickupKind.DamageBuff), Is.True);
                 foreach (var item in Items) AssertPlacement(item);
+                var current = Items;
+                Assert.That(previousIds.All(id => current.Any(item => item.netId == id)), Is.True, "New waves must preserve old weapons.");
+                for (var a = 0; a < current.Length; a++)
+                    for (var b = a + 1; b < current.Length; b++)
+                        Assert.That(Vector2.Distance(new Vector2(current[a].transform.position.x, current[a].transform.position.z),
+                            new Vector2(current[b].transform.position.x, current[b].transform.position.z)), Is.GreaterThanOrEqualTo(2f));
+                previousIds = current.Select(item => item.netId).ToArray();
             }
-            var ids = Items.Select(i => i.netId).ToArray();
-            yield return new WaitForSeconds(1.2f);
-            Assert.That(Items.Select(i => i.netId), Is.EquivalentTo(ids), "Full cap must retain existing weapons without replacement.");
         }
-        [UnityTest] public IEnumerator ThrownSlipperCountsTowardTheSharedFourItemCap()
+        [UnityTest] public IEnumerator ThrowPreservesAccumulatedGroundWeapons()
         {
             yield return Begin(); yield return Until(() => Items.Length == 4); yield return Collect();
-            yield return Until(() => Items.Length == 4);
+            yield return Until(() => Items.Length >= 5);
+            var ids = Items.Select(item => item.netId).ToArray();
             host.GetComponent<NetworkCombat>().RequestThrow();
             yield return Until(() => !host.HasEquippedWeapon);
-            yield return new WaitForSeconds(1.2f);
-            Assert.That(Items.Length, Is.LessThanOrEqualTo(4));
+            Assert.That(ids.All(id => Items.Any(item => item.netId == id)), Is.True, "Throwing must not evict earlier waves.");
         }
         [UnityTest] public IEnumerator DeathClearsHeldWeaponAndRespawnsAfterFourSeconds()
         {
@@ -131,7 +166,7 @@ namespace SmallArena.Tests.PlayMode
                 yield return new WaitForSeconds(1.3f); Assert.That(Items, Is.Empty);
                 blocker.SetActive(false); Physics.SyncTransforms();
                 yield return Until(() => Items.Length > 0);
-                Assert.That(Items.Length, Is.EqualTo(1)); AssertPlacement(Items[0]);
+                Assert.That(Items.Length, Is.EqualTo(2)); foreach (var item in Items) AssertPlacement(item);
             }
             finally { Object.Destroy(blocker); }
         }

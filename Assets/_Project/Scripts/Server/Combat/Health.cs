@@ -15,12 +15,12 @@ namespace SmallArena.Server.Combat
         public int CurrentHealth => currentHealth;
         public bool IsDead => currentHealth <= 0;
         public double ProtectionUntil { get; private set; }
-        public event Action<float, float, bool> ImpulseAccepted;
+        public event Action<float, float, bool, float, float> ImpulseAccepted;
         public void BeginSpawnProtection(double now) { if (!IsDead) ProtectionUntil = now + 1; }
-        public void ApplyCombatImpulse(Vector3 direction, bool recoil = false)
+        public void ApplyCombatImpulse(Vector3 direction, bool recoil = false, float speed = 0f, float duration = 0f)
         {
             if (IsDead || !recoil && Time.timeAsDouble < ProtectionUntil) return;
-            ImpulseAccepted?.Invoke(direction.x, direction.z, recoil);
+            ImpulseAccepted?.Invoke(direction.x, direction.z, recoil, speed, duration);
         }
 
         public event Action<int, int> OnHealthChanged;

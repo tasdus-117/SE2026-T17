@@ -7,6 +7,94 @@ namespace SmallArena.Domain
     public enum CombatPickupKind : byte { DamageBuff = 0, RangedWeapon = 1, Ammo = 2, Broom = 3 }
     public enum HitOutcome : byte { Missed, Normal, Buffed, Elimination, BlockedByObstacle }
     public enum HitZone : byte { Body = 0, Face = 1, Head = 2, Butt = 3 }
+    public enum SlapComboStep : byte { None = 0, LeftSlap = 1, RightSlap = 2, DoubleClap = 3 }
+
+    /// <summary>Shared pure-C# rules for Unarmed giant-hand slapping on Stage 0 (Đảo Tát) and Stage 4 (Đảo Tổng Lực).</summary>
+    public static class SlapComboRules
+    {
+        public const double MinClickIntervalSeconds = 0.20;
+        public const double MaxChainGapSeconds = 0.45;
+        public const double MaxComboSpanSeconds = 1.00;
+        public const double FinisherRecoveryCooldownSeconds = 0.85;
+        public const double DoubleClapWindupSeconds = 0.10;
+        public const double SingleSlapPoseSeconds = 0.36;
+        public const double DoubleClapPoseSeconds = 0.55;
+        public const double LightKnockbackSpeed = 5.5;
+        public const double LightKnockbackDuration = 0.20;
+        public const double StrongKnockbackSpeed = 16.0;
+        public const double StrongKnockbackDuration = 0.38;
+        public const double SingleSlapReach = 1.80;
+        public const double DoubleClapReach = 2.05;
+
+        public static bool IsEnabled(int stageIndex, WeaponKind kind)
+            => kind == WeaponKind.Unarmed && (stageIndex == 0 || stageIndex == 4);
+
+        public static int BaseDamage(SlapComboStep step)
+            => step == SlapComboStep.DoubleClap ? 2 : 1;
+
+        public static double CooldownAfter(SlapComboStep step)
+            => step == SlapComboStep.DoubleClap ? FinisherRecoveryCooldownSeconds : MinClickIntervalSeconds;
+
+        public static double WindupSeconds(SlapComboStep step)
+            => step == SlapComboStep.DoubleClap ? DoubleClapWindupSeconds : 0.0;
+
+        public static double PoseSeconds(SlapComboStep step)
+            => step == SlapComboStep.DoubleClap ? DoubleClapPoseSeconds : SingleSlapPoseSeconds;
+
+        public static double ReachFor(SlapComboStep step, double fallbackRange)
+            => step == SlapComboStep.DoubleClap ? Math.Max(fallbackRange, DoubleClapReach) : fallbackRange;
+
+        public static void KnockbackFor(SlapComboStep step, out double speed, out double duration)
+        {
+            if (step == SlapComboStep.DoubleClap) { speed = StrongKnockbackSpeed; duration = StrongKnockbackDuration; }
+            else if (step == SlapComboStep.LeftSlap || step == SlapComboStep.RightSlap) { speed = LightKnockbackSpeed; duration = LightKnockbackDuration; }
+            else { speed = 0; duration = 0; }
+        }
+    }
+
+    /// <summary>Authoritative rhythmic RMB 3-hit slap state machine; LMB alternates Left/Right and resets any RMB chain.</summary>
+    public sealed class SlapComboState
+    {
+        private int chainCount;
+        private double chainStart;
+        private double lastAt = double.NegativeInfinity;
+        private bool nextRight;
+
+        public void Reset() { chainCount = 0; chainStart = 0; lastAt = double.NegativeInfinity; nextRight = false; }
+
+        public bool TryAdvance(double now, bool isSecondarySlap, out SlapComboStep step)
+        {
+            step = SlapComboStep.None;
+            if (!Ballistics.Finite(now) || now < 0) return false;
+            if (!isSecondarySlap)
+            {
+                chainCount = 0; chainStart = 0;
+                step = nextRight ? SlapComboStep.RightSlap : SlapComboStep.LeftSlap;
+                nextRight = !nextRight;
+                lastAt = now;
+                return true;
+            }
+            if (now - lastAt < SlapComboRules.MinClickIntervalSeconds - 1e-9) return false;
+            if (chainCount > 0 && now - lastAt <= SlapComboRules.MaxChainGapSeconds + 1e-9
+                && now - chainStart <= SlapComboRules.MaxComboSpanSeconds + 1e-9)
+            {
+                if (chainCount == 1)
+                {
+                    chainCount = 2; lastAt = now;
+                    step = nextRight ? SlapComboStep.RightSlap : SlapComboStep.LeftSlap;
+                    nextRight = !nextRight;
+                    return true;
+                }
+                chainCount = 0; chainStart = 0; lastAt = now; nextRight = false;
+                step = SlapComboStep.DoubleClap;
+                return true;
+            }
+            chainCount = 1; chainStart = now; lastAt = now;
+            step = nextRight ? SlapComboStep.RightSlap : SlapComboStep.LeftSlap;
+            nextRight = !nextRight;
+            return true;
+        }
+    }
 
     /// <summary>Deterministic server-side hit-zone rules derived from victim capsule height and facing alignment.</summary>
     public static class HitZoneResolver
@@ -168,17 +256,41 @@ namespace SmallArena.Domain
     /// <summary>Two bounded horizontal impulses. Analytic integration is independent of render rate.</summary>
     public sealed class CombatImpulse
     {
+        public const double DefaultHurtSpeed = 4.0;
+        public const double DefaultHurtDuration = 0.18;
+        public const double MaxImpulseSpeed = 20.0;
         private double hurtX, hurtZ, hurtAt, recoilX, recoilZ, recoilAt;
         private double hurtThrough, recoilThrough;
-        public void Clear() { hurtX = hurtZ = recoilX = recoilZ = hurtAt = recoilAt = hurtThrough = recoilThrough = 0; }
+        private double hurtDuration = DefaultHurtDuration, hurtCap = DefaultHurtSpeed;
+        public void Clear()
+        {
+            hurtX = hurtZ = recoilX = recoilZ = hurtAt = recoilAt = hurtThrough = recoilThrough = 0;
+            hurtDuration = DefaultHurtDuration; hurtCap = DefaultHurtSpeed;
+        }
         public void Push(double x, double z, double now, bool recoil)
+        {
+            if (recoil) PushRecoil(x, z, now);
+            else Push(x, z, now, DefaultHurtSpeed, DefaultHurtDuration);
+        }
+        public void Push(double x, double z, double now, double speed, double duration)
+        {
+            if (!Ballistics.Finite(x) || !Ballistics.Finite(z) || !Ballistics.Finite(now)
+                || !Ballistics.Finite(speed) || !Ballistics.Finite(duration) || speed <= 0 || duration <= 0) return;
+            var scale = Math.Max(Math.Abs(x), Math.Abs(z)); if (scale < 1e-8) return;
+            x /= scale; z /= scale; var length = Math.Sqrt(x * x + z * z);
+            var clampedSpeed = Math.Min(speed, MaxImpulseSpeed);
+            var clampedDuration = Math.Max(0.05, Math.Min(duration, 0.60));
+            hurtX = x / length * clampedSpeed; hurtZ = z / length * clampedSpeed;
+            hurtAt = hurtThrough = now; hurtDuration = clampedDuration;
+            hurtCap = Math.Max(DefaultHurtSpeed, clampedSpeed);
+            recoilX = recoilZ = 0;
+        }
+        private void PushRecoil(double x, double z, double now)
         {
             if (!Ballistics.Finite(x) || !Ballistics.Finite(z) || !Ballistics.Finite(now)) return;
             var scale = Math.Max(Math.Abs(x), Math.Abs(z)); if (scale < 1e-8) return;
             x /= scale; z /= scale; var length = Math.Sqrt(x * x + z * z);
-            var speed = recoil ? .75 : 4; x = x / length * speed; z = z / length * speed;
-            if (recoil) { recoilX = x; recoilZ = z; recoilAt = recoilThrough = now; }
-            else { hurtX = x; hurtZ = z; hurtAt = hurtThrough = now; recoilX = recoilZ = 0; }
+            recoilX = x / length * .75; recoilZ = z / length * .75; recoilAt = recoilThrough = now;
         }
         private static double Area(double now, double dt, double started, ref double through, double duration)
         {
@@ -191,9 +303,9 @@ namespace SmallArena.Domain
         public BallisticPoint Step(double now, double dt)
         {
             if (!Ballistics.Finite(now) || !Ballistics.Finite(dt) || dt <= 0) return default;
-            var h = Area(now, dt, hurtAt, ref hurtThrough, .18); var r = Area(now, dt, recoilAt, ref recoilThrough, .10);
+            var h = Area(now, dt, hurtAt, ref hurtThrough, hurtDuration); var r = Area(now, dt, recoilAt, ref recoilThrough, .10);
             var x = hurtX * h + recoilX * r; var z = hurtZ * h + recoilZ * r;
-            var length = Math.Sqrt(x * x + z * z); var cap = 4 * dt;
+            var length = Math.Sqrt(x * x + z * z); var cap = hurtCap * dt;
             if (length > cap) { x *= cap / length; z *= cap / length; }
             return new BallisticPoint(x, 0, z);
         }

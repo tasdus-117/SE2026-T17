@@ -709,6 +709,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(config.FindProperty("respawnSeconds").floatValue, Is.EqualTo(4f));
             Assert.That(config.FindProperty("targetKills").intValue, Is.EqualTo(0));
             Assert.That(config.FindProperty("stageCount").intValue, Is.EqualTo(MatchStageRules.TotalStages));
+            Assert.That(config.FindProperty("matchDurationSeconds").floatValue, Is.EqualTo(180f));
             yield break;
         }
         private static NetworkLootItem Dropped() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.IsDroppedWeapon);
@@ -949,7 +950,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(shooter.Ammunition, Is.Zero); Assert.That(shooter.WeaponMode, Is.EqualTo(WeaponMode.Ranged));
             Assert.That(shooter.GetComponent<NetworkCombat>().CooldownRemaining, Is.Zero);
         }
-        [UnityTest] public IEnumerator ReplenishmentContinuesUpToFourWithoutAmmoAndStopsAtEnd()
+        [UnityTest] public IEnumerator ReplenishmentAccumulatesPlayerSizedWavesWithoutAmmoAndStopsAtEnd()
         {
             yield return Live(3, .2);
             yield return Until(()=>NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null)==4);
@@ -958,9 +959,9 @@ namespace SmallArena.Tests.PlayMode
             for(var i=0;i<items.Length;i++) for(var j=i+1;j<items.Length;j++)
                 Assert.That(Vector2.Distance(new Vector2(items[i].transform.position.x,items[i].transform.position.z),
                     new Vector2(items[j].transform.position.x,items[j].transform.position.z)),Is.GreaterThanOrEqualTo(2));
-            yield return Until(() => NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null) == 4);
-            yield return new WaitForSeconds(1.2f);
-            Assert.That(NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null),Is.EqualTo(4));
+            yield return Until(() => NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null) > 4);
+            Assert.That(NetworkServer.spawned.Values.Count(i=>i.GetComponent<NetworkLootItem>()!=null),Is.EqualTo(6));
+            Assert.That(items.All(item => item != null && !item.IsCollected), Is.True, "Later waves must preserve earlier items.");
             lifecycle.ResetForLobby(); yield return new WaitForSeconds(.6f);
             Assert.That(NetworkServer.spawned.Values.Any(i=>i.GetComponent<NetworkLootItem>()!=null),Is.False);
         }

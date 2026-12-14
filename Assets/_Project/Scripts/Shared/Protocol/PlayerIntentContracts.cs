@@ -10,6 +10,7 @@ namespace SmallArena.Protocol
 
     public interface IWeaponInputSource : ICombatInputSource
     {
+        event System.Action GameplayInvalidated;
         bool CanCollectGameplayInput { get; }
         bool ConsumeThrowPressed();
         bool ConsumeKeyboardAttackPressed();
@@ -19,6 +20,7 @@ namespace SmallArena.Protocol
     public interface ISlipperInputSource
     {
         bool ConsumeMousePunchPressed();
+        bool ConsumeSecondaryPressed();
         bool TryReadSecondaryHeld(out bool held);
         bool TryReadAim3D(out float x, out float y, out float z);
     }

@@ -27,6 +27,7 @@ namespace SmallArena.Server.Combat
         public bool CanThrow => CanLaunch && MakeThrowRoom(false);
         private bool MakeThrowRoom(bool reserve)
         {
+            if (owner.IsStageBound) return true;
             var active = 0; var grounded = 0;
             foreach (var item in WeaponPickup.ActivePickups)
                 if (item != null && item.gameObject.scene == owner.gameObject.scene && !item.IsBullet && !item.IsCollected)

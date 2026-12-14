@@ -22,5 +22,6 @@ namespace SmallArena.Protocol
         bool IsSlipperEquipped { get; }
         bool IsRangedEquipped { get; }
         void SubmitAim3D(float worldX, float worldY, float worldZ, float aimDistance = 0f);
+        void SubmitSecondarySlap(float worldX, float worldY, float worldZ);
     }
 }

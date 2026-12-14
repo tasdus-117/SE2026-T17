@@ -11,6 +11,24 @@ namespace SmallArena.Server.Combat
         public const float Clearance = .9f, WallMargin = 1f, MinimumPlayerDistance = 2.5f;
         private static readonly Collider[] overlapBuffer = new Collider[4];
 
+        public static bool TrySelectBatch(Collider floor, IReadOnlyList<Vector3> players, IReadOnlyList<Vector3> pickups,
+            int seed, int count, out Vector3[] positions, out Vector3[] candidates, int activeIslandIndex)
+        {
+            positions = candidates = Array.Empty<Vector3>();
+            if (floor == null || players == null || pickups == null || count < 1 || count > 4) return false;
+            var reserved = new List<Vector3>(pickups);
+            var planned = new Vector3[count];
+            var random = new System.Random(seed);
+            for (var i = 0; i < count; i++)
+            {
+                if (!TrySelect(floor, players, reserved, i == 0 ? seed : random.Next(), out planned[i], out candidates, activeIslandIndex))
+                    return false;
+                reserved.Add(planned[i]);
+            }
+            positions = planned;
+            return true;
+        }
+
         public static bool TrySelect(Collider floor, IReadOnlyList<Vector3> players, IReadOnlyList<Vector3> pickups,
             int seed, out Vector3 position, out Vector3[] candidates)
             => TrySelect(floor, players, pickups, seed, out position, out candidates, -1);

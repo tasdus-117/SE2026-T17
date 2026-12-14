@@ -37,6 +37,7 @@ namespace SmallArena.Server.Simulation
 
         private GameManager gameManager;
         private Collider arenaFloor;
+        private ArenaObstacles arenaObstacles;
         private WeaponPickup pickupTemplate;
         private OfflineLootRespawnController lootController;
         private readonly List<Combatant> combatants = new List<Combatant>(4);
@@ -108,6 +109,7 @@ namespace SmallArena.Server.Simulation
             if (initialized) return;
             gameManager = manager;
             arenaFloor = floor;
+            arenaObstacles = FindAnyObjectByType<ArenaObstacles>();
             pickupTemplate = initialPickup;
             initialized = true;
             completed = false;
@@ -142,7 +144,8 @@ namespace SmallArena.Server.Simulation
             if (lootController != null)
             {
                 lootController.Configure(arenaFloor, pickupTemplate);
-                lootController.ConfigureStageMode(() => Phase, () => CurrentStage, () => Session.Match.StartedAtSeconds ?? MatchNow, () => MatchNow);
+                lootController.ConfigureStageMode(() => Phase, () => CurrentStage, () => Session.Match.StartedAtSeconds ?? MatchNow,
+                    () => MatchNow, () => Session.WeaponSpawnPlayerCount);
                 lootController.ClearForStageTransition();
             }
 
@@ -492,6 +495,8 @@ namespace SmallArena.Server.Simulation
                     }
                 }
                 var center = resolved + centerOffset;
+                if (arenaObstacles != null && arenaObstacles.BlocksSpawnClearance(
+                    new Bounds(center, new Vector3(radius * 2, halfHeight * 2, radius * 2)))) return false;
                 var segment = halfHeight - radius;
                 var overlaps = Physics.OverlapCapsule(center + Vector3.up * segment, center - Vector3.up * segment, radius,
                     (1 << 6) | (1 << 7) | (1 << 8), QueryTriggerInteraction.Ignore);

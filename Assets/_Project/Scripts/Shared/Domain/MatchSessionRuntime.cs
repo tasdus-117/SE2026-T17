@@ -32,6 +32,7 @@ namespace SmallArena.Domain
         public const int TotalStages = 5;
         public const double PrepDurationSeconds = 10.0;
         public const double BannerDurationSeconds = 4.0;
+        // Legacy standalone throw limit; staged matches allow cumulative weapon waves.
         public const int MaxWeaponsPerIsland = 4;
 
         public static int ThrowSlotsToFree(int activeWeapons) => Math.Max(0, activeWeapons - MaxWeaponsPerIsland + 1);
@@ -58,11 +59,11 @@ namespace SmallArena.Domain
 
         public static readonly MatchStageDefinition[] Stages =
         {
-            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 60, StageWeaponPolicy.None, 0, 0),
-            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 60, StageWeaponPolicy.SlipperOnly, 1.0, MaxWeaponsPerIsland),
-            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 60, StageWeaponPolicy.BroomOnly, 12.0, MaxWeaponsPerIsland),
-            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 60, StageWeaponPolicy.FishGunOnly, 12.0, MaxWeaponsPerIsland),
-            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 2 phút", 120, StageWeaponPolicy.AllWeapons, 4.0, MaxWeaponsPerIsland)
+            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 180, StageWeaponPolicy.None, 0, 0),
+            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 180, StageWeaponPolicy.SlipperOnly, 1.0, int.MaxValue),
+            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 180, StageWeaponPolicy.BroomOnly, 12.0, int.MaxValue),
+            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 180, StageWeaponPolicy.FishGunOnly, 12.0, int.MaxValue),
+            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 5 phút", 300, StageWeaponPolicy.AllWeapons, 4.0, int.MaxValue)
         };
 
         public static MatchStageDefinition ForStage(int index)
@@ -88,7 +89,7 @@ namespace SmallArena.Domain
         {
             kind = default;
             if (stage != stageIndex || phase != MatchLifecyclePhase.InProgress || !Ballistics.Finite(now)
-                || activeCount < 0 || activeCount >= MatchStageRules.MaxWeaponsPerIsland) return false;
+                || activeCount < 0) return false;
             for (var n = 0; n < Kinds.Length; n++)
             {
                 var i = (cursor + n) % Kinds.Length;
@@ -143,6 +144,7 @@ namespace SmallArena.Domain
         public int Rank { get; internal set; }
         public bool IsWinner { get; internal set; }
         internal long LastScoredDeathLife { get; set; }
+        internal SlapComboState SlapCombo { get; } = new SlapComboState();
         public double RespawnRemainingSeconds(double now) => LifeState == ParticipantLifeState.Respawning
             ? Math.Max(0, Character.RespawnAtSeconds.Value - now) : 0;
     }
@@ -173,6 +175,17 @@ namespace SmallArena.Domain
         public event Action<MatchElimination> Eliminated;
         public event Action<int> StageTransitioned;
         public int ActiveBindingCount => connections.Count;
+        public int WeaponSpawnPlayerCount
+        {
+            get
+            {
+                var count = 0;
+                foreach (var p in participants.Values)
+                    if (p.IsSpawned && p.ConnectionState != SessionConnectionState.Expired
+                        && p.LifeState != ParticipantLifeState.Eliminated) count++;
+                return count;
+            }
+        }
         public IReadOnlyList<MatchParticipantRuntime> Participants => participants.Values.OrderBy(p => p.SlotIndex).ToArray();
         public MatchParticipantRuntime ByConnection(int id) => connections.TryGetValue(id, out var p) ? p : null;
         public MatchParticipantRuntime ByParticipant(string id) => id != null && participants.TryGetValue(id, out var p) ? p : null;
@@ -217,7 +230,7 @@ namespace SmallArena.Domain
             Observe(now); var p = ByConnection(connectionId);
             if (p == null) return false;
             connections.Remove(connectionId); p.IsConnected = false; p.IsSpawned = false; p.LifeState = ParticipantLifeState.Disconnected;
-            p.ConnectionState = SessionConnectionState.Expired;
+            p.ConnectionState = SessionConnectionState.Expired; p.SlapCombo.Reset();
             if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
             EvaluateElimination(now); return true;
         }
@@ -232,6 +245,7 @@ namespace SmallArena.Domain
             Observe(now); var p = ByConnection(connectionId);
             if (p == null || !p.IsSpawned || Phase == MatchLifecyclePhase.WaitingForPlayers) return false;
             connections.Remove(connectionId); p.IsConnected = false; p.ConnectionState = SessionConnectionState.DisconnectedGrace;
+            p.SlapCombo.Reset();
             p.GraceDeadline = graceDeadline ?? OnlineMatch.AddDuration(now, Configuration.ReconnectGraceSeconds);
             if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
             return true;
@@ -241,7 +255,7 @@ namespace SmallArena.Domain
             Observe(now); var p = ByParticipant(participantId);
             if (p == null || p.ConnectionState == SessionConnectionState.Expired) return false;
             connections.Remove(p.ConnectionId); p.IsConnected = p.IsSpawned = false;
-            p.ConnectionState = SessionConnectionState.Expired; p.LifeState = ParticipantLifeState.Disconnected;
+            p.ConnectionState = SessionConnectionState.Expired; p.LifeState = ParticipantLifeState.Disconnected; p.SlapCombo.Reset();
             if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
             EvaluateElimination(now); return true;
         }
@@ -251,14 +265,14 @@ namespace SmallArena.Domain
             if (p == null || p.ConnectionState != SessionConnectionState.DisconnectedGrace || connections.ContainsKey(connectionId)
                 || generation <= p.BindingGeneration) return false;
             p.ConnectionId = connectionId; p.BindingGeneration = generation;
-            p.ConnectionState = SessionConnectionState.AwaitingBaselineAck;
+            p.ConnectionState = SessionConnectionState.AwaitingBaselineAck; p.SlapCombo.Reset();
             connections.Add(connectionId, p); return true;
         }
         public bool CommitBinding(string participantId, uint generation, double now)
         {
             Observe(now); var p = ByParticipant(participantId);
             if (p == null || p.ConnectionState != SessionConnectionState.AwaitingBaselineAck || p.BindingGeneration != generation) return false;
-            p.ConnectionState = SessionConnectionState.Connected; p.IsConnected = true;
+            p.ConnectionState = SessionConnectionState.Connected; p.IsConnected = true; p.SlapCombo.Reset();
             if (p.Character.TrySetConnection(CharacterConnectionState.Connected, out var next)) p.Character = next;
             return true;
         }
@@ -296,10 +310,31 @@ namespace SmallArena.Domain
             && ByParticipant(p.ParticipantId) == p && p.IsConnected && p.ConnectionState == SessionConnectionState.Connected && p.IsSpawned && p.LifeState == ParticipantLifeState.Alive
             && Phase == MatchLifecyclePhase.InProgress && p.Character.CanReceiveControl(now);
         public bool TryAttack(string id, long lifeId, double now)
+            => TryAttack(id, lifeId, now, false, out _);
+        public bool ResetSlapCombo(string id, long lifeId, uint bindingGeneration)
         {
+            var p = ByParticipant(id);
+            if (p == null || p.LifeId != lifeId || p.BindingGeneration != bindingGeneration
+                || p.ConnectionState != SessionConnectionState.Connected) return false;
+            p.SlapCombo.Reset();
+            return true;
+        }
+        public bool TryAttack(string id, long lifeId, double now, bool isSecondarySlap, out SlapComboStep comboStep)
+        {
+            comboStep = SlapComboStep.None;
             Observe(now); var p = ByParticipant(id);
-            if (!CanAct(p, now) || !MatchStageRules.AllowsAttack(StageIndex, p.Character.Loadout.Kind, false)
-                || !p.Character.TryBeginAttack(lifeId, now, out var next)) return false;
+            if (!CanAct(p, now) || !MatchStageRules.AllowsAttack(StageIndex, p.Character.Loadout.Kind, false)) return false;
+            var slapEnabled = SlapComboRules.IsEnabled(StageIndex, p.Character.Loadout.Kind);
+            if (isSecondarySlap && !slapEnabled) return false;
+            if (p.LifeId != lifeId || !p.Character.CanFire(now)) return false;
+            double? cooldownOverride = null;
+            if (slapEnabled)
+            {
+                if (!p.SlapCombo.TryAdvance(now, isSecondarySlap, out comboStep)) return false;
+                if (isSecondarySlap) cooldownOverride = SlapComboRules.CooldownAfter(comboStep);
+            }
+            else p.SlapCombo.Reset();
+            if (!p.Character.TryBeginAttack(lifeId, now, cooldownOverride, out var next)) return false;
             p.Character = next; return true;
         }
         public bool TryCombatPickup(string id, CombatPickupKind kind, double now)
@@ -307,13 +342,13 @@ namespace SmallArena.Domain
             Observe(now); var p = ByParticipant(id); if (!CanAct(p, now) || !MatchStageRules.AllowsPickup(StageIndex, kind)) return false;
             var next = p.Character.Loadout.Pickup(kind, Configuration.EnableRangedWeapons);
             if (ReferenceEquals(next, p.Character.Loadout)) return false;
-            p.Character = p.Character.WithLoadout(next); return true;
+            p.Character = p.Character.WithLoadout(next); p.SlapCombo.Reset(); return true;
         }
         public bool ToggleWeapon(string id, double now)
         {
             Observe(now); var p = ByParticipant(id); if (!CanAct(p, now)) return false;
             var next = p.Character.Loadout.Toggle(); if (ReferenceEquals(next, p.Character.Loadout)) return false;
-            p.Character = p.Character.WithLoadout(next); return true;
+            p.Character = p.Character.WithLoadout(next); p.SlapCombo.Reset(); return true;
         }
         public bool TryThrowWeapon(string id, long life, double now, out CombatWeaponDrop drop)
         {
@@ -325,7 +360,7 @@ namespace SmallArena.Domain
             var deadline = OnlineMatch.AddDuration(now, WeaponProfile.Melee.Cooldown);
             drop = new CombatWeaponDrop(WeaponProfile.PickupOf(previous.Kind),
                 previous.Ammo, previous.Durability, Math.Max(deadline, p.Character.NextShotAtSeconds));
-            p.Character = p.Character.WithCombat(next, deadline); return true;
+            p.Character = p.Character.WithCombat(next, deadline); p.SlapCombo.Reset(); return true;
         }
         public bool TryRecoverWeapon(string id, CombatWeaponDrop drop, double now)
         {
@@ -334,7 +369,7 @@ namespace SmallArena.Domain
                 || !Ballistics.Finite(drop.NextAttackAt) || drop.NextAttackAt < 0) return false;
             var next = p.Character.Loadout.Recover(drop, Configuration.EnableRangedWeapons);
             if (ReferenceEquals(next, p.Character.Loadout)) return false;
-            p.Character = p.Character.WithCombat(next, Math.Max(p.Character.NextShotAtSeconds, drop.NextAttackAt)); return true;
+            p.Character = p.Character.WithCombat(next, Math.Max(p.Character.NextShotAtSeconds, drop.NextAttackAt)); p.SlapCombo.Reset(); return true;
         }
         public bool RemoveCombatBuff(string id)
         {
@@ -363,6 +398,7 @@ namespace SmallArena.Domain
             if (attacker != null && attacker != p) attacker.DamageDealt += actualDamage;
             if (hp == 0)
             {
+                p.SlapCombo.Reset();
                 if (p.RemainingLives > 0) p.RemainingLives--;
                 p.LifeState = p.RemainingLives == 0 ? ParticipantLifeState.Eliminated : ParticipantLifeState.Respawning;
                 RecordElimination(attackerId, id);
@@ -409,8 +445,8 @@ namespace SmallArena.Domain
             var official = MatchStageRules.ForStage(index).DurationSeconds;
             if (StageCount <= 1) return Configuration.MatchDurationSeconds;
             var baseDuration = MatchStageRules.ForStage(0).DurationSeconds;
-            // Existing authored 180s defaults still select official stage durations.
-            if (Math.Abs(Configuration.MatchDurationSeconds - 180.0) < 1e-9
+            // Authored 60s/180s defaults migrate to the official stage durations.
+            if (Math.Abs(Configuration.MatchDurationSeconds - 60.0) < 1e-9
                 || Math.Abs(Configuration.MatchDurationSeconds - baseDuration) < 1e-9) return official;
             return Configuration.MatchDurationSeconds * (official / baseDuration);
         }
@@ -425,6 +461,7 @@ namespace SmallArena.Domain
             {
                 if (p.ConnectionState == SessionConnectionState.Expired || !p.IsSpawned) continue;
                 p.Character = p.Character.ResetForStage(now);
+                p.SlapCombo.Reset();
                 if (p.LifeState != ParticipantLifeState.Eliminated && p.LifeState != ParticipantLifeState.Disconnected)
                     p.LifeState = ParticipantLifeState.Alive;
             }
@@ -443,7 +480,7 @@ namespace SmallArena.Domain
             var state = p.Character;
             if (state.TryMarkRespawnPending(now, out var pending)) state = pending;
             if (!state.TryRespawn(expectedLifeId, now, safeSpawn, out var next)) { p.Character = state; return false; }
-            p.Character = next; p.LifeState = ParticipantLifeState.Alive; return true;
+            p.Character = next; p.LifeState = ParticipantLifeState.Alive; p.SlapCombo.Reset(); return true;
         }
         public double ClockRemaining(double now) => Phase == MatchLifecyclePhase.InProgress
             ? Math.Max(0, Math.Min(CurrentStageDurationSeconds, Match.DeadlineSeconds.Value - now))
@@ -456,6 +493,7 @@ namespace SmallArena.Domain
         private void End(double now)
         {
             if (Phase == MatchLifecyclePhase.Ended) return;
+            foreach (var p in participants.Values) p.SlapCombo.Reset();
             if (Match.State == OnlineMatchState.Playing) Match.TryFinishEarly(now); else Match.TryAbort();
             Phase = MatchLifecyclePhase.Ended;
             var standings = ComputeFinalStandings();

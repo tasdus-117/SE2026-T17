@@ -10,6 +10,7 @@ namespace SmallArena.Protocol
         public ulong Sequence;
         public WeaponMode Weapon;
         public WeaponKind Kind;
+        public SlapComboStep ComboStep;
         public double ContactAt;
         public HitOutcome Outcome;
         public HitZone HitZone;

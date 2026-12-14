@@ -29,6 +29,8 @@ namespace SmallArena.Tests.PlayMode
         { Object.DestroyImmediate(hud); MatchHudRegistry.UnregisterOffline(state); }
         [TestCase(60, "01:00", false)]
         [TestCase(120, "02:00", false)]
+        [TestCase(180, "03:00", false)]
+        [TestCase(300, "05:00", false)]
         [TestCase(10.01, "00:11", false)]
         [TestCase(10, "00:10", true)]
         [TestCase(5, "00:05", true)]
@@ -43,8 +45,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(clock.transform.parent.GetComponents<Image>().Any(i => i.enabled), Is.False);
             Assert.That(clock.transform.parent.GetComponents<Outline>().Any(i => i.enabled), Is.False);
         }
-        [TestCase(0,60)] [TestCase(1,60)] [TestCase(2,60)] [TestCase(3,60)] [TestCase(4,120)]
-        public void SharedRoundDurations_AreOneMinuteThenTwo(int stage, double expected)
+        [TestCase(0,180)] [TestCase(1,180)] [TestCase(2,180)] [TestCase(3,180)] [TestCase(4,300)]
+        public void SharedRoundDurations_AreThreeMinutesThenFive(int stage, double expected)
         { Assert.That(MatchStageRules.ForStage(stage).DurationSeconds, Is.EqualTo(expected)); }
         [TestCase(60)] [TestCase(180)]
         public void Runtime_UsesOfficialDurationsAcrossAllFiveStages(double authoredDuration)
@@ -55,7 +57,7 @@ namespace SmallArena.Tests.PlayMode
             var now = 0d;
             for (var i=0;i<5;i++)
             {
-                Assert.That(runtime.StageIndex, Is.EqualTo(i)); Assert.That(runtime.CurrentStageDurationSeconds, Is.EqualTo(i==4?120:60));
+                Assert.That(runtime.StageIndex, Is.EqualTo(i)); Assert.That(runtime.CurrentStageDurationSeconds, Is.EqualTo(i==4?300:180));
                 now += runtime.CurrentStageDurationSeconds; runtime.Tick(now);
             }
             Assert.That(runtime.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
@@ -158,7 +160,7 @@ namespace SmallArena.Tests.PlayMode
             var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab");
             var controller=prefab.GetComponentsInChildren<MonoBehaviour>(true).Single(c=>c!=null && c.GetType().Name=="ServerMatchLifecycleController");
             var serialized=new SerializedObject(controller);
-            Assert.That(serialized.FindProperty("matchDurationSeconds").doubleValue,Is.EqualTo(60));
+            Assert.That(serialized.FindProperty("matchDurationSeconds").doubleValue,Is.EqualTo(180));
             Assert.That(serialized.FindProperty("stageCount").intValue,Is.EqualTo(5));
         }
         private sealed class HealthSample:IHealthSource
