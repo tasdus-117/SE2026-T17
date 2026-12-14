@@ -57,7 +57,7 @@ namespace SmallArena.Client.Presentation
         private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             if (scene.name != ArenaSceneName) return;
-            if (!ShouldCreateForGraphicsDevice(SystemInfo.graphicsDeviceType)) return;
+            if (Application.isBatchMode || !ShouldCreateForGraphicsDevice(SystemInfo.graphicsDeviceType)) return;
             TryCreateForScene(scene, hasGraphicsDevice: true);
         }
 #endif

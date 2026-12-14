@@ -43,17 +43,17 @@ namespace SmallArena.Tests.PlayMode
             var duplicate = ArenaWorldEnvironment.TryCreateForScene(loadedArena, hasGraphicsDevice: true);
             Assert.That(duplicate, Is.SameAs(env));
 
-            var voidDeck = env.transform.Find("VoidCloudDeck");
-            var innerRing = env.transform.Find("CloudRingInner");
-            var outerRing = env.transform.Find("CloudRingOuter");
-            var distant = env.transform.Find("DistantScenery");
-            Assert.That(voidDeck, Is.Not.Null);
+            var cloudOcean = env.transform.Find("CloudOcean/UpperBillows");
+            var innerRing = env.transform.Find("CloudSystem/CumulusInner");
+            var outerRing = env.transform.Find("CloudSystem/CumulusOuter");
+            var distant = env.transform.Find("DistantIslands/FloatingIslands");
+            Assert.That(cloudOcean, Is.Not.Null);
             Assert.That(innerRing, Is.Not.Null);
             Assert.That(outerRing, Is.Not.Null);
             Assert.That(distant, Is.Not.Null);
 
             var renderers = env.GetComponentsInChildren<MeshRenderer>(true);
-            Assert.That(renderers.Length, Is.EqualTo(4));
+            Assert.That(renderers.Length, Is.LessThanOrEqualTo(ArenaGlobalAtmosphere.RendererBudget));
             var totalTriangles = 0;
             foreach (var renderer in renderers)
             {
@@ -67,15 +67,16 @@ namespace SmallArena.Tests.PlayMode
             }
 
             Assert.That(totalTriangles, Is.GreaterThan(0));
-            Assert.That(totalTriangles, Is.LessThanOrEqualTo(15000),
-                $"ENV-02 triangle budget exceeded: {totalTriangles} > 15000.");
+            Assert.That(totalTriangles, Is.LessThanOrEqualTo(ArenaGlobalAtmosphere.TriangleBudget),
+                $"ENV-02 triangle budget exceeded: {totalTriangles} > {ArenaGlobalAtmosphere.TriangleBudget}.");
 
-            // Void cloud deck sits well below ArenaTerrain.IslandBottomY (-2.2m) around -14m and -28m.
-            var deckVertices = voidDeck.GetComponent<MeshFilter>().sharedMesh.vertices;
-            Assert.That(deckVertices.Max(v => v.y), Is.LessThan((float)ArenaTerrain.IslandBottomY - 8f));
-            Assert.That(deckVertices.Min(v => v.y), Is.LessThan(-24f));
+            // CloudOcean sits well below ArenaTerrain.IslandBottomY (-2.2m) around -15m and -28m.
+            var upperVerts = cloudOcean.GetComponent<MeshFilter>().sharedMesh.vertices;
+            var deepVerts = env.transform.Find("CloudOcean/DeepAbyss").GetComponent<MeshFilter>().sharedMesh.vertices;
+            Assert.That(upperVerts.Max(v => v.y), Is.LessThan((float)ArenaTerrain.IslandBottomY - 8f));
+            Assert.That(deepVerts.Min(v => v.y), Is.LessThan(-24f));
 
-            // Distant scenery sits far outside playable islands (R = 130..300m) with 2 submeshes.
+            // Distant scenery sits far outside playable islands (R = 135..250m) with 2 submeshes.
             var distantMesh = distant.GetComponent<MeshFilter>().sharedMesh;
             Assert.That(distantMesh.subMeshCount, Is.EqualTo(2));
             foreach (var v in distantMesh.vertices)
@@ -87,8 +88,8 @@ namespace SmallArena.Tests.PlayMode
             // Runtime RenderSettings atmosphere tuning.
             Assert.That(RenderSettings.fog, Is.True);
             Assert.That(RenderSettings.fogMode, Is.EqualTo(FogMode.Linear));
-            Assert.That(RenderSettings.fogStartDistance, Is.EqualTo(65f).Within(0.01f));
-            Assert.That(RenderSettings.fogEndDistance, Is.EqualTo(380f).Within(0.01f));
+            Assert.That(RenderSettings.fogStartDistance, Is.EqualTo(ArenaGlobalAtmosphere.FogStartDistance).Within(0.01f));
+            Assert.That(RenderSettings.fogEndDistance, Is.EqualTo(ArenaGlobalAtmosphere.FogEndDistance).Within(0.01f));
             Assert.That(RenderSettings.ambientMode, Is.EqualTo(AmbientMode.Trilight));
             Assert.That(RenderSettings.skybox, Is.Not.Null);
             Assert.That(env.Atmosphere.OwnedMaterials, Contains.Item(RenderSettings.skybox));
@@ -138,8 +139,8 @@ namespace SmallArena.Tests.PlayMode
             var env = ArenaWorldEnvironment.TryCreateForScene(loadedArena, hasGraphicsDevice: true);
             Assert.That(env, Is.Not.Null);
 
-            var innerRing = env.transform.Find("CloudRingInner");
-            var outerRing = env.transform.Find("CloudRingOuter");
+            var innerRing = env.transform.Find("CloudSystem/CumulusInner");
+            var outerRing = env.transform.Find("CloudSystem/CumulusOuter");
             var innerYawBefore = innerRing.localEulerAngles.y;
             var outerYawBefore = outerRing.localEulerAngles.y;
 
@@ -175,9 +176,9 @@ namespace SmallArena.Tests.PlayMode
             var ownedMeshes = new List<Mesh>(env.Atmosphere.OwnedMeshes);
             var ownedMaterials = new List<Material>(env.Atmosphere.OwnedMaterials);
             var ownedTextures = new List<Texture>(env.Atmosphere.OwnedTextures);
-            Assert.That(ownedMeshes.Count, Is.EqualTo(4));
-            Assert.That(ownedMaterials.Count, Is.GreaterThanOrEqualTo(4));
-            Assert.That(ownedTextures.Count, Is.EqualTo(1));
+            Assert.That(ownedMeshes.Count, Is.EqualTo(9));
+            Assert.That(ownedMaterials.Count, Is.GreaterThanOrEqualTo(8));
+            Assert.That(ownedTextures.Count, Is.EqualTo(2));
             Assert.That(RenderSettings.fog, Is.True);
             Assert.That(RenderSettings.skybox, Is.Not.SameAs(baseline.Skybox));
 

@@ -1,0 +1,225 @@
+#if UNITY_EDITOR
+using System.Collections;
+using System.Linq;
+using Mirror;
+using NUnit.Framework;
+using SmallArena.Client.Presentation;
+using SmallArena.Domain;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace SmallArena.Tests.PlayMode
+{
+    public sealed class M6Env02ArtRevisionTests
+    {
+        private const string ArenaScenePath = "Assets/_Project/Scenes/Arena_MVP.unity";
+        private Scene loadedArena;
+
+        [UnityTearDown]
+        public IEnumerator CleanupScene()
+        {
+            if (loadedArena.IsValid() && loadedArena.isLoaded)
+            {
+                var cleanup = SceneManager.CreateScene("M6Env02ArtRevision_Cleanup");
+                SceneManager.SetActiveScene(cleanup);
+                yield return SceneManager.UnloadSceneAsync(loadedArena);
+                loadedArena = default;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UpgradedSubsystems_SpawnWithValidCustomShadersAndPalette()
+        {
+            yield return LoadArena();
+
+            var palette = ArenaEnvironmentPalette.LoadOrNull();
+            Assert.That(palette, Is.Not.Null, "ArenaEnvironmentPalette.asset must exist in Resources/Environment.");
+            Assert.That(palette.StylizedSkyShader, Is.Not.Null);
+            Assert.That(palette.SoftCloudShader, Is.Not.Null);
+            Assert.That(palette.CloudOceanShader, Is.Not.Null);
+            Assert.That(palette.DistantMountainShader, Is.Not.Null);
+            Assert.That(palette.WaterfallRibbonShader, Is.Not.Null);
+
+            var env = ArenaWorldEnvironment.TryCreateForScene(loadedArena, hasGraphicsDevice: true);
+            Assert.That(env, Is.Not.Null);
+            Assert.That(env.gameObject.name, Is.EqualTo("WorldEnvironment"));
+            Assert.That(env.Atmosphere, Is.Not.Null);
+
+            Assert.That(env.transform.Find("CloudOcean/UpperBillows"), Is.Not.Null);
+            Assert.That(env.transform.Find("CloudOcean/DeepAbyss"), Is.Not.Null);
+            Assert.That(env.transform.Find("CloudSystem/CumulusInner"), Is.Not.Null);
+            Assert.That(env.transform.Find("CloudSystem/CumulusOuter"), Is.Not.Null);
+            Assert.That(env.transform.Find("CloudSystem/CirrusStreaks"), Is.Not.Null);
+            Assert.That(env.transform.Find("HorizonMountains/MidRange"), Is.Not.Null);
+            Assert.That(env.transform.Find("HorizonMountains/FarRange"), Is.Not.Null);
+            Assert.That(env.transform.Find("DistantIslands/FloatingIslands"), Is.Not.Null);
+            Assert.That(env.transform.Find("DistantIslands/DistantWaterfalls"), Is.Not.Null);
+
+            Assert.That(RenderSettings.skybox, Is.Not.Null);
+            Assert.That(RenderSettings.skybox.shader, Is.Not.Null);
+            Assert.That(RenderSettings.skybox.shader.name, Is.EqualTo(ArenaEnvironmentPalette.StylizedSkyShaderName));
+            Assert.That(RenderSettings.ambientMode, Is.EqualTo(AmbientMode.Trilight));
+            Assert.That(RenderSettings.fog, Is.True);
+            Assert.That(RenderSettings.fogMode, Is.EqualTo(FogMode.Linear));
+            Assert.That(RenderSettings.fogStartDistance, Is.EqualTo(ArenaGlobalAtmosphere.FogStartDistance).Within(0.01f));
+            Assert.That(RenderSettings.fogEndDistance, Is.EqualTo(ArenaGlobalAtmosphere.FogEndDistance).Within(0.01f));
+
+            var renderers = env.GetComponentsInChildren<MeshRenderer>(true);
+            foreach (var r in renderers)
+            {
+                Assert.That(r.sharedMaterials, Is.Not.Empty, r.name);
+                foreach (var mat in r.sharedMaterials)
+                {
+                    Assert.That(mat, Is.Not.Null, r.name);
+                    Assert.That(mat.shader, Is.Not.Null, r.name);
+                    Assert.That(mat.shader.name, Is.Not.EqualTo("Hidden/InternalErrorShader"), $"Pink error shader on {r.name}");
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WorldEnvironment_EnforcesZeroPhysicsZeroNetworkIdentityLayerZeroAndLayer6Isolation()
+        {
+            yield return LoadArena();
+
+            var env = ArenaWorldEnvironment.TryCreateForScene(loadedArena, hasGraphicsDevice: true);
+            Assert.That(env, Is.Not.Null);
+
+            Assert.That(env.GetComponentsInChildren<Collider>(true), Is.Empty);
+            Assert.That(env.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
+            Assert.That(env.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
+            Assert.That(env.GetComponentsInChildren<Light>(true), Is.Empty);
+            Assert.That(env.GetComponentsInChildren<Camera>(true), Is.Empty);
+
+            var envLayer = LayerMask.NameToLayer("Environment");
+            Assert.That(envLayer, Is.EqualTo(6));
+            foreach (var t in env.GetComponentsInChildren<Transform>(true))
+            {
+                Assert.That(t.gameObject.layer, Is.EqualTo(0), t.name);
+                Assert.That(t.gameObject.layer, Is.Not.EqualTo(envLayer), t.name);
+            }
+
+            var arenaGeometry = loadedArena.GetRootGameObjects().Single(o => o.name == "ArenaGeometry");
+            Assert.That(arenaGeometry.GetComponentsInChildren<Collider>(true).Count(c => c.gameObject.layer == envLayer), Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator WorldEnvironment_MeetsTriangleDrawCallVramAndDistantClearanceBudgets()
+        {
+            yield return LoadArena();
+
+            var env = ArenaWorldEnvironment.TryCreateForScene(loadedArena, hasGraphicsDevice: true);
+            var renderers = env.GetComponentsInChildren<MeshRenderer>(true);
+            var totalTris = 0;
+            var totalDrawCalls = 0;
+
+            foreach (var r in renderers)
+            {
+                var mf = r.GetComponent<MeshFilter>();
+                Assert.That(mf, Is.Not.Null, r.name);
+                Assert.That(mf.sharedMesh, Is.Not.Null, r.name);
+                Assert.That(r.shadowCastingMode, Is.EqualTo(ShadowCastingMode.Off), r.name);
+                Assert.That(r.receiveShadows, Is.False, r.name);
+                totalTris += mf.sharedMesh.triangles.Length / 3;
+                totalDrawCalls += mf.sharedMesh.subMeshCount;
+            }
+
+            // Verify distant islands and horizon mountains stay well outside >= 100m from origin.
+            foreach (var path in new[] { "DistantIslands/FloatingIslands", "DistantIslands/DistantWaterfalls", "HorizonMountains/MidRange", "HorizonMountains/FarRange" })
+            {
+                var mesh = env.transform.Find(path).GetComponent<MeshFilter>().sharedMesh;
+                foreach (var v in mesh.vertices)
+                {
+                    var dist = Mathf.Sqrt(v.x * v.x + v.z * v.z);
+                    Assert.That(dist, Is.GreaterThanOrEqualTo(100f), $"{path} vertex at R={dist:F1}m must be >= 100m.");
+                }
+            }
+
+            // Verify CloudOcean stays well below FallHeight (-5.0m).
+            foreach (var path in new[] { "CloudOcean/UpperBillows", "CloudOcean/DeepAbyss" })
+            {
+                var mesh = env.transform.Find(path).GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(mesh.vertices.Max(v => v.y), Is.LessThan(-10f), $"{path} must stay below FallHeight.");
+            }
+
+            var vramBytes = 0L;
+            foreach (var tex in env.Atmosphere.OwnedTextures)
+                if (tex is Texture2D t2d)
+                    vramBytes += (long)(t2d.width * t2d.height * 4 * 1.3333f); // RGBA32 + mipmap chain
+
+            Debug.Log($"[ENV-02 ArtRevision Budget] TotalTris={totalTris}, Renderers={renderers.Length}, DrawCalls={totalDrawCalls}, TextureVRAM={vramBytes / (1024f * 1024f):F2}MB");
+            Assert.That(totalTris, Is.GreaterThan(2000).And.LessThanOrEqualTo(ArenaGlobalAtmosphere.TriangleBudget));
+            Assert.That(renderers.Length, Is.LessThanOrEqualTo(ArenaGlobalAtmosphere.RendererBudget));
+            Assert.That(totalDrawCalls, Is.LessThanOrEqualTo(ArenaGlobalAtmosphere.RendererBudget));
+            Assert.That(vramBytes, Is.LessThanOrEqualTo(4L * 1024L * 1024L));
+        }
+
+        [UnityTest]
+        public IEnumerator RenderSettingsIncludingSun_RestoresCleanlyOnUnloadAndSceneTransition()
+        {
+            var testScene = SceneManager.CreateScene("M6Env02_RestoreTestScene");
+            SceneManager.SetActiveScene(testScene);
+            yield return null;
+
+            var originalSkybox = RenderSettings.skybox;
+            var originalSun = RenderSettings.sun;
+            var originalFog = RenderSettings.fog;
+            var originalAmbient = RenderSettings.ambientMode;
+
+            var tempSunGo = new GameObject("TempSun");
+            SceneManager.MoveGameObjectToScene(tempSunGo, testScene);
+            var tempSun = tempSunGo.AddComponent<Light>();
+            tempSun.type = LightType.Directional;
+
+            var env = ArenaWorldEnvironment.TryCreateForScene(testScene, hasGraphicsDevice: true);
+            Assert.That(env, Is.Not.Null);
+            Assert.That(RenderSettings.sun, Is.SameAs(tempSun));
+            Assert.That(RenderSettings.skybox, Is.Not.SameAs(originalSkybox));
+
+            var nextScene = SceneManager.CreateScene("M6Env02_MainMenuSim");
+            SceneManager.SetActiveScene(nextScene);
+            yield return SceneManager.UnloadSceneAsync(testScene);
+            yield return null;
+
+            Assert.That(RenderSettings.skybox, Is.SameAs(originalSkybox));
+            Assert.That(RenderSettings.sun, Is.SameAs(originalSun));
+            Assert.That(RenderSettings.fog, Is.EqualTo(originalFog));
+            Assert.That(RenderSettings.ambientMode, Is.EqualTo(originalAmbient));
+        }
+
+        [UnityTest]
+        public IEnumerator HeadlessMode_SpawnsZeroVisualsAndLeavesRenderSettingsUntouched()
+        {
+            var headlessScene = SceneManager.CreateScene("M6Env02_HeadlessTest");
+            SceneManager.SetActiveScene(headlessScene);
+            yield return null;
+
+            var prevSky = RenderSettings.skybox;
+            var prevSun = RenderSettings.sun;
+            var prevFog = RenderSettings.fog;
+
+            var env = ArenaWorldEnvironment.TryCreateForScene(headlessScene, hasGraphicsDevice: false);
+            Assert.That(env, Is.Null);
+            Assert.That(headlessScene.GetRootGameObjects(), Is.Empty);
+            Assert.That(RenderSettings.skybox, Is.SameAs(prevSky));
+            Assert.That(RenderSettings.sun, Is.SameAs(prevSun));
+            Assert.That(RenderSettings.fog, Is.EqualTo(prevFog));
+
+            var cleanup = SceneManager.CreateScene("M6Env02_HeadlessAfter");
+            SceneManager.SetActiveScene(cleanup);
+            yield return SceneManager.UnloadSceneAsync(headlessScene);
+        }
+
+        private IEnumerator LoadArena()
+        {
+            yield return SceneManager.LoadSceneAsync(ArenaScenePath, LoadSceneMode.Single);
+            loadedArena = SceneManager.GetSceneByPath(ArenaScenePath);
+            yield return null;
+            Assert.That(loadedArena.IsValid() && loadedArena.isLoaded, Is.True);
+        }
+    }
+}
+#endif
