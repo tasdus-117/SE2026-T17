@@ -65,7 +65,19 @@ $fixtures = @(
     @{ Name = 'custom vendor allowlist'; Xml = (Report 'total="2" passed="1" failed="0" inconclusive="0" skipped="1"' ($pass + $skip.Replace('Unity.KnownIgnored','Other.KnownIgnored'))); Prefix = 'Other.'; Pass = $true },
     @{ Name = 'custom zero skip budget'; Xml = (Report 'total="2" passed="1" failed="0" inconclusive="0" skipped="1"' ($pass + $skip)); Budget = 0; Diagnostic = 'Vendor skip budget exceeded' },
     @{ Name = 'default skip budget exactly met'; Xml = (Report 'total="11" passed="1" failed="0" inconclusive="0" skipped="10"' ($pass + ($skip * 10))); Pass = $true },
-    @{ Name = 'explicit optional reason policy'; Xml = (Report 'total="2" passed="1" failed="0" inconclusive="0" skipped="1"' ($pass + '<test-case fullname="Unity.OptionalReason" result="Skipped" />')); OptionalReason = $true; Pass = $true }
+    @{ Name = 'explicit optional reason policy'; Xml = (Report 'total="2" passed="1" failed="0" inconclusive="0" skipped="1"' ($pass + '<test-case fullname="Unity.OptionalReason" result="Skipped" />')); OptionalReason = $true; Pass = $true },
+    @{ Name = 'fresh XML accepted'; Xml = $valid; NotOlderThanUtc = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o'); Pass = $true },
+    @{ Name = 'stale XML rejected'; Xml = $valid; NotOlderThanUtc = (Get-Date).ToUniversalTime().AddMinutes(5).ToString('o'); Diagnostic = 'Stale Unity results' },
+    @{ Name = 'invalid timestamp rejected'; Xml = $valid; NotOlderThanUtc = 'not-a-date'; Diagnostic = 'Invalid NotOlderThanUtc' },
+    @{ Name = 'inventory exact match passes'; Xml = $valid; Inventory = '{"schemaVersion":1,"editmode":["SmallArena.Tests.Example.One"],"playmode":["SmallArena.Tests.Example.One"]}'; ExactInventory = $true; Pass = $true },
+    @{ Name = 'inventory missing test rejected'; Xml = $valid; Inventory = '{"schemaVersion":1,"editmode":["SmallArena.Tests.Example.One","SmallArena.Tests.Example.Missing"],"playmode":["SmallArena.Tests.Example.One"]}'; Diagnostic = 'Missing expected project tests' },
+    @{ Name = 'inventory extra test allowed without exact flag'; Xml = (Report 'total="2" passed="2" failed="0" inconclusive="0" skipped="0"' ($pass + '<test-case fullname="SmallArena.Tests.Example.Two" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":["SmallArena.Tests.Example.One"],"playmode":["SmallArena.Tests.Example.One"]}'; Pass = $true },
+    @{ Name = 'inventory extra test rejected with exact flag'; Xml = (Report 'total="2" passed="2" failed="0" inconclusive="0" skipped="0"' ($pass + '<test-case fullname="SmallArena.Tests.Example.Two" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":["SmallArena.Tests.Example.One"],"playmode":["SmallArena.Tests.Example.One"]}'; ExactInventory = $true; Diagnostic = 'Unlisted project tests' },
+    @{ Name = 'corrupt inventory rejected'; Xml = $valid; Inventory = '{broken'; Diagnostic = 'Malformed Unity test inventory' },
+    @{ Name = 'missing inventory file rejected'; Xml = $valid; MissingInventory = $true; Diagnostic = 'Missing Unity test inventory' },
+    @{ Name = 'sharded disjoint union passes inventory'; Shards = @((Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.B" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Shard.A","SmallArena.Tests.Shard.B"]}'; ExactInventory = $true; Min = 2; ProjectMin = 2; Pass = $true },
+    @{ Name = 'sharded duplicate project test rejected'; Shards = @((Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />')); Min = 2; ProjectMin = 2; Diagnostic = 'Duplicate project tests across shards' },
+    @{ Name = 'sharded missing test rejected by inventory'; Shards = @((Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.B" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Shard.A","SmallArena.Tests.Shard.B","SmallArena.Tests.Shard.C"]}'; Min = 2; ProjectMin = 2; Diagnostic = 'Missing expected project tests' }
 )
 $failed = 0
 try {
@@ -79,19 +91,43 @@ try {
             if ($fixture.CorruptSecond -and $platform -eq 'playmode') { $xml = '<broken' }
             [IO.File]::WriteAllText($path, $xml)
         }
+        $invPath = Join-Path $scratch 'inventory.json'
+        if (Test-Path -LiteralPath $invPath) { Remove-Item -LiteralPath $invPath -Force }
+        if ($fixture.Inventory) { [IO.File]::WriteAllText($invPath, $fixture.Inventory) }
+        $shardPaths = @()
+        if ($fixture.Shards) {
+            for ($si = 0; $si -lt $fixture.Shards.Count; $si++) {
+                $sp = Join-Path $scratch ("shard-$si.xml")
+                [IO.File]::WriteAllText($sp, $fixture.Shards[$si])
+                $shardPaths += $sp
+            }
+        }
         $minimum = if ($fixture.ContainsKey('Min')) { $fixture.Min } else { 1 }
         try {
             $ErrorActionPreference = 'Continue'
             $cli = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $validator)
-            if ($fixture.Legacy) { $cli += @('-XmlPath', (Join-Path $scratch 'editmode-results.xml')) }
-            else { $cli += @('-ResultsRoot', $scratch) }
-            $cli += @('-MinPassedCount', $minimum)
-            if ($fixture.ProjectMin) { $cli += @('-MinProjectPassedCount', $fixture.ProjectMin) }
-            if ($fixture.Prefix) { $cli += @('-AllowedVendorSkipPrefixes', $fixture.Prefix) }
-            if ($fixture.ContainsKey('Budget')) { $cli += @('-MaxVendorSkippedCount', $fixture.Budget) }
-            if ($fixture.OptionalReason) {
-                $command = "& '" + $validator.Replace("'", "''") + "' -XmlPath '" + (Join-Path $scratch 'editmode-results.xml').Replace("'", "''") + "' -RequireSkipReason `$false"
-                $cli = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $command)
+            if ($fixture.Shards) {
+                $quotedShards = ($shardPaths | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ','
+                $cmd = "& '" + $validator.Replace("'", "''") + "' -XmlPaths @($quotedShards) -ShardPlatform playmode -MinPassedCount $minimum"
+                if ($fixture.ProjectMin) { $cmd += " -MinProjectPassedCount $($fixture.ProjectMin)" }
+                if ($fixture.Inventory) { $cmd += " -InventoryPath '" + $invPath.Replace("'", "''") + "'" }
+                if ($fixture.ExactInventory) { $cmd += ' -RequireExactInventory' }
+                $cli = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $cmd)
+            } else {
+                if ($fixture.Legacy) { $cli += @('-XmlPath', (Join-Path $scratch 'editmode-results.xml')) }
+                else { $cli += @('-ResultsRoot', $scratch) }
+                $cli += @('-MinPassedCount', $minimum)
+                if ($fixture.ProjectMin) { $cli += @('-MinProjectPassedCount', $fixture.ProjectMin) }
+                if ($fixture.Prefix) { $cli += @('-AllowedVendorSkipPrefixes', $fixture.Prefix) }
+                if ($fixture.ContainsKey('Budget')) { $cli += @('-MaxVendorSkippedCount', $fixture.Budget) }
+                if ($fixture.NotOlderThanUtc) { $cli += @('-NotOlderThanUtc', $fixture.NotOlderThanUtc) }
+                if ($fixture.Inventory) { $cli += @('-InventoryPath', $invPath) }
+                if ($fixture.MissingInventory) { $cli += @('-InventoryPath', (Join-Path $scratch 'does-not-exist.json')) }
+                if ($fixture.ExactInventory) { $cli += '-RequireExactInventory' }
+                if ($fixture.OptionalReason) {
+                    $command = "& '" + $validator.Replace("'", "''") + "' -XmlPath '" + (Join-Path $scratch 'editmode-results.xml').Replace("'", "''") + "' -RequireSkipReason `$false"
+                    $cli = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $command)
+                }
             }
             $messages = @(& $engine @cli 2>&1)
             $code = $LASTEXITCODE
@@ -100,12 +136,38 @@ try {
         if (-not $expected) { $failed++; Write-Output "FAIL: $($fixture.Name) (exit=$code)`n$($messages -join "`n")" }
         else { Write-Output "PASS: $($fixture.Name) (exit=$code)" }
     }
+    # Verify Update-UnityTestInventory.ps1 cannot silently swap a removed test for a new test or accept project skips.
+    $updater = Join-Path $PSScriptRoot 'Update-UnityTestInventory.ps1'
+    $invFile = Join-Path $scratch 'updater-inv.json'
+    [IO.File]::WriteAllText($invFile, '{"schemaVersion":1,"editmode":["SmallArena.Tests.Example.A"],"playmode":["SmallArena.Tests.Example.P"]}', [Text.UTF8Encoding]::new($false))
+    $swapDir = Join-Path $scratch 'swap'
+    New-Item -ItemType Directory -Path $swapDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $swapDir 'editmode-results.xml'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Example.B" result="Passed" />'))
+    [IO.File]::WriteAllText((Join-Path $swapDir 'playmode-results.xml'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Example.P" result="Passed" />'))
+    $skipDir = Join-Path $scratch 'skip'
+    New-Item -ItemType Directory -Path $skipDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $skipDir 'editmode-results.xml'), (Report 'total="2" passed="1" failed="0" inconclusive="0" skipped="1"' '<test-case fullname="SmallArena.Tests.Example.A" result="Passed" /><test-case fullname="SmallArena.Tests.Example.S" result="Skipped" />'))
+    [IO.File]::WriteAllText((Join-Path $skipDir 'playmode-results.xml'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Example.P" result="Passed" />'))
+    foreach ($check in @(
+        @{ Name = 'updater rejects swap-removal'; Dir = $swapDir; Diag = 'Refusing to remove' },
+        @{ Name = 'updater rejects project skip'; Dir = $skipDir; Diag = 'Skipped project tests' }
+    )) {
+        try {
+            $ErrorActionPreference = 'Continue'
+            $out = @(& $engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updater -ResultsRoot $check.Dir -InventoryPath $invFile 2>&1)
+            $uCode = $LASTEXITCODE
+        } finally { $ErrorActionPreference = 'Stop' }
+        if ($uCode -ne 1 -or ($out -join "`n") -notlike ('*' + $check.Diag + '*')) {
+            $failed++; Write-Output "FAIL: $($check.Name) (exit=$uCode)`n$($out -join "`n")"
+        } else { Write-Output "PASS: $($check.Name) (exit=$uCode)" }
+    }
 } finally {
     # Only this invocation's newly created temporary directory is ever removed.
     $resolved = [IO.Path]::GetFullPath($scratch)
     if ((Split-Path -Parent $resolved) -ne [IO.Path]::GetTempPath().TrimEnd([IO.Path]::DirectorySeparatorChar)) { throw 'Unsafe temporary cleanup path.' }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
-Write-Output "XML validator regression: total=$($fixtures.Count), passed=$($fixtures.Count - $failed), failed=$failed; $($PSVersionTable.PSVersion)"
+$totalChecks = $fixtures.Count + 2
+Write-Output "XML validator regression: total=$totalChecks, passed=$($totalChecks - $failed), failed=$failed; $($PSVersionTable.PSVersion)"
 if ($failed -gt 0) { exit 1 }
 exit 0

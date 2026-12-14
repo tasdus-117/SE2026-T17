@@ -134,20 +134,33 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator StageWeaponSpawns_MatchPerIslandRules_AndBotsActAndPickUpOnIsland2()
         {
             yield return LoadOfflineMatch(freezeBots: false);
-            // Stage 1 (Đảo Tát): zero weapons spawn.
+            // Stage 1 (Đảo Tát): establish a clear pursuit lane before prep ends so bot1 is guaranteed
+            // alive, unobstructed, and chasing player (5.0m ahead vs 6.95m to parked bots 2 & 3).
+            ClearObstaclesAround(Vector3.zero, 10f);
+            ParkUnusedBots(1);
+            Teleport(player, new Vector3(0f, (float)ArenaTerrain.Height(0, 2.5) + 1.05f, 2.5f));
+            var bot1 = coordinator.Combatants[1].Root;
+            Teleport(bot1, new Vector3(0f, (float)ArenaTerrain.Height(0, -2.5) + 1.05f, -2.5f));
+            coordinator.Combatants[1].BotBrain.ResetMotionForTeleport();
+
             coordinator.AdvanceClockForTesting(10.5);
-            yield return new WaitForSeconds(1.2f);
+            yield return null;
+
+            // Verify bots actively move and pursue targets on Stage 1 (not stationary dummies!).
+            var startPos = bot1.transform.position;
+            var startDistToPlayer = Vector3.Distance(startPos, player.transform.position);
+            for (var i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+            Assert.That(Vector3.Distance(bot1.transform.position, startPos), Is.GreaterThan(0.3f), "Bots must move and pursue targets.");
+            Assert.That(Vector3.Distance(bot1.transform.position, player.transform.position), Is.LessThan(startDistToPlayer - 0.3f),
+                "Bot 1 must actively close distance toward its nearest target on Stage 1.");
+
+            // Keep Stage 1 active long enough for any errant wave timer to fire; zero weapons may spawn.
+            yield return new WaitForSeconds(0.85f);
             var stage1Pickups = WeaponPickup.ActivePickups.Count(p => p != null && p.isActiveAndEnabled && !p.IsCollected && !p.IsBullet);
             Assert.That(stage1Pickups, Is.EqualTo(0), "Stage 1 must spawn no weapons.");
 
-            // Verify bots actively move on Stage 1 (not stationary dummies!).
-            var bot1 = coordinator.Combatants[1].Root;
-            var startPos = bot1.transform.position;
-            for (var i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
-            Assert.That(Vector3.Distance(bot1.transform.position, startPos), Is.GreaterThan(0.3f), "Bots must move and pursue targets.");
-
             // Stage 2 (Đảo Dép): each wave supplies the player and all three bots.
-            coordinator.AdvanceClockForTesting(181.0);
+            EnterOfflineStage(1);
             coordinator.AdvanceClockForTesting(10.5);
             yield return new WaitForSeconds(1.6f);
             var stage2Items = WeaponPickup.ActivePickups.Where(p => p != null && p.isActiveAndEnabled && !p.IsCollected && !p.IsBullet).ToArray();
@@ -178,6 +191,7 @@ namespace SmallArena.Tests.PlayMode
             // Throw into empty space (miss) -> durability stays 4 when picked back up.
             var bot1 = coordinator.Combatants[1].Root;
             var centerY = (float)ArenaTerrain.Height(0, 0) + 1.05f;
+            ParkUnusedBots(1);
             Teleport(player, new Vector3(0f, centerY, -3f));
             Teleport(bot1, new Vector3(6f, (float)ArenaTerrain.Height(6, 0) + 1.05f, 0f));
             ClearObstaclesAround(Vector3.zero, 10f);
@@ -237,6 +251,7 @@ namespace SmallArena.Tests.PlayMode
             var bot2 = coordinator.Combatants[2];
             var centerY = (float)ArenaTerrain.Height(0, 0) + 1.05f;
             ClearObstaclesAround(Vector3.zero, 10f);
+            ParkUnusedBots(1);
 
             // 1) Unarmed Face slap -> 1 base + 1 Face bonus = 2 damage + FACE! callout.
             Teleport(player, new Vector3(0f, centerY, -1.2f));
@@ -337,6 +352,7 @@ namespace SmallArena.Tests.PlayMode
             var state = coordinator.Session.ByParticipant(victim.ParticipantId);
             var previousLife = state.LifeId;
             ClearObstaclesAround(Vector3.zero, 10);
+            ParkUnusedBots(1);
             var y = (float)ArenaTerrain.Height(0, 0) + 1.05f;
             Teleport(player, new Vector3(0, y, -3));
             Teleport(victim.Root, new Vector3(0, y, 0));
@@ -584,6 +600,20 @@ namespace SmallArena.Tests.PlayMode
             entity.transform.position = position;
             if (cc != null) cc.enabled = true;
             Physics.SyncTransforms();
+        }
+
+        private void ParkUnusedBots(params int[] activeSlots)
+        {
+            var island = ArenaTerrain.Islands[coordinator.ActiveIslandIndex];
+            var slot = 0;
+            for (var i = 1; i < coordinator.Combatants.Count; i++)
+            {
+                if (System.Array.IndexOf(activeSlots, i) >= 0) continue;
+                var x = (float)island.CenterX + (slot++ % 2 == 0 ? 6f : -6f);
+                var z = (float)island.CenterZ - 6f;
+                var y = (float)ArenaTerrain.Height(x, z) + 1.05f;
+                Teleport(coordinator.Combatants[i].Root, new Vector3(x, y, z));
+            }
         }
 
         private void ClearObstaclesAround(Vector3 center, float radius)
