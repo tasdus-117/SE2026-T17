@@ -166,7 +166,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 71c1514a6bd24e1e882cebbe1904ce04, type: 3}
   m_Name: LiberationSans SDF - Fallback
-  m_EditorClassIdentifier: 
+  m_EditorClassIdentifier:
   m_Version: 1.1.0
   m_FaceInfo:
     m_FaceIndex: 0
@@ -361,4 +361,4 @@ Texture2D:
     serializedVersion: 2
     offset: 0
     size: 0
-    path: 
+    path:
