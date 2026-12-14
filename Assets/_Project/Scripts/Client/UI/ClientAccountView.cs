@@ -45,13 +45,14 @@ namespace SmallArena.Client.UI
         }
         private void Build()
         {
-            if (panel == null) panel = new AccountPanelResources(900);
+            if (panel == null) panel = new AccountPanelResources(900, scaleWithScreen: true);
             if (document == null) document = gameObject.AddComponent<UIDocument>();
             document.enabled = true; document.panelSettings = panel.Settings;
             var root = document.rootVisualElement; root.pickingMode = PickingMode.Ignore;
             root.style.flexGrow = 1; root.style.color = Color.white;
             root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("account-root");
+            root.AddToClassList("auth-redesign");
             modal = new VisualElement { name = "AccountGate" }; modal.AddToClassList("account-screen"); root.Add(modal);
             modal.AddToClassList("sa-split-showcase");
             var left = new ScrollView(ScrollViewMode.Vertical) { name = "AuthPanel" }; left.AddToClassList("account-panel"); modal.Add(left);
@@ -96,30 +97,10 @@ namespace SmallArena.Client.UI
         {
             var stage = new VisualElement { name = "AuthShowcase", pickingMode = PickingMode.Ignore };
             stage.AddToClassList("auth-showcase"); modal.Add(stage);
-            var grid = new VisualElement(); grid.AddToClassList("showcase-grid"); stage.Add(grid);
-            for (var i = 1; i <= 4; i++)
-            {
-                var line = new VisualElement(); line.AddToClassList("showcase-line"); line.style.top = Length.Percent(i * 20); grid.Add(line);
-                var column = new VisualElement(); column.AddToClassList("showcase-column"); column.style.left = Length.Percent(i * 20); grid.Add(column);
-            }
-            var heading = new VisualElement { name = "ShowcaseHeading" }; heading.AddToClassList("showcase-heading"); stage.Add(heading);
-            var kicker = new Label("SMALL CAST. BIG SCUFFLES."); kicker.AddToClassList("showcase-kicker"); heading.Add(kicker);
-            var headline = new Label("A LITTLE\nARENA.\nA LOT OF CHAOS."); headline.AddToClassList("showcase-title"); heading.Add(headline);
-            stage.RegisterCallback<GeometryChangedEvent>(e => headline.style.fontSize = Mathf.Clamp(Mathf.Min(e.newRect.width * .055f, e.newRect.height * .075f), 20, 64));
-            var area = new VisualElement { name = "ShowcaseArtArea" }; area.AddToClassList("showcase-art-area"); stage.Add(area);
-            var scene = new VisualElement { name = "ShowcaseHero" }; scene.AddToClassList("showcase-hero"); area.Add(scene);
-            area.RegisterCallback<GeometryChangedEvent>(e =>
-            {
-                // The halo extends outside the 420x440 body; fit the entire 480x480 illustration.
-                var scale = Mathf.Clamp01(Mathf.Min(e.newRect.width, e.newRect.height) / 480f);
-                scene.style.scale = new Scale(new Vector3(scale, scale, 1));
-                scene.style.right = 12 * scale;
-            });
-            foreach (var part in new[] { "halo", "platform", "shadow", "bean", "eye-left", "eye-right", "shine" })
-            { var shape = new VisualElement { pickingMode = PickingMode.Ignore }; shape.AddToClassList("hero-" + part); scene.Add(shape); }
-            var bottom = new VisualElement(); bottom.AddToClassList("showcase-bottom"); stage.Add(bottom);
-            var footer = new Label("Quick rounds. Real rivals. Your arena."); footer.AddToClassList("showcase-footer"); bottom.Add(footer);
-            var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Directory configured" : "Offline / LAN available"));
+            var bottom = new VisualElement { pickingMode = PickingMode.Ignore };
+            bottom.AddToClassList("showcase-bottom"); stage.Add(bottom);
+            var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Online ready" : "Offline / LAN available"));
+            status.pickingMode = PickingMode.Ignore;
             status.AddToClassList("showcase-status"); bottom.Add(status);
             status.AddToClassList("sa-pill");
         }
@@ -162,6 +143,7 @@ namespace SmallArena.Client.UI
         private void RenderForm()
         {
             endingSession = runtime.Auth?.IsEndingSession == true;
+            form.EnableInClassList("auth-busy", busy || endingSession);
             title.text = register ? "Create Account" : "Sign In";
             password.label = "Password";
             passwordHint.text = register ? "Password must have 15-128 characters. Spaces and paste are welcome." : "Enter your account password.";

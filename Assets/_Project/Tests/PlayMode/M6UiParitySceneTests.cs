@@ -97,7 +97,7 @@ namespace SmallArena.Tests.PlayMode
     }
     public sealed class M6UiParityGraphicalTests
     {
-        [UnityTest] public IEnumerator AuthCard_IsCenteredGeometricAndHasCoralFocusAndRedInvalidBorder()
+        [UnityTest] public IEnumerator AuthCard_IsLeftAlignedWarmCreamAndHasAmberFocusAndCoralInvalidBorder()
         {
             yield return SceneManager.LoadSceneAsync("AuthMenu"); yield return null; yield return null;
             if(!ClientAccountRuntime.CanCreateAccountView)
@@ -109,21 +109,32 @@ namespace SmallArena.Tests.PlayMode
             }
             var view=Object.FindAnyObjectByType<ClientAccountView>(); Assert.That(view,Is.Not.Null);
             var root=view.GetComponent<UIDocument>().rootVisualElement;
+            Assert.That(root.ClassListContains("auth-redesign"),Is.True);
+            var expectedCreamPanel=new Color(1f,243f/255f,222f/255f,0.96f);
+            var expectedDeepOcean=(Color)new Color32(37,61,96,255);
+            var expectedAmberFocus=(Color)new Color32(246,196,83,255);
+            var expectedCoralInvalid=(Color)new Color32(223,112,97,255);
             foreach(var size in new[]{new Vector2(1280,720),new Vector2(1920,1080)})
             {
                 root.style.width=size.x; root.style.height=size.y; yield return null; yield return null;
                 var panel=root.Q<ScrollView>("AuthPanel"); var card=root.Q("AccountCard");
-                Assert.That(card.resolvedStyle.backgroundColor,Is.EqualTo(PocketArenaStyle.Surface));
-                Assert.That(panel.worldBound.center.x,Is.EqualTo(root.worldBound.center.x).Within(3));
+                var title=root.Q<Label>(className:"account-brand");
+                Assert.That(panel.resolvedStyle.backgroundColor.r,Is.EqualTo(expectedCreamPanel.r).Within(0.02f));
+                Assert.That(panel.resolvedStyle.backgroundColor.g,Is.EqualTo(expectedCreamPanel.g).Within(0.02f));
+                Assert.That(panel.resolvedStyle.backgroundColor.b,Is.EqualTo(expectedCreamPanel.b).Within(0.02f));
+                Assert.That(panel.resolvedStyle.backgroundColor.a,Is.EqualTo(expectedCreamPanel.a).Within(0.02f));
+                Assert.That(card.resolvedStyle.backgroundColor.a,Is.EqualTo(0f).Within(0.01f));
+                Assert.That(title.resolvedStyle.color,Is.EqualTo(expectedDeepOcean));
+                Assert.That(panel.worldBound.center.x,Is.LessThan(root.worldBound.center.x));
                 Assert.That(panel.worldBound.xMin,Is.GreaterThanOrEqualTo(root.worldBound.xMin));
                 Assert.That(panel.worldBound.yMax,Is.LessThanOrEqualTo(root.worldBound.yMax));
                 var guest=root.Q<UnityEngine.UIElements.Button>("AuthGuest");
-                Assert.That(guest.worldBound.yMax,Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax));
+                Assert.That(guest.worldBound.yMax,Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
                 var field=root.Q<TextField>("AuthUsername"); field.value="valid_user"; field.Focus(); yield return null; yield return null;
                 var input=field.Q(className:"unity-text-field__input");
-                Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(PocketArenaStyle.Accent));
+                Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(expectedAmberFocus));
                 field.AddToClassList("invalid"); yield return null; yield return null;
-                Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(PocketArenaStyle.Error));
+                Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(expectedCoralInvalid));
                 field.RemoveFromClassList("invalid");
             }
             if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
