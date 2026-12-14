@@ -64,6 +64,27 @@ namespace SmallArena.Networking
             return mesh;
         }
 
+        /// <summary>Builds a single island mesh (submesh 0 = top grass, submesh 1 = cliff) for lightweight presentation stages without altering gameplay terrain.</summary>
+        public static Mesh BuildSingleIslandMesh(int islandIndex)
+        {
+            var island = ArenaTerrain.Islands[islandIndex];
+            var vertices = new List<Vector3>(1600);
+            var uvs = new List<Vector2>(1600);
+            var topTriangles = new List<int>(6400);
+            var cliffTriangles = new List<int>(1200);
+            AppendIsland(island, vertices, uvs, topTriangles, cliffTriangles);
+
+            var mesh = new Mesh { name = "ArenaTerrainIsland_" + islandIndex };
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uvs);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(topTriangles, 0);
+            mesh.SetTriangles(cliffTriangles, 1);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         private static void AppendIsland(ArenaTerrain.IslandShape island, List<Vector3> vertices, List<Vector2> uvs,
             List<int> topTriangles, List<int> cliffTriangles)
         {

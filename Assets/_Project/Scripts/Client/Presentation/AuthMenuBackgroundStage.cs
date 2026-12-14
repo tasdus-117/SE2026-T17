@@ -78,6 +78,7 @@ namespace SmallArena.Client.Presentation
             BuildKeyLight();
             SharedAtmosphere = ArenaWorldEnvironment.TryCreateForScene(scene, hasGraphicsDevice: true);
             BuildIslandTerrain(assets);
+            BuildScenicProps(assets);
             BuildBeanShowcase(assets);
             ConfigureCinematicCamera(scene);
         }
@@ -103,7 +104,8 @@ namespace SmallArena.Client.Presentation
 
         private void BuildIslandTerrain(AuthMenuStageAssets assets)
         {
-            var mesh = ArenaTerrainSurface.BuildMesh();
+            // AuthMenu presentation uses only the foreground green meadow island (Island 0), omitting the other 4 gameplay islands.
+            var mesh = ArenaTerrainSurface.BuildSingleIslandMesh(0);
             ownedMeshes.Add(mesh);
 
             var grassTex = CreateGrassTexture();
@@ -112,23 +114,13 @@ namespace SmallArena.Client.Presentation
             ownedTextures.Add(cliffTex);
 
             var template = assets != null ? assets.FloorTemplate : null;
-            var themes = new[]
+            var mats = new[]
             {
-                ("AuthIsland1_Meadow", new Color(0.40f, 0.68f, 0.30f, 1f), 0.08f),
-                ("AuthIsland2_Sandstone", new Color(0.76f, 0.64f, 0.40f, 1f), 0.06f),
-                ("AuthIsland3_AutumnGrove", new Color(0.52f, 0.58f, 0.24f, 1f), 0.08f),
-                ("AuthIsland4_VolcanicSlate", new Color(0.42f, 0.46f, 0.52f, 1f), 0.12f),
-                ("AuthIsland5_GoldenHighland", new Color(0.68f, 0.56f, 0.28f, 1f), 0.09f)
+                CreateLitMaterial(template, "AuthIsland1_Meadow", new Color(0.40f, 0.68f, 0.30f, 1f), 0.08f, grassTex),
+                CreateLitMaterial(template, "AuthCliffSurface", new Color(0.47f, 0.45f, 0.41f, 1f), 0.06f, cliffTex)
             };
-
-            var mats = new Material[themes.Length + 1];
-            for (var i = 0; i < themes.Length; i++)
-            {
-                mats[i] = CreateLitMaterial(template, themes[i].Item1, themes[i].Item2, themes[i].Item3, grassTex);
-                ownedMaterials.Add(mats[i]);
-            }
-            mats[themes.Length] = CreateLitMaterial(template, "AuthCliffSurface", new Color(0.47f, 0.45f, 0.41f, 1f), 0.06f, cliffTex);
-            ownedMaterials.Add(mats[themes.Length]);
+            ownedMaterials.Add(mats[0]);
+            ownedMaterials.Add(mats[1]);
 
             // Visual-only terrain: MeshFilter + MeshRenderer, zero MeshCollider.
             var terrainGo = new GameObject("AuthIslandTerrain", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
@@ -136,6 +128,86 @@ namespace SmallArena.Client.Presentation
             terrainGo.GetComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = terrainGo.GetComponent<MeshRenderer>();
             renderer.sharedMaterials = mats;
+            renderer.shadowCastingMode = ShadowCastingMode.On;
+            renderer.receiveShadows = true;
+        }
+
+        private void BuildScenicProps(AuthMenuStageAssets assets)
+        {
+            var template = assets != null ? assets.FloorTemplate : null;
+            var barkMat = CreateLitMaterial(template, "AuthTreeBark", new Color(0.42f, 0.27f, 0.15f, 1f), 0.06f, null);
+            var foliageMat = CreateLitMaterial(template, "AuthTreeFoliage", new Color(0.18f, 0.50f, 0.20f, 1f), 0.12f, null);
+            var foliageLightMat = CreateLitMaterial(template, "AuthTreeFoliageLight", new Color(0.28f, 0.62f, 0.25f, 1f), 0.14f, null);
+            var rockMat = CreateLitMaterial(template, "AuthRockSurface", new Color(0.50f, 0.49f, 0.45f, 1f), 0.08f, null);
+            var rockAccentMat = CreateLitMaterial(template, "AuthRockAccent", new Color(0.38f, 0.39f, 0.36f, 1f), 0.06f, null);
+            ownedMaterials.Add(barkMat);
+            ownedMaterials.Add(foliageMat);
+            ownedMaterials.Add(foliageLightMat);
+            ownedMaterials.Add(rockMat);
+            ownedMaterials.Add(rockAccentMat);
+
+            var trunkMesh = ArenaObstacles.BuildTrunkMesh();
+            var boulderMesh = ArenaObstacles.BuildFacetedRockMesh(isPillar: false);
+            ownedMeshes.Add(trunkMesh);
+            ownedMeshes.Add(boulderMesh);
+
+            var tempSphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            var sphereMesh = tempSphere.GetComponent<MeshFilter>().sharedMesh;
+            DestroyImmediate(tempSphere);
+
+            // One authentic Small Arena tree behind and slightly left of the Bean pair, well clear of the AuthCard.
+            const float treeX = 0.05f;
+            const float treeZ = 5.35f;
+            const float treeDiameter = 0.72f;
+            const float treeHeight = 2.65f;
+            var treeGroundY = (float)ArenaTerrain.Height(treeX, treeZ);
+            var treeRoot = new GameObject("AuthPropTree") { layer = 0 };
+            treeRoot.transform.SetParent(transform, false);
+            treeRoot.transform.localPosition = new Vector3(treeX, treeGroundY + treeHeight * 0.5f - 0.08f, treeZ);
+            treeRoot.transform.localRotation = Quaternion.Euler(0f, 18f, 0f);
+
+            AddPropPart(treeRoot.transform, "Trunk", trunkMesh, barkMat,
+                Vector3.zero, new Vector3(treeDiameter, treeHeight * 0.5f, treeDiameter));
+            var crownY = treeHeight * 0.44f;
+            var r = Mathf.Clamp(treeDiameter * 1.45f, 0.95f, 1.35f);
+            AddPropPart(treeRoot.transform, "CrownMain", sphereMesh, foliageMat,
+                new Vector3(0f, crownY + r * 0.28f, 0f), new Vector3(r * 1.25f, r * 1.05f, r * 1.25f));
+            for (var b = 0; b < 3; b++)
+            {
+                var ang = b * Mathf.PI * 2f / 3f + 0.4f;
+                AddPropPart(treeRoot.transform, "CrownSide" + b, sphereMesh, foliageMat,
+                    new Vector3(Mathf.Cos(ang) * r * 0.46f, crownY + r * 0.14f, Mathf.Sin(ang) * r * 0.46f),
+                    new Vector3(r * 0.90f, r * 0.78f, r * 0.90f));
+            }
+            AddPropPart(treeRoot.transform, "CrownTop", sphereMesh, foliageLightMat,
+                new Vector3(r * 0.06f, crownY + r * 0.62f, -r * 0.05f), new Vector3(r * 0.86f, r * 0.76f, r * 0.86f));
+
+            // One authentic faceted Small Arena boulder balancing the right side behind the Peach Bean.
+            const float rockX = 6.15f;
+            const float rockZ = 4.75f;
+            var rockSize = new Vector3(1.55f, 1.30f, 1.45f);
+            var rockGroundY = (float)ArenaTerrain.Height(rockX, rockZ);
+            var rockRoot = new GameObject("AuthPropRock") { layer = 0 };
+            rockRoot.transform.SetParent(transform, false);
+            rockRoot.transform.localPosition = new Vector3(rockX, rockGroundY + rockSize.y * 0.42f, rockZ);
+            rockRoot.transform.localRotation = Quaternion.Euler(0f, -24f, 0f);
+
+            AddPropPart(rockRoot.transform, "BoulderMain", boulderMesh, rockMat, Vector3.zero, rockSize);
+            var sideScale = Mathf.Min(rockSize.x, rockSize.z) * 0.55f;
+            AddPropPart(rockRoot.transform, "RockButtress", boulderMesh, rockAccentMat,
+                new Vector3(-rockSize.x * 0.30f, -rockSize.y * 0.5f + sideScale * 0.42f, -rockSize.z * 0.22f),
+                new Vector3(sideScale, sideScale * 0.85f, sideScale * 0.9f));
+        }
+
+        private static void AddPropPart(Transform parent, string name, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale)
+        {
+            var part = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = localPos;
+            part.transform.localScale = localScale;
+            part.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = part.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = mat;
             renderer.shadowCastingMode = ShadowCastingMode.On;
             renderer.receiveShadows = true;
         }

@@ -175,7 +175,19 @@ namespace SmallArena.Tests.PlayMode
             var terrain = stage.transform.Find("AuthIslandTerrain");
             Assert.That(terrain, Is.Not.Null);
             var terrainFilter = terrain.GetComponent<MeshFilter>();
+            var terrainRenderer = terrain.GetComponent<MeshRenderer>();
             Assert.That(terrainFilter != null && terrainFilter.sharedMesh != null && terrainFilter.sharedMesh.vertexCount > 0, Is.True);
+            Assert.That(terrainFilter.sharedMesh.subMeshCount, Is.EqualTo(2), "AuthMenu stage must contain only one playable green island plus its cliff.");
+            Assert.That(terrainRenderer.sharedMaterials.Length, Is.EqualTo(2));
+
+            var tree = stage.transform.Find("AuthPropTree");
+            var rock = stage.transform.Find("AuthPropRock");
+            Assert.That(tree, Is.Not.Null, "AuthMenu stage must include one scenic tree.");
+            Assert.That(rock, Is.Not.Null, "AuthMenu stage must include one scenic rock.");
+            Assert.That(tree.GetComponentsInChildren<MeshRenderer>(true).Length, Is.GreaterThanOrEqualTo(5));
+            Assert.That(rock.GetComponentsInChildren<MeshRenderer>(true).Length, Is.GreaterThanOrEqualTo(2));
+            Assert.That(tree.GetComponentsInChildren<MonoBehaviour>(true).Length, Is.EqualTo(0));
+            Assert.That(rock.GetComponentsInChildren<MonoBehaviour>(true).Length, Is.EqualTo(0));
 
             var hero = stage.transform.Find("AuthHeroBean");
             var companion = stage.transform.Find("AuthCompanionBean");
@@ -398,15 +410,16 @@ namespace SmallArena.Tests.PlayMode
             var submit = root.Q<ToolkitButton>("AuthSubmit");
             var guest = root.Q<ToolkitButton>("AuthGuest");
             Assert.That(panel, Is.Not.Null);
-            Assert.That(panel.worldBound.width, Is.GreaterThan(280f), $"{mode} {width}x{height} panel width");
+            Assert.That(panel.worldBound.width, Is.GreaterThanOrEqualTo(580f), $"{mode} {width}x{height} enlarged card width (~1.3x)");
+            Assert.That(panel.worldBound.height, Is.GreaterThanOrEqualTo(720f), $"{mode} {width}x{height} enlarged card height (~1.3x)");
             Assert.That(panel.worldBound.xMin, Is.GreaterThanOrEqualTo(root.worldBound.xMin - 1f), $"{mode} {width}x{height} left bound");
             Assert.That(panel.worldBound.xMax, Is.LessThanOrEqualTo(root.worldBound.xMax + 1f), $"{mode} {width}x{height} right bound");
             Assert.That(panel.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin - 1f), $"{mode} {width}x{height} top bound");
             Assert.That(panel.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax + 1f), $"{mode} {width}x{height} bottom bound");
-            Assert.That(username.worldBound.height, Is.GreaterThan(30f), $"{mode} {width}x{height} username visible");
-            Assert.That(password.worldBound.height, Is.GreaterThan(30f), $"{mode} {width}x{height} password visible");
-            Assert.That(submit.worldBound.height, Is.GreaterThan(30f), $"{mode} {width}x{height} submit visible");
-            Assert.That(guest.worldBound.height, Is.GreaterThan(30f), $"{mode} {width}x{height} guest visible");
+            Assert.That(username.worldBound.height, Is.GreaterThan(40f), $"{mode} {width}x{height} username visible");
+            Assert.That(password.worldBound.height, Is.GreaterThan(40f), $"{mode} {width}x{height} password visible");
+            Assert.That(submit.worldBound.height, Is.GreaterThan(45f), $"{mode} {width}x{height} submit visible");
+            Assert.That(guest.worldBound.height, Is.GreaterThan(45f), $"{mode} {width}x{height} guest visible");
             Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f), $"{mode} {width}x{height} guest fits without clipping");
         }
 

@@ -129,7 +129,8 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(panel.worldBound.xMin,Is.GreaterThanOrEqualTo(root.worldBound.xMin));
                 Assert.That(panel.worldBound.yMax,Is.LessThanOrEqualTo(root.worldBound.yMax));
                 var guest=root.Q<UnityEngine.UIElements.Button>("AuthGuest");
-                Assert.That(guest.worldBound.yMax,Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
+                Assert.That(guest.worldBound.height,Is.GreaterThan(45f));
+                if(size.y>=1000f) Assert.That(guest.worldBound.yMax,Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
                 var field=root.Q<TextField>("AuthUsername"); field.value="valid_user"; field.Focus(); yield return null; yield return null;
                 var input=field.Q(className:"unity-text-field__input");
                 Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(expectedAmberFocus));

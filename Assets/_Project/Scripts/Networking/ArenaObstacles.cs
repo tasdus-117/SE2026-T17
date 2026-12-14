@@ -252,7 +252,7 @@ namespace SmallArena.Networking
             return cache;
         }
 
-        private static Mesh BuildTrunkMesh()
+        public static Mesh BuildTrunkMesh()
         {
             const int sides = 10;
             // Local capsule space spans y in [-1, 1]; taper from flared roots to slender upper trunk.
@@ -311,7 +311,7 @@ namespace SmallArena.Networking
             return mesh;
         }
 
-        private static Mesh BuildFacetedRockMesh(bool isPillar)
+        public static Mesh BuildFacetedRockMesh(bool isPillar)
         {
             const int slices = 8;
             var rings = isPillar
