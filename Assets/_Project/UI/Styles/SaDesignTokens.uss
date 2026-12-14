@@ -33,4 +33,28 @@
     --sa-radius-button: 4px;
     --sa-radius-card: 6px;
     --sa-radius-pill: 999px;
+
+    /* Shared Party Casual tokens (M6-UI-01 / M6-UI-02+, additive) */
+    --sa-party-cream: #FFF3DE;
+    --sa-party-cream-panel: rgba(255, 243, 222, 0.96);
+    --sa-party-highlight: #FFFDF8;
+    --sa-party-ocean: #253D60;
+    --sa-party-ocean-muted: #566D8A;
+    --sa-party-amber: #F6C453;
+    --sa-party-amber-hover: #F9D16F;
+    --sa-party-amber-pressed: #E8B23B;
+    --sa-party-amber-bevel: #C98E20;
+    --sa-party-meadow: #80A967;
+    --sa-party-meadow-hover: #8FB777;
+    --sa-party-meadow-pressed: #6E9656;
+    --sa-party-meadow-bevel: #567A40;
+    --sa-party-neutral: #F0DFC2;
+    --sa-party-neutral-hover: #F7EAD3;
+    --sa-party-neutral-border: #DEC8A2;
+    --sa-party-neutral-bevel: #C7B08A;
+    --sa-party-coral: #DF7061;
+    --sa-party-coral-text: #C94A3B;
+    --sa-party-radius-card: 28px;
+    --sa-party-radius-button: 16px;
+    --sa-party-radius-input: 14px;
 }

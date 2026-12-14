@@ -11,6 +11,7 @@ namespace SmallArena.Client.UI
     /// <summary>Runtime UI Toolkit account gate; no scene-auth fields or persisted credentials.</summary>
     public sealed class ClientAccountView : MonoBehaviour
     {
+        public const string StaticKeyArtResourcePath = "UI/Backgrounds/AuthMenuKeyArt";
         private ClientAccountRuntime runtime;
         private UIDocument document;
         private AccountPanelResources panel;
@@ -53,6 +54,11 @@ namespace SmallArena.Client.UI
             root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("account-root");
             root.AddToClassList("auth-redesign");
+            var backdrop = new VisualElement { name = "AuthStaticBackdrop", pickingMode = PickingMode.Ignore };
+            backdrop.AddToClassList("auth-static-backdrop");
+            var keyArt = Resources.Load<Texture2D>(StaticKeyArtResourcePath);
+            if (keyArt != null) backdrop.style.backgroundImage = new StyleBackground(keyArt);
+            root.Add(backdrop);
             modal = new VisualElement { name = "AccountGate" }; modal.AddToClassList("account-screen"); root.Add(modal);
             modal.AddToClassList("sa-split-showcase");
             var left = new ScrollView(ScrollViewMode.Vertical) { name = "AuthPanel" }; left.AddToClassList("account-panel"); modal.Add(left);

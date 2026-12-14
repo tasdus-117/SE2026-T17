@@ -540,7 +540,10 @@ internal static class ArenaLayoutVerifier
         var menuCanvasObject = mainMenu.Named("MainMenuCanvas");
         Check(Id(Field(menuController.Data, "m_GameObject")) == menuCanvasObject.Id && Number(mainMenu.Component(menuCanvasObject, "Canvas").Data, "m_RenderMode") == 0,
             "Main menu controller and overlay Canvas must be wired.");
-        Check(!mainMenu.OfType("GameObject").Any(item => Text(item.Data, "m_Name") == "TutorialButton"), "TutorialButton must be replaced by LogoutButton.");
+        var tutorialOwner = mainMenu.Named("TutorialButton");
+        var tutorialButton = mainMenu.OfType("MonoBehaviour").Single(item => Id(Field(item.Data, "m_GameObject")) == tutorialOwner.Id && Text(Map(Field(item.Data, "m_Script")), "guid") == buttonGuid);
+        var tutorialCalls = Sequence(Field(Map(Field(Map(Field(tutorialButton.Data, "m_OnClick")), "m_PersistentCalls")), "m_Calls")).Select(Map).ToArray();
+        Check(Number(tutorialButton.Data, "m_Interactable") == 0 && tutorialCalls.Length == 0, "TutorialButton must remain disabled and unbound (Coming Soon placeholder).");
         foreach (var buttonName in new[] { "SinglePlayerButton", "MultiplayerButton", "SettingsButton", "LogoutButton" })
         {
             var owner = mainMenu.Named(buttonName);

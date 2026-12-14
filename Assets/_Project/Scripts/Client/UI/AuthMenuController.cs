@@ -1,5 +1,4 @@
 using Mirror;
-using SmallArena.Client.Presentation;
 using SmallArena.Networking;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -42,7 +41,6 @@ namespace SmallArena.Client.UI
         {
             if (!ShouldRouteToAuth(ClientAccountRuntime.CanCreateAccountView, ArenaLaunchOptions.ReadProcessOptions())) return;
             SceneNavigation.ShowMenuCursor();
-            AuthMenuBackgroundStage.TryCreateForScene(gameObject.scene, ClientAccountRuntime.CanCreateAccountView);
             if (EventSystem.current == null)
             {
                 var events = new GameObject("AuthEventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));

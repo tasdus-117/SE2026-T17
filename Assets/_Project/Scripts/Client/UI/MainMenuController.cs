@@ -1,4 +1,5 @@
 using System.Threading;
+using SmallArena.Client.Presentation;
 using TMPro;
 using UnityEngine;
 
@@ -9,6 +10,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private LobbyRoomController lobbyController = null;
         [SerializeField] private Camera characterPreviewCamera = null;
         private ClientAccountRuntime accountRuntime;
+        private MainMenuBackgroundStage backgroundStage;
         private TMP_Text headerIdentity;
         private int identityDirty;
         private bool previewAllowed = true;
@@ -26,6 +28,9 @@ namespace SmallArena.Client.UI
         {
             var testRunner = System.Array.Exists(System.Environment.GetCommandLineArgs(), argument => argument == "-runTests");
             if (AuthMenuController.RedirectUnsignedMainMenu(testRunner)) { gameObject.SetActive(false); return; }
+            DisableLegacyPreviewStage();
+            backgroundStage = MainMenuBackgroundStage.TryCreateForScene(gameObject.scene, ClientAccountRuntime.CanCreateAccountView);
+            ApplyPreviewCameraState();
             if (ClientAccountRuntime.CanCreateAccountView && GetComponent<MainMenuProfileView>() == null)
                 gameObject.AddComponent<MainMenuProfileView>();
             BindIdentity();
@@ -46,6 +51,7 @@ namespace SmallArena.Client.UI
         private void OnDisable()
         {
             UnbindIdentity();
+            if (backgroundStage != null) backgroundStage.SetStageActive(false);
             if (characterPreviewCamera == null) return;
             characterPreviewCamera.enabled = false;
             if (characterPreviewCamera.targetTexture != null) characterPreviewCamera.targetTexture.Release();
@@ -61,9 +67,19 @@ namespace SmallArena.Client.UI
 
         private void ApplyPreviewCameraState()
         {
-            if (characterPreviewCamera == null) return;
-            characterPreviewCamera.enabled = previewAllowed
-                && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+            if (characterPreviewCamera != null) characterPreviewCamera.enabled = false;
+            if (backgroundStage != null) backgroundStage.SetStageActive(previewAllowed);
+        }
+
+        private void DisableLegacyPreviewStage()
+        {
+            if (characterPreviewCamera != null)
+            {
+                characterPreviewCamera.enabled = false;
+                if (characterPreviewCamera.targetTexture != null) characterPreviewCamera.targetTexture.Release();
+            }
+            var legacyStage = GameObject.Find("MenuCharacterStage");
+            if (legacyStage != null) legacyStage.SetActive(false);
         }
 
         private void BindIdentity()

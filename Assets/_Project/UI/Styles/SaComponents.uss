@@ -44,3 +44,99 @@
 .sa-keybind-listening { border-color: var(--sa-accent-coral); color: var(--sa-accent-coral); }
 .sa-keybind-status { min-height: 22px; margin-bottom: 8px; padding: 4px 10px; font-size: 13px; color: var(--sa-accent-coral); white-space: normal; }
 .sa-keybind-error { color: var(--sa-accent-danger); }
+
+/* Shared Party Casual UITK components (additive for M6-UI-02..UI-07) */
+.sa-party-card {
+    background-color: var(--sa-party-cream-panel);
+    color: var(--sa-party-ocean);
+    border-radius: var(--sa-party-radius-card);
+    border-width: 2.5px;
+    border-color: var(--sa-party-neutral-border);
+    border-bottom-width: 7px;
+    border-bottom-color: var(--sa-party-neutral-bevel);
+}
+.sa-party-btn-primary, .sa-party-btn-secondary, .sa-party-btn-neutral {
+    min-height: 48px;
+    padding: 8px 18px;
+    border-radius: var(--sa-party-radius-button);
+    border-width: 2px;
+    -unity-font-style: bold;
+    font-size: 16px;
+    transition-property: background-color, border-color;
+    transition-duration: 0.1s;
+}
+.sa-party-btn-primary {
+    background-color: var(--sa-party-amber);
+    color: var(--sa-party-ocean);
+    border-color: #E0A832;
+    border-bottom-width: 5px;
+    border-bottom-color: var(--sa-party-amber-bevel);
+}
+.sa-party-btn-primary:hover { background-color: var(--sa-party-amber-hover); }
+.sa-party-btn-primary:active { background-color: var(--sa-party-amber-pressed); border-bottom-width: 2px; }
+.sa-party-btn-primary:focus { border-color: var(--sa-party-ocean); }
+.sa-party-btn-secondary {
+    background-color: var(--sa-party-meadow);
+    color: var(--sa-party-highlight);
+    border-color: #6B9453;
+    border-bottom-width: 5px;
+    border-bottom-color: var(--sa-party-meadow-bevel);
+}
+.sa-party-btn-secondary:hover { background-color: var(--sa-party-meadow-hover); }
+.sa-party-btn-secondary:active { background-color: var(--sa-party-meadow-pressed); border-bottom-width: 2px; }
+.sa-party-btn-secondary:focus { border-color: var(--sa-party-ocean); }
+.sa-party-btn-neutral {
+    background-color: var(--sa-party-neutral);
+    color: var(--sa-party-ocean);
+    border-color: var(--sa-party-neutral-border);
+    border-bottom-width: 4px;
+    border-bottom-color: var(--sa-party-neutral-bevel);
+}
+.sa-party-btn-neutral:hover { background-color: var(--sa-party-neutral-hover); }
+.sa-party-btn-neutral:active { border-bottom-width: 2px; }
+.sa-party-btn-neutral:focus { border-color: var(--sa-party-ocean); }
+.sa-party-btn-primary:disabled, .sa-party-btn-secondary:disabled, .sa-party-btn-neutral:disabled {
+    background-color: #E6D8BE;
+    color: #7C8FA6;
+    border-color: #D5C5A7;
+    border-bottom-width: 3px;
+    border-bottom-color: #C7B596;
+    opacity: 0.85;
+}
+.sa-party-input .unity-text-field__input, .sa-party-input .unity-base-text-field__input {
+    background-color: var(--sa-party-highlight);
+    color: var(--sa-party-ocean);
+    border-width: 2px;
+    border-color: var(--sa-party-neutral-border);
+    border-radius: var(--sa-party-radius-input);
+    padding: 6px 12px;
+    --unity-cursor-color: #253D60;
+    --unity-selection-color: rgba(246, 196, 83, 0.42);
+}
+.sa-party-input .unity-text-field__input:focus, .sa-party-input .unity-base-text-field__input:focus {
+    background-color: #FFFFFF;
+    border-color: var(--sa-party-amber);
+}
+.sa-party-input.invalid .unity-text-field__input, .sa-party-input.invalid .unity-base-text-field__input {
+    border-color: var(--sa-party-coral);
+    background-color: #FFF6F4;
+}
+.sa-party-pill {
+    border-radius: var(--sa-radius-pill);
+    background-color: var(--sa-party-cream-panel);
+    color: var(--sa-party-ocean);
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    padding: 6px 14px;
+    -unity-font-style: bold;
+}
+.sa-party-badge {
+    border-radius: 10px;
+    background-color: var(--sa-party-neutral);
+    color: var(--sa-party-ocean-muted);
+    border-width: 1px;
+    border-color: var(--sa-party-neutral-border);
+    padding: 2px 8px;
+    font-size: 11px;
+    -unity-font-style: bold;
+}

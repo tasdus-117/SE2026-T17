@@ -12,7 +12,6 @@ namespace SmallArena.Client.UI
     {
         private ClientAccountRuntime runtime;
         private RectTransform artwork;
-        private Camera canvasCamera;
         private CanvasGroup menuGroup;
         private GameObject caption;
         private bool captionWasActive;
@@ -21,7 +20,6 @@ namespace SmallArena.Client.UI
         private VisualElement plate;
         private TextField nameField;
         private Label feedback;
-        private readonly Vector3[] corners = new Vector3[4];
         private CancellationTokenSource request;
         private int changed;
         private bool saving;
@@ -32,20 +30,17 @@ namespace SmallArena.Client.UI
             if (!ClientAccountRuntime.CanCreateAccountView) return;
             runtime = ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu();
             if (runtime == null) return;
-            foreach (var image in GetComponentsInChildren<UnityEngine.UI.RawImage>(true))
-                if (image.name == "CharacterArtwork") { artwork = image.rectTransform; break; }
+            artwork = FindAnchorTransform();
             if (artwork == null) return;
-            // Replace the decorative caption in the same space above the existing artwork.
-            var captionTransform = artwork.parent.Find("Caption");
+            var captionTransform = artwork.parent != null ? artwork.parent.Find("Caption") : null;
             if (captionTransform != null) { caption = captionTransform.gameObject; captionWasActive = caption.activeSelf; caption.SetActive(false); }
-            var canvas = artwork.GetComponentInParent<UnityEngine.Canvas>();
             menuGroup = GetComponent<CanvasGroup>();
-            canvasCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-            panel = new AccountPanelResources(800);
+            panel = new AccountPanelResources(800, scaleWithScreen: true);
             document = gameObject.AddComponent<UIDocument>(); document.panelSettings = panel.Settings;
             var root = document.rootVisualElement; root.pickingMode = PickingMode.Ignore;
             root.style.flexGrow = 1; root.style.unityFontDefinition = FontDefinition.FromSDFFont(panel.Font);
             root.AddToClassList("profile-root");
+            root.AddToClassList("party-profile");
             plate = new VisualElement { name = "CharacterNameplate" }; plate.AddToClassList("profile-nameplate"); root.Add(plate);
             nameField = new TextField("DISPLAY NAME") { name = "MainMenuDisplayName", maxLength = 96, tooltip = "2-24 characters. Press Enter or leave the field to save." };
             plate.Add(nameField);
@@ -82,17 +77,30 @@ namespace SmallArena.Client.UI
             if (!visible) { request?.Cancel(); return; }
             var root = document.rootVisualElement;
             if (root.panel == null) return;
-            artwork.GetWorldCorners(corners);
-            var bottomLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[0]);
-            var bottomRight = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[3]);
-            var bottom = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2((bottomLeft.x + bottomRight.x) * .5f, Screen.height - bottomLeft.y));
-            var width = Mathf.Clamp(bottomRight.x - bottomLeft.x - 24, 220f, 280f);
+            var rootW = root.layout.width;
+            var rootH = root.layout.height;
+            if (float.IsNaN(rootW) || rootW <= 1f || float.IsNaN(rootH) || rootH <= 1f) return;
+            var normCenterX = (artwork.anchorMin.x + artwork.anchorMax.x) * 0.5f;
+            var normTopY = 1f - artwork.anchorMax.y;
+            var width = Mathf.Clamp((artwork.anchorMax.x - artwork.anchorMin.x) * rootW, 280f, 380f);
             var height = plate.layout.height;
-            if (float.IsNaN(height) || height <= 0) height = 84;
-            var maxTop = Mathf.Max(8f, root.layout.height - height - 42f);
+            if (float.IsNaN(height) || height <= 0) height = 112f;
+            var maxLeft = Mathf.Max(12f, rootW - width - 16f);
+            var maxTop = Mathf.Max(12f, rootH - height - 16f);
             plate.style.width = width;
-            plate.style.left = bottom.x - width * .5f;
-            plate.style.top = Mathf.Clamp(bottom.y + 8f, 8f, maxTop);
+            plate.style.left = Mathf.Clamp(normCenterX * rootW - width * 0.5f, 12f, maxLeft);
+            plate.style.top = Mathf.Clamp(normTopY * rootH, 12f, maxTop);
+        }
+
+        private RectTransform FindAnchorTransform()
+        {
+            foreach (var rect in GetComponentsInChildren<RectTransform>(true))
+                if (rect.name == "NameplateAnchor") return rect;
+            foreach (var rect in GetComponentsInChildren<RectTransform>(true))
+                if (rect.name == "CharacterSpotlight") return rect;
+            foreach (var image in GetComponentsInChildren<UnityEngine.UI.RawImage>(true))
+                if (image.name == "CharacterArtwork") return image.rectTransform;
+            return null;
         }
         public async void Save()
         {
