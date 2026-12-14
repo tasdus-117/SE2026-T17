@@ -110,6 +110,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(input.TryReadAim(out var aimX, out var aimZ), Is.True);
             var aim = new Vector3(aimX, 0, aimZ).normalized;
             var targetPos = new Vector3(0f, (float)ArenaTerrain.Height(0, 0) + 1.05f, 0f);
+            ParkUnusedBots(1);
             Teleport(botHealth.gameObject, targetPos);
             botHealth.transform.rotation = Quaternion.LookRotation(aim); // Facing away -> Body hits (1 dmg each).
             MovePlayerTo(targetPos - aim * 1.2f);
@@ -222,6 +223,20 @@ namespace SmallArena.Tests.PlayMode
         {
             player.GetComponent<PlayerController>().enabled = false;
             Teleport(player, position);
+        }
+
+        private void ParkUnusedBots(params int[] activeSlots)
+        {
+            var island = ArenaTerrain.Islands[coordinator.ActiveIslandIndex];
+            var slot = 0;
+            for (var i = 1; i < coordinator.Combatants.Count; i++)
+            {
+                if (System.Array.IndexOf(activeSlots, i) >= 0) continue;
+                var x = (float)island.CenterX + (slot++ % 2 == 0 ? 6f : -6f);
+                var z = (float)island.CenterZ - 6f;
+                var y = (float)ArenaTerrain.Height(x, z) + 1.05f;
+                Teleport(coordinator.Combatants[i].Root, new Vector3(x, y, z));
+            }
         }
 
         private static void Teleport(GameObject entity, Vector3 position)

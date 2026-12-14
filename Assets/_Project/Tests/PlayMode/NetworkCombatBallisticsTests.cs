@@ -219,12 +219,22 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Live(); Arrange(); Place(target,shooter.transform.position+Vector3.forward*1.2f);
             Assert.That(shooter.ApplyCombatPickup(CombatPickupKind.Broom),Is.True);
+            yield return null;
             var combat=shooter.GetComponent<NetworkCombat>();
-            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
-            yield return Until(()=>shooter.Durability==11);
-            combat.RequestFacing(Vector3.right);combat.RequestThrow();yield return null;yield return null;
-            var socket=shooter.GetComponentInChildren<BeanVisual>().transform.Find("WeaponSocket");
-            Assert.That(Vector3.Dot(socket.forward,Vector3.forward),Is.GreaterThan(.6f));
+            var visual=shooter.GetComponentInChildren<BeanVisual>();
+            var savedCapture=Time.captureDeltaTime;
+            try
+            {
+                // Pin frame dt to 1/60s and check the captured character heading (visual.transform.forward)
+                // rather than the swinging WeaponSocket, whose Broom arc intentionally sweeps -65..+95 degrees.
+                Time.captureDeltaTime=1f/60f;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0,1);
+                yield return Until(()=>shooter.Durability==11);
+                combat.RequestFacing(Vector3.right);combat.RequestThrow();yield return null;yield return null;
+                Assert.That(visual.CombatPoseActive,Is.True);
+                Assert.That(Vector3.Dot(visual.transform.forward,Vector3.forward),Is.GreaterThan(.6f));
+            }
+            finally { Time.captureDeltaTime=savedCapture; }
             yield return Until(()=>target.CurrentHealth==6);
             Assert.That(shooter.Durability,Is.EqualTo(11));
         }
@@ -670,8 +680,9 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(combat.LastExecution.OriginZ, Is.EqualTo(origin.z));
                 Assert.That(target.CurrentHealth, Is.EqualTo(10));
                 Assert.That(confirmations, Is.Zero); Assert.That(impacts, Is.Zero);
-                Assert.That(combat.CooldownRemaining, Is.GreaterThan(0));
                 var ledger = lifecycle.Session.ByParticipant(shooter.ParticipantId);
+                Assert.That(ledger.Character.NextShotAtSeconds, Is.GreaterThan(combat.LastExecution.ServerTime),
+                    "Accepted ranged shot must record authoritative server cooldown.");
                 Assert.That(ledger.DamageDealt, Is.Zero);
                 var simulation = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
                     .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
@@ -794,11 +805,18 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(visual.GunVisible, Is.True);
             var weaponLabel = GameObject.Find("Weapon").GetComponent<RectTransform>();
             Assert.That(weaponLabel.position.y, Is.LessThan(Screen.height * .25f), "Weapon controls belong near the lower screen edge.");
-            shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
-            yield return Until(() => visual.CombatPoseActive);
-            yield return new WaitForSeconds(1.05f); shooter.GetComponent<NetworkCombat>().RequestThrow();
-            yield return Until(() => !shooter.OwnsRangedWeapon); yield return null;
-            Assert.That(visual.GunVisible, Is.False); Assert.That(visual.CombatPoseActive, Is.True);
+            var savedCapture = Time.captureDeltaTime;
+            try
+            {
+                // Pin frame dt to 1/60s so a >0.26s GC/frame spike cannot skip the FishGun CombatPoseActive window.
+                Time.captureDeltaTime = 1f / 60f;
+                shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1);
+                yield return Until(() => visual.CombatPoseActive);
+                yield return new WaitForSeconds(1.05f); shooter.GetComponent<NetworkCombat>().RequestThrow();
+                yield return Until(() => !shooter.OwnsRangedWeapon); yield return null;
+                Assert.That(visual.GunVisible, Is.False); Assert.That(visual.CombatPoseActive, Is.True);
+            }
+            finally { Time.captureDeltaTime = savedCapture; }
         }
         [UnityTest] public IEnumerator WallBlocksDamageButConsumesExactlyOneRoundAndCooldown()
         {
@@ -808,7 +826,9 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => shooter.GetComponent<NetworkShotIntentAdapter>().CanSubmit);
             shooter.GetComponent<NetworkShotIntentAdapter>().SubmitAim(0, 1); yield return Until(() => confirmed.HasValue);
             Assert.That(confirmed.Value.Outcome, Is.EqualTo(HitOutcome.BlockedByObstacle)); Assert.That(target.CurrentHealth, Is.EqualTo(10));
-            Assert.That(shooter.Ammunition, Is.EqualTo(11)); Assert.That(shooter.GetComponent<NetworkCombat>().CooldownRemaining, Is.GreaterThan(0));
+            var blockedCombat = shooter.GetComponent<NetworkCombat>();
+            Assert.That(shooter.Ammunition, Is.EqualTo(11));
+            Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).Character.NextShotAtSeconds, Is.GreaterThan(blockedCombat.LastExecution.ServerTime));
             Assert.That(lifecycle.Session.ByParticipant(shooter.ParticipantId).DamageDealt, Is.Zero); Object.Destroy(wall);
         }
         [UnityTest] public IEnumerator BuffedEliminationAwardsActualDamageAndDistinctKillFeedback()
