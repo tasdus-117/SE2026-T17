@@ -12,7 +12,7 @@ namespace SmallArena.Client.UI
         public PanelSettings Settings { get; }
         public FontAsset Font { get; }
         private readonly PanelTextSettings textSettings;
-        public AccountPanelResources(int sortingOrder)
+        public AccountPanelResources(int sortingOrder, bool scaleWithScreen = false)
         {
             if (!ClientAccountRuntime.CanCreateAccountView) throw new InvalidOperationException("Account visuals require a graphical client.");
             var theme = Resources.Load<ThemeStyleSheet>("UI/AccountTheme");
@@ -24,7 +24,18 @@ namespace SmallArena.Client.UI
             textSettings = CreateTextSettings(Font);
             Settings = ScriptableObject.CreateInstance<PanelSettings>();
             Settings.themeStyleSheet = theme; Settings.textSettings = textSettings;
-            Settings.sortingOrder = sortingOrder; Settings.scaleMode = PanelScaleMode.ConstantPixelSize;
+            Settings.sortingOrder = sortingOrder;
+            if (scaleWithScreen)
+            {
+                Settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+                Settings.referenceResolution = new Vector2Int(1920, 1080);
+                Settings.screenMatchMode = PanelScreenMatchMode.MatchWidthOrHeight;
+                Settings.match = 0.5f;
+            }
+            else
+            {
+                Settings.scaleMode = PanelScaleMode.ConstantPixelSize;
+            }
         }
         private static PanelTextSettings CreateTextSettings(FontAsset font)
         {

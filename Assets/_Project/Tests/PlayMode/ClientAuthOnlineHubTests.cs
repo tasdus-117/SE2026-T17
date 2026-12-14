@@ -450,28 +450,28 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(user.parent.ElementAt(user.parent.IndexOf(user) + 1), Is.SameAs(userError));
                     Assert.That(password.parent.ElementAt(password.parent.IndexOf(password) + 1), Is.SameAs(passwordError));
                     Assert.That(button.enabledSelf, Is.False); yield return null;
-                    Assert.That(button.resolvedStyle.opacity, Is.EqualTo(.45f).Within(.01f));
+                    Assert.That(button.resolvedStyle.opacity, Is.EqualTo(.85f).Within(.01f));
                     user.value = "ab"; password.Focus(); password.value = "short";
                     Assert.That(userError.text, Is.Empty, "Login must not show registration syntax errors.");
                     Assert.That(button.enabledSelf, Is.True, "Login readiness is nonempty credentials, not registration's minimum length.");
                     yield return new WaitForSecondsRealtime(.2f);
                     Assert.That(button.resolvedStyle.opacity, Is.EqualTo(1));
-                    Assert.That(button.resolvedStyle.backgroundColor, Is.EqualTo((Color)new Color32(237, 118, 87, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
-                    Assert.That(button.resolvedStyle.color.r, Is.LessThan(.2f), "SA-UI uses dark text on bright primary actions.");
+                    Assert.That(button.resolvedStyle.backgroundColor, Is.EqualTo((Color)new Color32(246, 196, 83, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
+                    Assert.That(button.resolvedStyle.color.r, Is.LessThan(.2f), "AuthMenu uses Deep Ocean text on its amber primary action.");
                     accountView.SelectMode(true); password.value = "x";
                     Assert.That(button.enabledSelf, Is.False); Assert.That(passwordError.text, Does.Contain("1/15"));
                     user.value = "bad!"; password.value = new string('x', 15);
                     Assert.That(userError.text, Is.Not.Empty); Assert.That(button.enabledSelf, Is.False);
                     yield return null;
-                    Assert.That(userError.resolvedStyle.fontSize, Is.EqualTo(11));
+                    Assert.That(userError.resolvedStyle.fontSize, Is.EqualTo(14));
                     var border = user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor;
-                    Assert.That(border, Is.EqualTo((Color)new Color32(239, 100, 100, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
+                    Assert.That(border, Is.EqualTo((Color)new Color32(223, 112, 97, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
                     user.Focus(); yield return null;
                     Assert.That(user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor,
-                        Is.EqualTo((Color)new Color32(239, 100, 100, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
+                        Is.EqualTo((Color)new Color32(223, 112, 97, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
                     password.Focus(); yield return null;
                     Assert.That(user.Q<VisualElement>(className: "unity-text-field__input").resolvedStyle.borderTopColor,
-                        Is.EqualTo((Color)new Color32(239, 100, 100, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
+                        Is.EqualTo((Color)new Color32(223, 112, 97, 255)).Using(UnityEngine.TestTools.Utils.ColorEqualityComparer.Instance));
                     user.value = "player"; Assert.That(userError.text, Is.Empty); Assert.That(button.enabledSelf, Is.True);
                     password.value = new string('x', 129); Assert.That(passwordError.text, Does.Contain("129/128")); Assert.That(button.enabledSelf, Is.False);
                     password.value = new string('x', 15); Assert.That(passwordError.text, Is.Empty); Assert.That(button.enabledSelf, Is.True);
@@ -695,33 +695,50 @@ namespace SmallArena.Tests.PlayMode
                         Assert.That(root.Q<TextField>("AuthPassword").label, Is.EqualTo("Password"));
                         foreach (var size in new[] { new Vector2(1280,720), new Vector2(1920,1080), new Vector2(1024,576), new Vector2(1280,420) })
                         {
-                            root.style.width = size.x; root.style.height = size.y;
-                            yield return null; yield return null; yield return null;
-                            var left = root.Q<ScrollView>("AuthPanel"); var stage = root.Q<VisualElement>("AuthShowcase");
-                            Assert.That(left.worldBound.width, Is.EqualTo(460).Within(1));
-                            Assert.That(left.worldBound.center.x, Is.EqualTo(root.worldBound.center.x).Within(2));
-                            Assert.That(stage.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
-                            Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").worldBound.xMax, Is.LessThanOrEqualTo(left.worldBound.xMax));
-                            Assert.That(left.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin));
-                            Assert.That(left.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
-                            if (size.y >= 720)
+                            var settings = accountView.GetComponent<UIDocument>().panelSettings;
+                            var previousTarget = settings.targetTexture;
+                            var target = new RenderTexture((int)size.x, (int)size.y, 0);
+                            target.Create(); settings.targetTexture = target;
+                            try
                             {
-                                Assert.That(left.verticalScroller.highValue, Is.LessThanOrEqualTo(1), "All form controls fit at 720p/1080p.");
-                                Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthGuest").worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax));
+                                // Drive actual pixel resolution; overriding virtual root size bypasses ScaleWithScreenSize.
+                                root.style.width = StyleKeyword.Auto; root.style.height = StyleKeyword.Auto;
+                                yield return null; yield return null; yield return null;
+                                var left = root.Q<ScrollView>("AuthPanel"); var stage = root.Q<VisualElement>("AuthShowcase");
+                                Assert.That(root.ClassListContains("auth-redesign"), Is.True);
+                                Assert.That(left.resolvedStyle.maxWidth.value, Is.EqualTo(610));
+                                Assert.That(left.worldBound.width, Is.EqualTo(610).Within(2), "Allow one physical pixel of panel-scale snapping.");
+                                Assert.That(left.worldBound.center.x, Is.LessThan(root.worldBound.center.x));
+                                Assert.That(stage.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                                Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").worldBound.xMax, Is.LessThanOrEqualTo(left.worldBound.xMax));
+                                Assert.That(left.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin));
+                                Assert.That(left.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
+                                if (size.y >= 720)
+                                {
+                                    Assert.That(left.verticalScroller.highValue, Is.LessThanOrEqualTo(1), "All form controls fit at 720p/1080p.");
+                                    Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthGuest").worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax));
+                                }
+                                if (size.y == 420)
+                                {
+                                    var scroller = left.verticalScroller;
+                                    Assert.That(scroller.highValue, Is.GreaterThan(0));
+                                    var pixelsPerPoint = size.x / root.worldBound.width;
+                                    var snappedWidth = Mathf.Round(6 * pixelsPerPoint) / pixelsPerPoint;
+                                    Assert.That(scroller.resolvedStyle.width, Is.EqualTo(snappedWidth).Within(.1f), "Six logical units snap to physical pixels under panel scaling.");
+                                    Assert.That(scroller.Q<VisualElement>("unity-low-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                                    Assert.That(scroller.Q<VisualElement>("unity-high-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                                    var dragger = scroller.Q<VisualElement>("unity-dragger");
+                                    Assert.That(dragger.resolvedStyle.backgroundColor.a, Is.EqualTo(.35f).Within(.01f));
+                                    Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(8).Within(.1f));
+                                    var guest = root.Q<UnityEngine.UIElements.Button>("AuthGuest"); left.ScrollTo(guest); yield return null;
+                                    Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
+                                    left.scrollOffset = Vector2.zero;
+                                }
                             }
-                            if (size.y == 420)
+                            finally
                             {
-                                var scroller = left.verticalScroller;
-                                Assert.That(scroller.highValue, Is.GreaterThan(0));
-                                Assert.That(scroller.resolvedStyle.width, Is.EqualTo(6).Within(.1f));
-                                Assert.That(scroller.Q<VisualElement>("unity-low-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
-                                Assert.That(scroller.Q<VisualElement>("unity-high-button").resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
-                                var dragger = scroller.Q<VisualElement>("unity-dragger");
-                                Assert.That(dragger.resolvedStyle.backgroundColor.a, Is.EqualTo(.35f).Within(.01f));
-                                Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(8).Within(.1f));
-                                var guest = root.Q<UnityEngine.UIElements.Button>("AuthGuest"); left.ScrollTo(guest); yield return null;
-                                Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
-                                left.scrollOffset = Vector2.zero;
+                                settings.targetTexture = previousTarget;
+                                target.Release(); Object.Destroy(target);
                             }
                         }
                         root.style.width = StyleKeyword.Null; root.style.height = StyleKeyword.Null;
@@ -729,8 +746,8 @@ namespace SmallArena.Tests.PlayMode
                         yield return null; yield return null;
                         var input = passphrase.Q<VisualElement>(className: "unity-text-field__input");
                         var color = input.resolvedStyle.color; var surface = input.resolvedStyle.backgroundColor;
-                        Assert.That(color.r > .9f && color.g > .9f && color.b > .9f, Is.True);
-                        Assert.That(surface.r < .2f && surface.g < .25f && surface.b < .35f, Is.True);
+                        Assert.That(color.r < .2f && color.g < .3f && color.b < .45f, Is.True, "Deep Ocean input text must stay dark.");
+                        Assert.That(surface.r > .9f && surface.g > .9f && surface.b > .9f, Is.True, "Input surface must stay light.");
                         Assert.That(passphrase.isPasswordField, Is.True);
                         using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) passphrase.SendEvent(enter);
                         Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").enabledSelf, Is.False);
