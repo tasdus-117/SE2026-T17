@@ -574,32 +574,42 @@ build/test/license trên Actions; không gán kết quả lịch sử thành lư
   Cập nhật danh mục tường minh bằng `./tools/Update-UnityTestInventory.ps1` (mặc định từ chối
   giảm số lượng test nếu không truyền `-AllowRemovals`).
 - **Tự kiểm tra negative-path (`tools/Test-AssertUnityTestResults.ps1`):** Mở rộng lên
-  **67 ca** kiểm chứng XML thiếu/rỗng/hỏng/DTD, stale timestamp, thiếu test trong inventory,
-  test mới chưa khai báo (`-RequireExactInventory`), inventory hỏng/thiếu, và shard trùng/thiếu.
+  **69 ca** kiểm chứng XML thiếu/rỗng/hỏng/DTD, stale timestamp, thiếu test trong inventory,
+  test mới chưa khai báo (`-RequireExactInventory`), inventory hỏng/thiếu, shard trùng/thiếu,
+  và xác nhận `Update-UnityTestInventory.ps1` từ chối tráo test xóa/thêm cùng tổng số lượng
+  cũng như từ chối XML có project skip (**69/69 PASS**).
 
 ### Tối ưu hiệu năng & phân tách Workload
 
 - **Tách song song trên `windows-2022` (không đưa lại Linux cross-build OOM exit 137):**
-  - `unity-editmode`: chạy native `EditMode` (`547` ca project), kiểm exact inventory, chạy
+  - `unity-editmode`: chạy native `editmode` (`547` ca project), kiểm exact inventory, chạy
     gộp 4 gate trong Editor qua 1 container duy nhất (`Invoke-UnityCIGate.ps1 -Gate All`), rồi
     build & đóng gói Windows x64 Mono.
-  - `unity-playmode` (`shard: [1, 2]`): chạy song song 2 shard PlayMode phân tách tuyệt đối
-    bằng `tools/Get-UnityPlayModeShardFilter.ps1` (neo regex `^<escaped>\.`), dùng
-    `actions/cache/restore` chỉ đọc để tránh tranh chấp ghi cache.
+  - `unity-playmode` (`shard: [1, 2]`): chạy song song 2 shard `playmode` phân tách tuyệt đối
+    bằng `tools/Get-UnityPlayModeShardFilter.ps1` (neo regex `^<escaped>\.` + trọng số LPT theo
+    thời lượng đo thực tế của 8 fixture nặng nhất, cân bằng `332,2s` vs `344,0s`, chênh `11,9s`),
+    dùng `actions/cache/restore` chỉ đọc để tránh tranh chấp ghi cache.
   - `quality` (`CI Quality Gate`): tải 2 artifact XML shard (~50 KB) trên `ubuntu-24.04` và
     kiểm hợp nhất 100% `819` ca project PlayMode khớp `tools/unity-test-inventory.json`.
 - **Workflow chẩn đoán tách biệt (`.github/workflows/unity-ci-diagnostics.yml`):** Chạy
   `workflow_dispatch` hoặc lịch Chủ nhật hằng tuần cho cold-cache / stress test mà không làm
   chậm PR CI.
 
-### Khắc phục Determinism (PR #102 & latent flakes)
+### Khắc phục Determinism & Bằng chứng Kiểm chứng Cục bộ (đã đo vs ước tính)
 
-- `OfflineFiveIslandBotTests.cs`: thiết lập kịch bản rượt đuổi tường minh trước khi hết pha
-  chuẩn bị trong `StageWeaponSpawns_MatchPerIslandRules_AndBotsActAndPickUpOnIsland2` và
-  thêm `ParkUnusedBots` cho 3 ca còn lại trên Đảo 4.
-- `VictoryFlowTests.cs`: thêm `ParkUnusedBots(1)` trong `Slaps_EliminateBot_CreditKillsAndScore_AndRespawnBotAfter4s`.
-- `NetworkCombatBallisticsTests.cs`: cố định `Time.captureDeltaTime = 1f / 60f` (khôi phục
-  trong `finally`) cho 2 ca kiểm pose `BeanVisual` (`ExpressiveAcceptedBroomKeepsCapturedHeadingWhenThrowAimChanges`,
-  `AcceptedShotShowsGunAndRemoteDrivenPoseAndThrowHidesGun`) để tránh GC spike `> 0,25s` làm
-  trượt khung pose, và kiểm trực tiếp `NextShotAtSeconds > LastExecution.ServerTime` thay cho
-  `CooldownRemaining > 0` vốn nhạy cảm với trễ wall-clock `NetworkTime.time`.
+- **Bằng chứng thực nghiệm PR #102 (20 lượt mẫu đo cũ):** 2/20 lượt (10%) có `netDisp <= 0,30m`
+  (`iter=0`: bot1 chết chờ hồi sinh `netDisp=0,0000m`; `iter=15`: bot1 đi tổng quãng đường
+  `1,3032m` nhưng dịch chuyển tịnh còn `0,2000m` do strafe cận chiến) — khẳng định lỗi thiết kế test.
+- **Stress-test mục tiêu (200/200 PASS, 0 lỗi):**
+  - `OfflineFiveIslandBotTests.StageWeaponSpawns_MatchPerIslandRules_AndBotsActAndPickUpOnIsland2`: **100/100 PASS**.
+  - `VictoryFlowTests.Slaps_EliminateBot_CreditKillsAndScore_AndRespawnBotAfter4s`: **25/25 PASS**.
+  - `NetworkCombatBallisticsTests` (3 ca đã vá: `ExpressiveAcceptedBroomKeepsCapturedHeadingWhenThrowAimChanges` kiểm `visual.transform.forward` + `CombatPoseActive` với `captureDeltaTime = 1/60s`, `FR204_ElapsedClockCannotSkipFinalRangeSweep` kiểm `NextShotAtSeconds > ServerTime`, `AcceptedShotShowsGunAndRemoteDrivenPoseAndThrowHidesGun` cố định `captureDeltaTime = 1/60s`): **75/75 PASS**.
+- **5 lượt full PlayMode liên tiếp (trên cây mã nguồn ứng viên bất biến):**
+  - Run 1/5: `776,6s` (XML `709,1s`, seed `1134488993`) — `823 total / 821 passed / 819 projectPassed / 0 failed` (**exact inventory PASS**).
+  - Run 2/5: `745,9s` (XML `711,1s`, seed `1019697559`) — `823 total / 821 passed / 819 projectPassed / 0 failed` (**exact inventory PASS**).
+  - Run 3/5: `743,1s` (XML `713,4s`, seed `1579530872`) — `823 total / 821 passed / 819 projectPassed / 0 failed` (**exact inventory PASS**).
+  - Run 4/5: `712,6s` (XML `691,3s`, seed `310417466`) — `823 total / 821 passed / 819 projectPassed / 0 failed` (**exact inventory PASS**).
+  - Run 5/5: `707,6s` (XML `687,1s`, seed `1133069981`) — `823 total / 821 passed / 819 projectPassed / 0 failed` (**exact inventory PASS**).
+- **Giới hạn & ước tính chưa xác minh trên remote:**
+  - Go `go test -count=2 ./...` đạt 4/4 package cục bộ; `go test -race` không khả dụng trên Windows host này do lỗi DLL relocation / `0xc0000139` của `TDM-GCC-64` (sẽ xác minh trên `ubuntu-24.04` của GitHub Actions).
+  - Thời lượng tường-đồng-hồ GitHub Actions dự kiến ~17–18 phút (so với baseline 33–35,5 phút) là **ước tính** từ phép đo sharding cục bộ; cần xác nhận bằng 3 lượt chạy thật trên GitHub Actions sau khi mở PR.
