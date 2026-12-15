@@ -33,9 +33,9 @@ JSON camelCase; request tối đa 8192 byte; lỗi `{"code":"..."}`. Room ID là
 | POST /v1/rooms/{roomId}/heartbeat | Bearer | Count/state + refresh TTL, trả pending assignment |
 | POST /v1/rooms/{roomId}/allocation-ack | Bearer | ACK `ownerKeyVerifier` sau khi server arm lease |
 | DELETE /v1/rooms/{roomId} | Bearer | Unpublish khi drain |
-| GET /v1/rooms | Public | `{rooms:[...]}`, tối đa 64, sorted RoomCode |
-| GET /v1/rooms/code/{roomCode} | Public | Lookup không phân biệt hoa/thường; 404 nếu mất/hết TTL |
-| POST /v1/rooms/allocate | User Bearer | Body `{"protocolVersion":5}`, reserve idle server atomically; optional `Idempotency-Key` |
+| GET /v1/rooms | Public | `{rooms:[...]}`, chỉ phòng `visibility: "public"` hợp lệ, tối đa 64, sorted RoomCode |
+| GET /v1/rooms/code/{roomCode} | Public (rate-limited 30/IP/phút) | Lookup chính xác cho cả phòng Public và Private không phân biệt hoa/thường; 404 nếu mất/hết TTL; 429 `rate_limited` nếu vượt ngưỡng |
+| POST /v1/rooms/allocate | User Bearer | Body `{"protocolVersion":5,"visibility":"public"|"private","roomName":"..."}` (`visibility` mặc định `"public"`, `roomName` tùy chọn 1–32 ký tự); reserve idle server atomically; optional `Idempotency-Key` |
 | POST /v1/rooms/{roomId}/tickets | User Bearer | Body `{"protocolVersion":5}`, ticket cho joiner |
 | POST /v1/internal/tickets/consume | Management Bearer | Atomically consume ticket và trả verified identity |
 
@@ -118,6 +118,14 @@ Xem [README gốc](../../README.md) và [Security ADR](../../docs/architecture/m
 - Public/LAN client Directory URL phải HTTPS; HTTP chỉ loopback dev. Backend Go không tự terminate TLS.
 - Non-loopback `ROOM_DIRECTORY_ADDR` yêu cầu `ROOM_DIRECTORY_TRUSTED_PROXIES` (comma-separated exact IP/CIDR, cấm `/0`) và `ROOM_DIRECTORY_AUTH_TOKEN`; lỗi cấu hình được từ chối trước khi mở DB/listener.
 - Proxy phải overwrite `X-Forwarded-Proto: https` và `X-Forwarded-For: <single client IP>`. Chỉ peer thuộc allowlist được tin; duplicate/comma chains bị từ chối. Client IP đã xác minh cấp cho rate limiter; header từ peer khác không đổi identity.
+
+## M6-UI-04-R02 — Online Room Visibility (Public / Private)
+
+- `Room` và `Assignment` bổ sung metadata tương thích ngược `visibility` (`"public"` mặc định khi bỏ trống, hoặc `"private"`) và tùy chọn `roomName` (1–32 ký tự in được). Không tăng `protocolVersion` (giữ `5`), `RoomOwnerClaim` (giữ `2`), hay `ReconnectProtocol.Version` (giữ `11`).
+- `GET /v1/rooms` chỉ trả phòng `public` hợp lệ (`visible`); phòng `private` không bao giờ xuất hiện trong danh sách công khai hoặc cache danh sách phía client.
+- `GET /v1/rooms/code/{roomCode}` phân giải chính xác theo mã 6 ký tự cho cả phòng `public` và `private` đang hoạt động, kèm giới hạn tốc độ 30 yêu cầu/IP/phút (`429 rate_limited` + `Retry-After`) để chống dò mã. Admission thực sự vẫn bắt buộc user Bearer tại `POST /v1/rooms/{roomId}/tickets` và management Bearer tại `POST /v1/internal/tickets/consume`.
+- Khi phòng trống và được thu hồi (`clearRoomLocked` / `ResetDedicatedRoomIdentity`), `visibility` tự đặt lại `"public"` và khôi phục `roomName` mặc định của dedicated server.
+- **Giới hạn bảo mật:** Private room là phòng unlisted truy cập qua mã 6 ký tự (CSPRNG 32^6 ≈ 1,07 tỷ mã) kết hợp xác thực tài khoản và rate limiting, không phải cơ chế mật khẩu riêng hay ACL danh sách mời; việc che mã `******` trên UI Lobby chỉ là che hiển thị cục bộ (presentation privacy).
 - Host-local deployment: bind `127.0.0.1:18080`, allowlist `127.0.0.1/32,::1/128`; HTTPS frontend chuyển private HTTP upstream. Container deployment phải set bind và proxy allowlist rõ ràng, không publish port8080 ra public. Upstream off-host cần TLS/mTLS/tunnel.
 - `/healthz` cho phép private HTTP readiness; auth và internal calls không đi qua insecure public HTTP. Internal bearer luôn bắt buộc kể cả local. `nosniff`, `no-store`, CSP và referrer policy áp dụng cả lỗi; HSTS trên HTTPS/trusted proxy.
 - Không đặt password/token thật vào log, URL hoặc commit. Xem [SEC-ADR-02 và M6 contract](../../docs/architecture/m5-4-security-auth-adr.md). Encrypted KCP/server identity và VPS/WAN acceptance vẫn là release blockers M6.

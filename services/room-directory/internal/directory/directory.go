@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type Room struct {
 	CurrentPlayers  int    `json:"currentPlayers"`
 	MaxPlayers      int    `json:"maxPlayers"`
 	State           string `json:"state"`
+	Visibility      string `json:"visibility,omitempty"`
 	ProtocolVersion int    `json:"protocolVersion"`
 }
 type Registration struct {
@@ -55,6 +57,8 @@ type Assignment struct {
 	Allocated            bool   `json:"allocated"`
 	OwnerKeyVerifier     string `json:"ownerKeyVerifier,omitempty"`
 	LeaseExpiresAtUTC    int64  `json:"leaseExpiresAtUtc,omitempty"`
+	Visibility           string `json:"visibility,omitempty"`
+	RoomName             string `json:"roomName,omitempty"`
 }
 type Allocation struct {
 	Room
@@ -74,8 +78,13 @@ type lease struct {
 	ticketHash     [32]byte
 	retryTicket    []byte
 }
+type resolveBucket struct {
+	count   int
+	expires time.Time
+}
 type record struct {
 	room              Room
+	defaultRoomName   string
 	seen              time.Time
 	ownerPending      bool
 	lease             *lease
@@ -94,6 +103,7 @@ type Registry struct {
 	tickets        map[[32]byte]*ticket
 	quotas         map[string]string
 	retries        map[retryKey]retryAllocation
+	resolveLimits  map[string]resolveBucket
 	nextGeneration uint64
 	retryCipher    cipher.AEAD
 }
@@ -109,7 +119,7 @@ func New(token string, now func() time.Time, ttl, ackWait time.Duration, users .
 		ackWait = 8 * time.Second
 	}
 	s := &Registry{rooms: make(map[string]*record), now: now, ttl: ttl, ackWait: ackWait, tokenHash: sha256.Sum256([]byte(token)), auth: token != "",
-		tickets: make(map[[32]byte]*ticket), quotas: make(map[string]string), retries: make(map[retryKey]retryAllocation)}
+		tickets: make(map[[32]byte]*ticket), quotas: make(map[string]string), retries: make(map[retryKey]retryAllocation), resolveLimits: make(map[string]resolveBucket)}
 	if len(users) > 0 {
 		s.usersAuth = users[0]
 	}
@@ -131,8 +141,22 @@ func validVerifier(v string) bool { b, e := hex.DecodeString(v); return e == nil
 func validState(s string) bool {
 	return s == "Idle" || s == "Starting" || s == "WaitingForPlayers" || s == "Countdown" || s == "InProgress" || s == "Ended" || s == "Draining"
 }
+func normalizeVisibility(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "public":
+		return "public", true
+	case "private":
+		return "private", true
+	default:
+		return "", false
+	}
+}
+func validCustomRoomName(name string) bool {
+	return len(name) > 0 && len(name) <= 32 && !strings.ContainsAny(name, "\r\n\x00\t")
+}
 func validRoom(r Room) bool {
-	return validID(r.RoomID) && validCode(r.RoomCode) && len(r.RoomName) > 0 && len(r.RoomName) <= 64 && !strings.ContainsAny(r.RoomName, "\r\n\x00") && len(r.Host) > 0 && len(r.Host) <= 253 && !strings.ContainsAny(r.Host, "/:?#@ \r\n") && r.Port > 0 && r.Port <= 65535 && r.MaxPlayers == 4 && r.CurrentPlayers >= 0 && r.CurrentPlayers <= 4 && validState(r.State)
+	_, visOk := normalizeVisibility(r.Visibility)
+	return visOk && validID(r.RoomID) && validCode(r.RoomCode) && len(r.RoomName) > 0 && len(r.RoomName) <= 64 && !strings.ContainsAny(r.RoomName, "\r\n\x00") && len(r.Host) > 0 && len(r.Host) <= 253 && !strings.ContainsAny(r.Host, "/:?#@ \r\n") && r.Port > 0 && r.Port <= 65535 && r.MaxPlayers == 4 && r.CurrentPlayers >= 0 && r.CurrentPlayers <= 4 && validState(r.State)
 }
 func (s *Registry) pruneLocked() {
 	now := s.now()
@@ -159,6 +183,11 @@ func (s *Registry) pruneLocked() {
 	for key, r := range s.retries {
 		if !now.Before(r.expires) {
 			delete(s.retries, key)
+		}
+	}
+	for ip, b := range s.resolveLimits {
+		if !now.Before(b.expires) {
+			delete(s.resolveLimits, ip)
 		}
 	}
 }
@@ -241,6 +270,7 @@ func (s *Registry) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_request")
 		return
 	}
+	body.Room.Visibility, _ = normalizeVisibility(body.Room.Visibility)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked()
@@ -255,6 +285,12 @@ func (s *Registry) register(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "room_identity_mismatch")
 			return
 		}
+		if old.lease != nil || len(old.users) > 0 {
+			body.Room.Visibility = old.room.Visibility
+			body.Room.RoomName = old.room.RoomName
+		} else {
+			old.defaultRoomName = body.Room.RoomName
+		}
 		old.room = body.Room
 		old.seen = s.now()
 		old.ownerPending = body.OwnerPending
@@ -263,7 +299,7 @@ func (s *Registry) register(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "registry_full")
 			return
 		}
-		s.rooms[body.RoomID] = &record{room: body.Room, seen: s.now(), ownerPending: body.OwnerPending, users: make(map[string]Principal)}
+		s.rooms[body.RoomID] = &record{room: body.Room, defaultRoomName: body.Room.RoomName, seen: s.now(), ownerPending: body.OwnerPending, users: make(map[string]Principal)}
 	}
 	write(w, 200, map[string]bool{"registered": true})
 }
@@ -317,7 +353,7 @@ func (s *Registry) heartbeat(w http.ResponseWriter, r *http.Request) {
 			room.lease = nil
 		}
 		if !l.claimed {
-			assignment = Assignment{Allocated: true, OwnerKeyVerifier: l.verifier, LeaseExpiresAtUTC: l.expires.UnixMilli(), AllocationGeneration: room.generation}
+			assignment = Assignment{Allocated: true, OwnerKeyVerifier: l.verifier, LeaseExpiresAtUTC: l.expires.UnixMilli(), AllocationGeneration: room.generation, Visibility: room.room.Visibility, RoomName: room.room.RoomName}
 		}
 	}
 	if (body.State == "Idle" || body.State == "WaitingForPlayers") && body.CurrentPlayers == 0 && !body.OwnerPending && room.lease == nil {
@@ -359,8 +395,38 @@ func (s *Registry) remove(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	w.WriteHeader(204)
 }
-func visible(r *record) bool {
+func isPublicRoom(r *record) bool {
+	return r.room.Visibility == "" || r.room.Visibility == "public"
+}
+func joinable(r *record) bool {
 	return r.room.State == "WaitingForPlayers" && r.room.CurrentPlayers > 0 && r.room.CurrentPlayers < 4 && !r.ownerPending && (r.lease == nil || r.lease.acked)
+}
+func visible(r *record) bool {
+	return isPublicRoom(r) && joinable(r)
+}
+func (s *Registry) allowResolveLocked(remoteAddr string) time.Duration {
+	ip := remoteAddr
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil && host != "" {
+		ip = host
+	}
+	now := s.now()
+	b, exists := s.resolveLimits[ip]
+	if exists && !now.Before(b.expires) {
+		delete(s.resolveLimits, ip)
+		b, exists = resolveBucket{}, false
+	}
+	if !exists && len(s.resolveLimits) >= 4096 {
+		return time.Minute
+	}
+	if b.count >= 30 {
+		return b.expires.Sub(now)
+	}
+	if b.count == 0 {
+		b.expires = now.Add(time.Minute)
+	}
+	b.count++
+	s.resolveLimits[ip] = b
+	return 0
 }
 func (s *Registry) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
@@ -389,6 +455,11 @@ func (s *Registry) resolve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked()
+	if wait := s.allowResolveLocked(r.RemoteAddr); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait.Seconds())+1)))
+		fail(w, 429, "rate_limited")
+		return
+	}
 	for _, v := range s.rooms {
 		if v.room.RoomCode == code {
 			if v.room.ProtocolVersion != 5 {
@@ -403,7 +474,7 @@ func (s *Registry) resolve(w http.ResponseWriter, r *http.Request) {
 				fail(w, 409, "room_full")
 				return
 			}
-			if !visible(v) {
+			if !joinable(v) {
 				break
 			}
 			write(w, 200, v.room)

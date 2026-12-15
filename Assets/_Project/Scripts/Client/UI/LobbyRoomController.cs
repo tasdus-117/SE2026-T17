@@ -139,6 +139,7 @@ namespace SmallArena.Client.UI
             wasConnecting = NetworkClient.active && manager.CurrentRoom.Phase == LobbyPhase.Offline;
             view.SetOnlineSession(manager.ActiveSessionMode == SmallArena.Domain.RoomSessionMode.Online);
             view.SetRoomVisibility(manager.IsRoomPublic);
+            view.SetRoomName(manager.CurrentRoomName);
             view.Render(manager.CurrentRoom, wasConnecting, manager.ConnectionStatus);
             if (hub != null)
             {

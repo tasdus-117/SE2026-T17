@@ -45,7 +45,8 @@ namespace SmallArena.Domain
     [Serializable] public sealed class DisplayNameRequest { public string displayName; }
     [Serializable] public sealed class DisplayNameResponse { public string userId, username, displayName; }
     [Serializable] public sealed class AuthErrorDto { public string error, code; }
-    [Serializable] public sealed class DirectoryProtocolRequest { public int protocolVersion = 5; }
+    [Serializable] public class DirectoryProtocolRequest { public int protocolVersion = 5; }
+    [Serializable] public sealed class DirectoryAllocateRequest : DirectoryProtocolRequest { public string visibility = "public"; public string roomName = ""; }
     [Serializable] public sealed class DirectoryTicketDto { public string ticket; public int expiresInSeconds; public ulong allocationGeneration; public DirectoryRoomDto room; }
 
     /// <summary>Pure-C# session/request policy; engine adapters supply HTTP and JSON. No credential persistence.</summary>

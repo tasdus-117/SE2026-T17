@@ -82,6 +82,10 @@ func (s *Registry) clearRoomLocked(room *record) {
 	room.users = make(map[string]Principal)
 	room.admissionReceipts = nil
 	room.lease = nil
+	room.room.Visibility = "public"
+	if room.defaultRoomName != "" {
+		room.room.RoomName = room.defaultRoomName
+	}
 }
 func (s *Registry) releasePendingQuotaLocked(t *ticket) {
 	room := s.rooms[t.roomID]

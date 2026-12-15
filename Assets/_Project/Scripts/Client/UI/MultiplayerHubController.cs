@@ -127,7 +127,7 @@ namespace SmallArena.Client.UI
             if (!AuthorizeOnline()) return;
             if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(roomName, isPublic);
         }
-        private void JoinCode() { if (!AuthorizeOnline()) return; if (!OnlineSelected || port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
+        private void JoinCode() { if (!OnlineSelected || !AuthorizeOnline()) return; if (port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
 
         private void JoinDirect(string host, string portText)
         {

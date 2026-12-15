@@ -92,10 +92,11 @@ namespace SmallArena.Tests.PlayMode
         {
             var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); var screen=hub.GetComponent<MultiplayerHubView>();
             var browser=new Browser();
+            browser.SelectDirectoryMode(RoomSessionMode.Online);
             browser.Rooms.Add(new RoomListingInfo("ABC234","Open Room","Host A",1));
             browser.Rooms.Add(new RoomListingInfo("DEF567","Full Room","Host B",4));
             browser.Rooms.Add(new RoomListingInfo("GHJ789","Playing Room","Host C",2,RoomDirectoryPhase.InMatch));
-            hub.Bind(browser); OpenPanel(); yield return null;
+            hub.Bind(browser); hub.OnlineAuthorized=()=>true; OpenPanel(); yield return null;
             Assert.That(screen.RowCount,Is.EqualTo(3));
             foreach(var code in new[]{"ABC234","DEF567","GHJ789"})
             {
@@ -122,6 +123,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hub.Visible,Is.False); Assert.That(view.RoomVisible,Is.True);
             Assert.That(RoomCodeGenerator.IsValid(view.DisplayedRoomCode),Is.True);
             Assert.That(view.DisplayedRoomCode,Is.EqualTo(manager.CurrentRoom.RoomCode));
+            // LAN lobby hides room code UI; Online Public lobby displays authoritative code and Copy Code confirmation.
+            Assert.That(view.RoomCodeControlsVisible,Is.False);
+            view.SetOnlineSession(true); view.SetRoomVisibility(true); view.Render(manager.CurrentRoom,false,"");
+            Assert.That(view.RoomCodeControlsVisible,Is.True);
             var before=GUIUtility.systemCopyBuffer;
             try
             {
@@ -169,7 +174,8 @@ namespace SmallArena.Tests.PlayMode
                 OpenPanel(); var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubView>();
                 yield return Until(()=>hub.RowCount==1);
                 manager.networkAddress="invalid.example";
-                hub.RoomCodeInput.text=code.ToLowerInvariant(); hub.JoinCodeButton.onClick.Invoke();
+                var rowJoin=hub.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="Room_"+code).GetComponentInChildren<Button>();
+                rowJoin.onClick.Invoke();
                 yield return Until(()=>manager.CurrentRoom.Members?.Length==2 && view.RoomVisible);
                 Assert.That(NetworkClient.isConnected,Is.True); Assert.That(server.Room.Count,Is.EqualTo(2));
                 Assert.That(view.DisplayedRoomCode,Is.EqualTo(code)); Assert.That(hub.Visible,Is.False);

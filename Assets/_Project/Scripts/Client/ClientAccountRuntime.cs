@@ -78,6 +78,7 @@ namespace SmallArena.Client
             if (manager != target) Unbind();
             manager = target;
             manager.ClientAllocateRoom = Allocate;
+            manager.ClientAllocateRoomWithOptions = AllocateWithOptions;
             manager.ClientJoinTicket = Ticket;
             manager.ClientOnlineError = () => LastError;
             manager.ClientDisplayName = () => Store.Current?.DisplayName ?? "Guest";
@@ -119,6 +120,8 @@ namespace SmallArena.Client
         }
         public void CancelOnlineAction() { if (manager != null) manager.CancelRoomCodeJoin(); }
         private Action Allocate(Action<DirectoryRoomDto, RoomJoinFailureReason> done) => RunRoomAction(token => rooms.AllocateRoomAsync(token), done);
+        private Action AllocateWithOptions(string roomName, bool isPublic, Action<DirectoryRoomDto, RoomJoinFailureReason> done)
+            => RunRoomAction(token => rooms.AllocateRoomAsync(roomName, isPublic, token), done);
         private Action Ticket(string roomId, Action<DirectoryRoomDto, RoomJoinFailureReason> done) => RunRoomAction(token => rooms.RequestJoinTicketAsync(roomId, token), done);
         private Action RunRoomAction(Func<CancellationToken, Task<DirectoryRoomDto>> action, Action<DirectoryRoomDto, RoomJoinFailureReason> done)
         {
@@ -168,7 +171,7 @@ namespace SmallArena.Client
         private void Unbind()
         {
             if (manager == null) return;
-            manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null; manager.ClientDisplayName = null;
+            manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientAllocateRoomWithOptions = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null; manager.ClientDisplayName = null;
             manager = null;
         }
         private void OnDestroy()

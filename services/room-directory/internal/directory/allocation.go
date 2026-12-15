@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -23,13 +24,25 @@ func (s *Registry) allocate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ProtocolVersion int `json:"protocolVersion"`
+		ProtocolVersion int    `json:"protocolVersion"`
+		Visibility      string `json:"visibility,omitempty"`
+		RoomName        string `json:"roomName,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	if body.ProtocolVersion != 0 && body.ProtocolVersion != 5 {
 		fail(w, 409, "protocol_mismatch")
+		return
+	}
+	visibility, visOk := normalizeVisibility(body.Visibility)
+	if !visOk {
+		fail(w, 400, "invalid_request")
+		return
+	}
+	requestedName := strings.TrimSpace(body.RoomName)
+	if requestedName != "" && !validCustomRoomName(requestedName) {
+		fail(w, 400, "invalid_request")
 		return
 	}
 	key, provided := r.Header["Idempotency-Key"]
@@ -102,6 +115,12 @@ func (s *Registry) allocate(w http.ResponseWriter, r *http.Request) {
 		hash := sha256.Sum256([]byte(ownerKey))
 		s.nextGeneration++
 		chosen.generation = s.nextGeneration
+		chosen.room.Visibility = visibility
+		if requestedName != "" {
+			chosen.room.RoomName = requestedName
+		} else if chosen.defaultRoomName != "" {
+			chosen.room.RoomName = chosen.defaultRoomName
+		}
 		l = &lease{key: ownerKey, verifier: hex.EncodeToString(hash[:]), expires: s.now().Add(30 * time.Second), done: make(chan struct{}), owner: p, generation: chosen.generation}
 		chosen.lease = l
 		raw, ticketHash, err := s.newTicketLocked(p, chosen, true)

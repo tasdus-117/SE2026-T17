@@ -34,9 +34,13 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI roomCodeText = null, copyCodeLabel = null;
         [SerializeField] private Button copyCodeButton = null;
         private string roomCode = "";
+        private string roomName = "ROOM LOBBY";
         private float copiedUntil;
         private bool onlineSession;
+        private bool lastRenderedOnline;
         private bool roomIsPublic = true;
+        private bool privateCodeRevealed;
+        private string observedVisibilityRoom;
         [SerializeField] private TextMeshProUGUI leadershipNoticeText = null, leaveHintText = null;
         private string observedRoom, observedLeader, leadershipNotice = "";
         private bool observedOnlineRoom;
@@ -46,7 +50,11 @@ namespace SmallArena.Client.UI
         private bool roomStyled;
         private bool grid2x2;
         private RawImage roomBackground;
-        private TMP_Text modeBadgeText, visibilityBadgeText;
+        private TMP_Text roomTitleText, modeBadgeText, visibilityBadgeText;
+        private GameObject modeBadgeObject, visibilityBadgeObject, roomCodePillObject;
+        private Image visibilityBadgeImage;
+        private Button toggleCodeVisibilityButton;
+        private Image toggleCodeVisibilityIcon;
         private readonly RawImage[] slotPortraits = new RawImage[4];
         private readonly GameObject[] hostBadges = new GameObject[4];
         private readonly TMP_Text[] hostBadgeLabels = new TMP_Text[4];
@@ -57,10 +65,29 @@ namespace SmallArena.Client.UI
         public RawImage RoomBackground => roomBackground;
         public void SetOnlineSession(bool online) => onlineSession = online;
         public void SetRoomVisibility(bool isPublic) => roomIsPublic = isPublic;
+        public void SetRoomName(string name) => roomName = string.IsNullOrWhiteSpace(name) ? "ROOM LOBBY" : name.Trim();
         public string DisplayedRoomCode => roomCode;
+        public string VisibleRoomCodeText => roomCodeText != null ? roomCodeText.text : "";
+        public bool IsPrivateCodeRevealed => privateCodeRevealed;
         public Button CopyCodeButton => copyCodeButton;
-        private void OnEnable() { if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode); ApplyRoomTheme(); }
-        private void OnDisable() { if (copyCodeButton != null) copyCodeButton.onClick.RemoveListener(CopyCode); ResetLeaderNotice(); }
+        public Button ToggleCodeVisibilityButton => toggleCodeVisibilityButton;
+        public Image ToggleCodeVisibilityIcon => toggleCodeVisibilityIcon;
+        public bool VisibilityBadgeVisible => visibilityBadgeObject != null && visibilityBadgeObject.activeSelf;
+        public bool RoomCodeControlsVisible => roomCodePillObject != null && roomCodePillObject.activeSelf;
+        public string CodeVisibilityActionLabel => privateCodeRevealed ? "Hide room code" : "Show room code";
+        private void OnEnable()
+        {
+            if (copyCodeButton != null) copyCodeButton.onClick.AddListener(CopyCode);
+            ApplyRoomTheme();
+            if (toggleCodeVisibilityButton != null) toggleCodeVisibilityButton.onClick.AddListener(TogglePrivateCodeVisibility);
+        }
+        private void OnDisable()
+        {
+            if (copyCodeButton != null) copyCodeButton.onClick.RemoveListener(CopyCode);
+            if (toggleCodeVisibilityButton != null) toggleCodeVisibilityButton.onClick.RemoveListener(TogglePrivateCodeVisibility);
+            privateCodeRevealed = false; observedVisibilityRoom = null;
+            ResetLeaderNotice();
+        }
         private void OnDestroy()
         {
             if (roomBackground != null) roomBackground.texture = null;
@@ -81,6 +108,12 @@ namespace SmallArena.Client.UI
             GUIUtility.systemCopyBuffer = roomCode;
             if (copyCodeLabel != null) copyCodeLabel.text = "Copied!";
             copiedUntil = Time.unscaledTime + 2;
+        }
+        private void TogglePrivateCodeVisibility()
+        {
+            if (!lastRenderedOnline || roomIsPublic) return;
+            privateCodeRevealed = !privateCodeRevealed;
+            UpdateRoomCodePresentation(RoomVisible, true, false);
         }
         public Button DismissErrorButton => dismissErrorButton;
         public bool ErrorVisible => errorPanel != null && errorPanel.activeSelf;
@@ -146,6 +179,7 @@ namespace SmallArena.Client.UI
         public void ShowMenu()
         {
             DismissError();
+            privateCodeRevealed = false; observedVisibilityRoom = null;
             menuCard.SetActive(true);
             connectionPanel.SetActive(false);
             roomPanel.SetActive(false);
@@ -189,17 +223,37 @@ namespace SmallArena.Client.UI
             var members = snapshot.Members ?? new LobbyMember[0];
             membersText.text = $"ROOM  {members.Length} / 4";
             var isOnline = onlineSession || snapshot.IsDedicatedServer;
+            lastRenderedOnline = isOnline;
+            var isPublic = !isOnline || roomIsPublic;
+            if (roomTitleText != null)
+            {
+                roomTitleText.text = string.IsNullOrWhiteSpace(roomName) ? "ROOM LOBBY" : roomName;
+                SaMenuLayout.Anchor(roomTitleText.transform, 0.06f, 0.045f, 0.255f, 0.10f);
+            }
+            if (modeBadgeObject != null) modeBadgeObject.SetActive(true);
             if (modeBadgeText != null) modeBadgeText.text = isOnline ? "ONLINE" : "LAN";
-            if (visibilityBadgeText != null) visibilityBadgeText.text = isOnline || roomIsPublic ? "PUBLIC" : "PRIVATE";
+            if (visibilityBadgeObject != null) visibilityBadgeObject.SetActive(isOnline);
+            if (visibilityBadgeText != null)
+            {
+                visibilityBadgeText.text = isPublic ? "PUBLIC" : "PRIVATE";
+                visibilityBadgeText.color = isPublic ? PartyUiTheme.DeepOcean : PartyUiTheme.SurfaceHighlight;
+            }
+            if (visibilityBadgeImage != null)
+                visibilityBadgeImage.color = isPublic ? PartyUiTheme.WarmNeutral : PartyUiTheme.DeepOcean;
             var newCode = inRoom ? snapshot.RoomCode ?? "" : "";
+            var visibilityRoomKey = inRoom ? (snapshot.RoomInstanceId ?? "") + "|" + (snapshot.LobbySessionId ?? "") + "|" + newCode : "";
+            if (!inRoom || enteredRoom || visibilityRoomKey != observedVisibilityRoom || !isOnline || isPublic)
+            {
+                privateCodeRevealed = false;
+                observedVisibilityRoom = visibilityRoomKey;
+            }
             if (newCode != roomCode)
             {
                 copiedUntil = 0;
                 if (copyCodeLabel != null) copyCodeLabel.text = "Copy Code";
             }
             roomCode = newCode;
-            if (roomCodeText != null) roomCodeText.text = inRoom ? "ROOM CODE: " + roomCode : "";
-            if (copyCodeButton != null) copyCodeButton.interactable = SmallArena.Domain.RoomCodeGenerator.IsValid(roomCode);
+            UpdateRoomCodePresentation(inRoom, isOnline, isPublic);
             var allowGraphics = Application.isPlaying && ClientAccountRuntime.CanCreateAccountView;
             for (var index = 0; index < LobbyLimits.Capacity; index++)
             {
@@ -341,13 +395,19 @@ namespace SmallArena.Client.UI
             if (header.Find("RoomAccent") is Transform oldAccent) oldAccent.gameObject.SetActive(false);
 
             modeBadgeText = EnsurePill(header, "RoomModeBadge", "LAN", font, PartyUiTheme.GoldenAmber, PartyUiTheme.DeepOcean, 0.24f, 0.14f, 0.34f, 0.48f);
+            modeBadgeObject = modeBadgeText.transform.parent.gameObject;
             visibilityBadgeText = EnsurePill(header, "RoomVisibilityBadge", "PUBLIC", font, PartyUiTheme.WarmNeutral, PartyUiTheme.DeepOcean, 0.35f, 0.14f, 0.47f, 0.48f);
+            visibilityBadgeObject = visibilityBadgeText.transform.parent.gameObject;
+            visibilityBadgeImage = visibilityBadgeObject.GetComponent<Image>();
 
             if (root.Find("RoomTitle") is Transform rt && rt.GetComponent<TMP_Text>() is TMP_Text rtText)
             {
+                roomTitleText = rtText;
                 SaMenuLayout.Anchor(rt, 0.06f, 0.045f, 0.25f, 0.10f);
                 rtText.text = "ROOM LOBBY"; rtText.fontSize = 26f; rtText.fontStyle = FontStyles.Bold;
                 rtText.color = PartyUiTheme.DeepOcean; rtText.alignment = TextAlignmentOptions.MidlineLeft;
+                rtText.textWrappingMode = TextWrappingModes.NoWrap; rtText.overflowMode = TextOverflowModes.Truncate;
+                rtText.richText = false;
             }
             if (membersText != null)
             {
@@ -362,17 +422,50 @@ namespace SmallArena.Client.UI
                 leadershipNoticeText.alignment = TextAlignmentOptions.MidlineLeft;
             }
             var codePill = EnsurePanel(header, "RoomCodePill", PartyUiTheme.SurfaceHighlight);
+            roomCodePillObject = codePill.gameObject;
             PartyUiTheme.StylePillSurface(codePill.GetComponent<Image>(), PartyUiTheme.SurfaceHighlight);
-            AnchorCanonical(codePill, 0.56f, 0.16f, 0.81f, 0.84f);
+            AnchorCanonical(codePill, 0.55f, 0.16f, 0.815f, 0.84f);
             if (roomCodeText != null)
             {
-                SaMenuLayout.Anchor(roomCodeText.transform, 0.565f, 0.06f, 0.785f, 0.17f);
-                roomCodeText.fontSize = 25f; roomCodeText.fontStyle = FontStyles.Bold; roomCodeText.color = PartyUiTheme.DeepOcean;
-                roomCodeText.alignment = TextAlignmentOptions.Center;
+                SaMenuLayout.Anchor(roomCodeText.transform, 0.555f, 0.06f, 0.745f, 0.17f);
+                roomCodeText.fontSize = 24f; roomCodeText.fontStyle = FontStyles.Bold; roomCodeText.color = PartyUiTheme.DeepOcean;
+                roomCodeText.alignment = TextAlignmentOptions.Center; roomCodeText.richText = false;
             }
+            var toggleNode = root.Find("ToggleCodeVisibilityButton");
+            if (toggleNode == null)
+            {
+                toggleNode = new GameObject("ToggleCodeVisibilityButton", typeof(RectTransform), typeof(Image), typeof(Button)).transform;
+                toggleNode.SetParent(root, false); toggleNode.gameObject.layer = root.gameObject.layer;
+            }
+            AnchorCanonical(toggleNode, 0.748f, 0.072f, 0.788f, 0.158f);
+            toggleCodeVisibilityButton = toggleNode.GetComponent<Button>();
+            var toggleBg = toggleNode.GetComponent<Image>();
+            PartyUiTheme.StylePillSurface(toggleBg, PartyUiTheme.WarmNeutral);
+            toggleBg.raycastTarget = true;
+            var toggleColors = toggleCodeVisibilityButton.colors;
+            toggleColors.normalColor = PartyUiTheme.WarmNeutral;
+            toggleColors.highlightedColor = PartyUiTheme.WarmNeutralHover;
+            toggleColors.selectedColor = PartyUiTheme.WarmNeutralHover;
+            toggleColors.pressedColor = PartyUiTheme.WarmNeutralPressed;
+            toggleColors.disabledColor = PartyUiTheme.DisabledSurface;
+            toggleCodeVisibilityButton.colors = toggleColors;
+            (toggleCodeVisibilityButton.GetComponent<SaRoomCard>() ?? toggleCodeVisibilityButton.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
+            var iconNode = toggleNode.Find("EyeIcon");
+            if (iconNode == null)
+            {
+                iconNode = new GameObject("EyeIcon", typeof(RectTransform), typeof(Image)).transform;
+                iconNode.SetParent(toggleNode, false); iconNode.gameObject.layer = root.gameObject.layer;
+            }
+            AnchorCanonical(iconNode, 0.16f, 0.16f, 0.84f, 0.84f);
+            toggleCodeVisibilityIcon = iconNode.GetComponent<Image>();
+            toggleCodeVisibilityIcon.color = PartyUiTheme.DeepOcean;
+            toggleCodeVisibilityIcon.preserveAspect = true;
+            toggleCodeVisibilityIcon.raycastTarget = false;
+            toggleCodeVisibilityIcon.sprite = Application.isPlaying ? PartyUiTheme.EyeOffSprite : null;
+            toggleNode.gameObject.SetActive(false);
             if (copyCodeButton != null)
             {
-                SaMenuLayout.Anchor(copyCodeButton.transform, 0.795f, 0.068f, 0.94f, 0.162f);
+                SaMenuLayout.Anchor(copyCodeButton.transform, 0.798f, 0.068f, 0.94f, 0.162f);
                 PartyUiTheme.StyleNeutralButton(copyCodeButton, "Copy Code", 20f);
                 CenterLabel(copyCodeButton, PartyUiTheme.DeepOcean);
                 (copyCodeButton.GetComponent<SaRoomCard>() ?? copyCodeButton.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
@@ -497,6 +590,34 @@ namespace SmallArena.Client.UI
             // Keep background behind cards, and cards behind existing serialized controls.
             header.SetSiblingIndex(art.GetSiblingIndex() + 1);
             footer.SetSiblingIndex(art.GetSiblingIndex() + 2);
+        }
+
+        private void UpdateRoomCodePresentation(bool inRoom, bool isOnline, bool isPublic)
+        {
+            var showCode = inRoom && isOnline;
+            var showEye = showCode && !isPublic;
+            var validCode = SmallArena.Domain.RoomCodeGenerator.IsValid(roomCode);
+            if (roomCodePillObject != null) roomCodePillObject.SetActive(showCode);
+            if (roomCodeText != null)
+            {
+                roomCodeText.gameObject.SetActive(showCode);
+                if (!showCode) roomCodeText.text = "";
+                else if (isPublic || privateCodeRevealed) roomCodeText.text = "ROOM CODE: " + roomCode;
+                else roomCodeText.text = "ROOM CODE: ******";
+                SaMenuLayout.Anchor(roomCodeText.transform, 0.555f, 0.06f, showEye ? 0.742f : 0.788f, 0.17f);
+            }
+            if (toggleCodeVisibilityButton != null)
+            {
+                toggleCodeVisibilityButton.gameObject.SetActive(showEye);
+                toggleCodeVisibilityButton.interactable = showEye && validCode;
+            }
+            if (toggleCodeVisibilityIcon != null && Application.isPlaying)
+                toggleCodeVisibilityIcon.sprite = privateCodeRevealed ? PartyUiTheme.EyeOpenSprite : PartyUiTheme.EyeOffSprite;
+            if (copyCodeButton != null)
+            {
+                copyCodeButton.gameObject.SetActive(showCode);
+                copyCodeButton.interactable = showCode && validCode;
+            }
         }
 
         private static Transform EnsurePanel(Transform parent, string name, Color color)

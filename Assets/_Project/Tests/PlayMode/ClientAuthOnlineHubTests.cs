@@ -248,6 +248,8 @@ namespace SmallArena.Tests.PlayMode
                 var target = UnityEngine.EventSystems.ExecuteEvents.GetEventHandler<UnityEngine.EventSystems.IPointerClickHandler>(hits[0].gameObject);
                 Assert.That(target, Is.EqualTo(button.gameObject), "Create Room must not be covered by a decorative raycast target.");
                 UnityEngine.EventSystems.ExecuteEvents.Execute(target, pointer, UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
+                Assert.That(screen.HostRoom.IsOpen, Is.True);
+                screen.HostRoom.Create.onClick.Invoke();
                 yield return Until(() => NetworkClient.active || account.LastError.Length > 0);
                 Assert.That(account.LastError, Is.Empty);
                 Assert.That(backend.AuthenticatedActions, Is.EqualTo(1)); Assert.That(backend.ValidIdempotencyKey, Is.True);
@@ -266,6 +268,7 @@ namespace SmallArena.Tests.PlayMode
                 yield return Until(() => login.IsCompleted); login.GetAwaiter().GetResult();
                 OpenPanel(); var hub = Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
                 var screen = hub.GetComponent<MultiplayerHubView>(); screen.HostButton.onClick.Invoke();
+                screen.HostRoom.Create.onClick.Invoke();
                 yield return Until(() => account.LastError.Length > 0);
                 yield return null;
                 Assert.That(screen.HostButton.interactable, Is.True);

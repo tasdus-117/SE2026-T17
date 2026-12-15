@@ -107,6 +107,7 @@ namespace SmallArena.Tests.PlayMode
             var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             var screen = hub.GetComponent<MultiplayerHubView>(); screen.HostButton.onClick.Invoke();
+            screen.HostRoom.Create.onClick.Invoke();
             exchange.Replies.Last()(200, Room(Guid.NewGuid().ToString("N"), 0));
             Assert.That(screen.HostButton.interactable, Is.True);
             Assert.That(screen.StatusText, Does.Contain("unavailable").IgnoreCase);

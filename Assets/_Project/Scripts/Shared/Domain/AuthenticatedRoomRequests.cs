@@ -9,10 +9,15 @@ namespace SmallArena.Domain
         private readonly AuthSessionCoordinator auth;
         private readonly IClientAuthHttp http;
         public AuthenticatedRoomRequests(AuthSessionCoordinator auth, IClientAuthHttp http) { this.auth = auth; this.http = http; }
-        public async Task<DirectoryRoomDto> AllocateRoomAsync(CancellationToken cancellation = default)
+        public Task<DirectoryRoomDto> AllocateRoomAsync(CancellationToken cancellation = default)
+            => AllocateRoomAsync(null, true, cancellation);
+        public async Task<DirectoryRoomDto> AllocateRoomAsync(string roomName, bool isPublic, CancellationToken cancellation = default)
         {
             // One key per user action, preserved by the coordinator's single 401 retry.
-            var response = await auth.SendAuthenticatedAsync("POST", "/v1/rooms/allocate", new DirectoryProtocolRequest(), Guid.NewGuid().ToString("N"), cancellation);
+            var trimmed = string.IsNullOrWhiteSpace(roomName) ? "" : roomName.Trim();
+            if (trimmed.Length > 32) throw new ArgumentException("Room name must be 1-32 characters.");
+            var payload = new DirectoryAllocateRequest { visibility = isPublic ? "public" : "private", roomName = trimmed };
+            var response = await auth.SendAuthenticatedAsync("POST", "/v1/rooms/allocate", payload, Guid.NewGuid().ToString("N"), cancellation);
             var room = http.Read<DirectoryRoomDto>(response.Body);
             try
             {

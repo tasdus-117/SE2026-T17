@@ -11,13 +11,14 @@ namespace SmallArena.Networking
     public sealed partial class ArenaNetworkManager : IRoomBrowserPort
     {
         public string CurrentRoomCode { get; private set; } = "";
+        public string CurrentRoomName { get; private set; } = "Small Arena";
         public string RoomInstanceId { get; private set; } = "";
         public bool IsRoomPublic { get; private set; } = true;
         public ushort DiscoveryPort { get; set; } = LanRoomDirectoryService.DefaultDiscoveryPort;
         public event Action RoomsDiscovered;
         public event Action RoomDirectoryIdentityChanged;
         private IRoomDirectoryService roomDirectory;
-        private string assignedRoomCode, hostedRoomName = "Small Arena", expectedDirectoryRoom, expectedDirectoryCode;
+        private string assignedRoomCode, hostedRoomName = "Small Arena", defaultDedicatedRoomName = "Small Arena", expectedDirectoryRoom, expectedDirectoryCode;
         private readonly HashSet<NetworkConnectionToClient> pendingRoomAdmissions = new HashSet<NetworkConnectionToClient>();
         private RoomDirectoryPhase directoryPhase;
         private int directoryPlayers;
@@ -47,13 +48,14 @@ namespace SmallArena.Networking
         }
         public void StartHostedRoom(string roomName = null, bool isPublic = true)
         {
-            if (DirectoryMode == RoomSessionMode.Online) { AllocateOnlineRoom(); return; }
+            if (DirectoryMode == RoomSessionMode.Online) { AllocateOnlineRoom(roomName, isPublic); return; }
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
-            var name = roomName ?? "Small Arena";
+            var name = string.IsNullOrWhiteSpace(roomName) ? "Small Arena" : roomName.Trim();
             _ = new RoomListingInfo("AAAAAA", name, "Host", 0);
             Directory(); // Discovery is optional; direct admission only needs a valid room identity.
             CancelRoomCodeJoin();
-            hostedRoomName = name; IsRoomPublic = isPublic;
+            // LAN rooms are always discoverable locally; visibility selection applies only to Online rooms.
+            hostedRoomName = CurrentRoomName = name; IsRoomPublic = true;
             if (!(transport is PortTransport portTransport))
             { ConnectionStatus = "Cannot host LAN room: a port-based transport is required."; RoomChanged?.Invoke(); return; }
             var fallback = LanHostPortFallback.IsEnabled(portTransport.Port, interactiveLanHosting, explicitLanPort);
@@ -93,6 +95,7 @@ namespace SmallArena.Networking
             failureReason = result?.FailureReason ?? RoomJoinFailureReason.DirectoryUnavailable;
             if (result?.Success != true) return false;
             if (!(transport is PortTransport port)) { failureReason = RoomJoinFailureReason.DirectoryUnavailable; return false; }
+            CurrentRoomName = string.IsNullOrWhiteSpace(result.Listing?.RoomName) ? "Small Arena" : result.Listing.RoomName;
             JoinResolvedRoom(result.Endpoint);
             return true;
         }
@@ -170,7 +173,7 @@ namespace SmallArena.Networking
         private void StopDirectoryHosting()
         {
             if (RoomInstanceId != "") roomDirectory?.RemoveRoom(RoomInstanceId);
-            CurrentRoomCode = RoomInstanceId = "";
+            CurrentRoomCode = RoomInstanceId = ""; IsRoomPublic = true; CurrentRoomName = "Small Arena";
             roomDirectory?.Dispose(); roomDirectory = null;
         }
         private void ReceiveRoomAdmission(NetworkConnectionToClient connection, LobbyAdmissionRequest request)

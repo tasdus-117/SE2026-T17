@@ -19,8 +19,11 @@ namespace SmallArena.Client.UI
         public bool IsOpen => dialog != null && dialog.activeSelf;
         public bool IsPublic { get; private set; } = true;
         public bool OnlineMode { get; private set; }
+        public bool VisibilitySectionVisible => PublicButton != null && PublicButton.gameObject.activeSelf;
         public event Action<string, bool> CreateRequested;
         private GameObject dialog;
+        private RectTransform cardRect;
+        private TMP_Text visibilityLabel;
         private TMP_Text visibilityHint;
 
         public static HostRoomPanel CreateView(Transform parent, TMP_InputField inputSource, Button buttonSource)
@@ -46,6 +49,7 @@ namespace SmallArena.Client.UI
             var card = new GameObject("HostRoomCard", typeof(RectTransform), typeof(Image));
             card.transform.SetParent(view.dialog.transform, false);
             card.layer = parent.gameObject.layer;
+            view.cardRect = (RectTransform)card.transform;
             SaMenuLayout.Anchor(card.transform, 0.25f, 0.17f, 0.75f, 0.83f);
             PartyUiTheme.StyleCard(card.GetComponent<Image>(), PartyUiTheme.WarmCream);
 
@@ -67,16 +71,19 @@ namespace SmallArena.Client.UI
             view.RoomName.text = "Small Arena";
             if (view.RoomName.placeholder is TMP_Text ph) { ph.text = "Small Arena"; ph.color = PartyUiTheme.OceanMuted; }
 
-            var visLbl = MakeLabel(buttonSource, card.transform, "VisibilityLabel", "VISIBILITY", 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft);
-            SaMenuLayout.Anchor(visLbl.transform, 0.06f, 0.44f, 0.94f, 0.50f);
+            view.visibilityLabel = MakeLabel(buttonSource, card.transform, "VisibilityLabel", "VISIBILITY", 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft);
+            SaMenuLayout.Anchor(view.visibilityLabel.transform, 0.06f, 0.44f, 0.94f, 0.50f);
 
             view.PublicButton = CopyButton(buttonSource, card.transform, "PublicButton", "PUBLIC");
             SaMenuLayout.Anchor(view.PublicButton.transform, 0.06f, 0.51f, 0.485f, 0.61f);
             view.PrivateButton = CopyButton(buttonSource, card.transform, "PrivateButton", "PRIVATE");
             SaMenuLayout.Anchor(view.PrivateButton.transform, 0.515f, 0.51f, 0.94f, 0.61f);
 
-            view.visibilityHint = MakeLabel(buttonSource, card.transform, "VisibilityHint", "Public rooms appear in the room browser.", 17f, FontStyles.Normal, PartyUiTheme.OceanMuted, TextAlignmentOptions.MidlineLeft);
-            SaMenuLayout.Anchor(view.visibilityHint.transform, 0.06f, 0.625f, 0.94f, 0.685f);
+            view.visibilityHint = MakeLabel(buttonSource, card.transform, "VisibilityHint",
+                "Visible in the online room list. Players can join from the list or by room code.",
+                17f, FontStyles.Normal, PartyUiTheme.OceanMuted, TextAlignmentOptions.MidlineLeft);
+            view.visibilityHint.textWrappingMode = TextWrappingModes.Normal;
+            SaMenuLayout.Anchor(view.visibilityHint.transform, 0.06f, 0.62f, 0.94f, 0.695f);
 
             view.Status = MakeLabel(buttonSource, card.transform, "HostStatus", "", 19f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft);
             view.Status.textWrappingMode = TextWrappingModes.Normal;
@@ -105,11 +112,12 @@ namespace SmallArena.Client.UI
         public void Show(bool online, bool busy, string status)
         {
             OnlineMode = online;
-            if (online) IsPublic = true;
+            IsPublic = true;
             if (string.IsNullOrWhiteSpace(RoomName.text)) RoomName.text = "Small Arena";
+            if (Status != null) Status.text = "";
             dialog.SetActive(true);
             Render(online, busy, status);
-            if (!online && RoomName.interactable) RoomName.Select();
+            if (RoomName.interactable) RoomName.Select();
             else if (Create.interactable) Create.Select();
         }
 
@@ -118,18 +126,39 @@ namespace SmallArena.Client.UI
         public void Render(bool online, bool busy, string status)
         {
             OnlineMode = online;
-            if (online) IsPublic = true;
+            if (!online) IsPublic = true;
             if (ModeBadge != null) ModeBadge.text = online ? "ONLINE (DEDICATED)" : "LAN (LOCAL)";
-            RoomName.interactable = !busy && !online;
-            PublicButton.interactable = !busy;
-            PrivateButton.interactable = !busy && !online;
+            RoomName.interactable = !busy;
+            if (visibilityLabel != null) visibilityLabel.gameObject.SetActive(online);
+            if (PublicButton != null) { PublicButton.gameObject.SetActive(online); PublicButton.interactable = !busy && online; }
+            if (PrivateButton != null) { PrivateButton.gameObject.SetActive(online); PrivateButton.interactable = !busy && online; }
+            if (visibilityHint != null)
+            {
+                visibilityHint.gameObject.SetActive(online);
+                visibilityHint.text = IsPublic
+                    ? "Visible in the online room list. Players can join from the list or by room code."
+                    : "Hidden from the online room list. Share the room code with friends.";
+            }
+            if (cardRect != null)
+            {
+                if (online)
+                {
+                    SaMenuLayout.Anchor(cardRect, 0.25f, 0.17f, 0.75f, 0.83f);
+                    SaMenuLayout.Anchor(Status.transform, 0.06f, 0.70f, 0.94f, 0.79f);
+                    SaMenuLayout.Anchor(Create.transform, 0.06f, 0.81f, 0.56f, 0.935f);
+                    SaMenuLayout.Anchor(Cancel.transform, 0.59f, 0.81f, 0.94f, 0.935f);
+                }
+                else
+                {
+                    SaMenuLayout.Anchor(cardRect, 0.25f, 0.24f, 0.75f, 0.76f);
+                    SaMenuLayout.Anchor(Status.transform, 0.06f, 0.46f, 0.94f, 0.61f);
+                    SaMenuLayout.Anchor(Create.transform, 0.06f, 0.67f, 0.56f, 0.86f);
+                    SaMenuLayout.Anchor(Cancel.transform, 0.59f, 0.67f, 0.94f, 0.86f);
+                }
+            }
             Create.interactable = !busy;
             Cancel.interactable = !busy;
             ApplyVisibilityStyle();
-            if (visibilityHint != null)
-                visibilityHint.text = online ? "Dedicated Online rooms use server-allocated public listings."
-                    : IsPublic ? "Public LAN rooms appear in the local room browser."
-                    : "Private LAN rooms are joinable by 6-character Room Code or Direct Connect.";
             if (Status != null && !string.IsNullOrEmpty(status))
             {
                 Status.text = status;
@@ -141,8 +170,8 @@ namespace SmallArena.Client.UI
             CenterLabel(Create, Create.interactable ? PartyUiTheme.SurfaceHighlight : PartyUiTheme.DisabledText);
         }
 
-        private void SelectPublic() { IsPublic = true; ApplyVisibilityStyle(); Render(OnlineMode, !Create.interactable, ""); }
-        private void SelectPrivate() { if (OnlineMode) return; IsPublic = false; ApplyVisibilityStyle(); Render(OnlineMode, !Create.interactable, ""); }
+        private void SelectPublic() { if (!OnlineMode) return; IsPublic = true; ApplyVisibilityStyle(); Render(OnlineMode, !Create.interactable, ""); }
+        private void SelectPrivate() { if (!OnlineMode) return; IsPublic = false; ApplyVisibilityStyle(); Render(OnlineMode, !Create.interactable, ""); }
 
         private void ApplyVisibilityStyle()
         {
@@ -158,13 +187,13 @@ namespace SmallArena.Client.UI
         {
             if (!Create.interactable) return;
             var trimmed = RoomName != null ? RoomName.text.Trim() : "Small Arena";
-            if (!OnlineMode && (string.IsNullOrEmpty(trimmed) || trimmed.Length > 32))
+            if (string.IsNullOrEmpty(trimmed) || trimmed.Length > 32)
             {
                 if (Status != null) { Status.text = "Enter a room name (1-32 characters)."; Status.color = PartyUiTheme.SoftCoral; }
                 return;
             }
             if (Status != null) { Status.text = "Creating room..."; Status.color = PartyUiTheme.DeepOcean; }
-            CreateRequested?.Invoke(OnlineMode ? null : trimmed, OnlineMode || IsPublic);
+            CreateRequested?.Invoke(trimmed, OnlineMode ? IsPublic : true);
         }
 
         private static TMP_Text MakePill(Button src, Transform parent, string name, string text, Color bg, Color fg, float x0, float y0, float x1, float y1)

@@ -113,18 +113,17 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(browser.Creates, Is.Zero);
             Assert.That(hubView.HostRoom.Status.text, Does.Contain("1-32"));
 
-            // Valid private LAN room submits once even on double-click.
+            // LAN mode hides Public/Private controls and always creates a discoverable local room.
+            Assert.That(hubView.HostRoom.VisibilitySectionVisible, Is.False);
             hubView.HostRoom.RoomName.text = "  Cozy Beans  ";
-            hubView.HostRoom.PrivateButton.onClick.Invoke();
-            Assert.That(hubView.HostRoom.IsPublic, Is.False);
             hubView.HostRoom.Create.onClick.Invoke();
             hubView.HostRoom.Create.onClick.Invoke();
             Assert.That(browser.Creates, Is.EqualTo(1));
             Assert.That(browser.CreatedName, Is.EqualTo("Cozy Beans"));
-            Assert.That(browser.CreatedPublic, Is.False);
+            Assert.That(browser.CreatedPublic, Is.True);
             Assert.That(hubView.HostRoom.Create.interactable, Is.False);
 
-            // Reset busy state, cancel, then verify Online mode enforces public dedicated listing.
+            // Reset busy state, cancel, then verify Online mode supports both Public (default) and Private rooms.
             hub.ReportConnectionState(false, "");
             hubView.HostRoom.Cancel.onClick.Invoke();
             Assert.That(hubView.HostRoom.IsOpen, Is.False);
@@ -133,10 +132,16 @@ namespace SmallArena.Tests.PlayMode
             hubView.HostButton.onClick.Invoke();
             Assert.That(hubView.HostRoom.IsOpen, Is.True);
             Assert.That(hubView.HostRoom.ModeBadge.text, Does.Contain("ONLINE"));
-            Assert.That(hubView.HostRoom.PrivateButton.interactable, Is.False);
+            Assert.That(hubView.HostRoom.VisibilitySectionVisible, Is.True);
+            Assert.That(hubView.HostRoom.IsPublic, Is.True);
+            Assert.That(hubView.HostRoom.PrivateButton.interactable, Is.True);
+            hubView.HostRoom.RoomName.text = "Secret Beans";
+            hubView.HostRoom.PrivateButton.onClick.Invoke();
+            Assert.That(hubView.HostRoom.IsPublic, Is.False);
             hubView.HostRoom.Create.onClick.Invoke();
             Assert.That(browser.Creates, Is.EqualTo(2));
-            Assert.That(browser.CreatedPublic, Is.True);
+            Assert.That(browser.CreatedName, Is.EqualTo("Secret Beans"));
+            Assert.That(browser.CreatedPublic, Is.False);
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
         }
 
@@ -233,6 +238,8 @@ namespace SmallArena.Tests.PlayMode
         {
             menu.OnMultiplayerClicked();
             yield return null;
+            lobby.SetOnlineSession(true);
+            lobby.SetRoomVisibility(true);
             var snap = Snapshot("GHJ789", localConn: 1, canStart: false,
                 new LobbyMember { SlotIndex = 0, ConnectionId = 1, DisplayName = "BeanHost", IsHost = true, IsReady = false });
             lobby.Render(snap, connecting: false, status: "In lobby");
