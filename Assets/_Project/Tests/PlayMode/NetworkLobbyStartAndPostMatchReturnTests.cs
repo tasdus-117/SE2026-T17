@@ -23,6 +23,7 @@ namespace SmallArena.Tests.PlayMode
         {
             OpenPanel(); manager.ClientDisplayName = () => "LAN Hero";
             view.HostButton.onClick.Invoke();
+            Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             Assert.That(view.SlotName(0), Does.Contain("LAN Hero (Host)").And.Not.Contain("Player 1"));
             transport.ConnectResumeVirtual(2); transport.Pump();
