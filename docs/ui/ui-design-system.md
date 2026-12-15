@@ -19,6 +19,21 @@ Source: [SaDesignTokens.uss](../../Assets/_Project/UI/Styles/SaDesignTokens.uss)
 | Spacing | `4 / 8 / 16 / 24 / 32px` |
 | Input and scrollbar / button and row / card and modal / pill radius | `8 / 12 / 18 / 999px` |
 
+## Shared Party Casual Theme (M6-UI-01 / M6-UI-02+)
+
+Additive tokens in [SaDesignTokens.uss](../../Assets/_Project/UI/Styles/SaDesignTokens.uss) (`--sa-party-*`), UITK components in [SaComponents.uss](../../Assets/_Project/UI/Styles/SaComponents.uss) (`.sa-party-card`, `.sa-party-btn-primary`, `.sa-party-btn-secondary`, `.sa-party-btn-neutral`, `.sa-party-input`, `.sa-party-pill`, `.sa-party-badge`), and uGUI helpers in `PartyUiTheme.cs` (`SmallArena.Client.UI`):
+
+| Token | Value | Role |
+|---|---|---|
+| Warm Cream / Highlight | `#FFF3DE` / `#FFFDF8` | Cards, pills, input surfaces |
+| Deep Ocean / Muted | `#253D60` / `#566D8A` | Primary & secondary text, focus ring |
+| Golden Amber / Bevel | `#F6C453` / `#C98E20` | Primary CTA (`MULTIPLAYER`, Auth submit) |
+| Meadow Green / Bevel | `#80A967` / `#567A40` | Secondary CTA (`SINGLE PLAYER`, Guest) |
+| Warm Neutral / Coral | `#F0DFC2` / `#DF7061` | Neutral & disabled actions, invalid borders |
+
+- **AuthMenu (Static Key Art — M6-UI-02-R02):** Fullscreen static artwork (`Assets/_Project/Resources/UI/Backgrounds/AuthMenuKeyArt.png`, `1672×941`, sRGB, MipMaps Off, Clamp, Bilinear, MaxSize 2048, NPOT None, CompressedHQ) rendered behind `AccountGate` via `AuthStaticBackdrop` (`PickingMode.Ignore`, `background-size: cover`, `background-position: 74% 50%`); zero 3D presentation resources allocated on AuthMenu.
+- **MainMenu (Concept A — Cinematic Character Showcase):** Live 3D stage (`MainMenuBackgroundStage`, transferred verbatim from original M6-UI-01 3D composition: single green meadow Island 0, scenic tree & boulder, ENV-02 atmosphere, Mint & Peach Beans with inactive-holder strip, `SetStageActive` Hub suspend/resume); left Warm Cream navigation card with **5-button contract** (`MultiplayerButton`, `SinglePlayerButton`, disabled/unbound `TutorialButton` showing `COMING SOON`, `LogoutButton`, plus `SettingsButton` exclusively in upper-right); Warm Cream `MainMenuProfileView` nameplate (`ScaleWithScreenSize`) anchored beneath the primary character. Legacy `PocketArenaStyle` tokens remain intact for screens outside M6-UI-02.
+
 Use dark text on cyan/green actions, light text on dark surfaces. Minimum 44px interactive targets; 48px setting rows. Focus must remain visible independently of hover and selection; do not use color alone to describe errors. Keep password masking and inline text errors. Reuse the bundled font, avoid remote font dependencies and preserve headless font isolation.
 
 ## Required layouts

@@ -640,11 +640,9 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(backend.ProfileUpdates, Is.EqualTo(1)); Assert.That(feedback.text, Is.EqualTo("Saved"));
                 var caption = field.label; field.label = caption + " "; field.label = caption;
                 Assert.That(feedback.text, Is.EqualTo("Saved"), "Caption changes are not edits to the display name.");
-                var artwork = view.GetComponentsInChildren<UnityEngine.UI.RawImage>(true);
-                var target = Array.Find(artwork, image => image.name == "CharacterArtwork"); var corners = new Vector3[4];
-                target.rectTransform.GetWorldCorners(corners);
-                var bottom = RectTransformUtility.WorldToScreenPoint(null, corners[0]);
-                var bound = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(bottom.x, Screen.height - bottom.y));
+                var anchor = Array.Find(view.GetComponentsInChildren<RectTransform>(true), rect => rect.name == "NameplateAnchor");
+                Assert.That(anchor, Is.Not.Null, "The direct 3D stage uses a responsive nameplate anchor.");
+                Assert.That(anchor.gameObject.activeInHierarchy, Is.True);
                 var plate = root.Q<VisualElement>("CharacterNameplate");
                 Assert.That(feedback.visible, Is.True); Assert.That(feedback.resolvedStyle.opacity, Is.GreaterThan(.9f));
                 Assert.That(feedback.worldBound.height, Is.GreaterThan(0));
@@ -656,8 +654,9 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(plate.Q(className: "sa-player-dot"), Is.Null);
                 Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin));
                 Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
-                if (bound.y + 8 + plate.worldBound.height + 42 <= root.worldBound.yMax)
-                    Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(bound.y - 4), "Anchor below the artwork when the footer has enough space.");
+                var expectedTop = Mathf.Clamp((1f - anchor.anchorMax.y) * root.layout.height, 12f,
+                    Mathf.Max(12f, root.layout.height - plate.layout.height - 16f));
+                Assert.That(plate.layout.y, Is.EqualTo(expectedTop).Within(1f), "Nameplate follows the stage anchor, not hidden legacy artwork.");
                 field.value = "Unsaved draft";
                 Assert.That(feedback.text, Is.Empty, "A real edit must still clear the saved confirmation.");
                 runtime.Store.EnterGuestMode(); yield return null;

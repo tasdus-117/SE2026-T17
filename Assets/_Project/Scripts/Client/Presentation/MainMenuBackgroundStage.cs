@@ -7,14 +7,18 @@ using UnityEngine.SceneManagement;
 
 namespace SmallArena.Client.Presentation
 {
-    /// <summary>Visual-only real-time 3D AuthMenu backdrop reusing authentic Bean models, Small Arena 5-island terrain, and ENV-02 global atmosphere.</summary>
+    /// <summary>Visual-only real-time 3D MainMenu backdrop (transferred verbatim from original M6-UI-01 AuthMenu 3D composition).</summary>
     [DisallowMultipleComponent]
-    public sealed class AuthMenuBackgroundStage : MonoBehaviour
+    public sealed class MainMenuBackgroundStage : MonoBehaviour
     {
-        public const string RootObjectName = "AuthMenuBackgroundStage";
+        public const string RootObjectName = "MainMenuBackgroundStage";
 
-        private readonly List<Mesh> ownedMeshes = new List<Mesh>(2);
-        private readonly List<Material> ownedMaterials = new List<Material>(8);
+        public static readonly Vector3 DefaultCameraPosition = new Vector3(0.4f, 3.4f, -6.8f);
+        public static readonly Vector3 DefaultCameraLookTarget = new Vector3(0.6f, 1.45f, 3.2f);
+        public const float DefaultCameraFov = 42f;
+
+        private readonly List<Mesh> ownedMeshes = new List<Mesh>(4);
+        private readonly List<Material> ownedMaterials = new List<Material>(10);
         private readonly List<Texture> ownedTextures = new List<Texture>(2);
 
         public IReadOnlyList<Mesh> OwnedMeshes => ownedMeshes;
@@ -22,6 +26,7 @@ namespace SmallArena.Client.Presentation
         public IReadOnlyList<Texture> OwnedTextures => ownedTextures;
         public ArenaWorldEnvironment SharedAtmosphere { get; private set; }
         public Camera StageCamera { get; private set; }
+        public bool IsStageVisible => gameObject.activeSelf;
 
 #if !UNITY_SERVER
         private struct IdleActor
@@ -51,22 +56,31 @@ namespace SmallArena.Client.Presentation
         public static bool ShouldCreateForCurrentRuntime()
             => ClientAccountRuntime.CanCreateAccountView;
 
-        public static AuthMenuBackgroundStage TryCreateForScene(Scene scene, bool hasGraphicsDevice)
+        public static MainMenuBackgroundStage TryCreateForScene(Scene scene, bool hasGraphicsDevice)
         {
             if (!hasGraphicsDevice || !scene.IsValid() || !scene.isLoaded) return null;
 
             var roots = scene.GetRootGameObjects();
             for (var i = 0; i < roots.Length; i++)
             {
-                var existing = roots[i].GetComponent<AuthMenuBackgroundStage>();
+                var existing = roots[i].GetComponent<MainMenuBackgroundStage>();
                 if (existing != null) return existing;
             }
 
             var root = new GameObject(RootObjectName) { layer = 0 };
             if (root.scene != scene) SceneManager.MoveGameObjectToScene(root, scene);
-            var stage = root.AddComponent<AuthMenuBackgroundStage>();
+            var stage = root.AddComponent<MainMenuBackgroundStage>();
             stage.Build(scene);
             return stage;
+        }
+
+        public void SetStageActive(bool active)
+        {
+            if (gameObject.activeSelf != active) gameObject.SetActive(active);
+            if (SharedAtmosphere != null && SharedAtmosphere.gameObject.activeSelf != active)
+                SharedAtmosphere.gameObject.SetActive(active);
+            if (modifiedSceneCamera != null)
+                modifiedSceneCamera.cullingMask = active ? (1 << 0) : 0;
         }
 
         private void Build(Scene scene)
@@ -85,7 +99,7 @@ namespace SmallArena.Client.Presentation
 
         private void BuildKeyLight()
         {
-            var lightGo = new GameObject("AuthKeyLight", typeof(Light)) { layer = 0 };
+            var lightGo = new GameObject("MainMenuKeyLight", typeof(Light)) { layer = 0 };
             lightGo.transform.SetParent(transform, false);
             lightGo.transform.localPosition = new Vector3(0f, 18f, 0f);
             lightGo.transform.localRotation = Quaternion.Euler(44f, -32f, 0f);
@@ -96,6 +110,7 @@ namespace SmallArena.Client.Presentation
             light.intensity = 1.9f;
             light.shadows = LightShadows.Soft;
             light.shadowStrength = 0.72f;
+
             prevSun = RenderSettings.sun;
             hasSavedSun = true;
             createdKeyLight = light;
@@ -104,7 +119,7 @@ namespace SmallArena.Client.Presentation
 
         private void BuildIslandTerrain(AuthMenuStageAssets assets)
         {
-            // AuthMenu presentation uses only the foreground green meadow island (Island 0), omitting the other 4 gameplay islands.
+            // Transferred verbatim from original AuthMenu 3D composition: foreground green meadow Island 0 + cliff only.
             var mesh = ArenaTerrainSurface.BuildSingleIslandMesh(0);
             ownedMeshes.Add(mesh);
 
@@ -116,14 +131,13 @@ namespace SmallArena.Client.Presentation
             var template = assets != null ? assets.FloorTemplate : null;
             var mats = new[]
             {
-                CreateLitMaterial(template, "AuthIsland1_Meadow", new Color(0.40f, 0.68f, 0.30f, 1f), 0.08f, grassTex),
-                CreateLitMaterial(template, "AuthCliffSurface", new Color(0.47f, 0.45f, 0.41f, 1f), 0.06f, cliffTex)
+                CreateLitMaterial(template, "MainMenuIsland0_Meadow", new Color(0.40f, 0.68f, 0.30f, 1f), 0.08f, grassTex),
+                CreateLitMaterial(template, "MainMenuCliffSurface", new Color(0.47f, 0.45f, 0.41f, 1f), 0.06f, cliffTex)
             };
             ownedMaterials.Add(mats[0]);
             ownedMaterials.Add(mats[1]);
 
-            // Visual-only terrain: MeshFilter + MeshRenderer, zero MeshCollider.
-            var terrainGo = new GameObject("AuthIslandTerrain", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
+            var terrainGo = new GameObject("MainMenuIslandTerrain", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
             terrainGo.transform.SetParent(transform, false);
             terrainGo.GetComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = terrainGo.GetComponent<MeshRenderer>();
@@ -135,11 +149,11 @@ namespace SmallArena.Client.Presentation
         private void BuildScenicProps(AuthMenuStageAssets assets)
         {
             var template = assets != null ? assets.FloorTemplate : null;
-            var barkMat = CreateLitMaterial(template, "AuthTreeBark", new Color(0.42f, 0.27f, 0.15f, 1f), 0.06f, null);
-            var foliageMat = CreateLitMaterial(template, "AuthTreeFoliage", new Color(0.18f, 0.50f, 0.20f, 1f), 0.12f, null);
-            var foliageLightMat = CreateLitMaterial(template, "AuthTreeFoliageLight", new Color(0.28f, 0.62f, 0.25f, 1f), 0.14f, null);
-            var rockMat = CreateLitMaterial(template, "AuthRockSurface", new Color(0.50f, 0.49f, 0.45f, 1f), 0.08f, null);
-            var rockAccentMat = CreateLitMaterial(template, "AuthRockAccent", new Color(0.38f, 0.39f, 0.36f, 1f), 0.06f, null);
+            var barkMat = CreateLitMaterial(template, "MainMenuTreeBark", new Color(0.42f, 0.27f, 0.15f, 1f), 0.06f, null);
+            var foliageMat = CreateLitMaterial(template, "MainMenuTreeFoliage", new Color(0.18f, 0.50f, 0.20f, 1f), 0.12f, null);
+            var foliageLightMat = CreateLitMaterial(template, "MainMenuTreeFoliageLight", new Color(0.28f, 0.62f, 0.25f, 1f), 0.14f, null);
+            var rockMat = CreateLitMaterial(template, "MainMenuRockSurface", new Color(0.50f, 0.49f, 0.45f, 1f), 0.08f, null);
+            var rockAccentMat = CreateLitMaterial(template, "MainMenuRockAccent", new Color(0.38f, 0.39f, 0.36f, 1f), 0.06f, null);
             ownedMaterials.Add(barkMat);
             ownedMaterials.Add(foliageMat);
             ownedMaterials.Add(foliageLightMat);
@@ -155,13 +169,12 @@ namespace SmallArena.Client.Presentation
             var sphereMesh = tempSphere.GetComponent<MeshFilter>().sharedMesh;
             DestroyImmediate(tempSphere);
 
-            // One authentic Small Arena tree behind and slightly left of the Bean pair, well clear of the AuthCard.
             const float treeX = 0.05f;
             const float treeZ = 5.35f;
             const float treeDiameter = 0.72f;
             const float treeHeight = 2.65f;
             var treeGroundY = (float)ArenaTerrain.Height(treeX, treeZ);
-            var treeRoot = new GameObject("AuthPropTree") { layer = 0 };
+            var treeRoot = new GameObject("MainMenuPropTree") { layer = 0 };
             treeRoot.transform.SetParent(transform, false);
             treeRoot.transform.localPosition = new Vector3(treeX, treeGroundY + treeHeight * 0.5f - 0.08f, treeZ);
             treeRoot.transform.localRotation = Quaternion.Euler(0f, 18f, 0f);
@@ -182,12 +195,11 @@ namespace SmallArena.Client.Presentation
             AddPropPart(treeRoot.transform, "CrownTop", sphereMesh, foliageLightMat,
                 new Vector3(r * 0.06f, crownY + r * 0.62f, -r * 0.05f), new Vector3(r * 0.86f, r * 0.76f, r * 0.86f));
 
-            // One authentic faceted Small Arena boulder balancing the right side behind the Peach Bean.
             const float rockX = 6.15f;
             const float rockZ = 4.75f;
             var rockSize = new Vector3(1.55f, 1.30f, 1.45f);
             var rockGroundY = (float)ArenaTerrain.Height(rockX, rockZ);
-            var rockRoot = new GameObject("AuthPropRock") { layer = 0 };
+            var rockRoot = new GameObject("MainMenuPropRock") { layer = 0 };
             rockRoot.transform.SetParent(transform, false);
             rockRoot.transform.localPosition = new Vector3(rockX, rockGroundY + rockSize.y * 0.42f, rockZ);
             rockRoot.transform.localRotation = Quaternion.Euler(0f, -24f, 0f);
@@ -218,15 +230,13 @@ namespace SmallArena.Client.Presentation
             if (prefab == null) return;
 
             var slots = assets.BeanSlotMaterials;
-            // Place two authentic Beans on the right half of Đảo 1 (UndulatingMeadow) so they frame cleanly opposite the left Auth card.
-            SpawnVisualBean(prefab, slots, slotIndex: 0, name: "AuthHeroBean",
+            SpawnActor(prefab, slots, slotIndex: 0, name: "MainMenuHeroBean",
                 x: 2.35f, z: 0.65f, yawDeg: 196f, scale: 1.32f, phase: 0.0f, swayDeg: 2.2f, bobAmp: 0.03f);
-            SpawnVisualBean(prefab, slots, slotIndex: 1, name: "AuthCompanionBean",
+            SpawnActor(prefab, slots, slotIndex: 1, name: "MainMenuCompanionBean",
                 x: 4.55f, z: 2.55f, yawDeg: 214f, scale: 1.08f, phase: 1.7f, swayDeg: 2.6f, bobAmp: 0.025f);
         }
 
-        private void SpawnVisualBean(GameObject prefab, Material[] slots, int slotIndex, string name,
-            float x, float z, float yawDeg, float scale, float phase, float swayDeg, float bobAmp)
+        private static GameObject SpawnVisualBeanClone(GameObject prefab, Transform parent, Material[] slots, int slotIndex, string name)
         {
             // Instantiate under an inactive holder so prefab MonoBehaviours never execute Awake/OnEnable before stripping.
             var holder = new GameObject("BeanStripHolder");
@@ -234,7 +244,6 @@ namespace SmallArena.Client.Presentation
             var bean = Instantiate(prefab, holder.transform);
             bean.name = name;
 
-            // Apply original slot skin material before stripping runtime behaviours.
             if (slots != null && slotIndex < slots.Length && slots[slotIndex] != null)
             {
                 foreach (var r in bean.GetComponentsInChildren<Renderer>(true))
@@ -247,21 +256,24 @@ namespace SmallArena.Client.Presentation
                 }
             }
 
-            // Visual-only stage: strip all gameplay/networking/physics components while inactive.
             foreach (var mb in bean.GetComponentsInChildren<MonoBehaviour>(true)) DestroyImmediate(mb);
             foreach (var col in bean.GetComponentsInChildren<Collider>(true)) DestroyImmediate(col);
             foreach (var rb in bean.GetComponentsInChildren<Rigidbody>(true)) DestroyImmediate(rb);
             foreach (var t in bean.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = 0;
 
-            // Hide held weapon stick so Beans pose in a friendly, welcoming idle stance.
             var stick = bean.transform.Find("WeaponSocket");
             if (stick != null) stick.gameObject.SetActive(false);
 
-            bean.transform.SetParent(transform, false);
+            bean.transform.SetParent(parent, false);
             DestroyImmediate(holder);
+            return bean;
+        }
 
+        private void SpawnActor(GameObject prefab, Material[] slots, int slotIndex, string name,
+            float x, float z, float yawDeg, float scale, float phase, float swayDeg, float bobAmp)
+        {
+            var bean = SpawnVisualBeanClone(prefab, transform, slots, slotIndex, name);
             var groundY = (float)ArenaTerrain.Height(x, z);
-            // BeanVisual root origin sits near capsule center; offset by ~0.95 * scale so feet rest naturally on meadow grass.
             var pos = new Vector3(x, groundY + 0.94f * scale, z);
             var rot = Quaternion.Euler(0f, yawDeg, 0f);
             var scl = Vector3.one * scale;
@@ -286,7 +298,11 @@ namespace SmallArena.Client.Presentation
             Camera cam = null;
             var roots = scene.GetRootGameObjects();
             for (var i = 0; i < roots.Length && cam == null; i++)
-                cam = roots[i].GetComponentInChildren<Camera>(true);
+            {
+                if (roots[i].name == "MenuCharacterStage") continue;
+                var candidate = roots[i].GetComponentInChildren<Camera>(true);
+                if (candidate != null && candidate.targetTexture == null) cam = candidate;
+            }
 
             if (cam != null)
             {
@@ -300,7 +316,7 @@ namespace SmallArena.Client.Presentation
             }
             else
             {
-                var camGo = new GameObject("AuthStageCamera", typeof(Camera)) { layer = 0 };
+                var camGo = new GameObject("MainMenuStageCamera", typeof(Camera)) { layer = 0 };
                 camGo.transform.SetParent(transform, false);
                 cam = camGo.GetComponent<Camera>();
             }
@@ -308,15 +324,13 @@ namespace SmallArena.Client.Presentation
             StageCamera = cam;
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.orthographic = false;
-            cam.fieldOfView = 42f;
+            cam.fieldOfView = DefaultCameraFov;
             cam.nearClipPlane = 0.3f;
             cam.farClipPlane = 1000f;
             cam.cullingMask = 1 << 0; // Layer 0 only
 
-            // Cinematic framing: center slightly left of the Bean pair so Beans occupy the right 55% of viewport
-            // and the left 45% opens cleanly to sky/floating-island horizon behind the warm cream AuthCard.
-            cam.transform.position = new Vector3(0.4f, 3.4f, -6.8f);
-            cam.transform.LookAt(new Vector3(0.6f, 1.45f, 3.2f), Vector3.up);
+            cam.transform.position = DefaultCameraPosition;
+            cam.transform.LookAt(DefaultCameraLookTarget, Vector3.up);
         }
 
         private void Update()
@@ -359,7 +373,7 @@ namespace SmallArena.Client.Presentation
             const int size = 128;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
-                name = "AuthGrassTex",
+                name = "MainMenuGrassTex",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear
             };
@@ -389,22 +403,24 @@ namespace SmallArena.Client.Presentation
             const int size = 64;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
-                name = "AuthCliffTex",
+                name = "MainMenuCliffTex",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear
             };
             var pixels = new Color32[size * size];
             for (var y = 0; y < size; y++)
             {
-                var strata = Mathf.Sin(y * Mathf.PI * 6f / size) * 0.10f;
+                var v = y / (float)size;
+                var strata = 0.85f + 0.15f * Mathf.Sin(v * Mathf.PI * 12f);
                 for (var x = 0; x < size; x++)
                 {
-                    var grain = (((x * 83492791) ^ (y * 297121507)) & 31) / 31f - 0.5f;
-                    var shade = Mathf.Clamp01(0.82f + strata + grain * 0.16f);
+                    var u = x / (float)size;
+                    var grain = Mathf.Lerp(0.88f, 1.08f, TileableNoise(u, v, 8, 71));
+                    var shade = strata * grain;
                     pixels[y * size + x] = new Color32(
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 238f), 0, 255),
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 230f), 0, 255),
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 218f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 204f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 196f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 184f), 0, 255),
                         255);
                 }
             }
@@ -415,19 +431,32 @@ namespace SmallArena.Client.Presentation
 
         private static float TileableNoise(float u, float v, int period, int seed)
         {
-            var fx = u * period; var fy = v * period;
-            var x0 = Mathf.FloorToInt(fx) % period; if (x0 < 0) x0 += period;
-            var y0 = Mathf.FloorToInt(fy) % period; if (y0 < 0) y0 += period;
-            var x1 = (x0 + 1) % period; var y1 = (y0 + 1) % period;
-            var tx = fx - Mathf.Floor(fx); tx = tx * tx * (3f - 2f * tx);
-            var ty = fy - Mathf.Floor(fy); ty = ty * ty * (3f - 2f * ty);
-            float Hash(int hx, int hy)
+            var gx = u * period;
+            var gy = v * period;
+            var x0 = Mathf.FloorToInt(gx) % period;
+            var y0 = Mathf.FloorToInt(gy) % period;
+            var x1 = (x0 + 1) % period;
+            var y1 = (y0 + 1) % period;
+            var fx = gx - Mathf.Floor(gx);
+            var fy = gy - Mathf.Floor(gy);
+            fx = fx * fx * (3f - 2f * fx);
+            fy = fy * fy * (3f - 2f * fy);
+
+            var a = Hash01(x0, y0, seed);
+            var b = Hash01(x1, y0, seed);
+            var c = Hash01(x0, y1, seed);
+            var d = Hash01(x1, y1, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, fx), Mathf.Lerp(c, d, fx), fy);
+        }
+
+        private static float Hash01(int x, int y, int seed)
+        {
+            unchecked
             {
-                var h = (hx * 374761393) ^ (hy * 668265263) ^ (seed * 1274126177);
-                h = (h ^ (h >> 13)) * 1274126177;
-                return ((h ^ (h >> 16)) & 0x7fffffff) / (float)0x7fffffff;
+                var h = (uint)(x * 374761393 + y * 668265263 + seed * 1442695041);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return ((h ^ (h >> 16)) & 0xFFFFu) / 65535f;
             }
-            return Mathf.Lerp(Mathf.Lerp(Hash(x0, y0), Hash(x1, y0), tx), Mathf.Lerp(Hash(x0, y1), Hash(x1, y1), tx), ty);
         }
 
         private void OnDestroy()
@@ -475,7 +504,8 @@ namespace SmallArena.Client.Presentation
         }
 #else
         public static bool ShouldCreateForCurrentRuntime() => false;
-        public static AuthMenuBackgroundStage TryCreateForScene(Scene scene, bool hasGraphicsDevice) => null;
+        public static MainMenuBackgroundStage TryCreateForScene(Scene scene, bool hasGraphicsDevice) => null;
+        public void SetStageActive(bool active) { }
 #endif
     }
 }

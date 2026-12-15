@@ -100,7 +100,15 @@ namespace SmallArena.Tools
             var logout = Find(controller.transform, "LogoutButton").GetComponent<Button>();
             if (logout.onClick.GetPersistentEventCount() == 0)
                 UnityEditor.Events.UnityEventTools.AddPersistentListener(logout.onClick, controller.OnLogoutClicked);
-            UpgradeCharacterStage();
+            var tutorial = Find(controller.transform, "TutorialButton")?.GetComponent<Button>();
+            if (tutorial != null)
+            {
+                tutorial.interactable = false;
+                while (tutorial.onClick.GetPersistentEventCount() > 0)
+                    UnityEditor.Events.UnityEventTools.RemovePersistentListener(tutorial.onClick, 0);
+            }
+            var legacyStage = GameObject.Find("MenuCharacterStage");
+            if (legacyStage != null) legacyStage.SetActive(false);
         }
         private static void UpgradeCharacterStage()
         {

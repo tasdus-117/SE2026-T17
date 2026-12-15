@@ -55,7 +55,29 @@ namespace SmallArena.Tools
             File.WriteAllText(AssetPath,
                 string.Join("\n", File.ReadAllLines(AssetPath).Select(line => line.TrimEnd())) + "\n",
                 new UTF8Encoding(false));
-            Debug.Log("[M6-UI-01] AuthMenuStageAssets.asset built and verified.");
+            ConfigureAuthKeyArtImporter();
+            Debug.Log("[M6-UI-02-R02] AuthMenuStageAssets.asset and AuthMenuKeyArt import settings verified.");
+        }
+
+        public static void ConfigureAuthKeyArtImporter()
+        {
+            const string keyArtPath = "Assets/_Project/Resources/UI/Backgrounds/AuthMenuKeyArt.png";
+            var importer = AssetImporter.GetAtPath(keyArtPath) as TextureImporter;
+            if (importer == null)
+            {
+                Debug.LogWarning("[M6-UI-02-R02] AuthMenuKeyArt.png importer not found at " + keyArtPath);
+                return;
+            }
+            importer.textureType = TextureImporterType.Default;
+            importer.sRGBTexture = true;
+            importer.isReadable = false;
+            importer.mipmapEnabled = false;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.maxTextureSize = 2048;
+            importer.npotScale = TextureImporterNPOTScale.None;
+            importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            importer.SaveAndReimport();
         }
     }
 }

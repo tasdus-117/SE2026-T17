@@ -146,7 +146,13 @@
 .account-root .account-card TextField.unity-text-field.invalid > .unity-base-text-field__input:focus { border-color: #EF6464; }
 
 /* M6-UI-01 AuthMenu Visual Redesign (strictly scoped to .auth-redesign) */
-.auth-redesign.account-root { background-color: rgba(0, 0, 0, 0); color: #253D60; font-size: 19px; }
+.auth-redesign.account-root { background-color: #101923; color: #253D60; font-size: 19px; }
+.auth-redesign .auth-static-backdrop {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+    background-size: cover;
+    background-position-x: 74%;
+    background-position-y: 50%;
+}
 .auth-redesign .account-screen,
 .auth-redesign .sa-split-showcase { flex-direction: row; align-items: center; justify-content: flex-start; padding: 28px 56px; background-color: rgba(0, 0, 0, 0); }
 .auth-redesign .account-panel {
@@ -232,7 +238,71 @@
 }
 .auth-redesign .showcase-bottom { justify-content: flex-end; }
 .auth-redesign .showcase-status {
-    background-color: rgba(255, 243, 222, 0.88); color: #253D60;
-    border-width: 1.5px; border-color: #DEC8A2; border-radius: 18px;
+    background-color: rgba(255, 243, 222, 0.88); color: var(--sa-party-ocean);
+    border-width: 1.5px; border-color: var(--sa-party-neutral-border); border-radius: 18px;
     padding: 8px 16px; font-size: 14px; -unity-font-style: bold;
+}
+
+/* M6-UI-02 MainMenu Party Casual Profile Nameplate (scoped to .party-profile) */
+.party-profile.profile-root { color: var(--sa-party-ocean); }
+.party-profile .profile-nameplate {
+    padding: 12px 18px 10px 18px;
+    border-radius: 22px;
+    background-color: var(--sa-party-cream-panel);
+    border-width: 2.5px;
+    border-color: var(--sa-party-neutral-border);
+    border-bottom-width: 6px;
+    border-bottom-color: var(--sa-party-neutral-bevel);
+}
+.party-profile .profile-nameplate:hover { border-color: var(--sa-party-amber); }
+.party-profile .profile-nameplate .unity-base-field__label {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: var(--sa-party-ocean-muted);
+    margin-bottom: 6px;
+    -unity-text-align: middle-center;
+    letter-spacing: 1.5px;
+}
+.party-profile .profile-nameplate .unity-text-field__input,
+.party-profile .profile-nameplate .unity-base-text-field__input {
+    min-height: 40px;
+    padding: 6px 14px;
+    border-width: 2px;
+    border-color: var(--sa-party-neutral-border);
+    border-radius: 12px;
+    -unity-text-align: middle-center;
+    -unity-font-style: bold;
+    font-size: 18px;
+    background-color: var(--sa-party-highlight);
+    color: var(--sa-party-ocean);
+    --unity-cursor-color: #253D60;
+    --unity-selection-color: rgba(246, 196, 83, 0.42);
+}
+.party-profile .profile-nameplate .unity-text-field__input .unity-text-element,
+.party-profile .profile-nameplate .unity-base-text-field__input .unity-text-element { color: var(--sa-party-ocean); }
+.party-profile .profile-nameplate .unity-text-field__input:focus,
+.party-profile .profile-nameplate .unity-base-text-field__input:focus {
+    background-color: #FFFFFF;
+    border-color: var(--sa-party-amber);
+}
+.party-profile .profile-nameplate TextField.invalid > .unity-text-field__input,
+.party-profile .profile-nameplate TextField.invalid > .unity-base-text-field__input {
+    border-color: var(--sa-party-coral);
+    background-color: #FFF6F4;
+}
+.party-profile .profile-feedback {
+    font-size: 12px;
+    min-height: 16px;
+    margin-top: 5px;
+    color: var(--sa-party-ocean-muted);
+    -unity-text-align: middle-center;
+    white-space: normal;
+}
+.party-profile .profile-feedback.sa-saved {
+    align-self: center;
+    border-radius: 10px;
+    padding: 3px 12px;
+    background-color: #E3F0DC;
+    color: #3D6B2A;
+    -unity-font-style: bold;
 }

@@ -77,12 +77,15 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.GetComponent<MatchResultHudView>().IsVisible,Is.True);
             Assert.That(hud.GetComponent<MatchResultHudView>().ReturnButton.GetComponentInChildren<TMP_Text>().text,Is.EqualTo("Play Again"));
         }
+        // Keep the registered identity; the redesigned menu retains Tutorial as a disabled placeholder.
         [UnityTest] public IEnumerator MainMenu_ReplacesTutorialWithLogoutButtonInNavigationStack()
         {
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
             var buttons=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include);
-            Assert.That(buttons.Any(b=>b.name=="TutorialButton"),Is.False);
-            Assert.That(buttons.Any(b=>b.GetComponentInChildren<TMP_Text>(true)?.text?.IndexOf("Tutorial",System.StringComparison.OrdinalIgnoreCase)>=0),Is.False);
+            var tutorial=buttons.Single(b=>b.name=="TutorialButton");
+            Assert.That(tutorial.gameObject.activeInHierarchy,Is.True);
+            Assert.That(tutorial.interactable,Is.False);
+            Assert.That(tutorial.onClick.GetPersistentEventCount(),Is.Zero);
             var logout=buttons.Single(b=>b.name=="LogoutButton");
             var single=buttons.Single(b=>b.name=="SinglePlayerButton");
             Assert.That(logout.gameObject.activeInHierarchy,Is.True);
@@ -90,9 +93,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
             Assert.That(logout.onClick.GetPersistentEventCount(),Is.GreaterThan(0));
             Assert.That(logout.onClick.GetPersistentMethodName(0),Is.EqualTo("OnLogoutClicked"));
-            var logoutRect=(RectTransform)logout.transform; var singleRect=(RectTransform)single.transform;
+            var logoutRect=(RectTransform)logout.transform; var singleRect=(RectTransform)single.transform; var tutorialRect=(RectTransform)tutorial.transform;
             Assert.That(logoutRect.anchorMin.x,Is.EqualTo(singleRect.anchorMin.x).Within(0.01f));
-            Assert.That(logoutRect.anchorMax.y,Is.LessThan(singleRect.anchorMin.y));
+            Assert.That(tutorialRect.anchorMax.y,Is.LessThan(singleRect.anchorMin.y));
+            Assert.That(logoutRect.anchorMax.y,Is.LessThan(tutorialRect.anchorMin.y));
         }
     }
     public sealed class M6UiParityGraphicalTests
@@ -148,7 +152,8 @@ namespace SmallArena.Tests.PlayMode
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null; yield return null;
             var logout=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="LogoutButton");
             Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
-            Assert.That(GameObject.Find("TutorialButton"),Is.Null);
+            var tutorial=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="TutorialButton");
+            Assert.That(tutorial.interactable,Is.False);
             if(!ClientAccountRuntime.CanCreateAccountView)
             {
                 Assert.That(logout.onClick.GetPersistentMethodName(0),Is.EqualTo("OnLogoutClicked"));

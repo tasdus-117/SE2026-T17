@@ -57,6 +57,15 @@ foreach ($entry in $ordered) {
 $selected = @($buckets[$ShardIndex - 1] | Sort-Object)
 if ($selected.Count -eq 0) { throw "Shard $ShardIndex/$ShardCount has zero assigned fixtures." }
 
-# Anchor and escape each fixture with a literal trailing dot so FixtureA never matches FixtureA_Extra.
-$filter = ($selected | ForEach-Object { '^' + [regex]::Escape($_) + '\.' }) -join ';'
+# The last shard is the complement of all earlier shards. Unity's native ! filters
+# include unknown fixtures here, so exact inventory validation rejects unregistered additions.
+if ($ShardIndex -eq $ShardCount) {
+    $excluded = @($buckets | Select-Object -First ($ShardCount - 1) | ForEach-Object { $_ } | Sort-Object)
+    $filter = if ($excluded.Count -eq 0) { '.*' } else {
+        ($excluded | ForEach-Object { '!^' + [regex]::Escape($_) + '\.' }) -join ';'
+    }
+} else {
+    # Literal trailing dot keeps FixtureA distinct from FixtureA_Extra.
+    $filter = ($selected | ForEach-Object { '^' + [regex]::Escape($_) + '\.' }) -join ';'
+}
 Write-Output $filter

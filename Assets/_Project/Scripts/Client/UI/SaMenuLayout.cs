@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
-    /// <summary>Authoritative uGUI layout for the Cinematic Character MainMenu. Used by scene builder and runtime fixtures.</summary>
+    /// <summary>Authoritative uGUI layout for Concept A (Cinematic Character Showcase) MainMenu using PartyUiTheme.</summary>
     public static class SaMenuLayout
     {
         public static void Apply(MainMenuController controller)
@@ -14,174 +14,204 @@ namespace SmallArena.Client.UI
             if (logout == null) return;
             var menu = logout.transform.parent;
             var canvas = menu.GetComponent<Image>();
-            if (canvas != null) canvas.color = PocketArenaStyle.Background;
+            if (canvas != null) { canvas.color = Color.clear; canvas.raycastTarget = false; }
 
             var font = logout.GetComponentInChildren<TMP_Text>(true)?.font;
 
-            // 1. Character presentation stage (right half, behind left gradient for seamless blending)
+            // 1. Right-side 3D character showcase region (transparent; legacy RawImage hidden in favour of direct 3D stage).
             var spotlight = Find(root, "CharacterSpotlight");
             if (spotlight != null)
             {
-                Anchor(spotlight, 0.44f, 0.12f, 0.98f, 0.92f);
+                Anchor(spotlight, 0.44f, 0.12f, 0.96f, 0.92f);
                 spotlight.SetAsFirstSibling();
                 var image = spotlight.GetComponent<Image>();
                 if (image != null) { image.color = Color.clear; image.raycastTarget = false; }
                 var caption = spotlight.Find("Caption");
                 if (caption != null) caption.gameObject.SetActive(false);
                 var artwork = spotlight.Find("CharacterArtwork");
-                if (artwork != null) Anchor(artwork, 0.02f, 0.02f, 0.98f, 0.84f);
+                if (artwork != null) artwork.gameObject.SetActive(false);
             }
 
-            // 2. Left-side dark readability gradient over stage
+            // Stable responsive UI anchor below the primary Mint Bean character for MainMenuProfileView nameplate.
+            var nameplateAnchor = EnsureTransparentRect(menu, "NameplateAnchor");
+            Anchor(nameplateAnchor, 0.56f, 0.81f, 0.86f, 0.94f);
+
+            // Hide legacy dark gradient overlay so the live 3D 5-island backdrop renders cleanly.
             var gradient = Find(menu, "LeftGradientOverlay");
-            if (gradient == null)
-            {
-                gradient = new GameObject("LeftGradientOverlay", typeof(RectTransform), typeof(RawImage)).transform;
-                gradient.SetParent(menu, false);
-            }
-            Anchor(gradient, 0f, 0.12f, 0.58f, 1f);
-            var gradImage = gradient.GetComponent<RawImage>();
-            gradImage.texture = PocketArenaStyle.LeftGradient;
-            gradImage.color = Color.white;
-            gradImage.raycastTarget = false;
-            if (spotlight != null) gradient.SetSiblingIndex(spotlight.GetSiblingIndex() + 1);
+            if (gradient != null) gradient.gameObject.SetActive(false);
 
-            // 3. Full-width dark header (Y: 0-12%)
-            var header = EnsurePanel(menu, "MenuHeader", PocketArenaStyle.Header);
+            // 2. Transparent top header bar with Warm Cream brand pill (left) and identity + Settings pill (upper-right).
+            var header = EnsurePanel(menu, "MenuHeader", Color.clear);
             Anchor(header, 0f, 0f, 1f, 0.12f);
-            var headerBorder = EnsurePanel(header, "HeaderBorder", PocketArenaStyle.Border);
+            var headerBorder = EnsurePanel(header, "HeaderBorder", Color.clear);
             AnchorPxBottom(headerBorder, 1f);
+            var logoMark = EnsurePanel(header, "LogoAccent", Color.clear);
+            Anchor(logoMark, 0f, 0f, 0f, 0f);
 
-            var logoMark = EnsurePanel(header, "LogoAccent", PocketArenaStyle.Accent);
-            Anchor(logoMark, 0.04f, 0.30f, 0.044f, 0.70f);
-            var wordmark = EnsureLabel(header, "HeaderWordmark", "SMALL ARENA", font, 32f, FontStyles.Bold, PocketArenaStyle.Text, TextAlignmentOptions.MidlineLeft);
-            wordmark.characterSpacing = 3f;
-            Anchor(wordmark.transform, 0.052f, 0.18f, 0.30f, 0.82f);
+            var brandPill = EnsurePanel(header, "BrandPill", PartyUiTheme.WarmCreamPanel);
+            Anchor(brandPill, 0.04f, 0.24f, 0.30f, 0.78f);
+            PartyUiTheme.StylePillSurface(brandPill.GetComponent<Image>());
+            var wordmark = EnsureLabel(header, "HeaderWordmark", "SMALL ARENA  •  5 ISLANDS", font, 20f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
+            wordmark.characterSpacing = 1.5f;
+            Anchor(wordmark.transform, 0.045f, 0.24f, 0.295f, 0.78f);
+            wordmark.transform.SetAsLastSibling();
 
-            var identity = EnsureLabel(header, "HeaderIdentity", "Guest", font, 22f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineRight);
-            Anchor(identity.transform, 0.65f, 0.22f, 0.85f, 0.78f);
+            var identityPill = EnsurePanel(header, "IdentityPill", PartyUiTheme.WarmCreamPanel);
+            Anchor(identityPill, 0.67f, 0.24f, 0.85f, 0.78f);
+            PartyUiTheme.StylePillSurface(identityPill.GetComponent<Image>());
+            var identity = EnsureLabel(header, "HeaderIdentity", "GUEST", font, 19f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
+            Anchor(identity.transform, 0.675f, 0.24f, 0.845f, 0.78f);
+            identity.transform.SetAsLastSibling();
 
+            // Settings exclusively in upper-right corner (never duplicated inside navigation card).
             var settings = Find(root, "SettingsButton")?.GetComponent<Button>();
             if (settings == null)
             {
                 settings = Object.Instantiate(logout, menu);
-                settings.name = "SettingsButton"; settings.onClick = new Button.ButtonClickedEvent();
+                settings.name = "SettingsButton";
+                settings.onClick = new Button.ButtonClickedEvent();
             }
             if (Application.isPlaying && settings.onClick.GetPersistentEventCount() == 0) settings.onClick.AddListener(controller.OnSettingsClicked);
-            StyleHeaderButton(settings, "Settings", 0.865f, 0.96f);
+            Anchor(settings.transform, 0.86f, 0.029f, 0.96f, 0.094f);
+            PartyUiTheme.StylePillButton(settings, "Settings", 19f);
 
-            // 4. Left cinematic action panel (X: 4-42%, Y: 20-90%)
-            var kicker = EnsureLabel(menu, "Kicker", "ENTER THE ARENA", font, 20f, FontStyles.Bold, PocketArenaStyle.Accent, TextAlignmentOptions.MidlineLeft);
-            kicker.characterSpacing = 4f;
-            Anchor(kicker.transform, 0.04f, 0.20f, 0.40f, 0.245f);
+            // 3. Left Warm Cream navigation card (Concept A: X 4%..38%, Y 14%..88%).
+            var navCard = EnsurePanel(menu, "NavigationCard", PartyUiTheme.WarmCreamPanel);
+            Anchor(navCard, 0.04f, 0.145f, 0.38f, 0.885f);
+            PartyUiTheme.StyleCard(navCard.GetComponent<Image>());
+            if (spotlight != null) navCard.SetSiblingIndex(spotlight.GetSiblingIndex() + 1);
+
+            var kicker = EnsureLabel(menu, "Kicker", "FIVE ISLANDS  •  FOUR PLAYERS", font, 15f, FontStyles.Bold, PartyUiTheme.OceanMuted, TextAlignmentOptions.MidlineLeft);
+            kicker.characterSpacing = 2.2f;
+            Anchor(kicker.transform, 0.068f, 0.175f, 0.352f, 0.21f);
 
             var title = Find(root, "Title");
             if (title != null)
             {
-                Anchor(title, 0.04f, 0.245f, 0.42f, 0.47f);
+                Anchor(title, 0.068f, 0.21f, 0.352f, 0.295f);
                 var t = title.GetComponent<TMP_Text>();
                 if (t != null)
                 {
-                    t.text = "FIGHT.\nSURVIVE.";
-                    t.fontSize = 108f; t.fontStyle = FontStyles.Bold; t.lineSpacing = -16f;
-                    t.color = PocketArenaStyle.Text; t.alignment = TextAlignmentOptions.MidlineLeft;
+                    t.text = "SMALL ARENA";
+                    t.fontSize = 52f; t.fontStyle = FontStyles.Bold; t.lineSpacing = -6f;
+                    t.color = PartyUiTheme.DeepOcean; t.alignment = TextAlignmentOptions.MidlineLeft;
+                    t.enableAutoSizing = true; t.fontSizeMin = 30f; t.fontSizeMax = 52f;
                 }
             }
 
             var subtitle = Find(root, "Subtitle");
             if (subtitle != null)
             {
-                Anchor(subtitle, 0.04f, 0.475f, 0.42f, 0.525f);
+                Anchor(subtitle, 0.068f, 0.295f, 0.352f, 0.34f);
                 var s = subtitle.GetComponent<TMP_Text>();
                 if (s != null)
                 {
-                    s.text = "Five islands. Four players. One arena.";
-                    s.fontSize = 25f; s.fontStyle = FontStyles.Normal;
-                    s.color = PocketArenaStyle.Muted; s.alignment = TextAlignmentOptions.MidlineLeft;
+                    s.text = "Quick rounds. Real rivals. Your arena.";
+                    s.fontSize = 18f; s.fontStyle = FontStyles.Normal;
+                    s.color = PartyUiTheme.OceanMuted; s.alignment = TextAlignmentOptions.MidlineLeft;
+                    s.enableAutoSizing = true; s.fontSizeMin = 13f; s.fontSizeMax = 18f;
                 }
             }
 
-            // Primary: MULTIPLAYER (Coral-Orange, dominant)
+            // 4. Five-button navigation stack: MULTIPLAYER -> SINGLE PLAYER -> TUTORIAL (disabled) -> LOG OUT (+ Settings top-right).
             var multi = Find(root, "MultiplayerButton")?.GetComponent<Button>();
             if (multi != null)
             {
-                StyleActionButton(multi, "MULTIPLAYER", 0.04f, 0.555f, 0.385f, 0.665f, true, 36f);
-                var strip = EnsurePanel(multi.transform, "AccentStrip", new Color32(255, 224, 212, 220));
-                Anchor(strip, 0f, 0f, 0.012f, 1f);
+                Anchor(multi.transform, 0.068f, 0.365f, 0.352f, 0.48f);
+                PartyUiTheme.StylePrimaryButton(multi, "MULTIPLAYER", 30f);
+                RemoveLegacyChild(multi.transform, "AccentStrip");
+                multi.interactable = true;
             }
 
-            // Secondary: SINGLE PLAYER (Dark surface)
             var single = Find(root, "SinglePlayerButton")?.GetComponent<Button>();
             if (single != null)
-                StyleActionButton(single, "SINGLE PLAYER", 0.04f, 0.69f, 0.385f, 0.78f, false, 30f);
-
-            // Remove legacy Tutorial button if still present in an older scene instance
-            var tutorial = Find(root, "TutorialButton");
-            if (tutorial != null)
             {
-                tutorial.gameObject.SetActive(false);
-                if (Application.isPlaying) Object.Destroy(tutorial.gameObject);
-                else Object.DestroyImmediate(tutorial.gameObject);
+                Anchor(single.transform, 0.068f, 0.502f, 0.352f, 0.602f);
+                PartyUiTheme.StyleSecondaryButton(single, "SINGLE PLAYER", 25f);
+                single.interactable = true;
             }
 
-            // Tertiary: Log out (replaces legacy Tutorial slot in the left navigation stack)
+            var tutorial = Find(root, "TutorialButton")?.GetComponent<Button>();
+            if (tutorial == null)
+            {
+                tutorial = Object.Instantiate(logout, menu);
+                tutorial.name = "TutorialButton";
+                tutorial.onClick = new Button.ButtonClickedEvent();
+            }
+            tutorial.gameObject.SetActive(true);
+            Anchor(tutorial.transform, 0.068f, 0.624f, 0.352f, 0.722f);
+            PartyUiTheme.StyleDisabledComingSoonButton(tutorial, "TUTORIAL", "COMING SOON", "Learn how to play", font);
+
             logout.gameObject.SetActive(true);
             logout.interactable = true;
             if (Application.isPlaying && logout.onClick.GetPersistentEventCount() == 0) logout.onClick.AddListener(controller.OnLogoutClicked);
-            StyleActionButton(logout, "Log out", 0.04f, 0.805f, 0.385f, 0.878f, false, 26f);
+            Anchor(logout.transform, 0.068f, 0.744f, 0.352f, 0.832f);
+            PartyUiTheme.StyleNeutralButton(logout, "Log out", 22f);
 
-            // 5. Minimal footer (Y: 95-98%)
-            var footerLeft = EnsureLabel(menu, "FooterLeft", "SMALL ARENA  ·  FIVE ISLANDS", font, 16f, FontStyles.Normal, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineLeft);
-            Anchor(footerLeft.transform, 0.04f, 0.945f, 0.45f, 0.985f);
-            var footerRight = EnsureLabel(menu, "FooterRight", "TAB / ARROWS  NAVIGATE   ·   ENTER  SELECT", font, 16f, FontStyles.Normal, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineRight);
-            Anchor(footerRight.transform, 0.50f, 0.945f, 0.96f, 0.985f);
+            // Explicit vertical keyboard/controller navigation skipping disabled TutorialButton.
+            WireNavigation(multi, up: settings, down: single, right: settings);
+            WireNavigation(single, up: multi, down: logout, right: settings);
+            WireNavigation(logout, up: single, down: settings, right: settings);
+            WireNavigation(settings, up: logout, down: multi, left: multi);
 
-            // Clean up legacy hints/badges
+            // Ensure card content draws above NavigationCard surface.
+            kicker.transform.SetAsLastSibling();
+            if (title != null) title.SetAsLastSibling();
+            if (subtitle != null) subtitle.SetAsLastSibling();
+            if (multi != null) multi.transform.SetAsLastSibling();
+            if (single != null) single.transform.SetAsLastSibling();
+            tutorial.transform.SetAsLastSibling();
+            logout.transform.SetAsLastSibling();
+
+            // 5. Minimal Warm Cream footer pill.
+            var footerLeft = EnsureLabel(menu, "FooterLeft", "v" + Application.version + "  •  SMALL ARENA", font, 14f, FontStyles.Bold, PartyUiTheme.OceanMuted, TextAlignmentOptions.MidlineLeft);
+            Anchor(footerLeft.transform, 0.068f, 0.842f, 0.352f, 0.875f);
+            footerLeft.transform.SetAsLastSibling();
+
+            var footerRight = EnsureLabel(menu, "FooterRight", "", font, 14f, FontStyles.Normal, PartyUiTheme.OceanMuted, TextAlignmentOptions.MidlineRight);
+            footerRight.gameObject.SetActive(false);
+
+            // Clean up legacy hints/badges.
             var oldHint = Find(root, "Hint"); if (oldHint != null) oldHint.gameObject.SetActive(false);
             var navigation = Find(root, "NavigationHint"); if (navigation != null) navigation.gameObject.SetActive(false);
             var badge = Find(root, "ArenaModeSummary");
             if (badge != null) { if (Application.isPlaying) Object.Destroy(badge.gameObject); else Object.DestroyImmediate(badge.gameObject); }
 
-            // Ensure header button stays above header background
+            // Ensure top-right Settings button stays above header surface.
             settings.transform.SetAsLastSibling();
         }
 
-        private static void StyleActionButton(Button button, string text, float x0, float y0, float x1, float y1, bool primary, float fontSize)
+        private static void WireNavigation(Button button, Selectable up = null, Selectable down = null, Selectable left = null, Selectable right = null)
         {
-            Anchor(button.transform, x0, y0, x1, y1);
-            PocketArenaStyle.SaButton(button, primary);
-            PocketArenaStyle.EnsureBorder(button.gameObject, primary ? PocketArenaStyle.AccentHover : PocketArenaStyle.Border);
-            var label = button.GetComponentInChildren<TMP_Text>(true);
-            if (label != null)
+            if (button == null) return;
+            var nav = new Navigation
             {
-                var lRect = label.rectTransform;
-                lRect.anchorMin = Vector2.zero; lRect.anchorMax = Vector2.one;
-                lRect.offsetMin = Vector2.zero; lRect.offsetMax = Vector2.zero;
-                label.text = text;
-                label.fontSize = fontSize;
-                label.fontStyle = FontStyles.Bold;
-                label.characterSpacing = primary ? 2f : 1f;
-                label.alignment = TextAlignmentOptions.MidlineLeft;
-                label.margin = new Vector4(32, 0, 20, 0);
-                label.color = primary ? PocketArenaStyle.Ink : PocketArenaStyle.Text;
-            }
+                mode = Navigation.Mode.Explicit,
+                selectOnUp = up,
+                selectOnDown = down,
+                selectOnLeft = left,
+                selectOnRight = right
+            };
+            button.navigation = nav;
         }
 
-        private static void StyleHeaderButton(Button button, string text, float x0, float x1)
+        private static void RemoveLegacyChild(Transform parent, string name)
         {
-            Anchor(button.transform, x0, 0.025f, x1, 0.095f);
-            PocketArenaStyle.SaButton(button, false);
-            PocketArenaStyle.EnsureBorder(button.gameObject, PocketArenaStyle.Border);
-            var label = button.GetComponentInChildren<TMP_Text>(true);
-            if (label != null)
+            var child = parent.Find(name);
+            if (child == null) return;
+            if (Application.isPlaying) Object.Destroy(child.gameObject);
+            else Object.DestroyImmediate(child.gameObject);
+        }
+
+        private static Transform EnsureTransparentRect(Transform parent, string name)
+        {
+            var node = parent.Find(name);
+            if (node == null)
             {
-                label.text = text;
-                label.fontSize = 20f;
-                label.fontStyle = FontStyles.Bold;
-                label.alignment = TextAlignmentOptions.Center;
-                label.margin = Vector4.zero;
-                label.color = PocketArenaStyle.Text;
+                node = new GameObject(name, typeof(RectTransform)).transform;
+                node.SetParent(parent, false);
             }
+            return node;
         }
 
         private static Transform EnsurePanel(Transform parent, string name, Color color)
