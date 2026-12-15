@@ -45,6 +45,16 @@ Use dark text on cyan/green actions, light text on dark surfaces. Minimum 44px i
 - Existing navigation suspends/resumes the same MainMenu stage and hides/restores its nameplate. `PocketArenaUIBuilder.UpgradeMultiplayerHub()` updates only MainMenu Hub presentation and canonicalizes stretch rectangles for byte-identical repeated saves.
 - Local M6-UI-03 execution selects only `SmallArena.Tests.PlayMode.M6MultiplayerHubRedesignTests`. Fixture-driven screenshots cover Online/LAN, populated/empty/error/Guest states and 1280x720, 1440x1080, 1920x1080, 2560x1440 under `TestResults/M6MultiplayerHub/screenshots/`. They show deterministic service fixtures, not live-server acceptance. Existing tests/full regression/builds remain CI responsibilities; register new identities without removing old inventory entries.
 
+### Lobby & Room UI (M6-UI-04)
+
+- **Shared Backdrop:** `HostRoomPanel`, `DirectConnectPanel`, and `LobbyRoomView` reuse the exact UI-03 `MultiplayerHubBackground.png` texture (`Resources.Load`, `AspectRatioFitter.EnvelopeParent`, `raycastTarget = false`, guarded by `Application.isPlaying && ClientAccountRuntime.CanCreateAccountView`). Zero new cameras, RenderTextures, or 3D stages.
+- **Host Room (`HostRoomPanel.cs`):** Centered Warm Cream `#FFF3DE` Room Configuration Card (`CREATE ROOM`, `Set up your next party!`, Online/LAN mode badge, `4 PLAYERS MAX`, Room Name input with 1–32 char validation, Public/Private selector reflecting LAN vs server-allocated Online contracts, Meadow Green `CREATE ROOM` + Warm Neutral `CANCEL`, `ModalFocus`, single-submission lock).
+- **Direct Connect (`DirectConnectPanel.cs`):** Centered Warm Cream `#FFF3DE` Compact Connection Card with Soft Ivory `#FFFDF8` side-by-side Host/IP + Port inputs (auto-stacking below `600px` card width), Deep Navy `#253D60` text/caret, Golden Amber `CONNECT`, and Warm Neutral `CANCEL`.
+- **Room Lobby (`LobbyRoomView.cs`, Concept A — Party Player Cards):** Three Warm Cream/Soft Ivory regions — Header (`ROOM LOBBY`, `ROOM X / 4`, `LAN`/`ONLINE` & `PUBLIC`/`PRIVATE` pills, prominent 6-char `ROOM CODE` pill + `Copy Code`), Central 4-slot Party Player Cards (4 horizontal cards on widescreen, responsive 2×2 grid when aspect `< 1.45` e.g. `1440×1080`), and Footer (`LEAVE ROOM`, status/start reason, `Ready`/`Not Ready`, host-only Meadow Green `START MATCH`).
+- **Static 2D Bean Portraits:** Five original `256×256` transparent PNGs under `Assets/_Project/Resources/UI/Portraits/` (`BeanPortrait_Slot0..3.png` matching authoritative `Mint`/`Peach`/`Cream`/`Lavender` slot materials + `BeanPortrait_Empty.png`, editable source at `docs/ui/art-source/BeanPortraits.svg`), bounded inside `PortraitFrame` so `AspectRatioFitter.FitInParent` never overlaps player names.
+- **Connection & Error Overlays:** `LobbyRoomView.StyleErrorModal()`, `ArenaLoadingOverlay`, and `ReconnectOverlay` use Warm Cream `#FFF3DE` cards, Deep Navy `#253D60` typography, Soft Coral `#DF7061` error/leave accents, and Golden Amber primary actions.
+- **Verification:** Local M6-UI-04 execution runs only `SmallArena.Tests.PlayMode.M6LobbyRoomRedesignTests` (6 tests registered in `tools/unity-test-inventory.json`, PlayMode `833 → 839`, 0 removals, 0 duplicates). Fixture-driven screenshots under `TestResults/M6LobbyRoom/screenshots/`.
+
 ## Required layouts
 
 | Archetype | Contract | Reference |

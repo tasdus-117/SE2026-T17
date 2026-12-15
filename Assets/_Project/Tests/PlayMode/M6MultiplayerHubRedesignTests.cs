@@ -143,7 +143,9 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(view.JoinCodeButton.interactable, Is.False);
             browser.Pending(RoomJoinFailureReason.RoomNotFound);
             Assert.That(view.StatusText, Does.Contain("Room not found")); Assert.That(view.JoinCodeButton.interactable, Is.True);
-            view.HostButton.onClick.Invoke(); view.HostButton.onClick.Invoke(); Assert.That(browser.Creates, Is.EqualTo(1));
+            view.HostButton.onClick.Invoke();
+            Assert.That(view.HostRoom.IsOpen, Is.True);
+            view.HostRoom.Create.onClick.Invoke(); view.HostRoom.Create.onClick.Invoke(); Assert.That(browser.Creates, Is.EqualTo(1));
             hub.ReportConnectionState(false, "Create cancelled");
             authorized = true; hub.SelectOnline();
             view.DirectConnect.Open.onClick.Invoke();

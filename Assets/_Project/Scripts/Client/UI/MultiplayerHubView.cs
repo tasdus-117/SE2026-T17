@@ -63,6 +63,7 @@ namespace SmallArena.Client.UI
         public string StatusText => statusText.text;
         public int RowCount => activeRows;
         public DirectConnectPanel DirectConnect { get; private set; }
+        public HostRoomPanel HostRoom { get; private set; }
         public Button SignInButton { get; private set; }
         public Button SwitchToLanButton { get; private set; }
 
@@ -123,6 +124,13 @@ namespace SmallArena.Client.UI
             }
         }
 
+        public void EnsureHostRoomUi()
+        {
+            ApplyPartyLayout();
+            if (HostRoom == null)
+                HostRoom = HostRoomPanel.CreateView(panel.transform, roomCodeInput, hostButton);
+        }
+
         public void EnsureDirectConnectUi()
         {
             ApplyPartyLayout();
@@ -160,6 +168,7 @@ namespace SmallArena.Client.UI
         public void SetVisible(bool visible)
         {
             if (!visible && DirectConnect != null) DirectConnect.Hide();
+            if (!visible && HostRoom != null) HostRoom.Hide();
             var opening = visible && !panel.activeSelf;
             panel.SetActive(visible);
             if (opening)
@@ -251,6 +260,7 @@ namespace SmallArena.Client.UI
             ApplyPartyLayout();
             if (accountGatePanel != null) accountGatePanel.SetActive(false);
             if (DirectConnect != null) DirectConnect.Render(state.Busy, state.Status);
+            if (HostRoom != null && HostRoom.IsOpen) HostRoom.Render(displayedOnline == true, state.Busy, state.Status);
             joinRoom = join;
             var online = displayedOnline == true;
             emptyText.text = state.IsRefreshing ? (online ? "Loading Online rooms..." : "Loading LAN rooms...")

@@ -5,7 +5,7 @@ using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
-    /// <summary>Runtime Hub panel: no scene regeneration or raw-address debug screen required.</summary>
+    /// <summary>Party Casual Compact Connection Card for LAN Direct Connect over the shared Hub background.</summary>
     public sealed class DirectConnectPanel : MonoBehaviour
     {
         public TMP_InputField Host { get; private set; }
@@ -14,70 +14,107 @@ namespace SmallArena.Client.UI
         public Button Connect { get; private set; }
         public Button Cancel { get; private set; }
         public TMP_Text Status { get; private set; }
+        public bool IsOpen => dialog != null && dialog.activeSelf;
         public event Action<string, string> JoinRequested;
         private GameObject dialog;
+        private RectTransform cardRect;
+        private TMP_Text hostLabel, portLabel;
+        private bool stacked;
 
         public static DirectConnectPanel Create(Transform parent, TMP_InputField input, Button button)
         {
             var owner = new GameObject("DirectConnect", typeof(RectTransform), typeof(DirectConnectPanel));
             owner.transform.SetParent(parent, false);
+            owner.layer = parent.gameObject.layer;
             var rect = (RectTransform)owner.transform; rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one;
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             var view = owner.GetComponent<DirectConnectPanel>();
             view.Open = CopyButton(button, owner.transform, "Direct Connect");
             SaMenuLayout.Anchor(view.Open.transform, 0.04f, 0.852f, 0.22f, 0.902f);
-            var openLabel = view.Open.GetComponentInChildren<TMP_Text>(true);
-            if (openLabel != null) { openLabel.text = "DIRECT CONNECT"; openLabel.fontSize = 18f; openLabel.alignment = TextAlignmentOptions.Center; openLabel.margin = Vector4.zero; }
-            PocketArenaStyle.EnsureBorder(view.Open.gameObject, PocketArenaStyle.Border);
+            PartyUiTheme.StyleNeutralButton(view.Open, "DIRECT CONNECT", 18f);
+            CenterLabel(view.Open, PartyUiTheme.DeepOcean);
 
-            // Full-screen dimmed backdrop + centered bounded modal card
+            // Soft navy scrim so shared MultiplayerHubBackground remains visible behind the Compact Connection Card.
             view.dialog = new GameObject("DirectConnectDialog", typeof(RectTransform), typeof(Image));
             view.dialog.transform.SetParent(parent, false);
+            view.dialog.layer = parent.gameObject.layer;
             var bgRect = (RectTransform)view.dialog.transform; bgRect.anchorMin = Vector2.zero; bgRect.anchorMax = Vector2.one;
             bgRect.offsetMin = bgRect.offsetMax = Vector2.zero;
-            var bgImg = view.dialog.GetComponent<Image>(); bgImg.color = new Color(0.04f, 0.07f, 0.11f, 0.88f); bgImg.raycastTarget = true;
+            var bgImg = view.dialog.GetComponent<Image>();
+            bgImg.color = new Color(37f / 255f, 61f / 255f, 96f / 255f, 0.45f);
+            bgImg.raycastTarget = true;
 
             var card = new GameObject("DirectConnectCard", typeof(RectTransform), typeof(Image));
             card.transform.SetParent(view.dialog.transform, false);
-            var box = (RectTransform)card.transform; box.anchorMin = box.anchorMax = box.pivot = new Vector2(.5f, .5f);
-            box.sizeDelta = new Vector2(920f, 440f); box.anchoredPosition = Vector2.zero;
-            var boxImg = card.GetComponent<Image>();
-            boxImg.color = PocketArenaStyle.Surface; boxImg.sprite = PocketArenaStyle.Angular; boxImg.type = Image.Type.Sliced;
-            PocketArenaStyle.EnsureBorder(card, PocketArenaStyle.Border);
+            card.layer = parent.gameObject.layer;
+            view.cardRect = (RectTransform)card.transform;
+            SaMenuLayout.Anchor(card.transform, 0.24f, 0.25f, 0.76f, 0.75f);
+            PartyUiTheme.StyleCard(card.GetComponent<Image>(), PartyUiTheme.WarmCream);
 
-            var title = Label(button, card.transform, "Direct Connect — Host/IP and Port", 28f, FontStyles.Bold, PocketArenaStyle.Text);
-            SaMenuLayout.Anchor(title.transform, 0.05f, 0.06f, 0.95f, 0.18f);
+            var title = Label(button, card.transform, "DirectTitle", "DIRECT CONNECT", 32f, FontStyles.Bold, PartyUiTheme.DeepOcean);
+            SaMenuLayout.Anchor(title.transform, 0.055f, 0.06f, 0.945f, 0.17f);
 
-            var hostLbl = Label(button, card.transform, "Host / IP", 20f, FontStyles.Bold, PocketArenaStyle.Muted);
-            SaMenuLayout.Anchor(hostLbl.transform, 0.05f, 0.22f, 0.65f, 0.30f);
+            var subtitle = Label(button, card.transform, "DirectSubtitle", "Join a local host directly by IP address and port.", 18f, FontStyles.Normal, PartyUiTheme.OceanMuted);
+            SaMenuLayout.Anchor(subtitle.transform, 0.055f, 0.165f, 0.945f, 0.235f);
 
-            var portLbl = Label(button, card.transform, "Port (default 7777)", 20f, FontStyles.Bold, PocketArenaStyle.Muted);
-            SaMenuLayout.Anchor(portLbl.transform, 0.68f, 0.22f, 0.95f, 0.30f);
+            view.hostLabel = Label(button, card.transform, "HostLabel", "HOST / IP ADDRESS", 17f, FontStyles.Bold, PartyUiTheme.DeepOcean);
+            view.portLabel = Label(button, card.transform, "PortLabel", "PORT (7777)", 17f, FontStyles.Bold, PartyUiTheme.DeepOcean);
 
             view.Host = CopyInput(input, card.transform, "Host");
-            SaMenuLayout.Anchor(view.Host.transform, 0.05f, 0.32f, 0.65f, 0.48f);
             view.Host.characterLimit = 253; view.Host.text = "127.0.0.1";
+            if (view.Host.placeholder is TMP_Text hPh) { hPh.text = "127.0.0.1"; hPh.color = PartyUiTheme.OceanMuted; }
 
             view.Port = CopyInput(input, card.transform, "Port");
-            SaMenuLayout.Anchor(view.Port.transform, 0.68f, 0.32f, 0.95f, 0.48f);
             view.Port.contentType = TMP_InputField.ContentType.IntegerNumber; view.Port.characterLimit = 5; view.Port.text = "7777";
+            if (view.Port.placeholder is TMP_Text pPh) { pPh.text = "7777"; pPh.color = PartyUiTheme.OceanMuted; }
 
-            view.Status = Label(button, card.transform, "", 20f, FontStyles.Normal, PocketArenaStyle.Muted);
+            view.Status = Label(button, card.transform, "DirectStatus", "", 19f, FontStyles.Bold, PartyUiTheme.DeepOcean);
             view.Status.textWrappingMode = TextWrappingModes.Normal;
-            SaMenuLayout.Anchor(view.Status.transform, 0.05f, 0.52f, 0.95f, 0.69f);
 
             view.Connect = CopyButton(button, card.transform, "Connect");
-            SaMenuLayout.Anchor(view.Connect.transform, 0.05f, 0.74f, 0.48f, 0.90f);
-            PocketArenaStyle.SaButton(view.Connect, true);
+            SaMenuLayout.Anchor(view.Connect.transform, 0.055f, 0.77f, 0.56f, 0.915f);
+            PartyUiTheme.StylePrimaryButton(view.Connect, "CONNECT", 23f);
+            CenterLabel(view.Connect, PartyUiTheme.DeepOcean);
 
             view.Cancel = CopyButton(button, card.transform, "Cancel");
-            SaMenuLayout.Anchor(view.Cancel.transform, 0.52f, 0.74f, 0.95f, 0.90f);
-            PocketArenaStyle.CancelButton(view.Cancel);
+            SaMenuLayout.Anchor(view.Cancel.transform, 0.59f, 0.77f, 0.945f, 0.915f);
+            PartyUiTheme.StyleNeutralButton(view.Cancel, "CANCEL", 22f);
+            CenterLabel(view.Cancel, PartyUiTheme.DeepOcean);
 
+            foreach (var control in new Selectable[] { view.Host, view.Port, view.Connect, view.Cancel })
+                (control.GetComponent<SaRoomCard>() ?? control.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
+
+            view.ApplyResponsiveFields(force: true);
             view.dialog.AddComponent<ModalFocus>(); view.dialog.SetActive(false);
             if (view.isActiveAndEnabled) view.Wire();
             return view;
         }
+
+        private void ApplyResponsiveFields(bool force = false)
+        {
+            if (cardRect == null || Host == null || Port == null) return;
+            var narrow = cardRect.rect.width > 10f && cardRect.rect.width < 600f;
+            if (!force && narrow == stacked) return;
+            stacked = narrow;
+            if (narrow)
+            {
+                SaMenuLayout.Anchor(hostLabel.transform, 0.055f, 0.24f, 0.945f, 0.305f);
+                SaMenuLayout.Anchor(Host.transform, 0.055f, 0.31f, 0.945f, 0.43f);
+                SaMenuLayout.Anchor(portLabel.transform, 0.055f, 0.445f, 0.945f, 0.51f);
+                SaMenuLayout.Anchor(Port.transform, 0.055f, 0.515f, 0.945f, 0.635f);
+                SaMenuLayout.Anchor(Status.transform, 0.055f, 0.65f, 0.945f, 0.755f);
+            }
+            else
+            {
+                SaMenuLayout.Anchor(hostLabel.transform, 0.055f, 0.265f, 0.64f, 0.335f);
+                SaMenuLayout.Anchor(portLabel.transform, 0.67f, 0.265f, 0.945f, 0.335f);
+                SaMenuLayout.Anchor(Host.transform, 0.055f, 0.35f, 0.64f, 0.50f);
+                SaMenuLayout.Anchor(Port.transform, 0.67f, 0.35f, 0.945f, 0.50f);
+                SaMenuLayout.Anchor(Status.transform, 0.055f, 0.54f, 0.945f, 0.73f);
+            }
+        }
+
+        private void LateUpdate() { if (IsOpen) ApplyResponsiveFields(); }
 
         private static Button CopyButton(Button source, Transform parent, string title)
         {
@@ -85,7 +122,6 @@ namespace SmallArena.Client.UI
             copy.gameObject.SetActive(true);
             var label = copy.GetComponentInChildren<TMP_Text>(true);
             if (label != null) { label.text = title; label.fontSize = 22f; label.fontStyle = FontStyles.Bold; label.alignment = TextAlignmentOptions.Center; label.margin = Vector4.zero; }
-            PocketArenaStyle.Button(copy);
             return copy;
         }
 
@@ -94,29 +130,50 @@ namespace SmallArena.Client.UI
             var copy = Instantiate(source, parent); copy.name = name; copy.onValueChanged = new TMP_InputField.OnChangeEvent();
             copy.onEndEdit = new TMP_InputField.SubmitEvent(); copy.contentType = TMP_InputField.ContentType.Standard;
             copy.gameObject.SetActive(true);
-            var partyInput = copy.GetComponent<SaRoomCard>() != null;
             var copyBg = copy.GetComponent<Image>();
-            if (copyBg != null) { copyBg.color = partyInput ? PartyUiTheme.SurfaceHighlight : PocketArenaStyle.Background; copyBg.sprite = partyInput ? PartyUiTheme.ButtonSprite : PocketArenaStyle.Angular; copyBg.type = Image.Type.Sliced; }
-            PocketArenaStyle.EnsureBorder(copy.gameObject, PocketArenaStyle.Border);
+            if (copyBg != null) { copyBg.color = PartyUiTheme.SurfaceHighlight; copyBg.sprite = PartyUiTheme.ButtonSprite; copyBg.type = Image.Type.Sliced; }
+            PartyUiTheme.EnsureOutline(copy.gameObject, PartyUiTheme.WarmNeutralBorder, new Vector2(2f, -2f));
             foreach (var txt in copy.GetComponentsInChildren<TMP_Text>(true))
-            { txt.fontSize = 24f; txt.fontStyle = FontStyles.Normal; txt.characterSpacing = 0f; txt.alignment = TextAlignmentOptions.MidlineLeft; txt.margin = new Vector4(16, 0, 12, 0); txt.color = partyInput ? PartyUiTheme.DeepOcean : PocketArenaStyle.Text; }
-            if (partyInput) { copy.customCaretColor = true; copy.caretColor = PartyUiTheme.DeepOcean; }
+            {
+                txt.fontSize = 24f; txt.fontStyle = FontStyles.Normal; txt.characterSpacing = 0f;
+                txt.alignment = TextAlignmentOptions.MidlineLeft; txt.margin = new Vector4(16f, 0f, 12f, 0f);
+                txt.color = txt == copy.placeholder ? PartyUiTheme.OceanMuted : PartyUiTheme.DeepOcean;
+            }
+            copy.customCaretColor = true; copy.caretColor = PartyUiTheme.DeepOcean;
+            copy.selectionColor = new Color(PartyUiTheme.GoldenAmber.r, PartyUiTheme.GoldenAmber.g, PartyUiTheme.GoldenAmber.b, 0.35f);
             return copy;
         }
 
-        private static TMP_Text Label(Button source, Transform parent, string text, float fontSize, FontStyles style, Color color)
+        private static TMP_Text Label(Button source, Transform parent, string name, string text, float fontSize, FontStyles style, Color color)
         {
             var label = Instantiate(source.GetComponentInChildren<TMP_Text>(true), parent);
-            label.text = text; label.fontSize = fontSize; label.fontStyle = style; label.color = color;
-            label.alignment = TextAlignmentOptions.MidlineLeft; label.margin = Vector4.zero; label.raycastTarget = false;
+            label.name = name; label.text = text; label.fontSize = fontSize; label.fontStyle = style; label.color = color;
+            label.alignment = TextAlignmentOptions.MidlineLeft; label.margin = Vector4.zero; label.raycastTarget = false; label.richText = false;
             label.gameObject.SetActive(true); return label;
         }
 
+        private static void CenterLabel(Button button, Color color)
+        {
+            var label = button.GetComponentInChildren<TMP_Text>(true);
+            if (label == null) return;
+            label.alignment = TextAlignmentOptions.Center; label.margin = Vector4.zero; label.color = color;
+        }
+
         public void Render(bool busy, string status)
-        { Open.interactable = Connect.interactable = Host.interactable = Port.interactable = Cancel.interactable = !busy; Status.text = status; }
-        private void Show() { dialog.SetActive(true); Host.Select(); }
+        {
+            Open.interactable = Connect.interactable = Host.interactable = Port.interactable = Cancel.interactable = !busy;
+            Status.text = status ?? "";
+            Status.color = !string.IsNullOrEmpty(status) && (status.IndexOf("valid", StringComparison.OrdinalIgnoreCase) >= 0
+                || status.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0
+                || status.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
+                || status.IndexOf("sign in", StringComparison.OrdinalIgnoreCase) >= 0)
+                ? PartyUiTheme.SoftCoral : PartyUiTheme.DeepOcean;
+            CenterLabel(Connect, Connect.interactable ? PartyUiTheme.DeepOcean : PartyUiTheme.DisabledText);
+        }
+
+        private void Show() { dialog.SetActive(true); ApplyResponsiveFields(force: true); Host.Select(); }
         public void Hide() { if (dialog != null) dialog.SetActive(false); }
-        private void Submit() => JoinRequested?.Invoke(Host.text, Port.text);
+        private void Submit() { if (Connect.interactable) JoinRequested?.Invoke(Host.text, Port.text); }
         private void Wire() { if (Open == null) return; Open.onClick.AddListener(Show); Cancel.onClick.AddListener(Hide); Connect.onClick.AddListener(Submit); }
         private void OnEnable() => Wire();
         private void OnDisable() { if (Open == null) return; Open.onClick.RemoveListener(Show); Cancel.onClick.RemoveListener(Hide); Connect.onClick.RemoveListener(Submit); Hide(); }

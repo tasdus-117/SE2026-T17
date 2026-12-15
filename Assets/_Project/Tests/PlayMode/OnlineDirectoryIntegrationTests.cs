@@ -129,6 +129,7 @@ namespace SmallArena.Tests.PlayMode
             exchange.Replies.Last()(200, "{\"rooms\":[]}");
             Assert.That(empty.text, Does.Contain("Create Room").And.Not.Contain("Host"));
             screen.HostButton.onClick.Invoke();
+            screen.HostRoom.Create.onClick.Invoke();
             Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(view.BackButton.gameObject));
             exchange.Replies.Last()(503, "{\"code\":\"no_available_rooms\"}");
             Assert.That(screen.StatusText, Does.Contain("Create Room").And.Contain("later"));
@@ -241,7 +242,8 @@ namespace SmallArena.Tests.PlayMode
                 if (poll == 2) exchange.Replies.Last()(503, "{\"code\":\"service_unavailable\"}");
             }
             var backgroundReply = exchange.Replies.Last();
-            screen.HostButton.onClick.Invoke(); screen.HostButton.onClick.Invoke();
+            screen.HostButton.onClick.Invoke();
+            screen.HostRoom.Create.onClick.Invoke(); screen.HostRoom.Create.onClick.Invoke();
             Assert.That(exchange.Paths.Count(path => path == "POST /v1/rooms/allocate"), Is.EqualTo(1));
             var allocationReply = exchange.Replies.Last();
             for (var frame = 0; frame < 3; frame++)
@@ -264,7 +266,9 @@ namespace SmallArena.Tests.PlayMode
             var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             exchange.Replies.Last()(200, "{\"rooms\":[]}");
-            hub.GetComponent<MultiplayerHubView>().HostButton.onClick.Invoke();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            screen.HostButton.onClick.Invoke();
+            screen.HostRoom.Create.onClick.Invoke();
             Assert.That(exchange.Paths.Last(), Is.EqualTo("POST /v1/rooms/allocate"));
             var reply = exchange.Replies.Last();
             hub.SelectLan();
@@ -323,7 +327,9 @@ namespace SmallArena.Tests.PlayMode
             ConfigureOnlineTestDirectory(exchange);
             OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
             exchange.Replies.Last()(200, "{\"rooms\":[]}");
-            hub.GetComponent<MultiplayerHubView>().HostButton.onClick.Invoke();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            screen.HostButton.onClick.Invoke();
+            screen.HostRoom.Create.onClick.Invoke();
             exchange.Replies.Last()(200, Room(epoch, key: key));
             Assert.That(NetworkClient.active, Is.True);
             Assert.That(NetworkServer.active, Is.False, "Allocate must call StartClient, never StartHost.");
