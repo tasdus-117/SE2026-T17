@@ -44,6 +44,11 @@ namespace SmallArena.Client.UI
         private bool? displayedOnline;
         private bool lastBusy;
         private bool layoutApplied;
+        private RawImage hubBackground;
+        private Image feedbackAccent;
+        private TMP_Text roomCountText, refreshStateText, connectionText;
+        public const string BackgroundResourcePath = "UI/Backgrounds/MultiplayerHubBackground";
+        public RawImage Background => hubBackground;
         private GameObject accountGatePanel;
         private TMP_Text accountGateText;
 
@@ -63,24 +68,22 @@ namespace SmallArena.Client.UI
 
         public void EnsureAccountUi()
         {
-            ApplySplitPanelLayout();
+            ApplyPartyLayout();
             if (accountGatePanel != null) return;
             var font = hostButton.GetComponentInChildren<TMP_Text>(true)?.font;
 
             accountGatePanel = new GameObject("AccountGateOverlay", typeof(RectTransform), typeof(Image));
             accountGatePanel.transform.SetParent(panel.transform, false);
-            SaMenuLayout.Anchor(accountGatePanel.transform, 0.445f, 0.425f, 0.945f, 0.815f);
+            SaMenuLayout.Anchor(accountGatePanel.transform, .37f, .44f, .94f, .83f);
             var bg = accountGatePanel.GetComponent<Image>();
-            bg.sprite = PocketArenaStyle.Angular; bg.type = Image.Type.Sliced;
-            bg.color = PocketArenaStyle.Header;
-            PocketArenaStyle.EnsureBorder(accountGatePanel, PocketArenaStyle.Border);
+            PartyUiTheme.StyleCard(bg, PartyUiTheme.WarmCream);
 
-            var heading = MakeText(accountGatePanel.transform, "GateHeading", "ACCOUNT REQUIRED", font, 28f, FontStyles.Bold, PocketArenaStyle.Text, TextAlignmentOptions.Center);
+            var heading = MakeText(accountGatePanel.transform, "GateHeading", "ACCOUNT REQUIRED", font, 28f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
             SaMenuLayout.Anchor(heading.transform, 0.06f, 0.12f, 0.94f, 0.28f);
 
             accountGateText = MakeText(accountGatePanel.transform, "GateMessage",
                 "Online rooms require a signed-in account. Sign in or switch to LAN to play on your local network.",
-                font, 21f, FontStyles.Normal, PocketArenaStyle.Muted, TextAlignmentOptions.Center);
+                font, 21f, FontStyles.Normal, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
             accountGateText.textWrappingMode = TextWrappingModes.Normal;
             SaMenuLayout.Anchor(accountGateText.transform, 0.08f, 0.30f, 0.92f, 0.56f);
 
@@ -92,7 +95,7 @@ namespace SmallArena.Client.UI
             var signLabel = SignInButton.GetComponentInChildren<TMP_Text>(true);
             signLabel.text = "SIGN IN / REGISTER"; signLabel.fontSize = 21f; signLabel.fontStyle = FontStyles.Bold;
             signLabel.alignment = TextAlignmentOptions.Center; signLabel.margin = Vector4.zero;
-            PocketArenaStyle.SaButton(SignInButton, true);
+            PartyUiTheme.StylePrimaryButton(SignInButton, "SIGN IN / REGISTER", 21f);
 
             SwitchToLanButton = Instantiate(hostButton, accountGatePanel.transform);
             SwitchToLanButton.name = "SwitchToLanButton";
@@ -102,10 +105,11 @@ namespace SmallArena.Client.UI
             var lanLabel = SwitchToLanButton.GetComponentInChildren<TMP_Text>(true);
             lanLabel.text = "SWITCH TO LAN"; lanLabel.fontSize = 21f; lanLabel.fontStyle = FontStyles.Bold;
             lanLabel.alignment = TextAlignmentOptions.Center; lanLabel.margin = Vector4.zero;
-            PocketArenaStyle.SaButton(SwitchToLanButton, false);
-            PocketArenaStyle.EnsureBorder(SwitchToLanButton.gameObject, PocketArenaStyle.Border);
+            PartyUiTheme.StyleNeutralButton(SwitchToLanButton, "SWITCH TO LAN", 21f);
 
             accountGatePanel.SetActive(false);
+            PartyUiTheme.EnsureOutline(accountGatePanel, PartyUiTheme.SoftCoral, new Vector2(2f, -2f));
+            PartyFocus(SignInButton); PartyFocus(SwitchToLanButton);
         }
 
         public void RenderAccount(bool available, bool authenticated, bool interactable)
@@ -115,20 +119,26 @@ namespace SmallArena.Client.UI
             {
                 SignInButton.gameObject.SetActive(available && !authenticated);
                 SignInButton.interactable = interactable;
-                SetButtonLabel(SignInButton, "SIGN IN / REGISTER", 21f, interactable ? PocketArenaStyle.Ink : PocketArenaStyle.Muted);
+                SetButtonLabel(SignInButton, "SIGN IN / REGISTER", 21f, interactable ? PartyUiTheme.DeepOcean : PartyUiTheme.DisabledText);
             }
         }
 
         public void EnsureDirectConnectUi()
         {
-            ApplySplitPanelLayout();
-            if (DirectConnect == null) DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton);
+            ApplyPartyLayout();
+            if (DirectConnect == null)
+            {
+                DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton);
+                SaMenuLayout.Anchor(DirectConnect.Open.transform, .06f, .79f, .305f, .855f);
+                PartyUiTheme.StyleNeutralButton(DirectConnect.Open, "DIRECT CONNECT", 24f);
+                PartyFocus(DirectConnect.Open);
+            }
         }
 
         private void Awake()
         {
             roomScroll = roomList.GetComponentInParent<ScrollRect>(true);
-            ApplySplitPanelLayout();
+            ApplyPartyLayout();
         }
 
         private void Update()
@@ -154,7 +164,7 @@ namespace SmallArena.Client.UI
             panel.SetActive(visible);
             if (opening)
             {
-                ApplySplitPanelLayout();
+                ApplyPartyLayout();
                 GetComponent<MainMenuController>()?.SetPreviewCameraActive(false);
                 hubCanvasGroup = panel.GetComponent<CanvasGroup>();
                 if (hubCanvasGroup == null) hubCanvasGroup = panel.AddComponent<CanvasGroup>();
@@ -167,23 +177,25 @@ namespace SmallArena.Client.UI
 
         public void SetMode(bool online)
         {
-            ApplySplitPanelLayout();
+            ApplyPartyLayout();
             if (displayedOnline == online) return;
             displayedOnline = online;
-            PocketArenaStyle.SaButton(onlineButton, online);
-            PocketArenaStyle.SaButton(lanButton, !online);
-            SetButtonLabel(onlineButton, "ONLINE", 22f, online ? PocketArenaStyle.Ink : PocketArenaStyle.Muted);
-            SetButtonLabel(lanButton, "LAN", 22f, !online ? PocketArenaStyle.Ink : PocketArenaStyle.Muted);
+            PartyUiTheme.StyleNeutralButton(onlineButton, "Online", 25f);
+            PartyUiTheme.StyleNeutralButton(lanButton, "LAN", 25f);
+            PartyUiTheme.StylePrimaryButton(online ? onlineButton : lanButton, online ? "Online" : "LAN", 25f);
+            SetButtonLabel(onlineButton, "Online", 25f, PartyUiTheme.DeepOcean);
+            SetButtonLabel(lanButton, "LAN", 25f, PartyUiTheme.DeepOcean);
+            PartyFocus(onlineButton); PartyFocus(lanButton);
             if (modeText != null) modeText.text = online ? "Play using dedicated server rooms." : "Play with friends on the same local network.";
-            if (actionHint != null) actionHint.text = online ? "Dedicated server rooms" : "Same local network";
+            if (actionHint != null) actionHint.text = "Host / IP + Port (LAN / direct)";
             if (listTitle != null) listTitle.text = online ? "PUBLIC ONLINE ROOMS" : "PUBLIC LAN ROOMS";
-            PocketArenaStyle.SaButton(hostButton, true);
-            SetButtonLabel(hostButton, online ? "+ CREATE ROOM" : "+ HOST ROOM", 26f, PocketArenaStyle.Ink);
+            StyleCreateButton();
         }
 
         public void ShowOnlineSignInRequired()
         {
             ShowOnlineUnavailable();
+            connectionText.text = "ACCOUNT REQUIRED";
             statusText.text = "Sign in for Online rooms. Guest can use Offline, LAN and Direct Connect.";
             emptyText.text = "";
             emptyText.gameObject.SetActive(false);
@@ -205,7 +217,11 @@ namespace SmallArena.Client.UI
             if (onlineButton != null) onlineButton.interactable = true;
             statusText.text = "Online unavailable. Room service is not configured. Choose LAN or contact the game provider.";
             hostButton.interactable = joinCodeButton.interactable = refreshButton.interactable = roomCodeInput.interactable = false;
-            SetButtonLabel(hostButton, "+ CREATE ROOM", 26f, PocketArenaStyle.Muted);
+            StyleCreateButton();
+            connectionText.text = "SERVICE NOT CONFIGURED";
+            feedbackAccent.enabled = true;
+            roomCountText.text = "0 PUBLIC ROOMS";
+            refreshStateText.text = "";
             foreach (var row in rows) row.Root.SetActive(false);
             activeRows = 0;
             fingerprint = null;
@@ -232,7 +248,7 @@ namespace SmallArena.Client.UI
 
         public void Render(RoomBrowserState state, Action<string> join)
         {
-            ApplySplitPanelLayout();
+            ApplyPartyLayout();
             if (accountGatePanel != null) accountGatePanel.SetActive(false);
             if (DirectConnect != null) DirectConnect.Render(state.Busy, state.Status);
             joinRoom = join;
@@ -243,11 +259,16 @@ namespace SmallArena.Client.UI
             statusText.text = state.Status.Length > 0 ? state.Status
                 : state.ListStatus + (state.IsRefreshing ? (state.ListStatus.Length == 0 ? "" : "  ") + "Refreshing rooms..." : "");
             statusText.gameObject.SetActive(true);
-            statusText.color = !state.Busy && (state.Status.Length > 0 || state.ListStatus.Length > 0) ? PocketArenaStyle.Error : PocketArenaStyle.Muted;
+            statusText.color = PartyUiTheme.DeepOcean;
+            feedbackAccent.enabled = !state.Busy && (state.Status.Length > 0 || state.ListStatus.Length > 0);
+            roomCountText.text = state.Rooms.Count + (state.Rooms.Count == 1 ? " PUBLIC ROOM" : " PUBLIC ROOMS");
+            refreshStateText.text = state.IsRefreshing ? "REFRESHING..." : state.Visible ? "AUTO REFRESH" : "";
+            connectionText.text = state.Busy ? "CONNECTION PENDING" : state.ListStatus.Length > 0 ? "DIRECTORY UNAVAILABLE"
+                : state.IsRefreshing ? (online ? "CHECKING DIRECTORY" : "SEARCHING LAN") : online ? "ONLINE ROOM DIRECTORY" : "LAN DISCOVERY";
             hostButton.interactable = roomCodeInput.interactable = !state.Busy;
             refreshButton.interactable = !state.Busy;
             UpdateCodeJoinInteractable(state.Busy);
-            SetButtonLabel(hostButton, online ? "+ CREATE ROOM" : "+ HOST ROOM", 26f, state.Busy ? PocketArenaStyle.Muted : PocketArenaStyle.Ink);
+            StyleCreateButton();
             if (lanButton != null) lanButton.interactable = !state.Busy;
             if (onlineButton != null) onlineButton.interactable = !state.Busy;
 
@@ -273,9 +294,9 @@ namespace SmallArena.Client.UI
                     if (!active) { row.Root.name = "PooledRoomRow"; continue; }
                     var room = state.Rooms[i]; row.Code = room.RoomCode; row.Root.name = "Room_" + room.RoomCode;
                     var bg = row.Root.GetComponent<Image>();
-                    if (bg != null) bg.color = (i % 2 == 0) ? PocketArenaStyle.Surface : PocketArenaStyle.Raised;
-                    row.Label.text = $"{room.RoomName}\n<color=#91A3B3><size=20>{room.HostDisplayName}  ·  {room.RoomCode}</size></color>";
-                    row.Label.richText = true;
+                    if (bg != null) bg.color = PartyUiTheme.SurfaceHighlight;
+                    row.Label.text = room.RoomName + "\n" + (string.IsNullOrEmpty(room.HostDisplayName) ? "" : room.HostDisplayName + " / ") + room.RoomCode;
+                    row.Label.richText = false;
                     var max = Mathf.Max(1, room.MaxPlayers);
                     var cur = Mathf.Clamp(room.CurrentPlayers, 0, max);
                     if (row.PlayersLabel != null) row.PlayersLabel.text = $"{cur}/{max}";
@@ -284,7 +305,7 @@ namespace SmallArena.Client.UI
                         for (var s = 0; s < row.Segments.Length; s++)
                         {
                             row.Segments[s].gameObject.SetActive(s < max);
-                            row.Segments[s].color = s < cur ? PocketArenaStyle.Accent : PocketArenaStyle.Header;
+                            row.Segments[s].color = s < cur ? PartyUiTheme.MeadowGreen : PartyUiTheme.WarmNeutral;
                         }
                     }
                     var inGame = room.Phase != RoomDirectoryPhase.Lobby;
@@ -292,7 +313,7 @@ namespace SmallArena.Client.UI
                     if (row.StatusLabel != null)
                     {
                         row.StatusLabel.text = inGame ? "IN-GAME" : full ? "FULL" : "WAITING";
-                        row.StatusLabel.color = inGame || full ? PocketArenaStyle.Muted : PocketArenaStyle.Health;
+                        row.StatusLabel.color = inGame || full ? PartyUiTheme.OceanMuted : PartyUiTheme.MeadowBevel;
                     }
                 }
                 LayoutRebuilder.ForceRebuildLayoutImmediate(roomList);
@@ -306,11 +327,12 @@ namespace SmallArena.Client.UI
                 var room = state.Rooms[i];
                 var canJoin = !state.Busy && RoomBrowserState.CanJoin(room);
                 rows[i].Button.interactable = canJoin;
-                PocketArenaStyle.SaButton(rows[i].Button, canJoin);
+                PartyUiTheme.StylePrimaryButton(rows[i].Button, "JOIN", 20f);
+                PartyFocus(rows[i].Button);
                 if (rows[i].ButtonLabel != null)
                 {
                     rows[i].ButtonLabel.text = room.Phase != RoomDirectoryPhase.Lobby ? "IN-GAME" : room.CurrentPlayers >= room.MaxPlayers ? "FULL" : "JOIN";
-                    rows[i].ButtonLabel.color = canJoin ? PocketArenaStyle.Ink : PocketArenaStyle.Muted;
+                    rows[i].ButtonLabel.color = canJoin ? PartyUiTheme.DeepOcean : PartyUiTheme.DisabledText;
                 }
             }
             if (selectedRow != null)
@@ -331,13 +353,14 @@ namespace SmallArena.Client.UI
             var font = label.font;
 
             var bg = instance.GetComponent<Image>();
-            if (bg != null) { bg.color = PocketArenaStyle.Surface; bg.sprite = PocketArenaStyle.Angular; bg.type = Image.Type.Sliced; }
-            PocketArenaStyle.EnsureBorder(instance, PocketArenaStyle.Border);
+            if (bg != null) PartyUiTheme.StyleCard(bg, PartyUiTheme.SurfaceHighlight);
 
             SaMenuLayout.Anchor(label.transform, 0.02f, 0.08f, 0.48f, 0.92f);
-            label.fontSize = 24f; label.fontStyle = FontStyles.Bold; label.color = PocketArenaStyle.Text;
+            label.fontSize = 24f; label.fontStyle = FontStyles.Bold; label.color = PartyUiTheme.DeepOcean;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
             label.alignment = TextAlignmentOptions.MidlineLeft;
-            label.overflowMode = TextOverflowModes.Ellipsis;
+            // The bundled font lacks U+2026; native clipping avoids missing-glyph warnings.
+            label.overflowMode = TextOverflowModes.Truncate;
 
             // Occupancy: 4 segments + numeric count
             var segs = new Image[4];
@@ -347,13 +370,13 @@ namespace SmallArena.Client.UI
                 segObj.transform.SetParent(instance.transform, false);
                 var x0 = 0.50f + s * 0.026f;
                 SaMenuLayout.Anchor(segObj.transform, x0, 0.36f, x0 + 0.021f, 0.64f);
-                var img = segObj.GetComponent<Image>(); img.raycastTarget = false; img.color = PocketArenaStyle.Header;
+                var img = segObj.GetComponent<Image>(); img.raycastTarget = false; img.color = PartyUiTheme.WarmNeutral;
                 segs[s] = img;
             }
-            var playersLabel = MakeText(instance.transform, "PlayersCount", "0/4", font, 20f, FontStyles.Bold, PocketArenaStyle.Text, TextAlignmentOptions.MidlineLeft);
+            var playersLabel = MakeText(instance.transform, "PlayersCount", "0/4", font, 22f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft);
             SaMenuLayout.Anchor(playersLabel.transform, 0.615f, 0.15f, 0.69f, 0.85f);
 
-            var statusLabel = MakeText(instance.transform, "RoomPhase", "WAITING", font, 18f, FontStyles.Bold, PocketArenaStyle.Health, TextAlignmentOptions.Center);
+            var statusLabel = MakeText(instance.transform, "RoomPhase", "WAITING", font, 18f, FontStyles.Bold, PartyUiTheme.MeadowBevel, TextAlignmentOptions.Center);
             SaMenuLayout.Anchor(statusLabel.transform, 0.695f, 0.15f, 0.82f, 0.85f);
 
             SaMenuLayout.Anchor(btn.transform, 0.835f, 0.18f, 0.98f, 0.82f);
@@ -364,196 +387,178 @@ namespace SmallArena.Client.UI
             }
             var row = new RoomRow { Root = instance, Label = label, PlayersLabel = playersLabel, StatusLabel = statusLabel, Segments = segs, Button = btn, ButtonLabel = btnLabel };
             btn.onClick.AddListener(() => joinRoom?.Invoke(row.Code));
+            PartyFocus(btn);
             return row;
         }
 
-        private void ApplySplitPanelLayout()
+        // Shared by runtime and the narrow scene builder; no discovery or session work here.
+        public void ApplyPartyLayout()
         {
             if (layoutApplied || panel == null) return;
             layoutApplied = true;
             var root = panel.transform;
+            var font = hostButton.GetComponentInChildren<TMP_Text>(true).font;
             var bg = panel.GetComponent<Image>();
-            if (bg != null) bg.color = PocketArenaStyle.Background;
-            var font = hostButton?.GetComponentInChildren<TMP_Text>(true)?.font;
+            if (bg != null) { bg.sprite = null; bg.color = new Color32(245, 231, 206, 255); }
 
-            // Shared top header (Y: 0-12%)
-            var header = EnsurePanel(root, "HubHeader", PocketArenaStyle.Header);
-            SaMenuLayout.Anchor(header, 0f, 0f, 1f, 0.12f);
-            var hBorder = EnsurePanel(header, "HubHeaderBorder", PocketArenaStyle.Border);
-            var hRect = (RectTransform)hBorder;
-            hRect.anchorMin = new Vector2(0, 0); hRect.anchorMax = new Vector2(1, 0); hRect.pivot = new Vector2(.5f, 0);
-            hRect.anchoredPosition = Vector2.zero; hRect.sizeDelta = new Vector2(0, 1f);
-            var accent = EnsurePanel(header, "HubLogoAccent", PocketArenaStyle.Accent);
-            SaMenuLayout.Anchor(accent, 0.04f, 0.30f, 0.044f, 0.70f);
-            var wordmark = MakeText(header, "HubWordmark", "SMALL ARENA", font, 32f, FontStyles.Bold, PocketArenaStyle.Text, TextAlignmentOptions.MidlineLeft);
-            wordmark.characterSpacing = 3f;
-            SaMenuLayout.Anchor(wordmark.transform, 0.052f, 0.18f, 0.30f, 0.82f);
+            var art = root.Find("PartyHubBackground");
+            if (art == null)
+            {
+                art = new GameObject("PartyHubBackground", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter)).transform;
+                art.SetParent(root, false); art.gameObject.layer = root.gameObject.layer;
+            }
+            art.SetAsFirstSibling();
+            hubBackground = art.GetComponent<RawImage>(); hubBackground.raycastTarget = false;
+            var fit = art.GetComponent<AspectRatioFitter>(); fit.aspectRatio = 1920f / 1080f;
+            fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            hubBackground.enabled = Application.isPlaying && ClientAccountRuntime.CanCreateAccountView;
+            hubBackground.texture = hubBackground.enabled ? Resources.Load<Texture2D>(BackgroundResourcePath) : null;
 
-            // Page heading (X: 4-96%, Y: 14-25%)
+            var header = Card(root, "HubHeader", .04f, .035f, .96f, .18f);
             var title = root.Find("HubTitle");
-            if (title != null)
-            {
-                SaMenuLayout.Anchor(title, 0.04f, 0.14f, 0.50f, 0.21f);
-                var t = title.GetComponent<TMP_Text>();
-                if (t != null) { t.text = "MULTIPLAYER"; t.fontSize = 54f; t.fontStyle = FontStyles.Bold; t.color = PocketArenaStyle.Text; }
-            }
+            SaMenuLayout.Anchor(title, .18f, .05f, .67f, .108f);
+            var titleText = title.GetComponent<TMP_Text>(); titleText.text = "MULTIPLAYER";
+            titleText.fontSize = 46f; titleText.fontStyle = FontStyles.Bold; titleText.color = PartyUiTheme.DeepOcean;
             var desc = root.Find("HubDescription");
-            if (desc != null)
-            {
-                SaMenuLayout.Anchor(desc, 0.04f, 0.21f, 0.60f, 0.255f);
-                var d = desc.GetComponent<TMP_Text>();
-                if (d != null) { d.text = "Create or join a room with your friends."; d.fontSize = 23f; d.color = PocketArenaStyle.Muted; }
-            }
-
-            // Left column (X: 4-40%, Y: 28-84%)
-            var actionsBg = root.Find("ActionsBackground");
-            if (actionsBg != null)
-            {
-                SaMenuLayout.Anchor(actionsBg, 0.04f, 0.28f, 0.40f, 0.84f);
-                var aImg = actionsBg.GetComponent<Image>();
-                if (aImg != null) { aImg.color = PocketArenaStyle.Surface; aImg.sprite = PocketArenaStyle.Angular; aImg.type = Image.Type.Sliced; }
-                PocketArenaStyle.EnsureBorder(actionsBg.gameObject, PocketArenaStyle.Border);
-            }
-            var modeBg = root.Find("ModeBackground");
-            if (modeBg != null)
-            {
-                SaMenuLayout.Anchor(modeBg, 0.055f, 0.305f, 0.385f, 0.375f);
-                var mImg = modeBg.GetComponent<Image>();
-                if (mImg != null) { mImg.color = PocketArenaStyle.Header; mImg.sprite = PocketArenaStyle.Angular; mImg.type = Image.Type.Sliced; }
-                PocketArenaStyle.EnsureBorder(modeBg.gameObject, PocketArenaStyle.Border);
-            }
-            if (onlineButton != null) SaMenuLayout.Anchor(onlineButton.transform, 0.058f, 0.31f, 0.219f, 0.37f);
-            if (lanButton != null) SaMenuLayout.Anchor(lanButton.transform, 0.221f, 0.31f, 0.382f, 0.37f);
-            if (modeText != null)
-            {
-                SaMenuLayout.Anchor(modeText.transform, 0.055f, 0.385f, 0.385f, 0.435f);
-                modeText.fontSize = 20f; modeText.color = PocketArenaStyle.Muted; modeText.alignment = TextAlignmentOptions.MidlineLeft;
-            }
-            var actionsTitle = root.Find("ActionsTitle"); if (actionsTitle != null) actionsTitle.gameObject.SetActive(false);
-            if (actionHint != null) actionHint.gameObject.SetActive(false);
-            if (hostButton != null) SaMenuLayout.Anchor(hostButton.transform, 0.055f, 0.45f, 0.385f, 0.54f);
-
-            // Join With Code card inside left column
-            var codeCard = EnsurePanel(root, "JoinCodeCard", PocketArenaStyle.Header);
-            codeCard.GetComponent<Image>().sprite = PocketArenaStyle.Angular;
-            codeCard.GetComponent<Image>().type = Image.Type.Sliced;
-            PocketArenaStyle.EnsureBorder(codeCard.gameObject, PocketArenaStyle.Border);
-            SaMenuLayout.Anchor(codeCard, 0.055f, 0.565f, 0.385f, 0.815f);
-            if (actionsBg != null) codeCard.SetSiblingIndex(actionsBg.GetSiblingIndex() + 1);
-
-            var prompt = root.Find("RoomCodePrompt");
-            if (prompt != null)
-            {
-                SaMenuLayout.Anchor(prompt, 0.07f, 0.578f, 0.37f, 0.618f);
-                var p = prompt.GetComponent<TMP_Text>();
-                if (p != null) { p.text = "JOIN WITH CODE"; p.fontSize = 18f; p.fontStyle = FontStyles.Bold; p.color = PocketArenaStyle.Muted; p.characterSpacing = 2f; }
-            }
-
-            // Clean bordered 6-char room code input with 6 subtle bottom slot ticks
-            if (roomCodeInput != null)
-            {
-                roomCodeInput.characterLimit = 6;
-                SaMenuLayout.Anchor(roomCodeInput.transform, 0.07f, 0.625f, 0.37f, 0.705f);
-                var inputBg = roomCodeInput.GetComponent<Image>();
-                if (inputBg != null) { inputBg.color = PocketArenaStyle.Background; inputBg.sprite = PocketArenaStyle.Angular; inputBg.type = Image.Type.Sliced; }
-                PocketArenaStyle.EnsureBorder(roomCodeInput.gameObject, PocketArenaStyle.Border);
-                foreach (var txt in roomCodeInput.GetComponentsInChildren<TMP_Text>(true))
-                {
-                    txt.fontSize = 30f; txt.fontStyle = FontStyles.Bold; txt.characterSpacing = 14f;
-                    txt.alignment = TextAlignmentOptions.Center; txt.margin = Vector4.zero;
-                    txt.color = txt == roomCodeInput.placeholder ? PocketArenaStyle.Border : PocketArenaStyle.Text;
-                }
-            }
-            for (var s = 0; s < 6; s++)
-            {
-                var tick = EnsurePanel(codeCard, "CodeSlot" + s, PocketArenaStyle.Border);
-                var sx0 = 0.08f + s * 0.145f;
-                SaMenuLayout.Anchor(tick, sx0, 0.555f, sx0 + 0.115f, 0.568f);
-            }
-            if (joinCodeButton != null)
-            {
-                SaMenuLayout.Anchor(joinCodeButton.transform, 0.07f, 0.725f, 0.37f, 0.795f);
-                PocketArenaStyle.SaButton(joinCodeButton, false);
-                PocketArenaStyle.EnsureBorder(joinCodeButton.gameObject, PocketArenaStyle.Border);
-                SetButtonLabel(joinCodeButton, "JOIN ROOM", 22f, PocketArenaStyle.Text);
-            }
-
-            // Right column — Public Room Browser (X: 43-96%, Y: 28-84%)
-            var browserBg = EnsurePanel(root, "BrowserPanel", PocketArenaStyle.Surface);
-            browserBg.GetComponent<Image>().sprite = PocketArenaStyle.Angular;
-            browserBg.GetComponent<Image>().type = Image.Type.Sliced;
-            PocketArenaStyle.EnsureBorder(browserBg.gameObject, PocketArenaStyle.Border);
-            SaMenuLayout.Anchor(browserBg, 0.43f, 0.28f, 0.96f, 0.84f);
-            browserBg.SetAsFirstSibling();
-
-            if (listTitle != null)
-            {
-                SaMenuLayout.Anchor(listTitle.transform, 0.45f, 0.295f, 0.80f, 0.355f);
-                listTitle.fontSize = 26f; listTitle.fontStyle = FontStyles.Bold; listTitle.color = PocketArenaStyle.Text;
-                listTitle.characterSpacing = 1.5f;
-            }
-            if (refreshButton != null)
-            {
-                SaMenuLayout.Anchor(refreshButton.transform, 0.83f, 0.298f, 0.945f, 0.355f);
-                PocketArenaStyle.CancelButton(refreshButton);
-                PocketArenaStyle.EnsureBorder(refreshButton.gameObject, PocketArenaStyle.Border);
-                SetButtonLabel(refreshButton, "Refresh", 18f, PocketArenaStyle.Text);
-            }
-
-            // Column headers (ROOM / HOST | PLAYERS | STATUS | ACTION)
-            var colHeader = EnsurePanel(root, "BrowserColumns", PocketArenaStyle.Header);
-            SaMenuLayout.Anchor(colHeader, 0.44f, 0.365f, 0.95f, 0.405f);
-            SaMenuLayout.Anchor(MakeText(colHeader, "ColRoom", "ROOM / HOST", font, 15f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineLeft).transform, 0.02f, 0f, 0.48f, 1f);
-            SaMenuLayout.Anchor(MakeText(colHeader, "ColPlayers", "PLAYERS", font, 15f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineLeft).transform, 0.50f, 0f, 0.69f, 1f);
-            SaMenuLayout.Anchor(MakeText(colHeader, "ColStatus", "STATUS", font, 15f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.Center).transform, 0.695f, 0f, 0.82f, 1f);
-            SaMenuLayout.Anchor(MakeText(colHeader, "ColAction", "ACTION", font, 15f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.Center).transform, 0.835f, 0f, 0.98f, 1f);
-
-            var viewportRoot = root.Find("RoomListViewport");
-            if (viewportRoot != null)
-            {
-                SaMenuLayout.Anchor(viewportRoot, 0.44f, 0.415f, 0.95f, 0.825f);
-                var vImg = viewportRoot.GetComponent<Image>();
-                if (vImg != null) { vImg.color = PocketArenaStyle.Background; vImg.sprite = PocketArenaStyle.Angular; vImg.type = Image.Type.Sliced; }
-                var bar = viewportRoot.Find("RoomListScrollbar");
-                if (bar != null)
-                {
-                    var barRect = (RectTransform)bar;
-                    barRect.sizeDelta = new Vector2(10f, -8f);
-                    barRect.anchoredPosition = new Vector2(-6f, 0f);
-                    var trackImg = bar.GetComponent<Image>();
-                    if (trackImg != null) { trackImg.color = PocketArenaStyle.Header; trackImg.sprite = PocketArenaStyle.Angular; trackImg.type = Image.Type.Sliced; }
-                    var handle = bar.Find("SlidingArea/Handle")?.GetComponent<Image>();
-                    if (handle != null) { handle.color = PocketArenaStyle.Border; handle.sprite = PocketArenaStyle.Angular; handle.type = Image.Type.Sliced; }
-                }
-                var innerVp = viewportRoot.Find("Viewport") as RectTransform;
-                if (innerVp != null) innerVp.offsetMax = new Vector2(-16f, 0f);
-            }
-            if (emptyText != null)
-            {
-                SaMenuLayout.Anchor(emptyText.transform, 0.08f, 0.20f, 0.92f, 0.80f);
-                emptyText.fontSize = 24f; emptyText.color = PocketArenaStyle.Muted;
-                emptyText.alignment = TextAlignmentOptions.Center;
-                var emptyArt = emptyText.transform.Find("EmptyRoomArtwork");
-                if (emptyArt != null) emptyArt.gameObject.SetActive(false);
-            }
-            if (statusText != null)
-            {
-                SaMenuLayout.Anchor(statusText.transform, 0.43f, 0.852f, 0.96f, 0.905f);
-                statusText.fontSize = 20f; statusText.alignment = TextAlignmentOptions.MidlineLeft;
-            }
-
-            // Footer (X: 4-96%, Y: 92-98%)
+            SaMenuLayout.Anchor(desc, .18f, .112f, .69f, .16f);
+            var description = desc.GetComponent<TMP_Text>(); description.text = "Find your friends. Join the party!";
+            description.fontSize = 23f; description.color = PartyUiTheme.DeepOcean;
+            foreach (var name in new[] { "HubHeaderBorder", "HubLogoAccent", "HubWordmark" })
+                if (header.Find(name) is Transform old) old.gameObject.SetActive(false);
             var back = GetComponent<LobbyRoomView>()?.BackButton;
             if (back != null)
             {
-                SaMenuLayout.Anchor(back.transform, 0.04f, 0.915f, 0.16f, 0.975f);
-                PocketArenaStyle.SaButton(back, false);
-                PocketArenaStyle.EnsureBorder(back.gameObject, PocketArenaStyle.Border);
-                SetButtonLabel(back, "← BACK", 22f, PocketArenaStyle.Text);
+                back.transform.SetParent(header, false);
+                SaMenuLayout.Anchor(back.transform, .018f, .19f, .135f, .81f);
+                PartyUiTheme.StyleNeutralButton(back, "BACK", 25f);
             }
-            var capLabel = MakeText(root, "CapacityLabel", "MAX 4 PLAYERS / ROOM", font, 18f, FontStyles.Bold, PocketArenaStyle.Muted, TextAlignmentOptions.MidlineRight);
-            capLabel.characterSpacing = 1.5f;
-            SaMenuLayout.Anchor(capLabel.transform, 0.65f, 0.92f, 0.96f, 0.975f);
+            var connection = EnsurePanel(root, "ConnectionBadge", PartyUiTheme.WarmNeutral);
+            PartyUiTheme.StylePillSurface(connection.GetComponent<Image>(), PartyUiTheme.WarmNeutral);
+            SaMenuLayout.Anchor(connection, .745f, .075f, .94f, .14f);
+            connectionText = MakeText(connection, "ConnectionState", "LAN DISCOVERY", font, 19f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
+            SaMenuLayout.Anchor(connectionText.transform, .04f, .05f, .96f, .95f);
+
+            Card(root, "ActionsBackground", .04f, .22f, .325f, .92f);
+            Card(root, "BrowserPanel", .35f, .22f, .96f, .92f);
+            foreach (var name in new[] { "ModeBackground", "ActionsTitle", "RoomCodeCard", "CapacityLabel" })
+                if (root.Find(name) is Transform old) old.gameObject.SetActive(false);
+            SaMenuLayout.Anchor(onlineButton.transform, .06f, .255f, .178f, .32f);
+            SaMenuLayout.Anchor(lanButton.transform, .185f, .255f, .305f, .32f);
+            SaMenuLayout.Anchor(modeText.transform, .06f, .33f, .305f, .405f);
+            modeText.fontSize = 23f; modeText.color = PartyUiTheme.DeepOcean; modeText.textWrappingMode = TextWrappingModes.Normal;
+            SaMenuLayout.Anchor(hostButton.transform, .06f, .425f, .305f, .51f);
+            StyleCreateButton();
+            var prompt = root.Find("RoomCodePrompt");
+            SaMenuLayout.Anchor(prompt, .06f, .535f, .305f, .57f);
+            var promptText = prompt.GetComponent<TMP_Text>(); promptText.text = "JOIN BY CODE";
+            promptText.fontSize = 22f; promptText.fontStyle = FontStyles.Bold; promptText.color = PartyUiTheme.DeepOcean;
+            roomCodeInput.characterLimit = 6;
+            roomCodeInput.customCaretColor = true; roomCodeInput.caretColor = PartyUiTheme.DeepOcean;
+            roomCodeInput.selectionColor = new Color(PartyUiTheme.GoldenAmber.r, PartyUiTheme.GoldenAmber.g, PartyUiTheme.GoldenAmber.b, .35f);
+            SaMenuLayout.Anchor(roomCodeInput.transform, .06f, .58f, .305f, .65f);
+            var inputBg = roomCodeInput.GetComponent<Image>(); inputBg.sprite = PartyUiTheme.ButtonSprite;
+            inputBg.type = Image.Type.Sliced; inputBg.color = PartyUiTheme.SurfaceHighlight;
+            PartyUiTheme.EnsureOutline(roomCodeInput.gameObject, PartyUiTheme.WarmNeutralBorder, new Vector2(2f, -2f));
+            var inputColors = roomCodeInput.colors; inputColors.highlightedColor = Color.white;
+            inputColors.selectedColor = PartyUiTheme.WarmCream; roomCodeInput.colors = inputColors;
+            foreach (var text in roomCodeInput.GetComponentsInChildren<TMP_Text>(true))
+            {
+                text.fontSize = 29f; text.fontStyle = FontStyles.Bold; text.characterSpacing = 8f;
+                text.color = text == roomCodeInput.placeholder ? PartyUiTheme.OceanMuted : PartyUiTheme.DeepOcean;
+                if (text == roomCodeInput.placeholder) text.text = "ABC234";
+                text.alignment = TextAlignmentOptions.Center; text.margin = Vector4.zero;
+            }
+            SaMenuLayout.Anchor(joinCodeButton.transform, .06f, .665f, .305f, .74f);
+            PartyUiTheme.StylePrimaryButton(joinCodeButton, "JOIN ROOM", 27f);
+            if (actionHint != null)
+            {
+                SaMenuLayout.Anchor(actionHint.transform, .06f, .862f, .305f, .905f);
+                actionHint.fontSize = 18f; actionHint.color = PartyUiTheme.DeepOcean;
+            }
+            if (characterPreviewSlot != null)
+            {
+                characterPreviewSlot.gameObject.SetActive(false);
+                foreach (var image in characterPreviewSlot.GetComponentsInChildren<RawImage>(true)) image.texture = null;
+            }
+            SaMenuLayout.Anchor(listTitle.transform, .375f, .25f, .79f, .307f);
+            listTitle.fontSize = 28f; listTitle.fontStyle = FontStyles.Bold; listTitle.color = PartyUiTheme.DeepOcean;
+            roomCountText = MakeText(root, "PublicRoomCount", "0 PUBLIC ROOMS", font, 20f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft);
+            SaMenuLayout.Anchor(roomCountText.transform, .375f, .315f, .72f, .355f);
+            refreshStateText = MakeText(root, "RefreshState", "", font, 19f, FontStyles.Normal, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineRight);
+            SaMenuLayout.Anchor(refreshStateText.transform, .75f, .32f, .94f, .355f);
+            SaMenuLayout.Anchor(refreshButton.transform, .805f, .25f, .94f, .315f);
+            PartyUiTheme.StyleNeutralButton(refreshButton, "Refresh", 23f);
+            var columns = EnsurePanel(root, "BrowserColumns", PartyUiTheme.WarmNeutral);
+            columns.GetComponent<Image>().sprite = PartyUiTheme.ButtonSprite; columns.GetComponent<Image>().type = Image.Type.Sliced;
+            SaMenuLayout.Anchor(columns, .365f, .375f, .945f, .42f);
+            SaMenuLayout.Anchor(MakeText(columns, "ColRoom", "ROOM / HOST", font, 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft).transform, .02f, 0f, .48f, 1f);
+            SaMenuLayout.Anchor(MakeText(columns, "ColPlayers", "PLAYERS", font, 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft).transform, .50f, 0f, .69f, 1f);
+            SaMenuLayout.Anchor(MakeText(columns, "ColStatus", "STATUS", font, 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center).transform, .695f, 0f, .82f, 1f);
+            SaMenuLayout.Anchor(MakeText(columns, "ColAction", "JOIN", font, 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center).transform, .835f, 0f, .98f, 1f);
+            var viewportRoot = root.Find("RoomListViewport");
+            SaMenuLayout.Anchor(viewportRoot, .365f, .435f, .945f, .84f);
+            var viewportImage = viewportRoot.GetComponent<Image>(); viewportImage.sprite = null;
+            viewportImage.color = new Color(1, 1, 1, 0); // ScrollRect still receives drag/wheel input.
+            var bar = viewportRoot.Find("RoomListScrollbar");
+            if (bar != null)
+            {
+                var rect = (RectTransform)bar; rect.sizeDelta = new Vector2(10f, -8f); rect.anchoredPosition = new Vector2(-6f, 0f);
+                var track = bar.GetComponent<Image>(); track.color = PartyUiTheme.WarmNeutral; track.sprite = PartyUiTheme.PillSprite; track.type = Image.Type.Sliced;
+                var handle = bar.Find("SlidingArea/Handle").GetComponent<Image>(); handle.color = PartyUiTheme.MeadowGreen;
+                handle.sprite = PartyUiTheme.PillSprite; handle.type = Image.Type.Sliced;
+            }
+            if (viewportRoot.Find("Viewport") is RectTransform viewport) viewport.offsetMax = new Vector2(-18, 0);
+            var layout = roomList.GetComponent<VerticalLayoutGroup>(); layout.spacing = 16f;
+            var height = rowTemplate.GetComponent<LayoutElement>(); height.preferredHeight = height.minHeight = 112f;
+            PartyUiTheme.StyleCard(rowTemplate.GetComponent<Image>(), PartyUiTheme.SurfaceHighlight);
+            PartyUiTheme.StylePrimaryButton(rowTemplate.GetComponentInChildren<Button>(true), "JOIN", 20f);
+            SaMenuLayout.Anchor(emptyText.transform, .08f, .20f, .92f, .80f);
+            emptyText.fontSize = 25f; emptyText.color = PartyUiTheme.DeepOcean; emptyText.alignment = TextAlignmentOptions.Center;
+            var emptyArt = emptyText.transform.Find("EmptyRoomArtwork");
+            if (emptyArt != null)
+            {
+                emptyArt.gameObject.SetActive(false);
+                if (emptyArt.GetComponent<RawImage>() is RawImage legacy) legacy.texture = null;
+            }
+            SaMenuLayout.Anchor(statusText.transform, .375f, .85f, .94f, .91f);
+            statusText.fontSize = 21f; statusText.color = PartyUiTheme.DeepOcean;
+            statusText.alignment = TextAlignmentOptions.MidlineLeft; statusText.textWrappingMode = TextWrappingModes.Normal;
+            var feedback = EnsurePanel(root, "FeedbackAccent", PartyUiTheme.SoftCoral);
+            SaMenuLayout.Anchor(feedback, .365f, .858f, .368f, .905f);
+            feedbackAccent = feedback.GetComponent<Image>(); feedbackAccent.enabled = false;
+            // Cards sit behind all controls, with artwork behind the cards.
+            root.Find("BrowserPanel").SetSiblingIndex(art.GetSiblingIndex() + 1);
+            root.Find("ActionsBackground").SetSiblingIndex(art.GetSiblingIndex() + 1);
+            header.SetSiblingIndex(art.GetSiblingIndex() + 1);
+            SetMode(displayedOnline ?? false);
+            foreach (var control in new Selectable[] { onlineButton, lanButton, hostButton, joinCodeButton, refreshButton, roomCodeInput, back })
+                if (control != null) PartyFocus(control);
+        }
+
+        private static void PartyFocus(Selectable control)
+            => (control.GetComponent<SaRoomCard>() ?? control.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
+
+        private static Transform Card(Transform root, string name, float x0, float y0, float x1, float y1)
+        {
+            var card = EnsurePanel(root, name, PartyUiTheme.WarmCream);
+            PartyUiTheme.StyleCard(card.GetComponent<Image>(), PartyUiTheme.WarmCream);
+            SaMenuLayout.Anchor(card, x0, y0, x1, y1);
+            // Canonical stretch values avoid offset-setter rounding on the first scene save.
+            var rect = (RectTransform)card; rect.sizeDelta = rect.anchoredPosition = Vector2.zero;
+            return card;
+        }
+
+        private void StyleCreateButton()
+        {
+            PartyUiTheme.StyleSecondaryButton(hostButton, "CREATE ROOM", 30f);
+            SetButtonLabel(hostButton, "CREATE ROOM", 30f, hostButton.interactable ? PartyUiTheme.DeepOcean : PartyUiTheme.DisabledText);
+            PartyFocus(hostButton);
+        }
+
+        private void OnDestroy()
+        {
+            joinRoom = null;
+            if (hubBackground != null) hubBackground.texture = null;
         }
 
         private static void SetButtonLabel(Button button, string text, float size, Color color)
@@ -568,7 +573,7 @@ namespace SmallArena.Client.UI
         private static Transform EnsurePanel(Transform parent, string name, Color color)
         {
             var node = parent.Find(name);
-            if (node == null) { node = new GameObject(name, typeof(RectTransform), typeof(Image)).transform; node.SetParent(parent, false); }
+            if (node == null) { node = new GameObject(name, typeof(RectTransform), typeof(Image)).transform; node.SetParent(parent, false); node.gameObject.layer = parent.gameObject.layer; }
             var img = node.GetComponent<Image>(); img.color = color; img.raycastTarget = false;
             return node;
         }
@@ -576,7 +581,7 @@ namespace SmallArena.Client.UI
         private static TextMeshProUGUI MakeText(Transform parent, string name, string value, TMP_FontAsset font, float size, FontStyles style, Color color, TextAlignmentOptions align)
         {
             var node = parent.Find(name);
-            if (node == null) { node = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)).transform; node.SetParent(parent, false); }
+            if (node == null) { node = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)).transform; node.SetParent(parent, false); node.gameObject.layer = parent.gameObject.layer; }
             var label = node.GetComponent<TextMeshProUGUI>();
             if (font != null) label.font = font;
             label.text = value; label.fontSize = size; label.fontStyle = style; label.color = color;
