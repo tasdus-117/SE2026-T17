@@ -18,7 +18,7 @@ namespace SmallArena.Client.Presentation
         [SerializeField] private float smoothTime = 0.15f;
         [SerializeField] private float pitchAngle = 15f;
         [SerializeField] private float lookSensitivity = .12f;
-        [SerializeField] private float minimumPitch = 5f;
+        [SerializeField] private float minimumPitch = -10f;
         [SerializeField] private float maximumPitch = 65f;
         [SerializeField] private float orbitSmoothTime = .05f;
 
@@ -62,6 +62,7 @@ namespace SmallArena.Client.Presentation
             {
                 followOffset = new Vector3(.9f, 1.35f, -4f);
                 pitchAngle = 15f;
+                if (minimumPitch == 5f) minimumPitch = -10f;
             }
             cachedCamera = GetComponent<Camera>();
             baseFov = cachedCamera != null ? cachedCamera.fieldOfView : 60f;
