@@ -638,6 +638,33 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator CameraAim_TargetsDisabledReplicaCapsuleWithoutEnablingPhysics()
+        {
+            yield return StartHost();
+            var replica = CreateReplica(false);
+            var camera = Track(new GameObject("Replica aim camera")).AddComponent<Camera>();
+            var centre = replica.transform.TransformPoint(replica.GetComponent<CharacterController>().center);
+            camera.transform.position = centre + new Vector3(.9f, 1.5f, -6);
+            camera.transform.LookAt(centre);
+            var identity = replica.GetComponent<NetworkIdentity>();
+            const uint replicaId = uint.MaxValue;
+            NetworkClient.spawned.Add(replicaId, identity);
+            try
+            {
+                var capsule = replica.GetComponent<CharacterController>();
+                Assert.That(capsule.enabled, Is.False);
+                Assert.That(CameraAim.TryTarget(camera, centre - Vector3.forward * 3, player.transform, out var point), Is.True);
+                Assert.That(Vector3.Distance(point, centre), Is.LessThan(1));
+                Assert.That(Vector3.Distance(point, centre), Is.GreaterThan(.1f));
+                Assert.That(capsule.enabled, Is.False);
+                var viewport = camera.WorldToViewportPoint(point);
+                Assert.That(viewport.x, Is.EqualTo(.5f).Within(.001f));
+                Assert.That(viewport.y, Is.EqualTo(.5f).Within(.001f));
+            }
+            finally { NetworkClient.spawned.Remove(replicaId); }
+        }
+
+        [UnityTest]
         public IEnumerator OwnerCameraOcclusion_UsesVisualBounds_WhenReplicaColliderIsDisabled()
         {
             yield return StartHost();

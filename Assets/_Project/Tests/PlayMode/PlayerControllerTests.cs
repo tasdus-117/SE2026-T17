@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using SmallArena.Client;
 using SmallArena.Input;
@@ -98,9 +99,106 @@ namespace SmallArena.Tests.PlayMode
                 var displacement = player.transform.position - start;
                 displacement.y = 0;
                 Assert.That(Vector3.Distance(displacement, new Vector3(1, 0, -1).normalized * 5 * elapsed), Is.LessThan(.025f));
-                Assert.That(Vector3.Dot(player.transform.forward, new Vector3(1, 0, -1).normalized), Is.GreaterThan(.999f));
+                Assert.That(Vector3.Dot(player.transform.forward, Vector3.right), Is.GreaterThan(.999f));
+                foreach (var key in new[] { Key.None, Key.S, Key.A, Key.D })
+                {
+                    if (key == Key.None) SetKeys(); else SetKeys(key);
+                    cameraOwner.transform.rotation = Quaternion.Euler(45, -35, 0);
+                    yield return null;
+                    Assert.That(Vector3.Angle(player.transform.forward, Quaternion.Euler(0, -35, 0) * Vector3.forward), Is.LessThan(.01f));
+                }
             }
             finally { Object.DestroyImmediate(cameraOwner); }
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineMelee_PreservesHorizontalAimWhenCameraLooksDown()
+        {
+            yield return WaitForGround();
+            var cameraOwner = new GameObject("melee pitch camera", typeof(Camera));
+            var combat = player.GetComponent<SmallArena.Player.CombatController>();
+            SmallArena.Protocol.AttackExecutedEvent? launch = null;
+            System.Action<SmallArena.Protocol.AttackExecutedEvent> observe = action => launch = action;
+            combat.AttackExecuted += observe;
+            try
+            {
+                var camera = cameraOwner.GetComponent<Camera>();
+                camera.transform.position = player.transform.position + new Vector3(.9f, 1.35f, -4);
+                camera.transform.rotation = Quaternion.Euler(65, 90, 0);
+                typeof(PlayerInputHandler).GetField("aimCamera", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .SetValue(player.GetComponent<PlayerInputHandler>(), camera);
+                SetKeys(Key.J);
+                yield return null;
+                SetKeys();
+                Assert.That(launch.HasValue, Is.True);
+                Assert.That(launch.Value.ImpactY, Is.EqualTo(launch.Value.OriginY).Within(.0001f), "TPS convergence must not change the horizontal melee hit geometry.");
+            }
+            finally { combat.AttackExecuted -= observe; Object.DestroyImmediate(cameraOwner); }
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineViewportCentre_FishGunAndThrowsReachVisibleTargetAtAllRanges()
+        {
+            var cameraOwner = new GameObject("offline convergence camera", typeof(Camera));
+            var dummy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            dummy.layer = 8;
+            var health = dummy.AddComponent<SmallArena.Server.Combat.Health>();
+            var combat = player.GetComponent<SmallArena.Player.CombatController>();
+            var input = player.GetComponent<PlayerInputHandler>();
+            var camera = cameraOwner.GetComponent<Camera>();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            player.GetComponent<PlayerController>().enabled = false;
+            var heldFire = player.AddComponent<HeldFireInput>();
+            heldFire.Configure(input, camera, player.transform.Find("ShotMuzzle"), combat);
+            typeof(PlayerInputHandler).GetField("aimCamera", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(input, camera);
+            SmallArena.Protocol.AttackExecutedEvent? launch = null;
+            System.Action<SmallArena.Protocol.AttackExecutedEvent> observe = action => launch = action;
+            combat.AttackExecuted += observe;
+            try
+            {
+                foreach (var range in new[] { 3f, 10f, 24f })
+                {
+                    character.enabled = false;
+                    player.transform.position = new Vector3(1500, 100, 1500);
+                    character.enabled = true;
+                    dummy.transform.position = player.transform.position + Vector3.forward * range + (range == 3 ? Vector3.up * 5 : Vector3.zero);
+                    camera.transform.position = player.transform.position + new Vector3(.9f, 2, -3);
+                    camera.transform.LookAt(dummy.transform.position + Vector3.up * .25f);
+                    Physics.SyncTransforms();
+                    Assert.That(dummy.GetComponent<Collider>().Raycast(camera.ViewportPointToRay(new Vector3(.5f, .5f)), out var hit, 40), Is.True);
+                    foreach (var kind in new[] { SmallArena.Domain.CombatPickupKind.RangedWeapon, SmallArena.Domain.CombatPickupKind.DamageBuff })
+                    {
+                        combat.ClearFlights(); combat.ResetForLife();
+                        Assert.That(combat.TryApplyPickup(kind), Is.True);
+                        yield return null;
+                        launch = null;
+                        var hp = health.CurrentHealth;
+                        if (kind == SmallArena.Domain.CombatPickupKind.RangedWeapon) Press(mouse.leftButton); else SetKeys(Key.G);
+                        InputSystem.Update();
+                        for (var frame = 0; frame < 10 && !launch.HasValue; frame++) yield return null;
+                        Release(mouse.leftButton); SetKeys();
+                        Assert.That(launch.HasValue, Is.True);
+                        var action = launch.Value;
+                        if (action.IsThrow)
+                        {
+                            var item = SmallArena.Pickups.WeaponPickup.ActivePickups.Single(i => i.IsFlying && !i.IsBullet);
+                            var velocity = new Vector3(item.VelocityX, item.VelocityY, item.VelocityZ);
+                            var time = new Vector2(hit.point.x - item.transform.position.x, hit.point.z - item.transform.position.z).magnitude
+                                / new Vector2(velocity.x, velocity.z).magnitude;
+                            var crossing = item.transform.position + velocity * time + Vector3.down * (9 * time * time);
+                            Assert.That(Vector3.Distance(crossing, hit.point), Is.LessThan(.015f));
+                        }
+                        var deadline = Time.timeAsDouble + 3.5;
+                        while (health.CurrentHealth == hp && Time.timeAsDouble < deadline) yield return new WaitForFixedUpdate();
+                        Assert.That(health.CurrentHealth, Is.LessThan(hp), kind + " at " + range);
+                    }
+                }
+            }
+            finally
+            {
+                if (combat != null) { combat.AttackExecuted -= observe; combat.ClearFlights(); }
+                Object.DestroyImmediate(cameraOwner); Object.DestroyImmediate(dummy);
+            }
         }
 
         [UnityTest]

@@ -54,19 +54,25 @@ namespace SmallArena.Client
             }
             var aim = transform.forward;
             var aimY = 0f;
-            if (input.TryReadAim3D(out var aim3D)) { aim = new Vector3(aim3D.x, 0, aim3D.z); aimY = aim3D.y; }
-            else if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            combat?.RequestFacing(aim, true);
+            var canReadSecondary = input.TryReadSecondaryHeld(out var rmbHeld);
+            var shotAim = aim;
+            var distance = 0f;
+            if ((throwPressed || mouseThrowPressed || chargingSlipper && !rmbHeld || attackPressed && health.WeaponMode == WeaponMode.Ranged)
+                && input.TryReadAim3D(out var aim3D, out distance)) { shotAim = new Vector3(aim3D.x, 0, aim3D.z); aimY = aim3D.y; }
+            var throwAim = new Vector3(shotAim.x, aimY, shotAim.z);
             // G then E: an unarmed same-frame press keeps the pickup, matching the offline loop.
             if (throwPressed && combat != null)
             {
                 chargingSlipper = false; chargeStartedAt = 0;
-                combat.RequestFacing(aim); combat.RequestThrow(aimY);
+                combat.RequestThrow(throwAim, distance);
             }
             // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
             if (interactPressed) RequestNearbyLoot();
             if (holdingSlipper && combat != null)
             {
-                if (!input.TryReadSecondaryHeld(out var rmbHeld)) { CancelCharge(); return; }
+                if (!canReadSecondary) { CancelCharge(); return; }
                 if (rmbHeld && !chargingSlipper)
                 {
                     chargingSlipper = true;
@@ -76,14 +82,12 @@ namespace SmallArena.Client
                 else if (!rmbHeld && chargingSlipper)
                 {
                     chargingSlipper = false; chargeStartedAt = 0;
-                    combat.RequestFacing(aim);
-                    combat.RequestThrow(aimY);
+                    combat.RequestThrow(throwAim, distance);
                 }
                 else if (mouseThrowPressed && !chargingSlipper && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
                 {
                     nextAttackRequestTime = Time.unscaledTimeAsDouble + health.AttackCooldownSeconds;
-                    combat.RequestFacing(aim);
-                    combat.RequestThrow(aimY);
+                    combat.RequestThrow(throwAim, distance);
                 }
                 else if (attackPressed && !chargingSlipper && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
                 {
@@ -103,7 +107,8 @@ namespace SmallArena.Client
             if (attackPressed && Time.unscaledTimeAsDouble >= nextAttackRequestTime)
             {
                 nextAttackRequestTime = Time.unscaledTimeAsDouble + health.AttackCooldownSeconds;
-                if (health.IsLifecycleBound) shots?.SubmitAim(aim.x, aim.z);
+                if (health.IsLifecycleBound && health.WeaponMode == WeaponMode.Ranged) shots?.SubmitAim3D(shotAim.x, aimY, shotAim.z, distance);
+                else if (health.IsLifecycleBound) shots?.SubmitAim(aim.x, aim.z);
                 else player.RequestAttack(aim);
             }
         }

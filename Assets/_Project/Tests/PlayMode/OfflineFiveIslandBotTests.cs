@@ -557,26 +557,25 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ReviewRegressions_CameraUpwardAimReachable_AndAllBotsBindSprintAndCachedParticipants()
+        public IEnumerator ReviewRegressions_CameraPitchIsUnmodified_AndAllBotsBindSprintAndCachedParticipants()
         {
             yield return LoadOfflineMatch(freezeBots: true);
-            // 1) CameraAim.TryDirection3D must stay horizontal at default 30-deg / downward 65-deg pitch,
-            //    and produce positive upward Y at ThirdPersonCameraController's 5-deg minimum pitch.
+            // 1) View pitch must be preserved without remapping downward view into a horizontal shot.
             var camGo = new GameObject("AimCheckCam");
             var cam = camGo.AddComponent<Camera>();
             try
             {
                 cam.transform.rotation = Quaternion.Euler(30f, 0f, 0f);
                 Assert.That(SmallArena.Client.CameraAim.TryDirection3D(cam, out var neutralAim), Is.True);
-                Assert.That(neutralAim.y, Is.EqualTo(0f));
+                Assert.That(neutralAim.y, Is.EqualTo(-.5f).Within(.000001f));
 
                 cam.transform.rotation = Quaternion.Euler(65f, 0f, 0f);
                 Assert.That(SmallArena.Client.CameraAim.TryDirection3D(cam, out var downAim), Is.True);
-                Assert.That(downAim.y, Is.EqualTo(0f));
+                Assert.That(downAim.y, Is.LessThan(-.9f));
 
-                cam.transform.rotation = Quaternion.Euler(5f, 0f, 0f);
+                cam.transform.rotation = Quaternion.Euler(-30f, 0f, 0f);
                 Assert.That(SmallArena.Client.CameraAim.TryDirection3D(cam, out var upAim), Is.True);
-                Assert.That(upAim.y, Is.GreaterThan(0.15f), "Tilting to 5-deg minimum pitch must allow upward headshot aim.");
+                Assert.That(upAim.y, Is.EqualTo(.5f).Within(.000001f));
             }
             finally { Object.DestroyImmediate(camGo); }
 

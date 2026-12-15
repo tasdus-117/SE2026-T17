@@ -413,7 +413,8 @@ namespace SmallArena.Tests.PlayMode
                     && shotIdentity.NetworkBehaviours[command.componentIndex] is NetworkShotIntentAdapter) ShotTemplate = command;
                 else if (NetworkClient.spawned.TryGetValue(command.netId, out var identity)
                     && identity.NetworkBehaviours[command.componentIndex] is NetworkPlayer) AttackTemplate = command;
-                else MovementTemplate = command;
+                else if (NetworkClient.spawned.TryGetValue(command.netId, out var movementIdentity)
+                    && movementIdentity.NetworkBehaviours[command.componentIndex] is NetworkMovement) MovementTemplate = command;
             });
             var copy = segment.ToArray();
             // A disconnected transport drops buffered outgoing packets, like KCP.

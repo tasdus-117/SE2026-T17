@@ -45,7 +45,7 @@ namespace SmallArena.Server.Combat
             }
             return true;
         }
-        public void Launch(AttackExecutedEvent action, Vector3 direction, CombatWeaponDrop? drop, bool sprinting = false)
+        public void Launch(AttackExecutedEvent action, Vector3 direction, CombatWeaponDrop? drop, bool sprinting = false, bool aimedThrow = false)
         {
             if (action.IsThrow && !MakeThrowRoom(true)) return;
             var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
@@ -56,14 +56,7 @@ namespace SmallArena.Server.Combat
             var item = WeaponPickup.Create(owner.PickupTemplate, origin, drop?.Kind ?? CombatPickupKind.RangedWeapon, owner.RoundObjectParent);
             if (drop.HasValue) item.ConfigureDropped(drop.Value);
             var isSlipperThrow = action.IsThrow && action.Kind == WeaponKind.Slipper;
-            var launchSpeed = action.IsThrow
-                ? (float)(isSlipperThrow ? SlipperChargeRules.ThrowSpeed(action.ChargeFraction, sprinting) : SprintRules.ThrowSpeed(sprinting))
-                : (float)WeaponProfile.Ranged.ProjectileSpeed;
-            var aimPitch = action.IsThrow ? Mathf.Clamp((action.ImpactY - action.OriginY) / 10f, -0.45f, 0.55f) : 0f;
-            var upSpeed = action.IsThrow
-                ? (float)(isSlipperThrow ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed) + aimPitch * launchSpeed * 0.45f
-                : 0f;
-            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * upSpeed : Vector3.zero);
+            var velocity = ServerCombatFlights.LaunchVelocity(action, sprinting, aimedThrow);
             item.ConfigureFlight(!action.IsThrow, velocity);
             var flightLifetime = isSlipperThrow ? SlipperChargeRules.FlightLifetimeSeconds(action.ChargeFraction) : 4.0;
             var flight = new Flight { Item = item, Action = action, Velocity = velocity,

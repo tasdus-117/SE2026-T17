@@ -28,6 +28,22 @@ namespace SmallArena.Tests.PlayMode
     public struct BallisticsFixtureFence : NetworkMessage { public int Value; }
     public sealed class NetworkCombatBallisticsTests : LobbyTestFixture
     {
+        [TestCase(false, 0f, 10f)]
+        [TestCase(true, 0f, 15f)]
+        [TestCase(false, 1f, 18f)]
+        [TestCase(true, 1f, 27f)]
+        public void AimedThrow_KeepsSprintAndChargeSpeedAndReachesElevatedTarget(bool sprinting, float charge, float expectedSpeed)
+        {
+            var action = new AttackExecutedEvent { IsThrow = true, Kind = WeaponKind.Slipper, ChargeFraction = charge,
+                OriginX = -.42f, OriginY = .25f, OriginZ = .65f, ImpactX = 2, ImpactY = 3, ImpactZ = 14 };
+            var velocity = (Vector3)typeof(ServerCombatFlights).GetMethod("LaunchVelocity", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { action, sprinting, true });
+            Assert.That(new Vector2(velocity.x, velocity.z).magnitude, Is.EqualTo(expectedSpeed).Within(.0001f));
+            var time = new Vector2(2.42f, 13.35f).magnitude / expectedSpeed;
+            var point = new Vector3(-.42f, .25f, .65f) + velocity * time + Vector3.down * (9 * time * time);
+            Assert.That(Vector3.Distance(point, new Vector3(2, 3, 14)), Is.LessThan(.0001f));
+        }
+
         [UnityTest] public IEnumerator FR205_AimedMeleeCannotHitReplacementLifeAfterProtection() => DelayedMeleeReplacement(false);
         [UnityTest] public IEnumerator FR205_TwoAcceptedBulletsAgainstOneLifeApplyOnlyOneLethalEffect()
         {
@@ -458,15 +474,18 @@ namespace SmallArena.Tests.PlayMode
         }
         private void Arrange()
         { Place(shooter, new Vector3(0, 1.05f, -3)); Place(target, new Vector3(0, 1.05f, 3)); }
-        private IEnumerator OrbitShotUsesHorizontalCameraCentre(float yaw)
+        private IEnumerator OrbitShotUsesViewportCentre(float yaw)
         {
             yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
             var mouse = InputSystem.AddDevice<Mouse>(); InputSystem.AddDevice<Keyboard>();
             var camera = new GameObject("Orbit shot camera").AddComponent<Camera>();
-            camera.transform.position = shooter.transform.position + new Vector3(0, 4.5f, -6);
-            camera.transform.rotation = Quaternion.Euler(35, yaw, 0);
-            var direction = Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up).normalized;
+            var direction = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
             Place(target, shooter.transform.position + direction * 6);
+            camera.transform.position = shooter.transform.position + new Vector3(.9f, 2, -3);
+            var aimPoint = target.transform.position + NetworkCombat.ShotMuzzleOffset;
+            camera.transform.rotation = Quaternion.LookRotation(aimPoint - camera.transform.position);
+            typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
             var lane = new Bounds((shooter.transform.position + target.transform.position) * .5f,
                 new Vector3(Mathf.Abs(direction.x * 6) + 2, 3, Mathf.Abs(direction.z * 6) + 2));
             foreach (var arena in Object.FindObjectsByType<ArenaObstacles>())
@@ -486,20 +505,82 @@ namespace SmallArena.Tests.PlayMode
             Release(mouse.leftButton); InputSystem.Update();
             var launch = shooter.GetComponent<NetworkCombat>().LastExecution;
             var travel = new Vector3(launch.ImpactX-launch.OriginX, launch.ImpactY-launch.OriginY, launch.ImpactZ-launch.OriginZ).normalized;
-            Assert.That(Vector3.Angle(travel, direction), Is.LessThan(.01f));
-            Assert.That(travel.y, Is.Zero.Within(.001f), "Camera pitch must not add 3D shooting.");
+            var origin = new Vector3(launch.OriginX, launch.OriginY, launch.OriginZ);
+            Assert.That(target.GetComponent<CharacterController>().Raycast(camera.ViewportPointToRay(new Vector3(.5f, .5f)), out var aimHit, 40), Is.True);
+            Assert.That(Vector3.Angle(travel, aimHit.point - origin), Is.LessThan(.02f));
             yield return Until(() => confirmed.HasValue);
             Assert.That(confirmed.Value.Outcome, Is.EqualTo(HitOutcome.Normal));
             Assert.That(target.CurrentHealth, Is.EqualTo(9)); Object.Destroy(camera.gameObject);
         }
-        [UnityTest] public IEnumerator LeftOrbitShotUsesCameraCentreRegardlessOfPointer() => OrbitShotUsesHorizontalCameraCentre(-20);
-        [UnityTest] public IEnumerator RightOrbitShotUsesCameraCentreRegardlessOfPointer() => OrbitShotUsesHorizontalCameraCentre(20);
-        [UnityTest] public IEnumerator IdleLookLeavesFacingUntilAttackAndThrowUsesCameraAim()
+        [UnityTest] public IEnumerator LeftOrbitShotUsesCameraCentreRegardlessOfPointer() => OrbitShotUsesViewportCentre(-20);
+        [UnityTest] public IEnumerator RightOrbitShotUsesCameraCentreRegardlessOfPointer() => OrbitShotUsesViewportCentre(20);
+        [UnityTest] public IEnumerator ViewportCentre_FishGunAndSlipperHitAtNearMiddleAndFarRanges()
+        {
+            yield return Live();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var camera = new GameObject("TPS convergence camera").AddComponent<Camera>();
+            var input = shooter.GetComponent<PlayerInputHandler>();
+            var combat = shooter.GetComponent<NetworkCombat>();
+            var flights = (ServerCombatFlights)typeof(ServerMatchLifecycleController)
+                .GetField("combatFlights", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lifecycle);
+            typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(input, camera);
+            shooter.GetComponent<HeldFireInput>().Configure(input, camera, shooter.transform.Find("ShotMuzzle"), shooter.GetComponent<NetworkShotIntentAdapter>());
+            var scale = Time.timeScale;
+            try
+            {
+                shooter.GetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>().enabled = false;
+                target.GetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>().enabled = false;
+                foreach (var range in new[] { 3f, 10f, 24f })
+                {
+                    foreach (var kind in new[] { CombatPickupKind.RangedWeapon, CombatPickupKind.DamageBuff })
+                    {
+                        Place(shooter, new Vector3(0, 100, 0));
+                        Place(target, new Vector3(0, range == 3 ? 105 : 100, range));
+                        camera.transform.position = shooter.transform.position + new Vector3(.9f, 2, -3);
+                        camera.transform.LookAt(target.transform.position + NetworkCombat.ShotMuzzleOffset);
+                        Physics.SyncTransforms();
+                        Assert.That(target.GetComponent<CharacterController>().Raycast(camera.ViewportPointToRay(new Vector3(.5f, .5f)), out var hit, 40), Is.True);
+                        yield return Until(() => combat.CooldownRemaining == 0);
+                        Assert.That(shooter.ApplyCombatPickup(kind), Is.True);
+                        var previousSequence = combat.LastExecution.Sequence;
+                        var hp = target.CurrentHealth;
+                        if (kind == CombatPickupKind.RangedWeapon) Press(mouse.leftButton); else Press(keyboard.gKey);
+                        InputSystem.Update();
+                        yield return Until(() => combat.LastExecution.Sequence > previousSequence);
+                        Release(mouse.leftButton); Release(keyboard.gKey); InputSystem.Update();
+                        var action = combat.LastExecution;
+                        var item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
+                            .Single(i => i != null && i.FlightActor == shooter.netId && i.FlightSequence == action.Sequence);
+                        var origin = item.transform.position;
+                        var velocity = item.FlightVelocity;
+                        var time = new Vector2(hit.point.x - origin.x, hit.point.z - origin.z).magnitude
+                            / new Vector2(velocity.x, velocity.z).magnitude;
+                        var crossing = origin + velocity * time + (action.IsThrow ? Vector3.down * (9 * time * time) : Vector3.zero);
+                        Assert.That(Vector3.Distance(crossing, hit.point), Is.LessThan(.01f), kind + " at " + range);
+                        for (var step = 0; step < 350 && target.CurrentHealth == hp; step++) flights.Tick(.01f);
+                        Assert.That(target.CurrentHealth, Is.LessThan(hp), kind + " must physically hit the crosshair target.");
+                        if (kind == CombatPickupKind.RangedWeapon)
+                        {
+                            yield return Until(() => combat.CooldownRemaining == 0);
+                            combat.RequestThrow();
+                            yield return Until(() => !shooter.HasEquippedWeapon);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Release(mouse.leftButton); Release(keyboard.gKey); Time.timeScale = scale;
+                Object.Destroy(camera.gameObject);
+            }
+        }
+        [UnityTest] public IEnumerator IdleLookSetsFacingBeforeAttackAndMovementKeepsCameraHeading()
         {
             yield return Live(); yield return Equip(shooter, CombatPickupKind.Broom); Arrange();
             InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
             var camera = new GameObject("Idle look camera").AddComponent<Camera>();
-            var combat = shooter.GetComponent<NetworkCombat>(); var original = combat.FacingDirection;
+            var combat = shooter.GetComponent<NetworkCombat>();
             AttackExecutedEvent? execution = null;
             Action<AttackExecutedEvent> observe = value => execution = value;
             combat.AttackExecuted += observe;
@@ -510,7 +591,9 @@ namespace SmallArena.Tests.PlayMode
                 typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
                 yield return null; yield return null;
-                Assert.That(combat.FacingDirection, Is.EqualTo(original));
+                yield return Until(() => combat.FacingDirection.x < -.99f);
+                combat.PublishMovementFacing(Vector3.back);
+                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f));
                 Press(keyboard.jKey); InputSystem.Update(); yield return null; Release(keyboard.jKey); InputSystem.Update();
                 // LastExecution describes the latest attempt and can be cleared by a rejected request.
                 yield return Until(() => execution.HasValue);

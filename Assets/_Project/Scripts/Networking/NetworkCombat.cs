@@ -7,6 +7,12 @@ using System;
 
 namespace SmallArena.Networking
 {
+    // Local adapter seam shared by Client input and offline Server simulation without an assembly cycle.
+    public interface IAimTargetSource
+    {
+        bool TryReadAimTarget(out Vector3 target);
+    }
+
     /// <summary>Trusted melee simulation. No input devices, UI, client pose, or client damage values.</summary>
     [DisallowMultipleComponent, RequireComponent(typeof(NetworkHealth))]
     public sealed partial class NetworkCombat : NetworkBehaviour, ICombatPresentationSource, IDamageSource
@@ -139,15 +145,15 @@ namespace SmallArena.Networking
             outcome = ShotOutcome.Rejected;
             if (!isActiveAndEnabled) return ShotRejection.NotPlaying;
             if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return ShotRejection.InvalidAim;
-            var clampedY = Ballistics.Finite(aimY) ? Mathf.Clamp(aimY, -0.6f, 0.6f) : 0f;
+            var limit = health.WeaponMode == WeaponMode.Ranged && aimDistance > 0 ? MaximumAimSlope : .6f;
+            var clampedY = Ballistics.Finite(aimY) ? Mathf.Clamp(aimY, -limit, limit) : 0f;
             if (health.WeaponMode == WeaponMode.Ranged)
                 return isSecondarySlap ? ShotRejection.NotPlaying : PerformRanged(aimX, clampedY, aimZ, aimDistance, out outcome);
             if (!isServer || !health.IsLifecycleBound || !health.CanAct) return ShotRejection.NotPlaying;
             if (!CombatAim.TryNormalizeHorizontal(aimX, aimZ, out var dx, out var dz)) return ShotRejection.InvalidAim;
             if (!TryBeginAttack(isSecondarySlap)) return ShotRejection.Cooldown;
             var origin = transform.position + ShotMuzzleOffset;
-            facingDirection = new Vector3(dx, 0, dz);
-            transform.rotation = Quaternion.LookRotation(facingDirection);
+            SetAttackFacing(new Vector3(dx, 0, dz));
             var rayDirection = new Vector3(dx, clampedY, dz).normalized;
             var windup = executingComboStep != SlapComboStep.None ? SlapComboRules.WindupSeconds(executingComboStep) : WeaponProfile.Windup(executingKind);
             if (windup > 0)

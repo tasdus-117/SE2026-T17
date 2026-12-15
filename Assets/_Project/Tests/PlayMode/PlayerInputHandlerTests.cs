@@ -299,6 +299,7 @@ namespace SmallArena.Tests.PlayMode
             AssertMove(0, 0);
             AssertNoButtons();
             Assert.That(handler.CanCollectGameplayInput, Is.False);
+            Assert.That(handler.CanLookCamera, Is.False);
             Assert.That(handler.IsInputReady, Is.True);
             owner.SendMessage("OnApplicationFocus", true, SendMessageOptions.DontRequireReceiver);
             AssertNoButtons();
@@ -308,6 +309,7 @@ namespace SmallArena.Tests.PlayMode
         {
             handler.SetMenuInputBlocked(true);
             Assert.That(handler.CanCollectGameplayInput, Is.False);
+            Assert.That(handler.CanLookCamera, Is.False);
             Assert.That(handler.IsInputReady, Is.True);
         }
 
@@ -320,6 +322,7 @@ namespace SmallArena.Tests.PlayMode
             SetKeys(Key.W, Key.Space, Key.J, Key.E, Key.G);
             Assert.That(handler.IsInputReady, Is.True);
             Assert.That(handler.CanCollectGameplayInput, Is.False);
+            Assert.That(handler.CanLookCamera, Is.True);
             AssertMove(0, 0);
             AssertNoButtons();
             participant.SetGameplayAllowed(true);
@@ -344,6 +347,57 @@ namespace SmallArena.Tests.PlayMode
             owner.SendMessage("Update");
             SetKeys(Key.W);
             AssertMove(0, 1);
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator OrbitLook_RemainsAvailableDuringGameplayAndLifecycleLocks()
+        {
+            var previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            var cameraObject = new GameObject("locked gameplay orbit camera");
+            var healthOwner = new GameObject("blocked lifecycle", typeof(Mirror.NetworkIdentity), typeof(SmallArena.Networking.NetworkHealth));
+            try
+            {
+                var orbit = cameraObject.AddComponent<SmallArena.Client.Presentation.ThirdPersonCameraController>();
+                orbit.SetTarget(owner.transform);
+                yield return null;
+                for (var phase = 0; phase < 2; phase++)
+                {
+                    handler.SetGameplayAllowed(phase != 0);
+                    if (phase == 1)
+                    {
+                        var health = healthOwner.GetComponent<SmallArena.Networking.NetworkHealth>();
+                        typeof(SmallArena.Networking.NetworkHealth).GetField("sessionId", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(health, "bound");
+                        typeof(PlayerInputHandler).GetField("lifecycle", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(handler, health);
+                    }
+                    var start = cameraObject.transform.rotation;
+                    SetKeys(Key.W, Key.Space, Key.J, Key.G);
+                    for (var frame = 0; frame < 80; frame++)
+                    {
+                        Set(mouse.delta, new Vector2(100, 0));
+                        InputSystem.Update();
+                        cameraObject.SendMessage("Update");
+                    }
+                    Assert.That(Quaternion.Angle(cameraObject.transform.rotation, start), Is.GreaterThan(10));
+                    Assert.That(handler.CanCollectGameplayInput, Is.False);
+                    Assert.That(handler.MoveInput, Is.EqualTo(Vector2.zero));
+                    Assert.That(handler.ConsumeJumpPressed(), Is.False);
+                    Assert.That(handler.ConsumePunchPressed(), Is.False);
+                    Assert.That(handler.ConsumeThrowPressed(), Is.False);
+                    Assert.That(handler.TryReadHeldFire(out _), Is.False);
+                    var beforeTeleport = cameraObject.transform.rotation;
+                    owner.transform.position += Vector3.right * 20;
+                    orbit.SetTarget(owner.transform);
+                    Assert.That(Quaternion.Angle(cameraObject.transform.rotation, beforeTeleport), Is.LessThan(.001f));
+                }
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+                Object.DestroyImmediate(cameraObject);
+                Object.DestroyImmediate(healthOwner);
+            }
         }
 
         [UnityTest]
@@ -515,6 +569,7 @@ namespace SmallArena.Tests.PlayMode
                 typeof(PlayerInputHandler).GetField("lifecycle",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(handler, health);
                 Assert.That(health.CanAct, Is.False);
+                Assert.That(handler.CanLookCamera, Is.True);
                 Assert.That(handler.CanCollectGameplayInput, Is.False);
                 Assert.That(handler.TryReadHeldFire(out _), Is.False);
             }

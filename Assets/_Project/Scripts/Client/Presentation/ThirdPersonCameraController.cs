@@ -14,9 +14,9 @@ namespace SmallArena.Client.Presentation
     public sealed class ThirdPersonCameraController : MonoBehaviour
     {
         [SerializeField] private Transform target;
-        [SerializeField] private Vector3 followOffset = new Vector3(0f, 4.5f, -6f);
+        [SerializeField] private Vector3 followOffset = new Vector3(.9f, 1.35f, -4f);
         [SerializeField] private float smoothTime = 0.15f;
-        [SerializeField] private float pitchAngle = 30f;
+        [SerializeField] private float pitchAngle = 15f;
         [SerializeField] private float lookSensitivity = .12f;
         [SerializeField] private float minimumPitch = 5f;
         [SerializeField] private float maximumPitch = 65f;
@@ -52,14 +52,17 @@ namespace SmallArena.Client.Presentation
             input = target != null ? target.GetComponent<PlayerInputHandler>() : null;
             sprintSource = target != null ? target.GetComponent<ISprintStateSource>() : null;
             currentVelocity = Vector3.zero;
-            yawVelocity = pitchVelocity = 0;
-            desiredYaw = yaw;
-            desiredPitch = pitchAngle;
             if (target == null) ResetSprintFxImmediate();
         }
 
         private void Awake()
         {
+            // Upgrade the previous serialized camera profile without editing scenes or resetting on respawn.
+            if (followOffset == new Vector3(0f, 4.5f, -6f))
+            {
+                followOffset = new Vector3(.9f, 1.35f, -4f);
+                pitchAngle = 15f;
+            }
             cachedCamera = GetComponent<Camera>();
             baseFov = cachedCamera != null ? cachedCamera.fieldOfView : 60f;
 #if !UNITY_SERVER
@@ -111,7 +114,7 @@ namespace SmallArena.Client.Presentation
                 return;
             }
 
-            if (input != null && input.CanCollectGameplayInput)
+            if (input != null && input.CanLookCamera)
             {
                 var look = input.LookInput;
                 var sensitivity = lookSensitivity * settings.LookSensitivity;
@@ -132,7 +135,7 @@ namespace SmallArena.Client.Presentation
         {
             UpdateSprintFeedback();
             if (target == null) return;
-            var desiredPosition = target.position + Quaternion.Euler(pitchAngle - 30f, yaw, 0) * followOffset;
+            var desiredPosition = target.position + Quaternion.Euler(pitchAngle - 15f, yaw, 0) * followOffset;
             transform.position = Vector3.SmoothDamp(transform.position, desiredPosition,
                 ref currentVelocity, smoothTime);
             ApplyRotation();
