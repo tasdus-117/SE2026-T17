@@ -76,15 +76,37 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator MenuPreview_UsesRealBeanMeshesWithoutGameplayOrPhysics()
         {
-            var stage = GameObject.Find("MenuCharacterStage");
-            Assert.That(stage, Is.Not.Null, "Menu artwork must use the actual game character, not magnified UI knobs.");
-            var camera = stage.GetComponentInChildren<Camera>();
-            Assert.That(camera.targetTexture, Is.Not.Null);
-            Assert.That(camera.targetTexture.width, Is.GreaterThanOrEqualTo(1024));
-            Assert.That(stage.GetComponentsInChildren<MeshRenderer>().Length, Is.GreaterThan(4));
-            Assert.That(stage.GetComponentsInChildren<Collider>(), Is.Empty);
-            Assert.That(stage.GetComponentsInChildren<NetworkIdentity>(), Is.Empty);
-            Assert.That(stage.GetComponentsInChildren<SmallArena.Client.Presentation.BeanVisual>(), Is.Empty);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var stage = Object.FindAnyObjectByType<SmallArena.Client.Presentation.MainMenuBackgroundStage>();
+            if (!SmallArena.Client.Presentation.MainMenuBackgroundStage.ShouldCreateForCurrentRuntime())
+            {
+                Assert.That(stage, Is.Null, "Headless startup must not create a visual stage.");
+                Assert.That(SmallArena.Client.Presentation.MainMenuBackgroundStage.TryCreateForScene(scene, false), Is.Null);
+            }
+            else Assert.That(stage, Is.Not.Null, "Graphical startup must create the real 3D stage.");
+
+            stage = stage ?? SmallArena.Client.Presentation.MainMenuBackgroundStage.TryCreateForScene(scene, true);
+            Assert.That(stage, Is.Not.Null);
+            Assert.That(stage.SharedAtmosphere, Is.Not.Null);
+            Assert.That(stage.StageCamera, Is.Not.Null);
+            Assert.That(stage.StageCamera.targetTexture, Is.Null, "MainMenu renders directly, without a RenderTexture preview.");
+            Assert.That(stage.GetComponentsInChildren<MeshRenderer>(true).Length, Is.GreaterThan(4));
+            foreach (var beanName in new[] { "MainMenuHeroBean", "MainMenuCompanionBean" })
+            {
+                var bean = stage.transform.Find(beanName);
+                Assert.That(bean, Is.Not.Null);
+                Assert.That(bean.GetComponentsInChildren<MeshFilter>(true).Any(m => m.sharedMesh != null), Is.True);
+                Assert.That(bean.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(0));
+                Assert.That(bean.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
+            }
+            foreach (var root in new[] { stage.transform, stage.SharedAtmosphere.transform })
+            {
+                Assert.That(root.GetComponentsInChildren<Collider>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<NetworkBehaviour>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<SmallArena.Client.Presentation.BeanVisual>(true), Is.Empty);
+            }
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
             yield return null;
         }

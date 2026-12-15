@@ -86,7 +86,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator AuthMenu_SwitchingForms_PreservesStaticBackdropAndCreatesNo3DStage()
+        public IEnumerator AuthMenu_SwitchingForms_PreservesBackgroundInstance()
         {
             yield return SceneManager.LoadSceneAsync("AuthMenu", LoadSceneMode.Single);
             yield return null;
@@ -111,6 +111,60 @@ namespace SmallArena.Tests.PlayMode
             var backdropAfter = root.Q("AuthStaticBackdrop");
             Assert.That(ReferenceEquals(backdropBefore, backdropAfter), Is.True);
             Assert.That(Object.FindObjectsByType<ArenaWorldEnvironment>(FindObjectsInactive.Include), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator AuthMenu_Background_IsVisualOnly()
+        {
+            yield return SceneManager.LoadSceneAsync("AuthMenu", LoadSceneMode.Single);
+            yield return null;
+            var scene = SceneManager.GetActiveScene();
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                Assert.That(root.GetComponentsInChildren<Collider>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<NetworkBehaviour>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<BeanVisual>(true), Is.Empty);
+            }
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            Assert.That(Object.FindAnyObjectByType<MainMenuBackgroundStage>(), Is.Null);
+            if (!ClientAccountRuntime.CanCreateAccountView)
+                Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
+            else
+            {
+                var backdrop = Object.FindAnyObjectByType<UIDocument>().rootVisualElement.Q("AuthStaticBackdrop");
+                Assert.That(backdrop, Is.Not.Null);
+                Assert.That(backdrop.pickingMode, Is.EqualTo(PickingMode.Ignore));
+                Assert.That(backdrop.resolvedStyle.backgroundImage.texture,
+                    Is.SameAs(Resources.Load<Texture2D>(ClientAccountView.StaticKeyArtResourcePath)));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AuthMenu_Teardown_ReleasesOwnedResources()
+        {
+            yield return SceneManager.LoadSceneAsync("AuthMenu", LoadSceneMode.Single);
+            yield return null;
+            var view = Object.FindAnyObjectByType<ClientAccountView>();
+            var document = Object.FindAnyObjectByType<UIDocument>();
+            var keyArt = Resources.Load<Texture2D>(ClientAccountView.StaticKeyArtResourcePath);
+            Assert.That(keyArt, Is.Not.Null);
+            if (ClientAccountRuntime.CanCreateAccountView)
+            {
+                Assert.That(view, Is.Not.Null);
+                Assert.That(document, Is.Not.Null);
+            }
+            var authScene = SceneManager.GetActiveScene();
+            var empty = SceneManager.CreateScene("M6AuthMenuTeardownTarget");
+            SceneManager.SetActiveScene(empty);
+            yield return SceneManager.UnloadSceneAsync(authScene);
+            yield return null;
+            Assert.That(view == null, Is.True);
+            Assert.That(document == null, Is.True);
+            Assert.That(keyArt != null, Is.True, "Teardown must preserve the shared key-art asset.");
+            Assert.That(Object.FindAnyObjectByType<MainMenuBackgroundStage>(), Is.Null);
+            Assert.That(Object.FindAnyObjectByType<ArenaWorldEnvironment>(), Is.Null);
         }
 
         [UnityTest]

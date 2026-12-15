@@ -613,3 +613,48 @@ build/test/license trên Actions; không gán kết quả lịch sử thành lư
 - **Giới hạn & ước tính chưa xác minh trên remote:**
   - Go `go test -count=2 ./...` đạt 4/4 package cục bộ; `go test -race` không khả dụng trên Windows host này do lỗi DLL relocation / `0xc0000139` của `TDM-GCC-64` (sẽ xác minh trên `ubuntu-24.04` của GitHub Actions).
   - Thời lượng tường-đồng-hồ GitHub Actions dự kiến ~17–18 phút (so với baseline 33–35,5 phút) là **ước tính** từ phép đo sharding cục bộ; cần xác nhận bằng 3 lượt chạy thật trên GitHub Actions sau khi mở PR.
+
+
+### M6-UI-02-R03 — inventory và shard fail-closed
+
+`Get-UnityPlayModeShardFilter.ps1` giữ phân bổ fixture LPT, nhưng shard cuối dùng
+bộ lọc loại trừ native `!^<fixture>\.` của Unity Test Framework cho các fixture
+thuộc shard trước. Đây là phần bù, không phải danh sách cho phép: fixture mới chưa
+có trong inventory vẫn chạy ở shard cuối; phương thức mới trong fixture đã biết
+chạy cùng fixture đó. Gate hợp nhất với `-RequireExactInventory` từ chối mọi test
+chưa đăng ký, thiếu hoặc trùng, không cần thêm một lượt full PlayMode vào PR CI.
+
+Khi thêm test, chạy **unfiltered** EditMode và PlayMode, rồi cập nhật danh mục bằng
+`tools/Update-UnityTestInventory.ps1 -ResultsRoot <thư mục XML>`. Không dùng
+`-AllowRemovals` để hợp thức hóa mất test. Chạy cả hai shard và exact aggregate
+gate sau khi cập nhật. `tools/Test-AssertUnityTestResults.ps1` kiểm partition
+1/2/3 shard với fixture chưa đăng ký, tên fixture gần giống, phương thức mới và
+vendor test, cùng negative-path gate từ chối fixture chưa đăng ký.
+
+Contract menu: `PocketArenaUiTests.MenuPreview_UsesRealBeanMeshesWithoutGameplayOrPhysics`
+kiểm `MainMenuBackgroundStage` (3D trực tiếp, Bean meshes thật, không gameplay,
+physics hay network components); headless không tự tạo stage. `MenuCharacterStage`
+và `CharacterArtwork` còn trong scene/builder chỉ phục vụ migration/serialization,
+được vô hiệu hóa. Nameplate dùng `NameplateAnchor`; AuthMenu dùng key art tĩnh,
+không khôi phục `AuthMenuBackgroundStage` hoặc RenderTexture preview cũ.
+
+Bốn identity cũ được giữ nguyên trong R03: `AuthMenu_Background_IsVisualOnly`
+kiểm key art không tương tác/không gameplay, `AuthMenu_Teardown_ReleasesOwnedResources`
+kiểm hủy view/document khi unload scene mà không hủy asset dùng chung;
+`AuthMenu_SwitchingForms_PreservesBackgroundInstance` kiểm backdrop tĩnh;
+`MainMenu_ReplacesTutorialWithLogoutButtonInNavigationStack` giữ tên lịch sử nhưng
+kiểm hợp đồng hiện tại có Tutorial vô hiệu hóa và Logout. Các invariant 3D cũ
+được kiểm ở `MainMenuBackgroundStage`, không khôi phục 3D trên AuthMenu.
+
+Kiểm chứng R03 (15/12/2026): inventory EditMode giữ **547**, PlayMode tăng
+**819 → 827** bằng updater từ full XML (**+8 / -0**). Full unfiltered đạt
+547 EditMode và 827 project PlayMode PASS (PlayMode: 831 total, 829 passed,
+2 vendor skips, 0 failed/inconclusive); targeted headless **64/64**, graphical
+**20/20**, regression XML/sharding PowerShell **73/73**. Trên inventory cũ,
+hai shard thực thi 397/430 project tests: shard cuối vẫn chạy đủ 8 test chưa
+đăng ký và exact gate thực sự báo `Unlisted project tests (added=8)`.
+Sau cập nhật, full XML và union hai shard khớp exact inventory; phân bổ LPT
+mới là 401/426, không có identity thiếu/trùng. Log/XML cục bộ ở
+`TestResults/M6UI02R03/` (không commit artifact).
+Hai shard chạy lại một lượt trên inventory cuối cũng đạt **401/401 + 426/426
+project tests PASS**; exact aggregate đạt 827 project tests, 0 failed/inconclusive.

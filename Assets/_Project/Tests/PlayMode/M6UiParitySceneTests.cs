@@ -77,7 +77,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.GetComponent<MatchResultHudView>().IsVisible,Is.True);
             Assert.That(hud.GetComponent<MatchResultHudView>().ReturnButton.GetComponentInChildren<TMP_Text>().text,Is.EqualTo("Play Again"));
         }
-        [UnityTest] public IEnumerator MainMenu_HasDisabledTutorialPlaceholderAndLogoutButtonInNavigationStack()
+        // Keep the registered identity; the redesigned menu retains Tutorial as a disabled placeholder.
+        [UnityTest] public IEnumerator MainMenu_ReplacesTutorialWithLogoutButtonInNavigationStack()
         {
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
             var buttons=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include);

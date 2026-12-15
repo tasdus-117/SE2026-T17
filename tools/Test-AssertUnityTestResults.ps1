@@ -79,6 +79,8 @@ $fixtures = @(
     @{ Name = 'sharded duplicate project test rejected'; Shards = @((Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />')); Min = 2; ProjectMin = 2; Diagnostic = 'Duplicate project tests across shards' },
     @{ Name = 'sharded missing test rejected by inventory'; Shards = @((Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.B" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Shard.A","SmallArena.Tests.Shard.B","SmallArena.Tests.Shard.C"]}'; Min = 2; ProjectMin = 2; Diagnostic = 'Missing expected project tests' }
 )
+$fixtures += @{ Name = 'unregistered fixture caught by complement shard and exact gate'; Shards = @((Report -Cases $pass), (Report -Cases '<test-case fullname="SmallArena.Tests.Unregistered.NewTest" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Example.One"]}'; ExactInventory = $true; Diagnostic = 'Unlisted project tests' }
+$shardChecks = 0
 $failed = 0
 try {
     foreach ($fixture in $fixtures) {
@@ -136,6 +138,31 @@ try {
         if (-not $expected) { $failed++; Write-Output "FAIL: $($fixture.Name) (exit=$code)`n$($messages -join "`n")" }
         else { Write-Output "PASS: $($fixture.Name) (exit=$code)" }
     }
+    # Exercise Unity's native positive/!negative group-filter semantics with an unknown fixture.
+    $filterTool = Join-Path $PSScriptRoot 'Get-UnityPlayModeShardFilter.ps1'
+    $filterInventory = Join-Path $scratch 'filter-inventory.json'
+    $known = @('SmallArena.Tests.PlayMode.A.One', 'SmallArena.Tests.PlayMode.B.Two', 'SmallArena.Tests.PlayMode.C.Three')
+    [IO.File]::WriteAllText($filterInventory, (@{ schemaVersion = 1; editmode = @(); playmode = $known } | ConvertTo-Json))
+    $universe = $known + @('SmallArena.Tests.PlayMode.Unregistered.NewTest', 'SmallArena.Tests.PlayMode.A_Extra.NewTest', 'SmallArena.Tests.PlayMode.A.NewMethod', 'Unity.Package.VendorTest')
+    foreach ($count in @(1, 2, 3)) {
+        $shardChecks++
+        $assignments = @{}
+        foreach ($name in $universe) { $assignments[$name] = 0 }
+        for ($index = 1; $index -le $count; $index++) {
+            $filter = & $filterTool -ShardIndex $index -ShardCount $count -InventoryPath $filterInventory
+            $parts = @($filter -split ';')
+            foreach ($name in $universe) {
+                $positive = @($parts | Where-Object { -not $_.StartsWith('!') })
+                $negative = @($parts | Where-Object { $_.StartsWith('!') })
+                $included = $positive.Count -eq 0 -or @($positive | Where-Object { $name -cmatch $_ }).Count -gt 0
+                $excluded = @($negative | Where-Object { $name -cmatch $_.Substring(1) }).Count -gt 0
+                if ($included -and -not $excluded) { $assignments[$name]++ }
+            }
+        }
+        $bad = @($universe | Where-Object { $assignments[$_] -ne 1 })
+        if ($bad.Count -gt 0) { $failed++; Write-Output "FAIL: shard partition $count (missing/duplicate: $($bad -join ', '))" }
+        else { Write-Output "PASS: shard partition $count covers known, unregistered, alias-prefix and vendor tests exactly once" }
+    }
     # Verify Update-UnityTestInventory.ps1 cannot silently swap a removed test for a new test or accept project skips.
     $updater = Join-Path $PSScriptRoot 'Update-UnityTestInventory.ps1'
     $invFile = Join-Path $scratch 'updater-inv.json'
@@ -167,7 +194,7 @@ try {
     if ((Split-Path -Parent $resolved) -ne [IO.Path]::GetTempPath().TrimEnd([IO.Path]::DirectorySeparatorChar)) { throw 'Unsafe temporary cleanup path.' }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
-$totalChecks = $fixtures.Count + 2
+$totalChecks = $fixtures.Count + 2 + $shardChecks
 Write-Output "XML validator regression: total=$totalChecks, passed=$($totalChecks - $failed), failed=$failed; $($PSVersionTable.PSVersion)"
 if ($failed -gt 0) { exit 1 }
 exit 0
