@@ -86,6 +86,7 @@ namespace SmallArena.Tests.PlayMode
             {
                 Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
                 var hub = Object.FindAnyObjectByType<MultiplayerHubView>(); hub.HostButton.onClick.Invoke();
+                hub.HostRoom.Create.onClick.Invoke();
                 Assert.That(NetworkServer.active || NetworkClient.active, Is.False);
                 Assert.That(manager.transport.ServerActive(), Is.False);
                 Assert.That(manager.mode, Is.EqualTo(NetworkManagerMode.Offline));
@@ -95,6 +96,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(browser.GetPublicRooms(), Is.Empty);
                 blockers[3].Dispose();
                 hub.HostButton.onClick.Invoke();
+                hub.HostRoom.Create.onClick.Invoke();
                 yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
                 yield return Until(() => browser.ResolveRoomCode(manager.CurrentRoomCode).Success);
                 Assert.That(browser.ResolveRoomCode(manager.CurrentRoomCode).Endpoint.Port, Is.EqualTo(7780));
