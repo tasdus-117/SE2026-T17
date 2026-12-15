@@ -254,6 +254,7 @@ namespace SmallArena.Tests.PlayMode
             Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
             var lobby = Object.FindAnyObjectByType<LobbyRoomView>();
             lobby.HostButton.onClick.Invoke();
+            Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             {
                 transport.ConnectVirtual(2);
