@@ -36,11 +36,20 @@ Additive tokens in [SaDesignTokens.uss](../../Assets/_Project/UI/Styles/SaDesign
 
 Use dark text on cyan/green actions, light text on dark surfaces. Minimum 44px interactive targets; 48px setting rows. Focus must remain visible independently of hover and selection; do not use color alone to describe errors. Keep password masking and inline text errors. Reuse the bundled font, avoid remote font dependencies and preserve headless font isolation.
 
+### M6-UI-03 — Party Room Browser
+
+- uGUI Hub uses the same `PartyUiTheme` cards, buttons and cached sprites: Warm Cream panels, Soft Ivory rows/inputs, Deep Navy text, Meadow Create, Amber Join/selected mode and Warm Neutral secondary actions. `SaRoomCard.UsePartyTheme()` adds persistent control boundaries and a darker keyboard/hover ring without changing its legacy palette.
+- Header + approximately 32/68 action/browser columns retain existing Online/LAN, admission, code normalization, Direct Connect and Guest authorization callbacks. Counts, refresh indicators and connection feedback come from `RoomBrowserState`; a mode label never claims a network connection. Room rows remain pooled, private rooms stay filtered, long names use native TMP truncation (the bundled font lacks the ellipsis glyph).
+- Original [editable SVG](art-source/MultiplayerHubBackground.svg) contains hand-authored cubic curves and sparse edge doodles, rasterized with existing Pillow tooling at 3x and reduced to [1920x1080 PNG](../../Assets/_Project/Resources/UI/Backgrounds/MultiplayerHubBackground.png). Background-only colors: `#F5E7CE`, `#E7EEDB`, `#B8CDA5`, `#F3D99C`, `#E9B6A8`, `#FFFDF8`. No stock/AI imagery, map capture or embedded UI.
+- PNG import: sRGB, non-readable, no mipmaps, Clamp/Bilinear, max 2048, NPOT None, CompressedHQ. One non-raycasting RawImage uses `AspectRatioFitter.EnvelopeParent`; graphical clients load the shared resource, headless/dedicated runs leave it unassigned. No camera, RenderTexture background or additional 3D stage.
+- Existing navigation suspends/resumes the same MainMenu stage and hides/restores its nameplate. `PocketArenaUIBuilder.UpgradeMultiplayerHub()` updates only MainMenu Hub presentation and canonicalizes stretch rectangles for byte-identical repeated saves.
+- Local M6-UI-03 execution selects only `SmallArena.Tests.PlayMode.M6MultiplayerHubRedesignTests`. Fixture-driven screenshots cover Online/LAN, populated/empty/error/Guest states and 1280x720, 1440x1080, 1920x1080, 2560x1440 under `TestResults/M6MultiplayerHub/screenshots/`. They show deterministic service fixtures, not live-server acceptance. Existing tests/full regression/builds remain CI responsibilities; register new identities without removing old inventory entries.
+
 ## Required layouts
 
 | Archetype | Contract | Reference |
 |---|---|---|
-| Stage-Hub | Full-width `#0B131C` header (`SMALL ARENA` wordmark, identity, `Settings`, `Logout`), left cinematic action panel (`ENTER THE ARENA` / `FIGHT. SURVIVE.` / coral `#ED7657` `MULTIPLAYER`, dark `SINGLE PLAYER`, visible `TUTORIAL · COMING SOON`) with readability gradient, large right-side 3D character stage with editable nameplate centered beneath the character | MainMenu (Cinematic Character) & Split-Panel Multiplayer Hub (`40%` actions / `60%` structured 4-segment public room browser) |
+| Stage-Hub | Party Casual MainMenu with the five-button contract above, unobstructed 3D character stage and editable nameplate; the Multiplayer variant uses a static organic backdrop with a header and approximately 32/68 quick-action/public-browser cards | MainMenu (M6-UI-02), Multiplayer Hub (M6-UI-03) |
 | Split-Showcase | 380–420px left form card, 6px arrowless dark scrollbar, remaining space for model/map showcase and bottom status pills | AuthMenu retains Username/Password, explicit Guest selection and existing showcase illustration |
 | Tabbed-Sheet | Centered sheet at most 1020×640px; pill tabs; two-column 48px setting rows on left, description card on right, footer actions | Settings: Gameplay, Controls, Video, Audio |
 
@@ -60,4 +69,4 @@ Master volume uses AudioListener; `ClientAudioChannel` applies SFX/UI gain relat
 
 ## Acceptance
 
-Run strict seven-assembly compilation and targeted MenuNavigationTests, ClientAuthOnlineHubTests and SettingsUiTests. Graphical runs verify both target resolutions; headless runs must exercise settings persistence and auth semantics without constructing UIDocument/PanelSettings. Preserve production scene order and Protocol 7; no backend, security or gameplay changes belong in a styling task.
+Run strict seven-assembly compilation and only the test fixtures authorized by the active task. Graphical runs verify target resolutions; headless runs preserve auth semantics without constructing UIDocument/PanelSettings. Preserve production scene order and the current source protocol version; no backend, security or gameplay changes belong in a styling task.

@@ -85,6 +85,7 @@ internal static class ArenaLayoutVerifier
             "com.unity.ugui/Runtime/TMP/TMP_InputField.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/RectMask2D.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/CanvasScaler.cs.meta",
+            "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/AspectRatioFitter.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/VerticalLayoutGroup.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/LayoutElement.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/ScrollRect.cs.meta",

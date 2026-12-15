@@ -9,6 +9,8 @@ namespace SmallArena.Client.UI
     {
         private Image surface;
         private Outline outline;
+        [SerializeField] private bool partyTheme;
+        private bool hovered, focused;
         private void Awake()
         {
             surface = GetComponent<Image>(); surface.raycastTarget = true;
@@ -18,13 +20,24 @@ namespace SmallArena.Client.UI
         }
         private void Paint(bool selected)
         {
-            surface.color = selected ? new Color32(40, 49, 71, 255) : new Color32(30, 37, 54, 255);
-            outline.enabled = selected;
+            surface.color = partyTheme ? Color.white : selected ? new Color32(40, 49, 71, 255) : new Color32(30, 37, 54, 255);
+            if (partyTheme)
+            {
+                outline.effectColor = selected ? PartyUiTheme.DeepOcean : PartyUiTheme.OceanMuted;
+                outline.effectDistance = selected ? new Vector2(2, -2) : new Vector2(1, -1);
+            }
+            outline.enabled = partyTheme || selected;
         }
-        public void OnPointerEnter(PointerEventData data) => Paint(true);
-        public void OnPointerExit(PointerEventData data) => Paint(false);
-        public void OnSelect(BaseEventData data) => Paint(true);
-        public void OnDeselect(BaseEventData data) => Paint(false);
-        private void OnDisable() { if (surface != null) Paint(false); }
+        public void UsePartyTheme()
+        {
+            partyTheme = true;
+            surface = GetComponent<Image>(); outline = GetComponent<Outline>() ?? gameObject.AddComponent<Outline>();
+            outline.effectDistance = new Vector2(2, -2); Paint(hovered || focused);
+        }
+        public void OnPointerEnter(PointerEventData data) { hovered = true; Paint(true); }
+        public void OnPointerExit(PointerEventData data) { hovered = false; Paint(focused); }
+        public void OnSelect(BaseEventData data) { focused = true; Paint(true); }
+        public void OnDeselect(BaseEventData data) { focused = false; Paint(hovered); }
+        private void OnDisable() { hovered = focused = false; if (surface != null) Paint(false); }
     }
 }

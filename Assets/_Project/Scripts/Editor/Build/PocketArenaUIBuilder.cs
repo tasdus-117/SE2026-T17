@@ -90,6 +90,14 @@ namespace SmallArena.Tools
             const string path = "Assets/_Project/Scenes/MainMenu.unity";
             File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
         }
+        public static void UpgradeMultiplayerHub()
+        {
+            const string path = "Assets/_Project/Scenes/MainMenu.unity";
+            var scene = EditorSceneManager.OpenScene(path);
+            Object.FindAnyObjectByType<MultiplayerHubView>().ApplyPartyLayout();
+            EditorSceneManager.SaveScene(scene);
+            File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
         private static void ApplySaMenu()
         {
             var controller = Object.FindAnyObjectByType<MainMenuController>();
@@ -381,16 +389,14 @@ namespace SmallArena.Tools
             var empty = Find(panel, "NoRoomsLabel"); Rect(empty, 42, 275, 1107, 100); empty.GetComponent<TMP_Text>().fontSize = 30;
             empty.GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
             var emptyArt = empty.Find("EmptyRoomArtwork");
-            if (emptyArt == null) { emptyArt = new GameObject("EmptyRoomArtwork", typeof(RectTransform), typeof(RawImage)).transform; emptyArt.SetParent(empty, false); }
-            Rect(emptyArt, 403, -245, 300, 240);
-            emptyArt.GetComponent<RawImage>().texture = AssetDatabase.LoadAssetAtPath<RenderTexture>("Assets/_Project/Art/Textures/MenuCharacters.renderTexture");
-            emptyArt.GetComponent<RawImage>().raycastTarget = false;
+            if (emptyArt != null) { emptyArt.gameObject.SetActive(false); emptyArt.GetComponent<RawImage>().texture = null; }
             var row = Find(panel, "RoomRowTemplate"); row.GetComponent<LayoutElement>().preferredHeight = 132;
             Rect(row, 0, 0, 1160, 132); TextAt(row, "Details", 24, 8, 870, 116, 30);
             ButtonAt(row.GetComponentInChildren<Button>(true), 930, 26, 200, 78);
             ConfigureRoomList(view);
             ButtonAt(lobby.BackButton, 84, 957, 240, 78);
             TextAt(panel, "HubStatus", 645, 945, 1191, 100, 28);
+            view.ApplyPartyLayout();
         }
         public static void ConfigureRoomList(MultiplayerHubView view)
         {

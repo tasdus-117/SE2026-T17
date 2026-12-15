@@ -236,7 +236,7 @@ namespace SmallArena.Tests.PlayMode
                 };
                 OpenPanel(); var hub = Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
                 var screen = hub.GetComponent<MultiplayerHubView>();
-                Assert.That(screen.RefreshButton.colors.normalColor, Is.EqualTo(PocketArenaStyle.Cancel));
+                Assert.That(screen.RefreshButton.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
                 yield return new WaitForSecondsRealtime(.3f); Canvas.ForceUpdateCanvases();
                 var button = screen.HostButton;
                 Assert.That(button.interactable, Is.True);

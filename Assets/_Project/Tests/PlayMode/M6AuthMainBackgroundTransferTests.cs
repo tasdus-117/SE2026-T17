@@ -233,7 +233,7 @@ namespace SmallArena.Tests.PlayMode
                 yield return null;
                 yield return new WaitForEndOfFrame();
                 var pixels = ReadRenderTexture(rt, width, height);
-                WritePng(outputPath, width, height, pixels);
+                UiTestPng.WritePng(outputPath, width, height, pixels);
                 Assert.That(File.Exists(outputPath), Is.True);
             }
             finally
@@ -299,7 +299,7 @@ namespace SmallArena.Tests.PlayMode
                     var c = BlendOver(BlendOver(bg[i], ugui[i]), uitk[i]);
                     composited[i] = new Color32(c.r, c.g, c.b, 255);
                 }
-                WritePng(outputPath, width, height, composited);
+                UiTestPng.WritePng(outputPath, width, height, composited);
                 Assert.That(File.Exists(outputPath), Is.True);
             }
             finally
@@ -339,7 +339,11 @@ namespace SmallArena.Tests.PlayMode
             return pixels;
         }
 
-        private static void WritePng(string path, int width, int height, Color32[] pixels)
+    }
+
+    internal static class UiTestPng
+    {
+        internal static void WritePng(string path, int width, int height, Color32[] pixels)
         {
             using (var ms = new MemoryStream())
             {

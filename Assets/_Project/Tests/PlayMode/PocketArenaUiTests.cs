@@ -297,9 +297,19 @@ namespace SmallArena.Tests.PlayMode
             hub.Bind(port); OpenPanel(); yield return null;
             var scroll = hub.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
             Canvas.ForceUpdateCanvases();
-            Assert.That(scroll.content.rect.height, Is.GreaterThanOrEqualTo(528), "Four 132-unit rows must not be clipped by the old content size.");
+            var layout = scroll.content.GetComponent<UnityEngine.UI.VerticalLayoutGroup>();
+            var rows = scroll.content.Cast<Transform>()
+                .Where(t => t.gameObject.activeInHierarchy && t.name.StartsWith("Room_", StringComparison.Ordinal))
+                .Cast<RectTransform>().ToArray();
+            Assert.That(rows.Length, Is.EqualTo(4));
+            var requiredHeight = rows.Sum(row => UnityEngine.UI.LayoutUtility.GetPreferredHeight(row))
+                + layout.spacing * (rows.Length - 1) + layout.padding.vertical;
+            Assert.That(scroll.content.rect.height, Is.GreaterThanOrEqualTo(requiredHeight - 1f),
+                "Content must accommodate all four room rows, including spacing and padding.");
             scroll.verticalNormalizedPosition = 0; Canvas.ForceUpdateCanvases();
-            var last = scroll.content.GetComponentsInChildren<UnityEngine.UI.Button>().Last().GetComponent<RectTransform>();
+            var lastJoin = rows.Last().GetComponentInChildren<UnityEngine.UI.Button>();
+            Assert.That(lastJoin.IsInteractable(), Is.True);
+            var last = lastJoin.GetComponent<RectTransform>();
             var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(scroll.viewport, last);
             Assert.That(bounds.min.y, Is.GreaterThanOrEqualTo(scroll.viewport.rect.yMin - 1));
             Assert.That(bounds.max.y, Is.LessThanOrEqualTo(scroll.viewport.rect.yMax + 1));

@@ -94,11 +94,13 @@ namespace SmallArena.Client.UI
             var copy = Instantiate(source, parent); copy.name = name; copy.onValueChanged = new TMP_InputField.OnChangeEvent();
             copy.onEndEdit = new TMP_InputField.SubmitEvent(); copy.contentType = TMP_InputField.ContentType.Standard;
             copy.gameObject.SetActive(true);
+            var partyInput = copy.GetComponent<SaRoomCard>() != null;
             var copyBg = copy.GetComponent<Image>();
-            if (copyBg != null) { copyBg.color = PocketArenaStyle.Background; copyBg.sprite = PocketArenaStyle.Angular; copyBg.type = Image.Type.Sliced; }
+            if (copyBg != null) { copyBg.color = partyInput ? PartyUiTheme.SurfaceHighlight : PocketArenaStyle.Background; copyBg.sprite = partyInput ? PartyUiTheme.ButtonSprite : PocketArenaStyle.Angular; copyBg.type = Image.Type.Sliced; }
             PocketArenaStyle.EnsureBorder(copy.gameObject, PocketArenaStyle.Border);
             foreach (var txt in copy.GetComponentsInChildren<TMP_Text>(true))
-            { txt.fontSize = 24f; txt.fontStyle = FontStyles.Normal; txt.characterSpacing = 0f; txt.alignment = TextAlignmentOptions.MidlineLeft; txt.margin = new Vector4(16, 0, 12, 0); txt.color = PocketArenaStyle.Text; }
+            { txt.fontSize = 24f; txt.fontStyle = FontStyles.Normal; txt.characterSpacing = 0f; txt.alignment = TextAlignmentOptions.MidlineLeft; txt.margin = new Vector4(16, 0, 12, 0); txt.color = partyInput ? PartyUiTheme.DeepOcean : PocketArenaStyle.Text; }
+            if (partyInput) { copy.customCaretColor = true; copy.caretColor = PartyUiTheme.DeepOcean; }
             return copy;
         }
 
