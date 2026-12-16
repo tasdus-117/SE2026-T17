@@ -13,6 +13,15 @@ namespace SmallArena.Networking
         private const float BottomInset = 0.45f;
         private Mesh generatedMesh;
 #if !UNITY_SERVER
+        private const int IslandTexSize = 128;
+        private const int DetailTexSize = 128;
+        private const int CliffTexSize = 128;
+        private static Color32[][] cachedIslandPixels;
+        private static Color32[] cachedDetailAlbedoPixels;
+        private static Color32[] cachedDetailNormalPixels;
+        private static Color32[] cachedCliffPixels;
+        private static Color32[] cachedCliffNormalPixels;
+
         private Mesh tuftsMesh;
         private Mesh rimDecorMesh;
         private Material[] islandMaterials;
@@ -343,10 +352,10 @@ namespace SmallArena.Networking
             return Mathf.Lerp(a, b, ty);
         }
 
-        /// <summary>Generates a world-aligned 256x256 stylized biome map per island with height/slope shading and crisp edge-gap border.</summary>
+        /// <summary>Generates a world-aligned 128x128 stylized biome map per island with height/slope shading and crisp edge-gap border.</summary>
         private static Texture2D CreateIslandSurfaceTexture(int islandIndex, ArenaTerrain.IslandShape island)
         {
-            const int size = 256;
+            const int size = IslandTexSize;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
                 name = "ArenaIslandTex_" + islandIndex,
@@ -354,6 +363,23 @@ namespace SmallArena.Networking
                 filterMode = FilterMode.Bilinear
             };
 
+            if (cachedIslandPixels == null)
+                cachedIslandPixels = new Color32[ArenaTerrain.Islands.Count][];
+
+            var pixels = cachedIslandPixels[islandIndex];
+            if (pixels == null)
+            {
+                pixels = GenerateIslandPixels(islandIndex, island, size);
+                cachedIslandPixels[islandIndex] = pixels;
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
+            return tex;
+        }
+
+        private static Color32[] GenerateIslandPixels(int islandIndex, ArenaTerrain.IslandShape island, int size)
+        {
             // Palette accents multiplied cleanly against each island's URP Lit _BaseColor.
             Color lowTone, midTone, highTone, slopeTone, rimSoilTone, rimEdgeHighlight;
             switch (islandIndex)
@@ -400,22 +426,57 @@ namespace SmallArena.Networking
                     break;
             }
 
+            // Single-pass height grid & angular radius LUT eliminate redundant trig/height evaluations during scene load.
+            var heights = new float[size * size];
+            for (var py = 0; py < size; py++)
+            {
+                var wz = island.MinZ + ((py + 0.5) / size) * island.SizeZ;
+                var row = py * size;
+                for (var px = 0; px < size; px++)
+                {
+                    var wx = island.MinX + ((px + 0.5) / size) * island.SizeX;
+                    heights[row + px] = (float)island.HeightAt(wx, wz);
+                }
+            }
+
+            const int lutSize = 512;
+            var radiusLut = new float[lutSize];
+            for (var k = 0; k < lutSize; k++)
+                radiusLut[k] = Mathf.Max(0.001f, (float)island.RadiusAt(k * (System.Math.PI * 2.0) / lutSize));
+
+            var invStepX = (float)(size / (2.0 * island.SizeX));
+            var invStepZ = (float)(size / (2.0 * island.SizeZ));
+            var invTwoPi = lutSize / (Mathf.PI * 2f);
+
             var pixels = new Color32[size * size];
             var seedOffset = islandIndex * 97 + 13;
             for (var py = 0; py < size; py++)
             {
                 var v = (py + 0.5f) / size;
-                var wz = island.MinZ + v * island.SizeZ;
+                var wz = (float)(island.MinZ + v * island.SizeZ);
+                var lz = wz - (float)island.CenterZ;
+                var row = py * size;
+                var rowPrev = (py > 0 ? py - 1 : 0) * size;
+                var rowNext = (py + 1 < size ? py + 1 : size - 1) * size;
+
                 for (var px = 0; px < size; px++)
                 {
                     var u = (px + 0.5f) / size;
-                    var wx = island.MinX + u * island.SizeX;
+                    var wx = (float)(island.MinX + u * island.SizeX);
+                    var lx = wx - (float)island.CenterX;
 
-                    var h = (float)island.HeightAt(wx, wz);
-                    var hx = (float)(island.HeightAt(wx + 0.35, wz) - island.HeightAt(wx - 0.35, wz)) / 0.70f;
-                    var hz = (float)(island.HeightAt(wx, wz + 0.35) - island.HeightAt(wx, wz - 0.35)) / 0.70f;
+                    var h = heights[row + px];
+                    var pxPrev = px > 0 ? px - 1 : 0;
+                    var pxNext = px + 1 < size ? px + 1 : size - 1;
+                    var hx = (heights[row + pxNext] - heights[row + pxPrev]) * invStepX;
+                    var hz = (heights[rowNext + px] - heights[rowPrev + px]) * invStepZ;
                     var slope = Mathf.Sqrt(hx * hx + hz * hz);
-                    var rNorm = (float)island.NormalizedRadius(wx, wz);
+
+                    var distFromCenter = Mathf.Sqrt(lx * lx + lz * lz);
+                    var ang = Mathf.Atan2(lz, lx);
+                    if (ang < 0f) ang += Mathf.PI * 2f;
+                    var lutIdx = (int)(ang * invTwoPi) & (lutSize - 1);
+                    var rNorm = distFromCenter / radiusLut[lutIdx];
 
                     // Painterly multi-octave grass/stone dappling
                     var broad = TileableValueNoise(u, v, 5, seedOffset + 7);
@@ -435,9 +496,6 @@ namespace SmallArena.Networking
                     col = Color.Lerp(col, slopeTone, slopeMask * 0.55f);
 
                     // Island-specific landmark accents so each stage feels memorable immediately
-                    var lx = (float)(wx - island.CenterX);
-                    var lz = (float)(wz - island.CenterZ);
-                    var distFromCenter = Mathf.Sqrt(lx * lx + lz * lz);
                     if (islandIndex == 0)
                     {
                         // Subtle worn sunny arena ring on Center Island
@@ -461,169 +519,168 @@ namespace SmallArena.Networking
                     var rimJitter = (medium - 0.5f) * 0.045f;
                     var rimZone = SmoothStep(0.82f, 0.92f, rNorm + rimJitter);
                     var rimLip = SmoothStep(0.93f, 0.99f, rNorm + rimJitter * 0.5f);
-                    // Subtle warm stone border band with dark crease line just inside the rim
                     var innerCrease = SmoothStep(0.84f, 0.89f, rNorm + rimJitter) * (1f - SmoothStep(0.89f, 0.93f, rNorm + rimJitter));
                     col = Color.Lerp(col, col * 0.84f, innerCrease * 0.35f);
                     col = Color.Lerp(col, rimSoilTone, rimZone * 0.74f);
                     col = Color.Lerp(col, rimEdgeHighlight, rimLip * 0.52f);
 
-                    // Crisp subtle fine-grain luminance modulation
                     var micro = Mathf.Lerp(0.93f, 1.06f, fine);
-                    pixels[py * size + px] = new Color32(
+                    pixels[row + px] = new Color32(
                         (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * micro * 255f), 0, 255),
                         (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * micro * 255f), 0, 255),
                         (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * micro * 255f), 0, 255),
                         255);
                 }
             }
-
-            tex.SetPixels32(pixels);
-            tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
-            return tex;
+            return pixels;
         }
 
         /// <summary>Linear-space neutral (0.5) centered stylized brushwork micro-detail albedo for URP _DETAIL_MULX2.</summary>
         private static Texture2D CreateMicroDetailAlbedoTexture()
         {
-            const int size = 256;
+            const int size = DetailTexSize;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
             {
                 name = "ArenaTerrainDetailAlbedo",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear
             };
-            var pixels = new Color32[size * size];
-            for (var y = 0; y < size; y++)
+            if (cachedDetailAlbedoPixels == null)
             {
-                var v = y / (float)size;
-                for (var x = 0; x < size; x++)
+                var pixels = new Color32[size * size];
+                for (var y = 0; y < size; y++)
                 {
-                    var u = x / (float)size;
-                    var tuft = TileableValueNoise(u, v, 10, 131) * 0.52f
-                        + TileableValueNoise(u, v, 22, 167) * 0.32f
-                        + TileableValueNoise(u, v, 44, 199) * 0.16f;
-                    // Centered around 128 so _DETAIL_MULX2 keeps island brightness true while adding tactile crispness.
-                    var val = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(108f, 148f, tuft)), 0, 255);
-                    pixels[y * size + x] = new Color32(val, val, val, 255);
+                    var v = y / (float)size;
+                    for (var x = 0; x < size; x++)
+                    {
+                        var u = x / (float)size;
+                        var tuft = TileableValueNoise(u, v, 10, 131) * 0.52f
+                            + TileableValueNoise(u, v, 22, 167) * 0.32f
+                            + TileableValueNoise(u, v, 44, 199) * 0.16f;
+                        var val = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(108f, 148f, tuft)), 0, 255);
+                        pixels[y * size + x] = new Color32(val, val, val, 255);
+                    }
                 }
+                cachedDetailAlbedoPixels = pixels;
             }
-            tex.SetPixels32(pixels);
+            tex.SetPixels32(cachedDetailAlbedoPixels);
             tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
             return tex;
         }
 
-        /// <summary>Tileable tangent-space micro-detail normal map encoded in dual RGB + AG (DXT5nm-safe) format.</summary>
+        /// <summary>Tileable tangent-space micro-detail normal map compatible with URP desktop UnpackNormalAG and RGB decoders.</summary>
         private static Texture2D CreateMicroDetailNormalTexture()
         {
-            const int size = 256;
-            var heights = new float[size * size];
-            for (var y = 0; y < size; y++)
+            const int size = DetailTexSize;
+            if (cachedDetailNormalPixels == null)
             {
-                var v = y / (float)size;
-                for (var x = 0; x < size; x++)
+                var heights = new float[size * size];
+                for (var y = 0; y < size; y++)
                 {
-                    var u = x / (float)size;
-                    heights[y * size + x] = TileableValueNoise(u, v, 10, 131) * 0.55f
-                        + TileableValueNoise(u, v, 24, 173) * 0.30f
-                        + TileableValueNoise(u, v, 48, 223) * 0.15f;
+                    var v = y / (float)size;
+                    for (var x = 0; x < size; x++)
+                    {
+                        var u = x / (float)size;
+                        heights[y * size + x] = TileableValueNoise(u, v, 10, 131) * 0.55f
+                            + TileableValueNoise(u, v, 24, 173) * 0.30f
+                            + TileableValueNoise(u, v, 48, 223) * 0.15f;
+                    }
                 }
+                cachedDetailNormalPixels = EncodeNormalPixels(heights, size, strength: 2.2f, tileV: true);
             }
-            return BuildDualFormatNormalMap("ArenaTerrainDetailNormal", heights, size, strength: 2.2f, tileV: true);
+            return CreateNormalTextureFromPixels("ArenaTerrainDetailNormal", cachedDetailNormalPixels, size);
         }
 
         /// <summary>Layered stylized cliff rock texture with turf overhang shadow at v=1, chiseled strata, and abyss taper at v=0.</summary>
         private static Texture2D CreateCliffTexture()
         {
-            const int size = 256;
+            const int size = CliffTexSize;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
                 name = "ArenaCliffTex",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear
             };
-            var pixels = new Color32[size * size];
-
-            var upperLit = new Color(0.86f, 0.80f, 0.72f);
-            var midStrata = new Color(0.68f, 0.64f, 0.59f);
-            var shadowCrevice = new Color(0.42f, 0.43f, 0.49f);
-            var overhangTurf = new Color(0.38f, 0.56f, 0.30f);
-
-            for (var y = 0; y < size; y++)
+            if (cachedCliffPixels == null)
             {
-                var v = y / (float)size; // 0 = bottom, 1 = top lip
-                for (var x = 0; x < size; x++)
+                var pixels = new Color32[size * size];
+                var upperLit = new Color(0.86f, 0.80f, 0.72f);
+                var midStrata = new Color(0.68f, 0.64f, 0.59f);
+                var shadowCrevice = new Color(0.42f, 0.43f, 0.49f);
+                var overhangTurf = new Color(0.38f, 0.56f, 0.30f);
+
+                for (var y = 0; y < size; y++)
                 {
-                    var u = x / (float)size;
-                    var warp = (TileableValueNoise(u, v, 6, 401) - 0.5f) * 0.08f;
-                    var vWarped = Mathf.Clamp01(v + warp);
+                    var v = y / (float)size;
+                    for (var x = 0; x < size; x++)
+                    {
+                        var u = x / (float)size;
+                        var warp = (TileableValueNoise(u, v, 6, 401) - 0.5f) * 0.08f;
+                        var vWarped = Mathf.Clamp01(v + warp);
 
-                    // Chiseled sedimentary strata shelves (4 bold stylized rock tiers)
-                    var tierPhase = (vWarped * 4.5f) % 1f;
-                    var ledgeTop = SmoothStep(0.70f, 0.94f, tierPhase);
-                    var ledgeUnder = 1f - SmoothStep(0.0f, 0.22f, tierPhase);
+                        var tierPhase = (vWarped * 4.5f) % 1f;
+                        var ledgeTop = SmoothStep(0.70f, 0.94f, tierPhase);
+                        var ledgeUnder = 1f - SmoothStep(0.0f, 0.22f, tierPhase);
 
-                    // Angular vertical rock block fissures
-                    var crackField = TileableValueNoise(u, v * 0.65f, 12, 439);
-                    var crack = 1f - SmoothStep(0.0f, 0.09f, Mathf.Abs(crackField - 0.5f));
-                    var rockGrain = TileableValueNoise(u, v, 20, 463) * 0.6f + TileableValueNoise(u, v, 40, 491) * 0.4f;
+                        var crackField = TileableValueNoise(u, v * 0.65f, 12, 439);
+                        var crack = 1f - SmoothStep(0.0f, 0.09f, Mathf.Abs(crackField - 0.5f));
+                        var rockGrain = TileableValueNoise(u, v, 20, 463) * 0.6f + TileableValueNoise(u, v, 40, 491) * 0.4f;
 
-                    var col = Color.Lerp(midStrata, upperLit, ledgeTop * 0.72f + rockGrain * 0.22f);
-                    col = Color.Lerp(col, shadowCrevice, Mathf.Clamp01(ledgeUnder * 0.62f + crack * 0.52f));
+                        var col = Color.Lerp(midStrata, upperLit, ledgeTop * 0.72f + rockGrain * 0.22f);
+                        col = Color.Lerp(col, shadowCrevice, Mathf.Clamp01(ledgeUnder * 0.62f + crack * 0.52f));
 
-                    // Overhanging grass/soil lip + crisp cast shadow directly below island edge (v ~ 0.87..1.0)
-                    var lipWave = (TileableValueNoise(u, 0.25f, 10, 521) - 0.5f) * 0.045f;
-                    var rimShadow = SmoothStep(0.76f, 0.86f, v + lipWave) * (1f - SmoothStep(0.86f, 0.93f, v + lipWave));
-                    var turfLip = SmoothStep(0.89f, 0.95f, v + lipWave);
-                    col = Color.Lerp(col, shadowCrevice * 0.78f, rimShadow * 0.70f);
-                    col = Color.Lerp(col, overhangTurf, turfLip * 0.85f);
+                        var lipWave = (TileableValueNoise(u, 0.25f, 10, 521) - 0.5f) * 0.045f;
+                        var rimShadow = SmoothStep(0.76f, 0.86f, v + lipWave) * (1f - SmoothStep(0.86f, 0.93f, v + lipWave));
+                        var turfLip = SmoothStep(0.89f, 0.95f, v + lipWave);
+                        col = Color.Lerp(col, shadowCrevice * 0.78f, rimShadow * 0.70f);
+                        col = Color.Lerp(col, overhangTurf, turfLip * 0.85f);
 
-                    // Atmospheric depth darkening toward bottom void (v ~ 0.0..0.22)
-                    var bottomAO = 1f - SmoothStep(0.0f, 0.24f, v);
-                    col = Color.Lerp(col, shadowCrevice * 0.65f, bottomAO * 0.65f);
+                        var bottomAO = 1f - SmoothStep(0.0f, 0.24f, v);
+                        col = Color.Lerp(col, shadowCrevice * 0.65f, bottomAO * 0.65f);
 
-                    pixels[y * size + x] = new Color32(
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255),
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255),
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f), 0, 255),
-                        255);
+                        pixels[y * size + x] = new Color32(
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f), 0, 255),
+                            255);
+                    }
                 }
+                cachedCliffPixels = pixels;
             }
-            tex.SetPixels32(pixels);
+            tex.SetPixels32(cachedCliffPixels);
             tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
             return tex;
         }
 
         private static Texture2D CreateCliffNormalTexture()
         {
-            const int size = 256;
-            var heights = new float[size * size];
-            for (var y = 0; y < size; y++)
+            const int size = CliffTexSize;
+            if (cachedCliffNormalPixels == null)
             {
-                var v = y / (float)size;
-                for (var x = 0; x < size; x++)
+                var heights = new float[size * size];
+                for (var y = 0; y < size; y++)
                 {
-                    var u = x / (float)size;
-                    var warp = (TileableValueNoise(u, v, 6, 401) - 0.5f) * 0.08f;
-                    var vWarped = Mathf.Clamp01(v + warp);
-                    var tierPhase = (vWarped * 4.5f) % 1f;
-                    var strataH = SmoothStep(0.08f, 0.88f, tierPhase) * 0.55f;
-                    var crack = 1f - SmoothStep(0.0f, 0.09f, Mathf.Abs(TileableValueNoise(u, v * 0.65f, 12, 439) - 0.5f));
-                    var facet = TileableValueNoise(u, v, 16, 463) * 0.35f;
-                    heights[y * size + x] = Mathf.Clamp01(strataH + facet - crack * 0.35f);
+                    var v = y / (float)size;
+                    for (var x = 0; x < size; x++)
+                    {
+                        var u = x / (float)size;
+                        var warp = (TileableValueNoise(u, v, 6, 401) - 0.5f) * 0.08f;
+                        var vWarped = Mathf.Clamp01(v + warp);
+                        var tierPhase = (vWarped * 4.5f) % 1f;
+                        var strataH = SmoothStep(0.08f, 0.88f, tierPhase) * 0.55f;
+                        var crack = 1f - SmoothStep(0.0f, 0.09f, Mathf.Abs(TileableValueNoise(u, v * 0.65f, 12, 439) - 0.5f));
+                        var facet = TileableValueNoise(u, v, 16, 463) * 0.35f;
+                        heights[y * size + x] = Mathf.Clamp01(strataH + facet - crack * 0.35f);
+                    }
                 }
+                cachedCliffNormalPixels = EncodeNormalPixels(heights, size, strength: 3.4f, tileV: false);
             }
-            return BuildDualFormatNormalMap("ArenaCliffNormal", heights, size, strength: 3.4f, tileV: false);
+            return CreateNormalTextureFromPixels("ArenaCliffNormal", cachedCliffNormalPixels, size);
         }
 
         /// <summary>Encodes tangent-space normals as (R=nx, G=ny, B=nz, A=255) so URP UnpackNormalAG (a*r) and RGB decoders both reconstruct exact normals.</summary>
-        private static Texture2D BuildDualFormatNormalMap(string name, float[] heights, int size, float strength, bool tileV)
+        private static Color32[] EncodeNormalPixels(float[] heights, int size, float strength, bool tileV)
         {
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
-            {
-                name = name,
-                wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear
-            };
             var pixels = new Color32[size * size];
             for (var y = 0; y < size; y++)
             {
@@ -642,6 +699,17 @@ namespace SmallArena.Networking
                     pixels[y * size + x] = new Color32(bx, by, bz, 255);
                 }
             }
+            return pixels;
+        }
+
+        private static Texture2D CreateNormalTextureFromPixels(string name, Color32[] pixels, int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
+            {
+                name = name,
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
             tex.SetPixels32(pixels);
             tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
             return tex;
