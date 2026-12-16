@@ -9,11 +9,11 @@ if(-not('SmallArena.Tools.FourPlayerProcessJob' -as [type])){Add-Type -Path (Joi
 $run=[guid]::NewGuid().ToString('N');$dir=Join-Path $root ('TestResults/FourPlayerHarness/Startup/'+$run)
 New-Item -ItemType Directory -Force $dir|Out-Null
 $udp=New-Object Net.Sockets.UdpClient(0);$port=$udp.Client.LocalEndPoint.Port;$udp.Dispose()
-$summary=[ordered]@{Run=$run;Source=$ExpectedCommit;Build=$identity;IntendedTopology='Windows listen Host plus independent client; localhost KCP';Joined=0;Port=$port;Workers=@();Result='Failed';Error='';Cleanup=$false}
+$summary=[ordered]@{Run=$run;Source=$ExpectedCommit;Build=$identity;IntendedTopology='Windows listen Host plus independent client; localhost KCP';Joined=0;Port=$port;Workers=@();Result='Failed';Error='';Cleanup=$false;UDPReusable=$false}
 $job=New-Object SmallArena.Tools.FourPlayerProcessJob(($TimeoutSeconds*2+30));$workers=@();$watch=[Diagnostics.Stopwatch]::StartNew()
 try{
  foreach($id in 0..1){
-  $argsLine='-batchmode -nographics -silent-crashes --four-player-harness '+$id+' --four-results "'+$dir+'" --four-run '+$run+' --four-port '+$port+' --four-max-runtime '+($TimeoutSeconds*2+20)+' -logFile "'+(Join-Path $dir "player-$id.log")+'"'
+  $argsLine='-batchmode -nographics -silent-crashes --arena-port '+$port+' --four-player-harness '+$id+' --four-results "'+$dir+'" --four-run '+$run+' --four-port '+$port+' --four-max-runtime '+($TimeoutSeconds*2+20)+' -logFile "'+(Join-Path $dir "player-$id.log")+'"'
   $worker=$job.Start($exe,$argsLine,$build,(Join-Path $dir "stdout-$id.log"),(Join-Path $dir "stderr-$id.log"));$workers+= $worker
   $summary.Workers+=@{PID=$worker.Id;Role=$id;Arguments=$argsLine}
   $step=[Diagnostics.Stopwatch]::StartNew();$joined=$false
@@ -32,6 +32,9 @@ try{
 }catch{$summary.Result='Failed';$summary.Error=$_.Exception.Message}
 finally{
  $job.Dispose();$summary.Cleanup=@($workers|Where-Object {-not $_.HasExited}).Count -eq 0
+ $probe=New-Object Net.Sockets.UdpClient([Net.Sockets.AddressFamily]::InterNetwork)
+ try{$probe.Client.ExclusiveAddressUse=$true;$probe.Client.Bind((New-Object Net.IPEndPoint([Net.IPAddress]::Any,$port)));$summary.UDPReusable=$true}
+ catch{$summary.Result='Failed';$summary.Error+='; UDP port still in use'}finally{$probe.Dispose()}
  $summary.Duration=$watch.Elapsed.TotalSeconds
  $summary|ConvertTo-Json -Depth 12|Set-Content (Join-Path $dir 'summary.json') -Encoding UTF8
  Write-Output "Evidence=$dir; result=$($summary.Result); joined=$($summary.Joined); $($summary.Error)"

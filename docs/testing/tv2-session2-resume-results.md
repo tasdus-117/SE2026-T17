@@ -1,5 +1,8 @@
 # TV2 Session 2 resumed — 13-Dec-2026
 
+Latest attempt: [17-Dec current-main startup and expected rules](tv2-session2-20261217.md).
+The records below certify only their original inputs; current main uses staged gameplay and v11.
+
 Codex-assisted results for Long/TV2; Sections 3–4 and delivery only. Not human acceptance.
 This supersedes the licensing blocker in [the first attempt](tv2-session2-results.md).
 **Batch licensing now works. Native suites/builds pass, but actual standalone startup loses
