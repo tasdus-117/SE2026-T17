@@ -3,10 +3,11 @@ Shader "SmallArena/Environment/WaterfallRibbon"
     Properties
     {
         _NoiseTex ("Foam Noise", 2D) = "white" {}
-        _WaterColor ("Water Color", Color) = (0.710, 0.922, 0.980, 1)
-        _FoamColor ("Foam Color", Color) = (0.969, 0.992, 1.0, 1)
-        _ScrollSpeed ("Scroll Speed", Float) = 0.55
-        _Opacity ("Opacity", Range(0, 1)) = 0.72
+        _WaterColor ("Water Color", Color) = (0.490, 0.875, 0.980, 1)
+        _DeepWaterColor ("Deep Cascade Color", Color) = (0.240, 0.690, 0.890, 1)
+        _FoamColor ("Foam Color", Color) = (0.985, 0.996, 1.0, 1)
+        _ScrollSpeed ("Scroll Speed", Float) = 0.62
+        _Opacity ("Opacity", Range(0, 1)) = 0.80
     }
 
     SubShader
@@ -35,6 +36,7 @@ Shader "SmallArena/Environment/WaterfallRibbon"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _WaterColor;
+                half4 _DeepWaterColor;
                 half4 _FoamColor;
                 float _ScrollSpeed;
                 half _Opacity;
@@ -65,14 +67,24 @@ Shader "SmallArena/Environment/WaterfallRibbon"
 
             half4 frag(Varyings input) : SV_Target
             {
-                float2 uv1 = float2(input.uv.x * 2.5, input.uv.y * 1.4 + _Time.y * _ScrollSpeed);
-                float2 uv2 = float2(input.uv.x * 4.0 + 0.37, input.uv.y * 2.2 + _Time.y * _ScrollSpeed * 1.35);
-                half streak = saturate(SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uv1).r * 0.6 + SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uv2).g * 0.4);
+                // Two-speed cascading foam ribbons using FBM (R) and high-freq foam streaks (B)
+                float2 uv1 = float2(input.uv.x * 2.4, input.uv.y * 1.5 + _Time.y * _ScrollSpeed);
+                float2 uv2 = float2(input.uv.x * 4.8 + 0.31, input.uv.y * 2.6 + _Time.y * _ScrollSpeed * 1.48);
+                half n1 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uv1).r;
+                half n2 = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uv2).b;
+                half streak = saturate(n1 * 0.52 + n2 * 0.48);
 
-                half edgeFade = smoothstep(0.0, 0.18, input.uv.x) * smoothstep(1.0, 0.82, input.uv.x);
-                half verticalFade = smoothstep(0.0, 0.25, input.uv.y) * smoothstep(1.0, 0.90, input.uv.y);
-                half3 col = lerp(_WaterColor.rgb, _FoamColor.rgb, smoothstep(0.42, 0.78, streak));
-                half alpha = saturate(edgeFade * verticalFade * lerp(0.55, 1.0, streak) * _Opacity);
+                // White frothy lip at top (v ~ 1) + misty splash plume near bottom (v ~ 0)
+                half topLipFoam = smoothstep(0.84, 0.97, input.uv.y);
+                half bottomMist = (1.0 - smoothstep(0.0, 0.30, input.uv.y)) * lerp(0.65, 1.0, n1);
+                half foamMask = saturate(smoothstep(0.46, 0.78, streak) + topLipFoam * 0.75 + bottomMist * 0.55);
+
+                half edgeFade = smoothstep(0.0, 0.16, input.uv.x) * smoothstep(1.0, 0.84, input.uv.x);
+                half verticalFade = smoothstep(0.0, 0.20, input.uv.y) * smoothstep(1.0, 0.93, input.uv.y);
+
+                half3 baseWater = lerp(_DeepWaterColor.rgb, _WaterColor.rgb, saturate(0.35 + input.uv.y * 0.45 + n1 * 0.25));
+                half3 col = lerp(baseWater, _FoamColor.rgb, foamMask);
+                half alpha = saturate(edgeFade * verticalFade * lerp(0.62, 1.0, foamMask) * _Opacity);
                 col = MixFog(col, input.fogCoord);
                 return half4(col, alpha);
             }

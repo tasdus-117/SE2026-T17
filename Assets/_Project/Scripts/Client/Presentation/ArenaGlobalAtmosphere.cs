@@ -28,33 +28,35 @@ namespace SmallArena.Client.Presentation
         private const float OuterCloudDriftDegPerSec = 0.22f;
         private const float CirrusDriftDegPerSec = 0.14f;
 
-        // Atmospheric daylight & fog tokens
-        private static readonly Color FogHorizonColor = new Color32(197, 224, 240, 255);    // #C5E0F0
-        private static readonly Color AmbientSky = new Color32(203, 228, 249, 255);         // #CBE4F9
-        private static readonly Color AmbientEquator = new Color32(164, 190, 212, 255);     // #A4BED4
-        private static readonly Color AmbientGround = new Color32(55, 67, 92, 255);         // #37435C
+        // Atmospheric daylight & fog tokens (bright stylized party-brawler daylight)
+        private static readonly Color FogHorizonColor = new Color32(203, 231, 248, 255);    // #CBE7F8
+        private static readonly Color AmbientSky = new Color32(214, 236, 255, 255);         // #D6ECFF
+        private static readonly Color AmbientEquator = new Color32(184, 210, 232, 255);     // #B8D2E8
+        private static readonly Color AmbientGround = new Color32(82, 99, 126, 255);        // #52637E
 
         // Skybox palette
-        private static readonly Color SkyZenith = new Color32(37, 99, 235, 255);            // #2563EB
-        private static readonly Color SkyMid = new Color32(125, 211, 252, 255);             // #7DD3FC
-        private static readonly Color SkyHorizon = new Color32(224, 242, 254, 255);         // #E0F2FE
-        private static readonly Color SkyWarmScatter = new Color32(254, 243, 199, 255);     // #FEF3C7
-        private static readonly Color SkyVoidMid = new Color32(51, 65, 85, 255);            // #334155
-        private static readonly Color SkyVoidDeep = new Color32(23, 27, 53, 255);           // #171B35
-        private static readonly Color SunDiscColor = new Color32(255, 247, 229, 255);       // #FFF7E5
+        private static readonly Color SkyZenith = new Color32(30, 124, 245, 255);           // #1E7CF5
+        private static readonly Color SkyMid = new Color32(105, 204, 249, 255);             // #69CCF9
+        private static readonly Color SkyHorizon = new Color32(230, 246, 255, 255);         // #E6F6FF
+        private static readonly Color SkyWarmScatter = new Color32(255, 240, 194, 255);     // #FFF0C2
+        private static readonly Color SkyVoidMid = new Color32(59, 83, 120, 255);           // #3B5378
+        private static readonly Color SkyVoidDeep = new Color32(29, 39, 77, 255);           // #1D274D
+        private static readonly Color SunDiscColor = new Color32(255, 250, 233, 255);       // #FFFAE9
+        private static readonly Color SkyCloudWisp = new Color32(254, 253, 246, 255);       // #FEFDF6
 
         // Soft cloud palette
-        private static readonly Color CloudSunTop = new Color32(255, 251, 235, 255);        // #FFFBEB
-        private static readonly Color CloudMidtone = new Color32(203, 213, 225, 255);       // #CBD5E1
-        private static readonly Color CloudUnderside = new Color32(100, 116, 139, 255);     // #64748B
+        private static readonly Color CloudSunTop = new Color32(255, 253, 245, 255);        // #FFFDF5
+        private static readonly Color CloudMidtone = new Color32(220, 235, 250, 255);       // #DCEBFA
+        private static readonly Color CloudUnderside = new Color32(142, 168, 203, 255);     // #8EA8CB
+        private static readonly Color CloudRimGlow = new Color32(255, 246, 216, 255);       // #FFF6D8
 
         // Cloud ocean palette
-        private static readonly Color OceanUpperCrest = new Color32(242, 248, 255, 255);
-        private static readonly Color OceanUpperMid = new Color32(154, 184, 208, 255);
-        private static readonly Color OceanUpperTrough = new Color32(48, 63, 88, 255);
-        private static readonly Color OceanDeepCrest = new Color32(94, 118, 150, 255);
-        private static readonly Color OceanDeepMid = new Color32(38, 49, 74, 255);
-        private static readonly Color OceanDeepTrough = new Color32(23, 27, 53, 255);       // #171B35
+        private static readonly Color OceanUpperCrest = new Color32(250, 253, 255, 255);
+        private static readonly Color OceanUpperMid = new Color32(185, 220, 244, 255);
+        private static readonly Color OceanUpperTrough = new Color32(107, 142, 184, 255);
+        private static readonly Color OceanDeepCrest = new Color32(124, 157, 196, 255);
+        private static readonly Color OceanDeepMid = new Color32(60, 84, 130, 255);
+        private static readonly Color OceanDeepTrough = new Color32(30, 43, 82, 255);       // #1E2B52
 
         private static readonly Vector3[] SubdivIcoVerts;
         private static readonly int[] SubdivIcoTris;
@@ -218,11 +220,14 @@ namespace SmallArena.Client.Presentation
             SetColorIfPresent(mat, "_VoidMidColor", SkyVoidMid);
             SetColorIfPresent(mat, "_VoidDeepColor", SkyVoidDeep);
             SetColorIfPresent(mat, "_SunColor", SunDiscColor);
+            SetColorIfPresent(mat, "_CloudWispColor", SkyCloudWisp);
             if (mat.HasProperty("_SunDirection"))
                 mat.SetVector("_SunDirection", new Vector4(cachedSunDirection.x, cachedSunDirection.y, cachedSunDirection.z, 0f));
-            SetFloatIfPresent(mat, "_SunSize", 0.042f);
-            SetFloatIfPresent(mat, "_SunHaloSize", 0.26f);
-            SetFloatIfPresent(mat, "_SunIntensity", 1.02f);
+            SetFloatIfPresent(mat, "_SunSize", 0.046f);
+            SetFloatIfPresent(mat, "_SunHaloSize", 0.34f);
+            SetFloatIfPresent(mat, "_SunIntensity", 1.03f);
+            SetFloatIfPresent(mat, "_CloudWispOpacity", 0.22f);
+            SetFloatIfPresent(mat, "_CloudWispSpeed", 0.014f);
             return mat;
         }
 
@@ -242,9 +247,12 @@ namespace SmallArena.Client.Presentation
             SetColorIfPresent(upperMat, "_CrestColor", OceanUpperCrest);
             SetColorIfPresent(upperMat, "_MidColor", OceanUpperMid);
             SetColorIfPresent(upperMat, "_TroughColor", OceanUpperTrough);
-            if (upperMat.HasProperty("_ScrollA")) upperMat.SetVector("_ScrollA", new Vector4(0.008f, 0.004f, 3.2f, 0f));
-            if (upperMat.HasProperty("_ScrollB")) upperMat.SetVector("_ScrollB", new Vector4(-0.005f, 0.007f, 5.8f, 0f));
-            SetFloatIfPresent(upperMat, "_Opacity", 0.76f);
+            SetColorIfPresent(upperMat, "_SunGlowColor", CloudRimGlow);
+            if (upperMat.HasProperty("_SunDirection"))
+                upperMat.SetVector("_SunDirection", new Vector4(cachedSunDirection.x, cachedSunDirection.y, cachedSunDirection.z, 0f));
+            if (upperMat.HasProperty("_ScrollA")) upperMat.SetVector("_ScrollA", new Vector4(0.008f, 0.004f, 3.4f, 0f));
+            if (upperMat.HasProperty("_ScrollB")) upperMat.SetVector("_ScrollB", new Vector4(-0.005f, 0.007f, 6.2f, 0f));
+            SetFloatIfPresent(upperMat, "_Opacity", 0.82f);
             ownedMaterials.Add(upperMat);
 
             var deepMat = new Material(shader) { name = "ArenaCloudOceanDeep" };
@@ -252,13 +260,16 @@ namespace SmallArena.Client.Presentation
             SetColorIfPresent(deepMat, "_CrestColor", OceanDeepCrest);
             SetColorIfPresent(deepMat, "_MidColor", OceanDeepMid);
             SetColorIfPresent(deepMat, "_TroughColor", OceanDeepTrough);
-            if (deepMat.HasProperty("_ScrollA")) deepMat.SetVector("_ScrollA", new Vector4(-0.004f, 0.005f, 2.4f, 0f));
-            if (deepMat.HasProperty("_ScrollB")) deepMat.SetVector("_ScrollB", new Vector4(0.006f, -0.003f, 4.4f, 0f));
-            SetFloatIfPresent(deepMat, "_Opacity", 0.92f);
+            SetColorIfPresent(deepMat, "_SunGlowColor", FogHorizonColor);
+            if (deepMat.HasProperty("_SunDirection"))
+                deepMat.SetVector("_SunDirection", new Vector4(cachedSunDirection.x, cachedSunDirection.y, cachedSunDirection.z, 0f));
+            if (deepMat.HasProperty("_ScrollA")) deepMat.SetVector("_ScrollA", new Vector4(-0.004f, 0.005f, 2.5f, 0f));
+            if (deepMat.HasProperty("_ScrollB")) deepMat.SetVector("_ScrollB", new Vector4(0.006f, -0.003f, 4.6f, 0f));
+            SetFloatIfPresent(deepMat, "_Opacity", 0.94f);
             ownedMaterials.Add(deepMat);
 
-            var upperMesh = BuildOceanDiscMesh("CloudOceanUpperMesh", baseY: -15f, radius: 360f, waveAmp: 1.4f, rings: 9, segments: 40, phase: 0.0f);
-            var deepMesh = BuildOceanDiscMesh("CloudOceanDeepMesh", baseY: -28f, radius: 460f, waveAmp: 2.2f, rings: 9, segments: 40, phase: 1.7f);
+            var upperMesh = BuildOceanDiscMesh("CloudOceanUpperMesh", baseY: -15f, radius: 380f, waveAmp: 1.7f, rings: 12, segments: 48, phase: 0.0f);
+            var deepMesh = BuildOceanDiscMesh("CloudOceanDeepMesh", baseY: -28f, radius: 480f, waveAmp: 2.5f, rings: 12, segments: 48, phase: 1.7f);
             ownedMeshes.Add(upperMesh);
             ownedMeshes.Add(deepMesh);
 
@@ -339,15 +350,15 @@ namespace SmallArena.Client.Presentation
                 palette != null ? palette.SoftCloudShader : null,
                 ArenaEnvironmentPalette.SoftCloudShaderName);
 
-            var cumulusMat = CreateSoftCloudMaterial(shader, "ArenaSoftCumulusMat", opacity: 0.90f);
-            var cirrusMat = CreateSoftCloudMaterial(shader, "ArenaSoftCirrusMat", opacity: 0.48f);
+            var cumulusMat = CreateSoftCloudMaterial(shader, "ArenaSoftCumulusMat", opacity: 0.94f);
+            var cirrusMat = CreateSoftCloudMaterial(shader, "ArenaSoftCirrusMat", opacity: 0.52f);
             ownedMaterials.Add(cumulusMat);
             ownedMaterials.Add(cirrusMat);
 
             var minSafeRadius = Mathf.Max(95f, (float)ArenaTerrain.TotalHalfExtent + 52f);
-            var innerMesh = BuildCumulusBankMesh("CumulusInnerMesh", bankCount: 9, minRadius: minSafeRadius, maxRadius: 165f, minY: -6f, maxY: 34f, seed: 20261214);
-            var outerMesh = BuildCumulusBankMesh("CumulusOuterMesh", bankCount: 11, minRadius: 175f, maxRadius: 260f, minY: 4f, maxY: 46f, seed: 20261229);
-            var cirrusMesh = BuildCirrusStreaksMesh("CirrusStreaksMesh", streakCount: 10, minRadius: 120f, maxRadius: 300f, minY: 65f, maxY: 85f, seed: 20261241);
+            var innerMesh = BuildCumulusBankMesh("CumulusInnerMesh", bankCount: 11, minRadius: minSafeRadius, maxRadius: 170f, minY: -5f, maxY: 36f, seed: 20261214);
+            var outerMesh = BuildCumulusBankMesh("CumulusOuterMesh", bankCount: 13, minRadius: 178f, maxRadius: 270f, minY: 6f, maxY: 50f, seed: 20261229);
+            var cirrusMesh = BuildCirrusStreaksMesh("CirrusStreaksMesh", streakCount: 14, minRadius: 125f, maxRadius: 315f, minY: 66f, maxY: 90f, seed: 20261241);
             ownedMeshes.Add(innerMesh);
             ownedMeshes.Add(outerMesh);
             ownedMeshes.Add(cirrusMesh);
@@ -364,6 +375,7 @@ namespace SmallArena.Client.Presentation
             SetColorIfPresent(mat, "_SunTopColor", CloudSunTop);
             SetColorIfPresent(mat, "_MidtoneColor", CloudMidtone);
             SetColorIfPresent(mat, "_UndersideColor", CloudUnderside);
+            SetColorIfPresent(mat, "_RimGlowColor", CloudRimGlow);
             if (mat.HasProperty("_SunDirection"))
                 mat.SetVector("_SunDirection", new Vector4(cachedSunDirection.x, cachedSunDirection.y, cachedSunDirection.z, 0f));
             SetFloatIfPresent(mat, "_Opacity", opacity);
@@ -387,22 +399,36 @@ namespace SmallArena.Client.Presentation
                 var yaw = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
                 var scale = Mathf.Lerp(6.5f, 13.5f, (float)rng.NextDouble());
 
-                var puffCount = 4 + (i % 2);
+                var puffCount = 5 + (i % 2);
                 for (var p = 0; p < puffCount; p++)
                 {
-                    var localOffset = p == 0
-                        ? Vector3.zero
-                        : new Vector3(
-                            ((float)rng.NextDouble() - 0.5f) * scale * 2.1f,
-                            ((float)rng.NextDouble() - 0.30f) * scale * 0.55f,
-                            ((float)rng.NextDouble() - 0.5f) * scale * 1.15f);
-                    var radii = p == 0
-                        ? new Vector3(scale * 1.55f, scale * 0.68f, scale * 1.05f)
-                        : new Vector3(
-                            scale * Mathf.Lerp(0.65f, 1.15f, (float)rng.NextDouble()),
-                            scale * Mathf.Lerp(0.36f, 0.58f, (float)rng.NextDouble()),
-                            scale * Mathf.Lerp(0.58f, 0.92f, (float)rng.NextDouble()));
-                    var puffAlpha = p == 0 ? 0.96f : Mathf.Lerp(0.74f, 0.92f, (float)rng.NextDouble());
+                    Vector3 localOffset;
+                    Vector3 radii;
+                    if (p == 0)
+                    {
+                        // Hero center sunlit dome
+                        localOffset = new Vector3(0f, scale * 0.14f, 0f);
+                        radii = new Vector3(scale * 1.48f, scale * 0.82f, scale * 1.05f);
+                    }
+                    else if (p == 1)
+                    {
+                        // Secondary elevated crown puff for classic animated-film cumulus silhouette
+                        localOffset = new Vector3(((float)rng.NextDouble() - 0.5f) * scale * 0.9f, scale * 0.42f, ((float)rng.NextDouble() - 0.5f) * scale * 0.45f);
+                        radii = new Vector3(scale * 0.96f, scale * 0.68f, scale * 0.84f);
+                    }
+                    else
+                    {
+                        var side = (p % 2 == 0 ? 1f : -1f) * Mathf.Lerp(0.75f, 1.45f, (float)rng.NextDouble());
+                        localOffset = new Vector3(
+                            side * scale * 1.05f,
+                            ((float)rng.NextDouble() - 0.42f) * scale * 0.36f,
+                            ((float)rng.NextDouble() - 0.5f) * scale * 0.95f);
+                        radii = new Vector3(
+                            scale * Mathf.Lerp(0.72f, 1.18f, (float)rng.NextDouble()),
+                            scale * Mathf.Lerp(0.40f, 0.64f, (float)rng.NextDouble()),
+                            scale * Mathf.Lerp(0.62f, 0.96f, (float)rng.NextDouble()));
+                    }
+                    var puffAlpha = p <= 1 ? 0.97f : Mathf.Lerp(0.78f, 0.94f, (float)rng.NextDouble());
                     AppendSoftCloudPuff(center + yaw * localOffset, radii, yaw, puffAlpha, vertices, uvs, colors, triangles);
                 }
             }
@@ -510,13 +536,13 @@ namespace SmallArena.Client.Presentation
                 palette != null ? palette.DistantMountainShader : null,
                 ArenaEnvironmentPalette.DistantMountainShaderName);
 
-            var midMat = CreateMountainMaterial(shader, "ArenaHorizonMountainMid", aerialBlend: 0.50f);
-            var farMat = CreateMountainMaterial(shader, "ArenaHorizonMountainFar", aerialBlend: 0.75f);
+            var midMat = CreateMountainMaterial(shader, "ArenaHorizonMountainMid", aerialBlend: 0.42f);
+            var farMat = CreateMountainMaterial(shader, "ArenaHorizonMountainFar", aerialBlend: 0.68f);
             ownedMaterials.Add(midMat);
             ownedMaterials.Add(farMat);
 
-            var midMesh = BuildMountainRingMesh("HorizonMountainsMidMesh", minR: 340f, maxR: 480f, baseY: -45f, minPeakY: 24f, maxPeakY: 78f, segments: 96, seed: 3101);
-            var farMesh = BuildMountainRingMesh("HorizonMountainsFarMesh", minR: 560f, maxR: 820f, baseY: -65f, minPeakY: 55f, maxPeakY: 145f, segments: 96, seed: 4703);
+            var midMesh = BuildMountainRingMesh("HorizonMountainsMidMesh", minR: 340f, maxR: 480f, baseY: -45f, minPeakY: 26f, maxPeakY: 88f, segments: 128, seed: 3101);
+            var farMesh = BuildMountainRingMesh("HorizonMountainsFarMesh", minR: 560f, maxR: 820f, baseY: -65f, minPeakY: 62f, maxPeakY: 162f, segments: 128, seed: 4703);
             ownedMeshes.Add(midMesh);
             ownedMeshes.Add(farMesh);
 
@@ -527,8 +553,9 @@ namespace SmallArena.Client.Presentation
         private Material CreateMountainMaterial(Shader shader, string matName, float aerialBlend)
         {
             var mat = new Material(shader) { name = matName };
-            SetColorIfPresent(mat, "_RidgeColor", new Color32(148, 174, 201, 255));
-            SetColorIfPresent(mat, "_ShadowColor", new Color32(72, 94, 125, 255));
+            SetColorIfPresent(mat, "_RidgeColor", new Color32(148, 185, 220, 255));
+            SetColorIfPresent(mat, "_ShadowColor", new Color32(80, 111, 156, 255));
+            SetColorIfPresent(mat, "_SnowColor", new Color32(248, 251, 255, 255));
             SetColorIfPresent(mat, "_HazeColor", FogHorizonColor);
             if (mat.HasProperty("_SunDirection"))
                 mat.SetVector("_SunDirection", new Vector4(cachedSunDirection.x, cachedSunDirection.y, cachedSunDirection.z, 0f));
@@ -538,7 +565,7 @@ namespace SmallArena.Client.Presentation
 
         private static Mesh BuildMountainRingMesh(string meshName, float minR, float maxR, float baseY, float minPeakY, float maxPeakY, int segments, int seed)
         {
-            const int verticalSteps = 4;
+            const int verticalSteps = 6;
             var stride = segments;
             var vertices = new List<Vector3>(segments * (verticalSteps + 1));
             var colors = new List<Color>(segments * (verticalSteps + 1));
@@ -546,16 +573,18 @@ namespace SmallArena.Client.Presentation
 
             var radii = new float[segments];
             var peaks = new float[segments];
+            var peakStrength = new float[segments];
             for (var s = 0; s < segments; s++)
             {
                 var u = s / (float)segments;
-                var ridge = ValueNoise1D(u, 7, seed) * 0.50f
-                    + ValueNoise1D(u, 15, seed + 13) * 0.30f
-                    + ValueNoise1D(u, 31, seed + 29) * 0.20f;
-                // Carve dramatic alpine valleys & jagged peaks
-                var sharp = Mathf.Pow(ridge, 1.35f);
+                var ridge = ValueNoise1D(u, 7, seed) * 0.46f
+                    + ValueNoise1D(u, 15, seed + 13) * 0.32f
+                    + ValueNoise1D(u, 31, seed + 29) * 0.22f;
+                // Carve crisp alpine peaks & sweeping passes
+                var sharp = Mathf.Pow(ridge, 1.38f);
+                peakStrength[s] = sharp;
                 peaks[s] = Mathf.Lerp(minPeakY, maxPeakY, sharp);
-                radii[s] = Mathf.Lerp(minR, maxR, ValueNoise1D(u, 9, seed + 47));
+                radii[s] = Mathf.Lerp(minR, maxR, ValueNoise1D(u, 11, seed + 47));
             }
 
             for (var v = 0; v <= verticalSteps; v++)
@@ -564,10 +593,11 @@ namespace SmallArena.Client.Presentation
                 for (var s = 0; s < segments; s++)
                 {
                     var theta = s * (Mathf.PI * 2f) / segments;
-                    var r = radii[s] + (1f - t) * 28f;
-                    var y = Mathf.Lerp(baseY, peaks[s], t);
+                    var ridgePull = Mathf.Sin(t * Mathf.PI) * 10f * (ValueNoise1D(s / (float)segments, 19, seed + 71) - 0.5f);
+                    var r = radii[s] + (1f - t) * 32f + ridgePull;
+                    var y = Mathf.Lerp(baseY, peaks[s], Mathf.Pow(t, 0.92f));
                     vertices.Add(new Vector3(Mathf.Cos(theta) * r, y, Mathf.Sin(theta) * r));
-                    colors.Add(new Color(t, t, t, 1f));
+                    colors.Add(new Color(t, peakStrength[s], t, 1f));
                 }
             }
 
@@ -613,17 +643,21 @@ namespace SmallArena.Client.Presentation
             var wfUvs = new List<Vector2>(120);
             var wfTriangles = new List<int>(240);
 
-            // 8 asymmetric stratified floating islands (R = 135m..250m) with 3 cascading waterfalls
+            // 12 asymmetric stratified floating islands (R = 138m..262m) with companion spires & 6 cascading waterfalls.
             var specs = new[]
             {
-                (angleDeg:  22f, dist: 148f, y:  10f, topR: 17f, depth: 28f, capH: 2.6f, spire: true,  waterfall: true),
-                (angleDeg:  68f, dist: 215f, y:  18f, topR: 22f, depth: 38f, capH: 3.1f, spire: true,  waterfall: false),
-                (angleDeg: 118f, dist: 162f, y:  -2f, topR: 15f, depth: 24f, capH: 2.1f, spire: false, waterfall: true),
-                (angleDeg: 164f, dist: 238f, y:  22f, topR: 24f, depth: 42f, capH: 3.4f, spire: true,  waterfall: false),
-                (angleDeg: 208f, dist: 142f, y:   6f, topR: 14f, depth: 23f, capH: 2.0f, spire: false, waterfall: false),
-                (angleDeg: 254f, dist: 245f, y:  16f, topR: 23f, depth: 40f, capH: 3.2f, spire: true,  waterfall: true),
-                (angleDeg: 298f, dist: 185f, y:  -4f, topR: 16f, depth: 26f, capH: 2.2f, spire: false, waterfall: false),
-                (angleDeg: 340f, dist: 202f, y:  12f, topR: 18f, depth: 31f, capH: 2.7f, spire: true,  waterfall: false)
+                (angleDeg:  16f, dist: 148f, y:  11f, topR: 18f, depth: 30f, capH: 2.9f, spire: true,  waterfall: true),
+                (angleDeg:  48f, dist: 222f, y:  22f, topR: 23f, depth: 40f, capH: 3.4f, spire: true,  waterfall: false),
+                (angleDeg:  78f, dist: 158f, y:   4f, topR: 15f, depth: 25f, capH: 2.4f, spire: false, waterfall: true),
+                (angleDeg: 112f, dist: 192f, y:  16f, topR: 20f, depth: 34f, capH: 3.0f, spire: true,  waterfall: false),
+                (angleDeg: 142f, dist: 146f, y:  -1f, topR: 15f, depth: 24f, capH: 2.3f, spire: false, waterfall: true),
+                (angleDeg: 170f, dist: 244f, y:  26f, topR: 25f, depth: 44f, capH: 3.7f, spire: true,  waterfall: false),
+                (angleDeg: 204f, dist: 144f, y:   8f, topR: 16f, depth: 26f, capH: 2.4f, spire: true,  waterfall: true),
+                (angleDeg: 236f, dist: 254f, y:  19f, topR: 24f, depth: 42f, capH: 3.4f, spire: true,  waterfall: false),
+                (angleDeg: 266f, dist: 172f, y:  12f, topR: 19f, depth: 32f, capH: 2.8f, spire: false, waterfall: true),
+                (angleDeg: 298f, dist: 212f, y:  -2f, topR: 17f, depth: 28f, capH: 2.5f, spire: true,  waterfall: false),
+                (angleDeg: 326f, dist: 160f, y:  15f, topR: 17f, depth: 29f, capH: 2.7f, spire: false, waterfall: true),
+                (angleDeg: 350f, dist: 232f, y:  21f, topR: 21f, depth: 36f, capH: 3.1f, spire: true,  waterfall: false)
             };
 
             for (var i = 0; i < specs.Length; i++)
@@ -634,16 +668,19 @@ namespace SmallArena.Client.Presentation
                 AppendStratifiedFloatingIsland(center, s.topR, s.depth, s.capH, i + 1, vertices, rockTriangles, capTriangles);
                 if (s.spire)
                 {
-                    var offset = new Vector3(-Mathf.Sin(rad) * (s.topR * 1.45f), -s.depth * 0.22f, Mathf.Cos(rad) * (s.topR * 1.45f));
-                    AppendStratifiedFloatingIsland(center + offset, s.topR * 0.42f, s.depth * 0.72f, s.capH * 0.55f, i + 31, vertices, rockTriangles, capTriangles);
+                    var sideDir = new Vector3(-Mathf.Sin(rad), 0f, Mathf.Cos(rad));
+                    var offset = sideDir * (s.topR * 1.48f) + new Vector3(0f, -s.depth * 0.20f, 0f);
+                    AppendStratifiedFloatingIsland(center + offset, s.topR * 0.44f, s.depth * 0.72f, s.capH * 0.58f, i + 31, vertices, rockTriangles, capTriangles);
+                    var subOffset = -sideDir * (s.topR * 1.28f) + new Vector3(0f, s.capH * 1.1f, 0f);
+                    AppendStratifiedFloatingIsland(center + subOffset, s.topR * 0.28f, s.depth * 0.46f, s.capH * 0.44f, i + 67, vertices, rockTriangles, capTriangles);
                 }
                 if (s.waterfall)
                 {
                     // Anchor waterfall on the inward-facing cliff rim cascading down into the cloud ocean.
                     var inward = new Vector3(-Mathf.Cos(rad), 0f, -Mathf.Sin(rad));
-                    var lipPos = center + inward * (s.topR * 0.92f) + new Vector3(0f, 0.2f, 0f);
-                    var dropHeight = Mathf.Max(22f, lipPos.y - (-20f));
-                    AppendWaterfallRibbon(lipPos, inward, width: s.topR * 0.24f, height: dropHeight, wfVertices, wfUvs, wfTriangles);
+                    var lipPos = center + inward * (s.topR * 0.90f) + new Vector3(0f, 0.25f, 0f);
+                    var dropHeight = Mathf.Max(24f, lipPos.y - (-20f));
+                    AppendWaterfallRibbon(lipPos, inward, width: s.topR * 0.26f, height: dropHeight, wfVertices, wfUvs, wfTriangles);
                 }
             }
 
@@ -655,8 +692,8 @@ namespace SmallArena.Client.Presentation
             islandMesh.RecalculateBounds();
             ownedMeshes.Add(islandMesh);
 
-            var rockMat = CreateUrpLitMaterial("ArenaDistantIslandRock", new Color32(109, 134, 166, 255), 0.06f);
-            var capMat = CreateUrpLitMaterial("ArenaDistantIslandCap", new Color32(126, 173, 148, 255), 0.05f);
+            var rockMat = CreateUrpLitMaterial("ArenaDistantIslandRock", new Color32(138, 166, 202, 255), 0.08f);
+            var capMat = CreateUrpLitMaterial("ArenaDistantIslandCap", new Color32(114, 198, 144, 255), 0.08f);
             ownedMaterials.Add(rockMat);
             ownedMaterials.Add(capMat);
             CreateRenderChild(islandsRoot, "FloatingIslands", islandMesh, new[] { rockMat, capMat });
@@ -675,10 +712,11 @@ namespace SmallArena.Client.Presentation
                 ArenaEnvironmentPalette.WaterfallRibbonShaderName);
             var wfMat = new Material(wfShader) { name = "ArenaDistantWaterfallMat" };
             if (wfMat.HasProperty("_NoiseTex")) wfMat.SetTexture("_NoiseTex", sharedNoiseTexture);
-            SetColorIfPresent(wfMat, "_WaterColor", new Color32(181, 235, 250, 255));
-            SetColorIfPresent(wfMat, "_FoamColor", new Color32(247, 253, 255, 255));
-            SetFloatIfPresent(wfMat, "_ScrollSpeed", 0.55f);
-            SetFloatIfPresent(wfMat, "_Opacity", 0.74f);
+            SetColorIfPresent(wfMat, "_WaterColor", new Color32(132, 228, 252, 255));
+            SetColorIfPresent(wfMat, "_DeepWaterColor", new Color32(66, 180, 232, 255));
+            SetColorIfPresent(wfMat, "_FoamColor", new Color32(251, 254, 255, 255));
+            SetFloatIfPresent(wfMat, "_ScrollSpeed", 0.62f);
+            SetFloatIfPresent(wfMat, "_Opacity", 0.82f);
             ownedMaterials.Add(wfMat);
             CreateRenderChild(islandsRoot, "DistantWaterfalls", wfMesh, wfMat);
         }
@@ -809,15 +847,24 @@ namespace SmallArena.Client.Presentation
                 for (var x = 0; x < size; x++)
                 {
                     var u = x / (float)size;
+                    // R: smooth multi-octave billow FBM
                     var fbmA = ValueNoise2D(u, v, 4, 17) * 0.50f
-                        + ValueNoise2D(u, v, 8, 41) * 0.30f
-                        + ValueNoise2D(u, v, 16, 83) * 0.20f;
-                    var fbmB = ValueNoise2D(u, v, 6, 107) * 0.55f
+                        + ValueNoise2D(u, v, 8, 41) * 0.32f
+                        + ValueNoise2D(u, v, 16, 83) * 0.18f;
+                    // G: rounded puffy cloud-pillow ridge field (inverted abs ridge for fluffy cumulus tops)
+                    var rawB = ValueNoise2D(u, v, 6, 107) * 0.55f
                         + ValueNoise2D(u, v, 12, 149) * 0.30f
                         + ValueNoise2D(u, v, 24, 193) * 0.15f;
+                    var billowRidge = 1f - Mathf.Abs(rawB * 2f - 1f);
+                    billowRidge = billowRidge * billowRidge;
+                    // B: crisp high-frequency stretched turbulence for sparkling waterfall foam streaks
+                    var foam = ValueNoise2D(u, v, 10, 233) * 0.45f
+                        + ValueNoise2D(u, v, 20, 277) * 0.35f
+                        + ValueNoise2D(u, v, 40, 311) * 0.20f;
                     var r = (byte)Mathf.Clamp(Mathf.RoundToInt(fbmA * 255f), 0, 255);
-                    var g = (byte)Mathf.Clamp(Mathf.RoundToInt(fbmB * 255f), 0, 255);
-                    pixels[y * size + x] = new Color32(r, g, r, 255);
+                    var g = (byte)Mathf.Clamp(Mathf.RoundToInt(billowRidge * 255f), 0, 255);
+                    var b = (byte)Mathf.Clamp(Mathf.RoundToInt(foam * 255f), 0, 255);
+                    pixels[y * size + x] = new Color32(r, g, b, 255);
                 }
             }
             tex.SetPixels32(pixels);

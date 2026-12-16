@@ -11,7 +11,7 @@ namespace SmallArena.Client.Presentation
         private GameObject leftSlapHand, rightSlapHand;
         private MaterialPropertyBlock slapHandProperties;
 #endif
-        private Transform smile, tooth, fishTail, bristles;
+        private Transform smile, tooth, innerTongue, fishTail, bristles;
         private Vector3 fishScale, slipperScale, broomScale;
         private ICombatMotionSource motionSource;
         private int observedHp;
@@ -204,7 +204,7 @@ namespace SmallArena.Client.Presentation
             var face = transform.Find("Face");
             if (face != null)
             {
-                smile = face.Find("SmileMesh"); tooth = face.Find("OneTooth");
+                smile = face.Find("SmileMesh"); tooth = face.Find("OneTooth"); innerTongue = face.Find("InnerTongue");
                 deathEyes = new GameObject("DeathEyes"); deathEyes.transform.SetParent(face, false);
                 for (var i = 0; i < 2; i++) for (var arm = -1; arm <= 1; arm += 2)
                 {
@@ -248,6 +248,7 @@ namespace SmallArena.Client.Presentation
             if(tongue!=null)tongue.SetActive(!alive);
             foreach(var eye in eyePoses) if(eye.Target!=null) eye.Target.gameObject.SetActive(alive);
             if(tooth!=null)tooth.gameObject.SetActive(alive);
+            if(innerTongue!=null)innerTongue.gameObject.SetActive(alive);
             var remaining=alive && motionSource!=null ? motionSource.ProtectionUntil-now : 0;
             if(angel!=null)angel.SetActive(remaining>0);
             if(!alive)
@@ -306,6 +307,7 @@ namespace SmallArena.Client.Presentation
             if(deathEyes!=null)deathEyes.SetActive(false);if(tongue!=null)tongue.SetActive(false);if(angel!=null)angel.SetActive(false);
             if(eyePoses!=null)foreach(var eye in eyePoses)if(eye.Target!=null){eye.Restore();eye.Target.gameObject.SetActive(true);}
             if(tooth!=null)tooth.gameObject.SetActive(true);
+            if(innerTongue!=null)innerTongue.gameObject.SetActive(true);
             if(smile!=null)smile.gameObject.SetActive(true);
             ApplyProtectionTint(0);
             if(gun!=null){gun.transform.localPosition=Vector3.zero;gun.transform.localScale=fishScale;gun.transform.localRotation=Quaternion.identity;}
