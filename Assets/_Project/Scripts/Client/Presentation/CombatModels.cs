@@ -6,7 +6,13 @@ namespace SmallArena.Client.Presentation
     /// <summary>Small Bean props, shared by the hand and world pickups. No gameplay colliders.</summary>
     public static class CombatModels
     {
-        public static Material Material() => new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        public static Material Material()
+        {
+            var mat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.36f);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.02f);
+            return mat;
+        }
         public static GameObject Build(Transform parent, Material material, CombatPickupKind kind, bool bullet = false)
         {
             var root = new GameObject(bullet ? "Projectile" : kind == CombatPickupKind.RangedWeapon ? "Bean gun" : kind == CombatPickupKind.Ammo ? "Ammo pack" : kind == CombatPickupKind.Broom ? "Broom" : "Slipper");
@@ -64,43 +70,49 @@ namespace SmallArena.Client.Presentation
             var root = new GameObject(isLeft ? "LeftSlapHand" : "RightSlapHand");
             root.layer = 0;
             root.transform.SetParent(parent, false);
-            var palmColor = Color.Lerp(baseColor, Color.white, 0.22f);
-            var padColor = Color.Lerp(baseColor, new Color(1f, 0.86f, 0.78f), 0.45f);
-            var cuffColor = Color.Lerp(baseColor, new Color(0.14f, 0.14f, 0.22f), 0.35f);
+            var palmColor = Color.Lerp(baseColor, Color.white, 0.18f);
+            var padColor = Color.Lerp(baseColor, new Color(1f, 0.88f, 0.82f), 0.52f);
+            var cuffColor = Color.Lerp(baseColor, new Color(0.18f, 0.20f, 0.30f), 0.42f);
+            var trimColor = new Color(0.98f, 0.95f, 0.86f);
 
-            var cuff = Named(root.transform, material, "WristCuff", cuffColor, new Vector3(0f, 0.02f, -0.02f), new Vector3(0.24f, 0.11f, 0.20f), PrimitiveType.Sphere);
-            var palm = Named(root.transform, material, "Palm", palmColor, new Vector3(0f, -0.16f, 0.06f), new Vector3(0.42f, 0.36f, 0.14f), PrimitiveType.Sphere);
-            var pad = Named(root.transform, material, "PalmPad", padColor, new Vector3(0f, -0.17f, 0.11f), new Vector3(0.32f, 0.26f, 0.07f), PrimitiveType.Sphere);
-            var thumb = Named(root.transform, material, "Thumb", palmColor, new Vector3(-side * 0.24f, -0.12f, 0.08f), new Vector3(0.11f, 0.22f, 0.10f), PrimitiveType.Capsule);
+            var cuff = Named(root.transform, material, "WristCuff", cuffColor, new Vector3(0f, 0.02f, -0.02f), new Vector3(0.26f, 0.12f, 0.22f), PrimitiveType.Sphere);
+            var cuffTrim = Named(root.transform, material, "WristTrim", trimColor, new Vector3(0f, -0.025f, 0f), new Vector3(0.28f, 0.055f, 0.23f), PrimitiveType.Sphere);
+            var palm = Named(root.transform, material, "Palm", palmColor, new Vector3(0f, -0.16f, 0.06f), new Vector3(0.44f, 0.37f, 0.155f), PrimitiveType.Sphere);
+            var pad = Named(root.transform, material, "PalmPad", padColor, new Vector3(0f, -0.17f, 0.115f), new Vector3(0.33f, 0.27f, 0.075f), PrimitiveType.Sphere);
+            var thumb = Named(root.transform, material, "Thumb", palmColor, new Vector3(-side * 0.245f, -0.115f, 0.08f), new Vector3(0.115f, 0.225f, 0.105f), PrimitiveType.Capsule);
             thumb.transform.localRotation = Quaternion.Euler(10f, 0f, -side * 42f);
 
-            // 4 chunky splayed fingers for clear comedic slap silhouette.
-            var fingerOffsets = new[] { -0.15f, -0.05f, 0.05f, 0.15f };
-            var fingerLengths = new[] { 0.22f, 0.26f, 0.25f, 0.20f };
+            // 4 chunky splayed cartoon glove fingers for clear comedic slap silhouette.
+            var fingerOffsets = new[] { -0.155f, -0.052f, 0.052f, 0.155f };
+            var fingerLengths = new[] { 0.225f, 0.265f, 0.255f, 0.205f };
             for (var i = 0; i < 4; i++)
             {
                 var x = fingerOffsets[i] * side;
                 var finger = Named(root.transform, material, "Finger" + i, palmColor,
                     new Vector3(x, -0.37f - (fingerLengths[i] - 0.20f) * 0.35f, 0.08f),
-                    new Vector3(0.095f, fingerLengths[i], 0.095f), PrimitiveType.Capsule);
+                    new Vector3(0.10f, fingerLengths[i], 0.10f), PrimitiveType.Capsule);
                 finger.transform.localRotation = Quaternion.Euler(-12f, 0f, x * -65f);
             }
 
-            cuff.layer = palm.layer = pad.layer = thumb.layer = 0;
+            cuff.layer = cuffTrim.layer = palm.layer = pad.layer = thumb.layer = 0;
             for (var i = 0; i < root.transform.childCount; i++) root.transform.GetChild(i).gameObject.layer = 0;
             return root;
         }
         public static void TintSlapHand(GameObject hand, Color baseColor, MaterialPropertyBlock block)
         {
             if (hand == null || block == null) return;
-            var palmColor = Color.Lerp(baseColor, Color.white, 0.22f);
-            var padColor = Color.Lerp(baseColor, new Color(1f, 0.86f, 0.78f), 0.45f);
-            var cuffColor = Color.Lerp(baseColor, new Color(0.14f, 0.14f, 0.22f), 0.35f);
+            var palmColor = Color.Lerp(baseColor, Color.white, 0.18f);
+            var padColor = Color.Lerp(baseColor, new Color(1f, 0.88f, 0.82f), 0.52f);
+            var cuffColor = Color.Lerp(baseColor, new Color(0.18f, 0.20f, 0.30f), 0.42f);
+            var trimColor = new Color(0.98f, 0.95f, 0.86f);
             for (var i = 0; i < hand.transform.childCount; i++)
             {
                 var child = hand.transform.GetChild(i);
                 if (!child.TryGetComponent<Renderer>(out var r)) continue;
-                var c = child.name == "PalmPad" ? padColor : child.name == "WristCuff" ? cuffColor : palmColor;
+                var c = child.name == "PalmPad" ? padColor
+                    : child.name == "WristCuff" ? cuffColor
+                    : child.name == "WristTrim" ? trimColor
+                    : palmColor;
                 block.SetColor("_BaseColor", c); block.SetColor("_Color", c);
                 r.SetPropertyBlock(block);
             }

@@ -220,6 +220,73 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             Assert.That(loadedArena.IsValid() && loadedArena.isLoaded, Is.True);
         }
+
+        [Test]
+        public void UpgradedBeanPrefab_HasSculptedHierarchyAccessories_AndZeroPhysics()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
+            Assert.That(prefab, Is.Not.Null);
+            Assert.That(prefab.GetComponentsInChildren<Collider>(true), Is.Empty);
+            Assert.That(prefab.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
+            Assert.That(prefab.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
+
+            foreach (var path in new[]
+            {
+                "Body", "BellyPatch", "Ear0", "Ear1", "Curl", "CurlTip",
+                "MiniPack/PackBody", "MiniPack/PackEmblem",
+                "Face/Eye0/EyeRim", "Face/Eye1/EyeRim",
+                "Face/Pupil0/CatchlightMain", "Face/Pupil1/CatchlightMain",
+                "Face/Cheek0", "Face/Cheek1", "Face/SmileMesh", "Face/OneTooth",
+                "Arm0", "Arm1", "Foot0", "Foot1", "WeaponSocket"
+            })
+            {
+                Assert.That(prefab.transform.Find(path), Is.Not.Null, "Missing upgraded Bean visual part: " + path);
+            }
+
+            var slotColors = new System.Collections.Generic.HashSet<Color>();
+            foreach (var slotName in new[] { "Mint", "Peach", "Cream", "Lavender" })
+            {
+                var mat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>($"Assets/_Project/Art/Bean/{slotName}.mat");
+                Assert.That(mat, Is.Not.Null, slotName);
+                Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+                slotColors.Add(mat.GetColor("_BaseColor"));
+            }
+            Assert.That(slotColors.Count, Is.EqualTo(4), "All 4 Bean slot materials must stay visually distinct.");
+        }
+
+        [UnityTest]
+        public IEnumerator UpgradedFiveIslands_HaveDistinctBiomeMapsNormalMapsAndZeroColliderRimDecor()
+        {
+            yield return LoadArena();
+
+            var arenaGeometry = loadedArena.GetRootGameObjects().Single(o => o.name == "ArenaGeometry");
+            var floor = arenaGeometry.transform.Find("Floor");
+            Assert.That(floor, Is.Not.Null);
+
+            var renderer = floor.GetComponent<MeshRenderer>();
+            Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(6));
+            var baseMaps = new System.Collections.Generic.HashSet<Texture>();
+            for (var i = 0; i < 5; i++)
+            {
+                var mat = renderer.sharedMaterials[i];
+                Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+                var map = mat.GetTexture("_BaseMap");
+                Assert.That(map, Is.Not.Null, $"Island {i} must have a procedural _BaseMap.");
+                baseMaps.Add(map);
+                Assert.That(mat.GetTexture("_DetailNormalMap"), Is.Not.Null, $"Island {i} must bind a detail normal map.");
+            }
+            Assert.That(baseMaps.Count, Is.EqualTo(5), "Each island must receive its own biome/rim procedural texture.");
+
+            var cliffMat = renderer.sharedMaterials[5];
+            Assert.That(cliffMat.GetTexture("_BaseMap"), Is.Not.Null);
+            Assert.That(cliffMat.GetTexture("_BumpMap"), Is.Not.Null);
+
+            var rimDecor = floor.Find("IslandRimDecor");
+            Assert.That(rimDecor, Is.Not.Null, "Client islands must spawn decorative IslandRimDecor.");
+            Assert.That(rimDecor.gameObject.layer, Is.EqualTo(0));
+            Assert.That(rimDecor.GetComponentsInChildren<Collider>(true), Is.Empty);
+            Assert.That(rimDecor.GetComponent<MeshFilter>().sharedMesh.subMeshCount, Is.EqualTo(2));
+        }
     }
 }
 #endif

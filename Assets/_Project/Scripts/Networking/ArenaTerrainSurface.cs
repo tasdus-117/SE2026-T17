@@ -14,11 +14,17 @@ namespace SmallArena.Networking
         private Mesh generatedMesh;
 #if !UNITY_SERVER
         private Mesh tuftsMesh;
+        private Mesh rimDecorMesh;
         private Material[] islandMaterials;
         private Material cliffMaterial;
         private Material tuftMaterial;
-        private Texture2D grassTexture;
+        private Material rimRockMaterial;
+        private Material flowerMaterial;
+        private Texture2D[] islandTextures;
+        private Texture2D detailAlbedoTexture;
+        private Texture2D detailNormalTexture;
         private Texture2D cliffTexture;
+        private Texture2D cliffNormalTexture;
 #endif
 
         private void Awake() => EnsureBuilt();
@@ -49,7 +55,7 @@ namespace SmallArena.Networking
             for (var i = 0; i < islandCount; i++)
             {
                 topSubmeshes[i] = new List<int>(6400);
-                AppendIsland(ArenaTerrain.Islands[i], vertices, uvs, topSubmeshes[i], cliffTriangles);
+                AppendIsland(ArenaTerrain.Islands[i], vertices, uvs, topSubmeshes[i], cliffTriangles, normalizedUv: true);
             }
 
             var mesh = new Mesh { name = "ArenaTerrainSurface" };
@@ -60,6 +66,9 @@ namespace SmallArena.Networking
                 mesh.SetTriangles(topSubmeshes[i], i);
             mesh.SetTriangles(cliffTriangles, islandCount);
             mesh.RecalculateNormals();
+#if !UNITY_SERVER
+            mesh.RecalculateTangents();
+#endif
             mesh.RecalculateBounds();
             return mesh;
         }
@@ -72,7 +81,7 @@ namespace SmallArena.Networking
             var uvs = new List<Vector2>(1600);
             var topTriangles = new List<int>(6400);
             var cliffTriangles = new List<int>(1200);
-            AppendIsland(island, vertices, uvs, topTriangles, cliffTriangles);
+            AppendIsland(island, vertices, uvs, topTriangles, cliffTriangles, normalizedUv: false);
 
             var mesh = new Mesh { name = "ArenaTerrainIsland_" + islandIndex };
             mesh.SetVertices(vertices);
@@ -86,17 +95,23 @@ namespace SmallArena.Networking
         }
 
         private static void AppendIsland(ArenaTerrain.IslandShape island, List<Vector3> vertices, List<Vector2> uvs,
-            List<int> topTriangles, List<int> cliffTriangles)
+            List<int> topTriangles, List<int> cliffTriangles, bool normalizedUv)
         {
             var rings = island.RadialRings;
             var segs = island.AngularSegments;
             var cx = island.CenterX;
             var cz = island.CenterZ;
+            var invSizeX = island.SizeX > 1e-6 ? 1.0 / island.SizeX : 0.0;
+            var invSizeZ = island.SizeZ > 1e-6 ? 1.0 / island.SizeZ : 0.0;
+
+            Vector2 TopUv(double x, double z) => normalizedUv
+                ? new Vector2((float)((x - island.MinX) * invSizeX), (float)((z - island.MinZ) * invSizeZ))
+                : new Vector2((float)(x * 0.25), (float)(z * 0.25));
 
             // Concentric polar top surface (submesh 0: grass) with upward +Y normals.
             var centerIdx = vertices.Count;
             vertices.Add(new Vector3((float)cx, (float)island.HeightAt(cx, cz), (float)cz));
-            uvs.Add(new Vector2((float)(cx * 0.25), (float)(cz * 0.25)));
+            uvs.Add(TopUv(cx, cz));
 
             var ringStart = vertices.Count;
             for (var ring = 1; ring <= rings; ring++)
@@ -109,7 +124,7 @@ namespace SmallArena.Networking
                     var x = cx + r * System.Math.Cos(theta);
                     var z = cz + r * System.Math.Sin(theta);
                     vertices.Add(new Vector3((float)x, (float)island.HeightAt(x, z), (float)z));
-                    uvs.Add(new Vector2((float)(x * 0.25), (float)(z * 0.25)));
+                    uvs.Add(TopUv(x, z));
                 }
             }
 
@@ -158,11 +173,11 @@ namespace SmallArena.Networking
                 if (s > 0) arcLen += Vector2.Distance(prevEdge, edge2D);
                 prevEdge = edge2D;
 
-                var u = arcLen * 0.25f;
+                var u = arcLen * (normalizedUv ? 0.22f : 0.25f);
                 vertices.Add(new Vector3((float)tx, topY, (float)tz));
-                uvs.Add(new Vector2(u, topY * 0.4f));
+                uvs.Add(new Vector2(u, normalizedUv ? 1f : topY * 0.4f));
                 vertices.Add(new Vector3((float)(cx + rBot * cos), botY, (float)(cz + rBot * sin)));
-                uvs.Add(new Vector2(u, botY * 0.4f));
+                uvs.Add(new Vector2(u, normalizedUv ? 0f : botY * 0.4f));
             }
             for (var s = 0; s < segs; s++)
             {
@@ -177,7 +192,7 @@ namespace SmallArena.Networking
             // Watertight bottom cap fan facing -Y.
             var botCenter = vertices.Count;
             vertices.Add(new Vector3((float)cx, botY, (float)cz));
-            uvs.Add(new Vector2(0.5f, 0.5f));
+            uvs.Add(new Vector2(0.5f, 0.05f));
             var botRingStart = vertices.Count;
             for (var s = 0; s < segs; s++)
             {
@@ -186,7 +201,7 @@ namespace SmallArena.Networking
                 var bx = cx + rBot * System.Math.Cos(theta);
                 var bz = cz + rBot * System.Math.Sin(theta);
                 vertices.Add(new Vector3((float)bx, botY, (float)bz));
-                uvs.Add(new Vector2((float)(bx * 0.1), (float)(bz * 0.1)));
+                uvs.Add(new Vector2((float)(bx * 0.1), 0.05f));
             }
             for (var s = 0; s < segs; s++)
             {
@@ -201,40 +216,61 @@ namespace SmallArena.Networking
         {
             if (!TryGetComponent<MeshRenderer>(out var meshRenderer)) return;
             var template = meshRenderer.sharedMaterial;
-            grassTexture = CreateGrassTexture();
+
+            detailAlbedoTexture = CreateMicroDetailAlbedoTexture();
+            detailNormalTexture = CreateMicroDetailNormalTexture();
             cliffTexture = CreateCliffTexture();
-            // Distinct terrain tint per island matching its 5-stage theme:
-            // 0: Đảo Tát (meadow), 1: Đảo Dép (warm sandstone), 2: Đảo Chổi (autumn grove),
-            // 3: Đảo Súng (volcanic slate), 4: Đảo Tổng Lực (golden highland).
+            cliffNormalTexture = CreateCliffNormalTexture();
+
+            // Distinct vibrant party-brawler terrain tint per island (harmonious across all 5 stages):
+            // 0: Đảo Tát (spring meadow), 1: Đảo Dép (sunlit sandstone), 2: Đảo Chổi (autumn grove),
+            // 3: Đảo Súng (alpine slate), 4: Đảo Tổng Lực (golden highland).
             var islandThemes = new[]
             {
-                ("ArenaIsland1_Meadow", new Color(0.38f, 0.66f, 0.28f, 1f), 0.08f),
-                ("ArenaIsland2_Sandstone", new Color(0.76f, 0.64f, 0.40f, 1f), 0.06f),
-                ("ArenaIsland3_AutumnGrove", new Color(0.52f, 0.58f, 0.24f, 1f), 0.08f),
-                ("ArenaIsland4_VolcanicSlate", new Color(0.42f, 0.46f, 0.52f, 1f), 0.12f),
-                ("ArenaIsland5_GoldenHighland", new Color(0.68f, 0.56f, 0.28f, 1f), 0.09f)
+                ("ArenaIsland1_Meadow", new Color(0.56f, 0.86f, 0.44f, 1f), 0.14f),
+                ("ArenaIsland2_Sandstone", new Color(0.92f, 0.78f, 0.54f, 1f), 0.11f),
+                ("ArenaIsland3_AutumnGrove", new Color(0.76f, 0.72f, 0.36f, 1f), 0.13f),
+                ("ArenaIsland4_VolcanicSlate", new Color(0.62f, 0.70f, 0.80f, 1f), 0.18f),
+                ("ArenaIsland5_GoldenHighland", new Color(0.88f, 0.76f, 0.42f, 1f), 0.15f)
             };
+
+            islandTextures = new Texture2D[islandThemes.Length];
             islandMaterials = new Material[islandThemes.Length];
             var allMaterials = new Material[islandThemes.Length + 1];
             for (var i = 0; i < islandThemes.Length; i++)
             {
                 var theme = islandThemes[i];
-                islandMaterials[i] = CloneUrpMaterial(template, theme.Item1, theme.Item2, theme.Item3, grassTexture);
-                allMaterials[i] = islandMaterials[i];
+                islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
+                var mat = CloneUrpMaterial(template, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
+                ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 0.36f, normalScale: 0.42f);
+                islandMaterials[i] = mat;
+                allMaterials[i] = mat;
             }
-            cliffMaterial = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.45f, 0.43f, 0.39f, 1f), 0.06f, cliffTexture);
+
+            cliffMaterial = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.66f, 0.62f, 0.56f, 1f), 0.10f, cliffTexture);
+            ConfigureNormalMap(cliffMaterial, cliffNormalTexture, bumpScale: 0.78f);
             allMaterials[islandThemes.Length] = cliffMaterial;
-            tuftMaterial = CloneUrpMaterial(template, "ArenaGrassTufts", new Color(0.32f, 0.62f, 0.24f, 1f), 0.08f, null);
+
+            tuftMaterial = CloneUrpMaterial(template, "ArenaGrassTufts", new Color(0.36f, 0.72f, 0.28f, 1f), 0.12f, null);
+            rimRockMaterial = CloneUrpMaterial(template, "ArenaRimPebbles", new Color(0.72f, 0.68f, 0.60f, 1f), 0.14f, null);
+            flowerMaterial = CloneUrpMaterial(template, "ArenaMeadowFlowers", new Color(1.00f, 0.94f, 0.68f, 1f), 0.22f, null);
             meshRenderer.sharedMaterials = allMaterials;
 
             tuftsMesh = BuildGrassTuftsMesh();
-            var tuftsObject = new GameObject("GrassTufts", typeof(MeshFilter), typeof(MeshRenderer));
-            tuftsObject.layer = 0;
+            var tuftsObject = new GameObject("GrassTufts", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
             tuftsObject.transform.SetParent(transform, false);
             tuftsObject.GetComponent<MeshFilter>().sharedMesh = tuftsMesh;
             var tuftsRenderer = tuftsObject.GetComponent<MeshRenderer>();
             tuftsRenderer.sharedMaterial = tuftMaterial;
             tuftsRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            rimDecorMesh = BuildIslandRimDecorMesh();
+            var decorObject = new GameObject("IslandRimDecor", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
+            decorObject.transform.SetParent(transform, false);
+            decorObject.GetComponent<MeshFilter>().sharedMesh = rimDecorMesh;
+            var decorRenderer = decorObject.GetComponent<MeshRenderer>();
+            decorRenderer.sharedMaterials = new[] { rimRockMaterial, flowerMaterial };
+            decorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         private static Material CloneUrpMaterial(Material template, string name, Color color, float smoothness, Texture2D map)
@@ -252,6 +288,38 @@ namespace SmallArena.Networking
                 mat.SetTexture("_MainTex", map);
             }
             return mat;
+        }
+
+        private static void ConfigureNormalMap(Material mat, Texture2D normalMap, float bumpScale)
+        {
+            if (mat == null || normalMap == null) return;
+            if (mat.HasProperty("_BumpMap")) mat.SetTexture("_BumpMap", normalMap);
+            if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", bumpScale);
+            mat.EnableKeyword("_NORMALMAP");
+        }
+
+        private static void ConfigureDetailMaps(Material mat, Texture2D detailAlbedo, Texture2D detailNormal,
+            float tile, float albedoScale, float normalScale)
+        {
+            if (mat == null) return;
+            if (detailAlbedo != null && mat.HasProperty("_DetailAlbedoMap"))
+            {
+                mat.SetTexture("_DetailAlbedoMap", detailAlbedo);
+                mat.SetTextureScale("_DetailAlbedoMap", new Vector2(tile, tile));
+                if (mat.HasProperty("_DetailAlbedoMapScale")) mat.SetFloat("_DetailAlbedoMapScale", albedoScale);
+            }
+            if (detailNormal != null && mat.HasProperty("_DetailNormalMap"))
+            {
+                mat.SetTexture("_DetailNormalMap", detailNormal);
+                if (mat.HasProperty("_DetailNormalMapScale")) mat.SetFloat("_DetailNormalMapScale", normalScale);
+            }
+            mat.EnableKeyword("_DETAIL_MULX2");
+        }
+
+        private static float SmoothStep(float edge0, float edge1, float x)
+        {
+            var t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
         }
 
         private static float TileableValueNoise(float u, float v, int period, int seed)
@@ -275,12 +343,152 @@ namespace SmallArena.Networking
             return Mathf.Lerp(a, b, ty);
         }
 
-        private static Texture2D CreateGrassTexture()
+        /// <summary>Generates a world-aligned 256x256 stylized biome map per island with height/slope shading and crisp edge-gap border.</summary>
+        private static Texture2D CreateIslandSurfaceTexture(int islandIndex, ArenaTerrain.IslandShape island)
         {
-            const int size = 128;
+            const int size = 256;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
-                name = "ArenaGrassTex",
+                name = "ArenaIslandTex_" + islandIndex,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            // Palette accents multiplied cleanly against each island's URP Lit _BaseColor.
+            Color lowTone, midTone, highTone, slopeTone, rimSoilTone, rimEdgeHighlight;
+            switch (islandIndex)
+            {
+                case 0: // Spring Meadow (Đảo Tát)
+                    lowTone = new Color(0.66f, 0.84f, 0.62f);
+                    midTone = new Color(0.86f, 0.96f, 0.76f);
+                    highTone = new Color(1.00f, 1.00f, 0.80f);
+                    slopeTone = new Color(0.84f, 0.79f, 0.60f);
+                    rimSoilTone = new Color(1.00f, 0.76f, 0.56f);
+                    rimEdgeHighlight = new Color(1.00f, 0.90f, 0.72f);
+                    break;
+                case 1: // Sunlit Sandstone Coast (Đảo Dép)
+                    lowTone = new Color(0.76f, 0.86f, 0.72f); // subtle coastal sage pockets
+                    midTone = new Color(0.95f, 0.92f, 0.82f);
+                    highTone = new Color(1.00f, 0.99f, 0.90f);
+                    slopeTone = new Color(0.88f, 0.76f, 0.64f);
+                    rimSoilTone = new Color(0.98f, 0.90f, 0.80f);
+                    rimEdgeHighlight = new Color(1.00f, 0.97f, 0.90f);
+                    break;
+                case 2: // Autumn Harvest Grove (Đảo Chổi)
+                    lowTone = new Color(0.62f, 0.84f, 0.66f); // deeper jade crater basin
+                    midTone = new Color(0.92f, 0.90f, 0.72f);
+                    highTone = new Color(1.00f, 0.94f, 0.68f); // sunny honey-gold rim
+                    slopeTone = new Color(0.96f, 0.72f, 0.54f);
+                    rimSoilTone = new Color(1.00f, 0.70f, 0.50f);
+                    rimEdgeHighlight = new Color(1.00f, 0.86f, 0.66f);
+                    break;
+                case 3: // Alpine Mist-Slate Ridge (Đảo Súng)
+                    lowTone = new Color(0.74f, 0.80f, 0.90f);
+                    midTone = new Color(0.84f, 0.92f, 0.94f);
+                    highTone = new Color(0.98f, 1.00f, 0.98f); // sunlit pale crest
+                    slopeTone = new Color(0.66f, 0.72f, 0.82f);
+                    rimSoilTone = new Color(0.94f, 0.96f, 0.98f);
+                    rimEdgeHighlight = new Color(1.00f, 1.00f, 1.00f);
+                    break;
+                default: // Royal Golden Highland (Đảo Tổng Lực)
+                    lowTone = new Color(0.74f, 0.84f, 0.64f);
+                    midTone = new Color(0.94f, 0.94f, 0.76f);
+                    highTone = new Color(1.00f, 0.99f, 0.82f);
+                    slopeTone = new Color(0.88f, 0.78f, 0.62f);
+                    rimSoilTone = new Color(0.98f, 0.92f, 0.78f);
+                    rimEdgeHighlight = new Color(1.00f, 0.98f, 0.88f);
+                    break;
+            }
+
+            var pixels = new Color32[size * size];
+            var seedOffset = islandIndex * 97 + 13;
+            for (var py = 0; py < size; py++)
+            {
+                var v = (py + 0.5f) / size;
+                var wz = island.MinZ + v * island.SizeZ;
+                for (var px = 0; px < size; px++)
+                {
+                    var u = (px + 0.5f) / size;
+                    var wx = island.MinX + u * island.SizeX;
+
+                    var h = (float)island.HeightAt(wx, wz);
+                    var hx = (float)(island.HeightAt(wx + 0.35, wz) - island.HeightAt(wx - 0.35, wz)) / 0.70f;
+                    var hz = (float)(island.HeightAt(wx, wz + 0.35) - island.HeightAt(wx, wz - 0.35)) / 0.70f;
+                    var slope = Mathf.Sqrt(hx * hx + hz * hz);
+                    var rNorm = (float)island.NormalizedRadius(wx, wz);
+
+                    // Painterly multi-octave grass/stone dappling
+                    var broad = TileableValueNoise(u, v, 5, seedOffset + 7);
+                    var medium = TileableValueNoise(u, v, 11, seedOffset + 23);
+                    var fine = TileableValueNoise(u, v, 24, seedOffset + 59);
+                    var paintNoise = broad * 0.50f + medium * 0.32f + fine * 0.18f;
+
+                    // Height-driven stylized ramp (sunny high ground vs cool valleys)
+                    var hNorm = Mathf.Clamp01((h + 0.35f) / 1.15f);
+                    var toneT = Mathf.Clamp01(hNorm * 0.72f + (paintNoise - 0.5f) * 0.38f);
+                    var col = toneT < 0.5f
+                        ? Color.Lerp(lowTone, midTone, toneT * 2f)
+                        : Color.Lerp(midTone, highTone, (toneT - 0.5f) * 2f);
+
+                    // Slope-exposed rocky/earthy patches
+                    var slopeMask = SmoothStep(0.14f, 0.36f, slope + (medium - 0.5f) * 0.08f);
+                    col = Color.Lerp(col, slopeTone, slopeMask * 0.55f);
+
+                    // Island-specific landmark accents so each stage feels memorable immediately
+                    var lx = (float)(wx - island.CenterX);
+                    var lz = (float)(wz - island.CenterZ);
+                    var distFromCenter = Mathf.Sqrt(lx * lx + lz * lz);
+                    if (islandIndex == 0)
+                    {
+                        // Subtle worn sunny arena ring on Center Island
+                        var ring = 1f - SmoothStep(0.15f, 1.15f, Mathf.Abs(distFromCenter - 4.2f));
+                        col = Color.Lerp(col, rimSoilTone, ring * 0.24f * (0.65f + 0.35f * medium));
+                    }
+                    else if (islandIndex == 1)
+                    {
+                        // Soft wind-rippled sandstone bands
+                        var ripple = Mathf.Sin((u * 14f + v * 6f + broad * 1.4f) * Mathf.PI * 2f) * 0.5f + 0.5f;
+                        col = Color.Lerp(col, highTone, ripple * 0.12f);
+                    }
+                    else if (islandIndex == 4)
+                    {
+                        // Ceremonial sunlit stone terrace ring around the stepped plateau
+                        var terrace = 1f - SmoothStep(0.10f, 0.85f, Mathf.Abs(distFromCenter - 4.9f));
+                        col = Color.Lerp(col, rimEdgeHighlight, terrace * 0.30f);
+                    }
+
+                    // Crisp stylized rim border (rNorm 0.83..1.0) so players clearly read island edges & void gaps!
+                    var rimJitter = (medium - 0.5f) * 0.045f;
+                    var rimZone = SmoothStep(0.82f, 0.92f, rNorm + rimJitter);
+                    var rimLip = SmoothStep(0.93f, 0.99f, rNorm + rimJitter * 0.5f);
+                    // Subtle warm stone border band with dark crease line just inside the rim
+                    var innerCrease = SmoothStep(0.84f, 0.89f, rNorm + rimJitter) * (1f - SmoothStep(0.89f, 0.93f, rNorm + rimJitter));
+                    col = Color.Lerp(col, col * 0.84f, innerCrease * 0.35f);
+                    col = Color.Lerp(col, rimSoilTone, rimZone * 0.74f);
+                    col = Color.Lerp(col, rimEdgeHighlight, rimLip * 0.52f);
+
+                    // Crisp subtle fine-grain luminance modulation
+                    var micro = Mathf.Lerp(0.93f, 1.06f, fine);
+                    pixels[py * size + px] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * micro * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * micro * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * micro * 255f), 0, 255),
+                        255);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
+            return tex;
+        }
+
+        /// <summary>Neutral-gray (0.5) centered stylized brushwork micro-detail albedo for URP _DETAIL_MULX2.</summary>
+        private static Texture2D CreateMicroDetailAlbedoTexture()
+        {
+            const int size = 256;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
+            {
+                name = "ArenaTerrainDetailAlbedo",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear
             };
@@ -291,14 +499,12 @@ namespace SmallArena.Networking
                 for (var x = 0; x < size; x++)
                 {
                     var u = x / (float)size;
-                    var n = TileableValueNoise(u, v, 4, 11) * 0.50f
-                        + TileableValueNoise(u, v, 8, 29) * 0.30f
-                        + TileableValueNoise(u, v, 24, 53) * 0.20f;
-                    var shade = Mathf.Lerp(0.84f, 1.06f, n);
-                    var r = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 218f), 0, 255);
-                    var g = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 246f), 0, 255);
-                    var b = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 194f), 0, 255);
-                    pixels[y * size + x] = new Color32(r, g, b, 255);
+                    var tuft = TileableValueNoise(u, v, 10, 131) * 0.52f
+                        + TileableValueNoise(u, v, 22, 167) * 0.32f
+                        + TileableValueNoise(u, v, 44, 199) * 0.16f;
+                    // Centered around 128 so _DETAIL_MULX2 keeps island brightness true while adding tactile crispness.
+                    var val = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(108f, 148f, tuft)), 0, 255);
+                    pixels[y * size + x] = new Color32(val, val, val, 255);
                 }
             }
             tex.SetPixels32(pixels);
@@ -306,9 +512,29 @@ namespace SmallArena.Networking
             return tex;
         }
 
+        /// <summary>Tileable tangent-space micro-detail normal map encoded in dual RGB + AG (DXT5nm-safe) format.</summary>
+        private static Texture2D CreateMicroDetailNormalTexture()
+        {
+            const int size = 256;
+            var heights = new float[size * size];
+            for (var y = 0; y < size; y++)
+            {
+                var v = y / (float)size;
+                for (var x = 0; x < size; x++)
+                {
+                    var u = x / (float)size;
+                    heights[y * size + x] = TileableValueNoise(u, v, 10, 131) * 0.55f
+                        + TileableValueNoise(u, v, 24, 173) * 0.30f
+                        + TileableValueNoise(u, v, 48, 223) * 0.15f;
+                }
+            }
+            return BuildDualFormatNormalMap("ArenaTerrainDetailNormal", heights, size, strength: 2.2f, tileV: true);
+        }
+
+        /// <summary>Layered stylized cliff rock texture with turf overhang shadow at v=1, chiseled strata, and abyss taper at v=0.</summary>
         private static Texture2D CreateCliffTexture()
         {
-            const int size = 64;
+            const int size = 256;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
                 name = "ArenaCliffTex",
@@ -316,17 +542,104 @@ namespace SmallArena.Networking
                 filterMode = FilterMode.Bilinear
             };
             var pixels = new Color32[size * size];
+
+            var upperLit = new Color(0.86f, 0.80f, 0.72f);
+            var midStrata = new Color(0.68f, 0.64f, 0.59f);
+            var shadowCrevice = new Color(0.42f, 0.43f, 0.49f);
+            var overhangTurf = new Color(0.38f, 0.56f, 0.30f);
+
             for (var y = 0; y < size; y++)
             {
-                var strata = Mathf.Sin(y * Mathf.PI * 6f / size) * 0.10f;
+                var v = y / (float)size; // 0 = bottom, 1 = top lip
                 for (var x = 0; x < size; x++)
                 {
-                    var grain = (((x * 83492791) ^ (y * 297121507)) & 31) / 31f - 0.5f;
-                    var shade = Mathf.Clamp01(0.82f + strata + grain * 0.16f);
-                    var r = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 238f), 0, 255);
-                    var g = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 230f), 0, 255);
-                    var b = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 218f), 0, 255);
-                    pixels[y * size + x] = new Color32(r, g, b, 255);
+                    var u = x / (float)size;
+                    var warp = (TileableValueNoise(u, v, 6, 401) - 0.5f) * 0.08f;
+                    var vWarped = Mathf.Clamp01(v + warp);
+
+                    // Chiseled sedimentary strata shelves (4 bold stylized rock tiers)
+                    var tierPhase = (vWarped * 4.5f) % 1f;
+                    var ledgeTop = SmoothStep(0.70f, 0.94f, tierPhase);
+                    var ledgeUnder = 1f - SmoothStep(0.0f, 0.22f, tierPhase);
+
+                    // Angular vertical rock block fissures
+                    var crackField = TileableValueNoise(u, v * 0.65f, 12, 439);
+                    var crack = 1f - SmoothStep(0.0f, 0.09f, Mathf.Abs(crackField - 0.5f));
+                    var rockGrain = TileableValueNoise(u, v, 20, 463) * 0.6f + TileableValueNoise(u, v, 40, 491) * 0.4f;
+
+                    var col = Color.Lerp(midStrata, upperLit, ledgeTop * 0.72f + rockGrain * 0.22f);
+                    col = Color.Lerp(col, shadowCrevice, Mathf.Clamp01(ledgeUnder * 0.62f + crack * 0.52f));
+
+                    // Overhanging grass/soil lip + crisp cast shadow directly below island edge (v ~ 0.87..1.0)
+                    var lipWave = (TileableValueNoise(u, 0.25f, 10, 521) - 0.5f) * 0.045f;
+                    var rimShadow = SmoothStep(0.76f, 0.86f, v + lipWave) * (1f - SmoothStep(0.86f, 0.93f, v + lipWave));
+                    var turfLip = SmoothStep(0.89f, 0.95f, v + lipWave);
+                    col = Color.Lerp(col, shadowCrevice * 0.78f, rimShadow * 0.70f);
+                    col = Color.Lerp(col, overhangTurf, turfLip * 0.85f);
+
+                    // Atmospheric depth darkening toward bottom void (v ~ 0.0..0.22)
+                    var bottomAO = 1f - SmoothStep(0.0f, 0.24f, v);
+                    col = Color.Lerp(col, shadowCrevice * 0.65f, bottomAO * 0.65f);
+
+                    pixels[y * size + x] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f), 0, 255),
+                        255);
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
+            return tex;
+        }
+
+        private static Texture2D CreateCliffNormalTexture()
+        {
+            const int size = 256;
+            var heights = new float[size * size];
+            for (var y = 0; y < size; y++)
+            {
+                var v = y / (float)size;
+                for (var x = 0; x < size; x++)
+                {
+                    var u = x / (float)size;
+                    var warp = (TileableValueNoise(u, v, 6, 401) - 0.5f) * 0.08f;
+                    var vWarped = Mathf.Clamp01(v + warp);
+                    var tierPhase = (vWarped * 4.5f) % 1f;
+                    var strataH = SmoothStep(0.08f, 0.88f, tierPhase) * 0.55f;
+                    var crack = 1f - SmoothStep(0.0f, 0.09f, Mathf.Abs(TileableValueNoise(u, v * 0.65f, 12, 439) - 0.5f));
+                    var facet = TileableValueNoise(u, v, 16, 463) * 0.35f;
+                    heights[y * size + x] = Mathf.Clamp01(strataH + facet - crack * 0.35f);
+                }
+            }
+            return BuildDualFormatNormalMap("ArenaCliffNormal", heights, size, strength: 3.4f, tileV: false);
+        }
+
+        /// <summary>Encodes tangent-space normals as (R=nx, G=ny, B=nz, A=nx) so both DXT5nm (AG) and RGB unpacking work across platforms.</summary>
+        private static Texture2D BuildDualFormatNormalMap(string name, float[] heights, int size, float strength, bool tileV)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
+            {
+                name = name,
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+            var pixels = new Color32[size * size];
+            for (var y = 0; y < size; y++)
+            {
+                var ym = tileV ? (y - 1 + size) % size : Mathf.Max(0, y - 1);
+                var yp = tileV ? (y + 1) % size : Mathf.Min(size - 1, y + 1);
+                for (var x = 0; x < size; x++)
+                {
+                    var xm = (x - 1 + size) % size;
+                    var xp = (x + 1) % size;
+                    var dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+                    var dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+                    var n = new Vector3(-dx, -dy, 1f).normalized;
+                    var bx = (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255);
+                    var by = (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255);
+                    var bz = (byte)Mathf.Clamp(Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 0, 255);
+                    pixels[y * size + x] = new Color32(bx, by, bz, bx);
                 }
             }
             tex.SetPixels32(pixels);
@@ -337,15 +650,15 @@ namespace SmallArena.Networking
         private static Mesh BuildGrassTuftsMesh()
         {
             var rng = new System.Random(17052026);
-            var vertices = new List<Vector3>(3600);
-            var normals = new List<Vector3>(3600);
-            var triangles = new List<int>(3600);
-            const double margin = 0.85;
+            var vertices = new List<Vector3>(4800);
+            var normals = new List<Vector3>(4800);
+            var triangles = new List<int>(4800);
+            const double margin = 1.05;
 
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
                 var island = ArenaTerrain.Islands[i];
-                var targetCount = i == 0 ? 56 : (i == 1 || i == 3) ? 14 : 42;
+                var targetCount = i == 0 ? 64 : (i == 1 || i == 3) ? 18 : 48;
                 var placed = 0;
                 for (var attempt = 0; attempt < targetCount * 8 && placed < targetCount; attempt++)
                 {
@@ -354,13 +667,14 @@ namespace SmallArena.Networking
                     if (!island.Contains(x, z, margin)) continue;
                     placed++;
                     var baseY = (float)island.HeightAt(x, z) - 0.02f;
-                    var h = 0.18f + (float)rng.NextDouble() * 0.13f;
-                    var w = 0.08f + (float)rng.NextDouble() * 0.04f;
+                    var h = 0.19f + (float)rng.NextDouble() * 0.14f;
+                    var w = 0.085f + (float)rng.NextDouble() * 0.04f;
                     var angle = (float)(rng.NextDouble() * System.Math.PI);
                     var root = new Vector3((float)x, baseY, (float)z);
                     AppendBlade(root, w, h, angle, vertices, normals, triangles);
-                    AppendBlade(root, w, h * 0.88f, angle + 1.047f, vertices, normals, triangles);
-                    AppendBlade(root, w * 0.9f, h * 0.78f, angle + 2.094f, vertices, normals, triangles);
+                    AppendBlade(root, w * 0.95f, h * 0.90f, angle + 0.85f, vertices, normals, triangles);
+                    AppendBlade(root, w * 0.92f, h * 0.82f, angle + 1.75f, vertices, normals, triangles);
+                    AppendBlade(root, w * 0.85f, h * 0.72f, angle + 2.55f, vertices, normals, triangles);
                 }
             }
 
@@ -377,13 +691,13 @@ namespace SmallArena.Networking
         {
             var dx = Mathf.Cos(angle) * halfWidth;
             var dz = Mathf.Sin(angle) * halfWidth;
-            var leanX = -Mathf.Sin(angle) * height * 0.18f;
-            var leanZ = Mathf.Cos(angle) * height * 0.18f;
+            var leanX = -Mathf.Sin(angle) * height * 0.22f;
+            var leanZ = Mathf.Cos(angle) * height * 0.22f;
             var a = new Vector3(root.x - dx, root.y, root.z - dz);
             var b = new Vector3(root.x + dx, root.y, root.z + dz);
             var tip = new Vector3(root.x + leanX, root.y + height, root.z + leanZ);
             // Separate vertices per face with upward-biased normals prevent opposing-face normal cancellation.
-            var nUp = new Vector3(leanX * 0.5f, 1f, leanZ * 0.5f).normalized;
+            var nUp = new Vector3(leanX * 0.45f, 1f, leanZ * 0.45f).normalized;
             var i = vertices.Count;
             vertices.Add(a); vertices.Add(tip); vertices.Add(b);
             normals.Add(Vector3.up); normals.Add(nUp); normals.Add(Vector3.up);
@@ -394,6 +708,136 @@ namespace SmallArena.Networking
             normals.Add(Vector3.up); normals.Add(Vector3.up); normals.Add(nUp);
             triangles.Add(j); triangles.Add(j + 1); triangles.Add(j + 2);
         }
+
+        /// <summary>Client-only low-profile rim border pebbles (submesh 0) & tiny stylized meadow blossoms (submesh 1), zero colliders.</summary>
+        private static Mesh BuildIslandRimDecorMesh()
+        {
+            var rng = new System.Random(20261216);
+            var vertices = new List<Vector3>(2400);
+            var rockTriangles = new List<int>(3200);
+            var flowerTriangles = new List<int>(1200);
+
+            for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
+            {
+                var island = ArenaTerrain.Islands[i];
+                // Subtle stylized border pebbles perched along the rim band (rNorm ~ 0.87..0.93) to frame jump edges cleanly.
+                var rimPebbleClusters = i == 0 ? 18 : 14;
+                for (var c = 0; c < rimPebbleClusters; c++)
+                {
+                    var theta = (c + 0.15 + rng.NextDouble() * 0.70) * (System.Math.PI * 2.0) / rimPebbleClusters;
+                    var rFrac = 0.87 + rng.NextDouble() * 0.055;
+                    var r = island.RadiusAt(theta) * rFrac;
+                    var px = island.CenterX + r * System.Math.Cos(theta);
+                    var pz = island.CenterZ + r * System.Math.Sin(theta);
+                    if (!island.Contains(px, pz, 0.45)) continue;
+
+                    var py = (float)island.HeightAt(px, pz) - 0.02f;
+                    var rx = 0.16f + (float)rng.NextDouble() * 0.16f;
+                    var ry = 0.07f + (float)rng.NextDouble() * 0.07f;
+                    var rz = 0.14f + (float)rng.NextDouble() * 0.14f;
+                    var yaw = (float)(rng.NextDouble() * System.Math.PI * 2.0);
+                    AppendStylizedPebble(new Vector3((float)px, py, (float)pz), new Vector3(rx, ry, rz), yaw, vertices, rockTriangles);
+
+                    // Companion smaller pebble tucked beside main stone
+                    if (c % 2 == 0)
+                    {
+                        var ox = (float)(px + System.Math.Cos(yaw) * (rx * 1.15f));
+                        var oz = (float)(pz + System.Math.Sin(yaw) * (rx * 1.15f));
+                        if (island.Contains(ox, oz, 0.40))
+                        {
+                            var oy = (float)island.HeightAt(ox, oz) - 0.015f;
+                            AppendStylizedPebble(new Vector3(ox, oy, oz), new Vector3(rx * 0.58f, ry * 0.65f, rz * 0.58f), yaw + 1.1f, vertices, rockTriangles);
+                        }
+                    }
+                }
+
+                // Cheerful tiny meadow flower blossoms on grassy islands (0: Meadow, 2: Autumn, 4: Golden Highland).
+                if (i == 0 || i == 2 || i == 4)
+                {
+                    var flowerCount = i == 0 ? 28 : 20;
+                    var placed = 0;
+                    for (var attempt = 0; attempt < flowerCount * 6 && placed < flowerCount; attempt++)
+                    {
+                        var x = island.MinX + rng.NextDouble() * island.SizeX;
+                        var z = island.MinZ + rng.NextDouble() * island.SizeZ;
+                        if (!island.Contains(x, z, 1.35)) continue;
+                        placed++;
+                        var fy = (float)island.HeightAt(x, z) + 0.055f + (float)rng.NextDouble() * 0.045f;
+                        var fRad = 0.075f + (float)rng.NextDouble() * 0.045f;
+                        var fYaw = (float)(rng.NextDouble() * System.Math.PI * 2.0);
+                        AppendTinyFlower(new Vector3((float)x, fy, (float)z), fRad, fYaw, vertices, flowerTriangles);
+                    }
+                }
+            }
+
+            var mesh = new Mesh { name = "ArenaIslandRimDecorMesh" };
+            mesh.SetVertices(vertices);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(rockTriangles, 0);
+            mesh.SetTriangles(flowerTriangles, 1);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static void AppendStylizedPebble(Vector3 center, Vector3 radii, float yaw, List<Vector3> vertices, List<int> triangles)
+        {
+            const int sides = 6;
+            var baseIdx = vertices.Count;
+            var topIdx = baseIdx;
+            vertices.Add(center + new Vector3(0f, radii.y, 0f));
+
+            var cosY = Mathf.Cos(yaw);
+            var sinY = Mathf.Sin(yaw);
+            for (var s = 0; s < sides; s++)
+            {
+                var a = s * Mathf.PI * 2f / sides;
+                var lx = Mathf.Cos(a) * radii.x;
+                var lz = Mathf.Sin(a) * radii.z;
+                var wx = lx * cosY - lz * sinY;
+                var wz = lx * sinY + lz * cosY;
+                vertices.Add(center + new Vector3(wx * 0.72f, radii.y * 0.64f, wz * 0.72f));
+                vertices.Add(center + new Vector3(wx, 0f, wz));
+            }
+
+            for (var s = 0; s < sides; s++)
+            {
+                var sNext = (s + 1) % sides;
+                var u0 = baseIdx + 1 + s * 2;
+                var b0 = u0 + 1;
+                var u1 = baseIdx + 1 + sNext * 2;
+                var b1 = u1 + 1;
+                triangles.Add(topIdx); triangles.Add(u1); triangles.Add(u0);
+                triangles.Add(u0); triangles.Add(u1); triangles.Add(b1);
+                triangles.Add(u0); triangles.Add(b1); triangles.Add(b0);
+            }
+        }
+
+        private static void AppendTinyFlower(Vector3 center, float radius, float yaw, List<Vector3> vertices, List<int> triangles)
+        {
+            // 5-petal stylized star blossom facing gently upward
+            const int petals = 5;
+            var centerIdx = vertices.Count;
+            vertices.Add(center + new Vector3(0f, 0.012f, 0f));
+
+            for (var p = 0; p < petals; p++)
+            {
+                var a = yaw + p * (Mathf.PI * 2f / petals);
+                var aMid = a + Mathf.PI / petals;
+                var outer = center + new Vector3(Mathf.Cos(a) * radius, 0.025f, Mathf.Sin(a) * radius);
+                var notch = center + new Vector3(Mathf.Cos(aMid) * radius * 0.42f, 0.008f, Mathf.Sin(aMid) * radius * 0.42f);
+                vertices.Add(outer);
+                vertices.Add(notch);
+            }
+
+            var ringCount = petals * 2;
+            for (var k = 0; k < ringCount; k++)
+            {
+                var curr = centerIdx + 1 + k;
+                var next = centerIdx + 1 + (k + 1) % ringCount;
+                triangles.Add(centerIdx); triangles.Add(next); triangles.Add(curr);
+            }
+        }
 #endif
 
         private void OnDestroy()
@@ -401,6 +845,7 @@ namespace SmallArena.Networking
             if (generatedMesh != null) { Destroy(generatedMesh); generatedMesh = null; }
 #if !UNITY_SERVER
             if (tuftsMesh != null) { Destroy(tuftsMesh); tuftsMesh = null; }
+            if (rimDecorMesh != null) { Destroy(rimDecorMesh); rimDecorMesh = null; }
             if (islandMaterials != null)
             {
                 for (var i = 0; i < islandMaterials.Length; i++)
@@ -409,8 +854,18 @@ namespace SmallArena.Networking
             }
             if (cliffMaterial != null) { Destroy(cliffMaterial); cliffMaterial = null; }
             if (tuftMaterial != null) { Destroy(tuftMaterial); tuftMaterial = null; }
-            if (grassTexture != null) { Destroy(grassTexture); grassTexture = null; }
+            if (rimRockMaterial != null) { Destroy(rimRockMaterial); rimRockMaterial = null; }
+            if (flowerMaterial != null) { Destroy(flowerMaterial); flowerMaterial = null; }
+            if (islandTextures != null)
+            {
+                for (var i = 0; i < islandTextures.Length; i++)
+                    if (islandTextures[i] != null) Destroy(islandTextures[i]);
+                islandTextures = null;
+            }
+            if (detailAlbedoTexture != null) { Destroy(detailAlbedoTexture); detailAlbedoTexture = null; }
+            if (detailNormalTexture != null) { Destroy(detailNormalTexture); detailNormalTexture = null; }
             if (cliffTexture != null) { Destroy(cliffTexture); cliffTexture = null; }
+            if (cliffNormalTexture != null) { Destroy(cliffNormalTexture); cliffNormalTexture = null; }
 #endif
         }
     }
