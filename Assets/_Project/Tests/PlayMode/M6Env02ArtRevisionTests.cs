@@ -221,11 +221,19 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(loadedArena.IsValid() && loadedArena.isLoaded, Is.True);
         }
 
-        [Test]
-        public void UpgradedBeanPrefab_HasSculptedPlushVariants_AndZeroPhysics()
+        [UnityTest]
+        public IEnumerator UpgradedBeanPrefab_HasSculptedHierarchyAccessories_AndZeroPhysics()
         {
             var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
             Assert.That(prefab, Is.Not.Null);
+            AssertPlushHierarchy(prefab);
+            yield return CheckSlotMotionAndReset(prefab);
+            yield return CheckSprintJumpAndLanding(prefab);
+            yield return CheckWarmLateUpdateAllocations(prefab);
+        }
+
+        private static void AssertPlushHierarchy(GameObject prefab)
+        {
             Assert.That(prefab.GetComponentsInChildren<Collider>(true), Is.Empty);
             Assert.That(prefab.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
             Assert.That(prefab.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
@@ -300,10 +308,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(prefab.transform.Find("Face/Pupil0").GetComponent<Renderer>().sharedMaterial.name, Is.EqualTo("EyeWhite"));
         }
 
-        [UnityTest]
-        public IEnumerator ChangingSlot_AnimatesOnlySelectedSpecies_AndRestoresAllJoints()
+        private static IEnumerator CheckSlotMotionAndReset(GameObject prefab)
         {
-            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
             var model = Object.Instantiate(prefab);
             var visual = model.GetComponent<BeanVisual>();
             var data = new UnityEditor.SerializedObject(visual);
@@ -342,8 +348,7 @@ namespace SmallArena.Tests.PlayMode
             finally { Time.captureDeltaTime = dt; Object.Destroy(model); }
         }
 
-        [UnityTest]
-        public IEnumerator SprintJumpAndLanding_FlailWithoutYaw_ThenSquashAndRebound()
+        private static IEnumerator CheckSprintJumpAndLanding(GameObject prefab)
         {
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
             floor.layer = 6;
@@ -351,8 +356,7 @@ namespace SmallArena.Tests.PlayMode
             floor.transform.localScale = new Vector3(40, 1, 40);
             var actor = new GameObject("Plush motion sample");
             actor.transform.position = new Vector3(500, 1, 500);
-            var model = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var model = Object.Instantiate(prefab, actor.transform);
             var visual = model.GetComponent<BeanVisual>();
             var arm = model.transform.Find("Arm0");
             var foot = model.transform.Find("Foot0");
@@ -405,13 +409,11 @@ namespace SmallArena.Tests.PlayMode
             finally { Time.captureDeltaTime = dt; Object.Destroy(actor); Object.Destroy(floor); }
         }
 
-        [UnityTest]
-        public IEnumerator WarmLateUpdate_DoesNotAllocateManagedMemory()
+        private static IEnumerator CheckWarmLateUpdateAllocations(GameObject prefab)
         {
             var actor = new GameObject("Plush allocation sample");
             actor.AddComponent<SmallArena.Player.CombatController>();
-            var model = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/_Project/Prefabs/Visuals/Bean.prefab"), actor.transform);
+            var model = Object.Instantiate(prefab, actor.transform);
             try
             {
                 yield return null;
