@@ -30,6 +30,37 @@ namespace SmallArena.Tools
                 File.WriteAllLines(path, File.ReadAllLines(path).Select(line => line.TrimEnd()), new UTF8Encoding(false));
             Debug.Log("Expressive combat assets saved; existing prefab GUIDs and UI retained.");
         }
+        internal static void BuildPlushExpression(Transform face, Material ink, Material blush)
+        {
+            var crosses = new GameObject("DeathEyes");
+            crosses.transform.SetParent(face, false);
+            for (var i = 0; i < 2; i++)
+            {
+                var eye = face.Find("Eye" + i);
+                for (var sign = -1; sign <= 1; sign += 2)
+                {
+                    var stroke = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    Object.DestroyImmediate(stroke.GetComponent<Collider>());
+                    stroke.name = "Cross" + i + (sign < 0 ? "A" : "B");
+                    stroke.transform.SetParent(crosses.transform, false);
+                    stroke.transform.localPosition = eye.localPosition + eye.localRotation * Vector3.forward * .01f;
+                    stroke.transform.localRotation = eye.localRotation * Quaternion.Euler(0, 0, 45 * sign);
+                    stroke.transform.localScale = new Vector3(.042f, .21f, .038f);
+                    stroke.GetComponent<Renderer>().sharedMaterial = ink;
+                }
+            }
+            crosses.SetActive(false);
+            var tongue = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Object.DestroyImmediate(tongue.GetComponent<Collider>());
+            tongue.name = "Tongue";
+            tongue.transform.SetParent(face, false);
+            tongue.transform.localPosition = new Vector3(.044f, .11f, .547f);
+            tongue.transform.localRotation = Quaternion.Euler(8, 0, 14);
+            tongue.transform.localScale = new Vector3(.079f, .125f, .042f);
+            tongue.GetComponent<Renderer>().sharedMaterial = blush;
+            tongue.SetActive(false);
+        }
+
         private static void ConfigureBot(GameObject bot)
         {
             var capsule = bot.GetComponent<CapsuleCollider>();
