@@ -13,6 +13,8 @@ namespace SmallArena.Networking
         private const float BottomInset = 0.45f;
         private Mesh generatedMesh;
 #if !UNITY_SERVER
+        public const string IslandTemplateResourcePath = "Environment/ArenaTerrainIslandTemplate";
+        public const string CliffTemplateResourcePath = "Environment/ArenaTerrainCliffTemplate";
         private const int IslandTexSize = 128;
         private const int DetailTexSize = 128;
         private const int CliffTexSize = 128;
@@ -224,7 +226,9 @@ namespace SmallArena.Networking
         private void ApplyVisuals()
         {
             if (!TryGetComponent<MeshRenderer>(out var meshRenderer)) return;
-            var template = meshRenderer.sharedMaterial;
+            var fallbackTemplate = meshRenderer.sharedMaterial;
+            var islandTemplate = Resources.Load<Material>(IslandTemplateResourcePath) ?? fallbackTemplate;
+            var cliffTemplate = Resources.Load<Material>(CliffTemplateResourcePath) ?? fallbackTemplate;
 
             detailAlbedoTexture = CreateMicroDetailAlbedoTexture();
             detailNormalTexture = CreateMicroDetailNormalTexture();
@@ -250,19 +254,19 @@ namespace SmallArena.Networking
             {
                 var theme = islandThemes[i];
                 islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
-                var mat = CloneUrpMaterial(template, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
-                ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 0.36f, normalScale: 0.42f);
+                var mat = CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
+                ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
                 islandMaterials[i] = mat;
                 allMaterials[i] = mat;
             }
 
-            cliffMaterial = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.66f, 0.62f, 0.56f, 1f), 0.10f, cliffTexture);
+            cliffMaterial = CloneUrpMaterial(cliffTemplate, "ArenaCliffSurface", new Color(0.66f, 0.62f, 0.56f, 1f), 0.10f, cliffTexture);
             ConfigureNormalMap(cliffMaterial, cliffNormalTexture, bumpScale: 0.78f);
             allMaterials[islandThemes.Length] = cliffMaterial;
 
-            tuftMaterial = CloneUrpMaterial(template, "ArenaGrassTufts", new Color(0.36f, 0.72f, 0.28f, 1f), 0.12f, null);
-            rimRockMaterial = CloneUrpMaterial(template, "ArenaRimPebbles", new Color(0.72f, 0.68f, 0.60f, 1f), 0.14f, null);
-            flowerMaterial = CloneUrpMaterial(template, "ArenaMeadowFlowers", new Color(1.00f, 0.94f, 0.68f, 1f), 0.22f, null);
+            tuftMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaGrassTufts", new Color(0.36f, 0.72f, 0.28f, 1f), 0.12f, null);
+            rimRockMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaRimPebbles", new Color(0.72f, 0.68f, 0.60f, 1f), 0.14f, null);
+            flowerMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaMeadowFlowers", new Color(1.00f, 0.94f, 0.68f, 1f), 0.22f, null);
             meshRenderer.sharedMaterials = allMaterials;
 
             tuftsMesh = BuildGrassTuftsMesh();

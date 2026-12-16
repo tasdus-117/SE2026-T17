@@ -838,6 +838,7 @@
                      "SmallArena.Tests.PlayMode.M6AuthMenuRedesignTests.AuthMenu_Teardown_ReleasesOwnedResources",
                      "SmallArena.Tests.PlayMode.M6Env02ArtRevisionTests.HeadlessMode_SpawnsZeroVisualsAndLeavesRenderSettingsUntouched",
                      "SmallArena.Tests.PlayMode.M6Env02ArtRevisionTests.RenderSettingsIncludingSun_RestoresCleanlyOnUnloadAndSceneTransition",
+                     "SmallArena.Tests.PlayMode.M6Env02ArtRevisionTests.TerrainTemplateMaterials_ExistInResourcesWithUrpLitKeywords_AndPreserveSharedTemplates",
                      "SmallArena.Tests.PlayMode.M6Env02ArtRevisionTests.UpgradedBeanPrefab_HasSculptedHierarchyAccessories_AndZeroPhysics",
                      "SmallArena.Tests.PlayMode.M6Env02ArtRevisionTests.UpgradedFiveIslands_HaveDistinctBiomeMapsNormalMapsAndZeroColliderRimDecor",
                      "SmallArena.Tests.PlayMode.M6Env02ArtRevisionTests.UpgradedSubsystems_SpawnWithValidCustomShadersAndPalette",

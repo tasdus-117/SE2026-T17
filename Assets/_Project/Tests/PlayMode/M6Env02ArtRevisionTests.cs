@@ -339,6 +339,48 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(rimDecor.GetComponentsInChildren<Collider>(true), Is.Empty);
             Assert.That(rimDecor.GetComponent<MeshFilter>().sharedMesh.subMeshCount, Is.EqualTo(2));
         }
+
+        [UnityTest]
+        public IEnumerator TerrainTemplateMaterials_ExistInResourcesWithUrpLitKeywords_AndPreserveSharedTemplates()
+        {
+            var islandTemplate = Resources.Load<Material>(SmallArena.Networking.ArenaTerrainSurface.IslandTemplateResourcePath);
+            var cliffTemplate = Resources.Load<Material>(SmallArena.Networking.ArenaTerrainSurface.CliffTemplateResourcePath);
+
+            Assert.That(islandTemplate, Is.Not.Null, "ArenaTerrainIslandTemplate.mat must exist in Resources/Environment for standalone builds.");
+            Assert.That(cliffTemplate, Is.Not.Null, "ArenaTerrainCliffTemplate.mat must exist in Resources/Environment for standalone builds.");
+
+            Assert.That(islandTemplate.shader, Is.Not.Null);
+            Assert.That(islandTemplate.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(islandTemplate.IsKeywordEnabled("_DETAIL_MULX2"), Is.True, "Island template must serialize _DETAIL_MULX2 so standalone builds keep detail variants.");
+            Assert.That(islandTemplate.GetTexture("_DetailAlbedoMap"), Is.Not.Null);
+            Assert.That(islandTemplate.GetTexture("_DetailNormalMap"), Is.Not.Null);
+            Assert.That(islandTemplate.GetFloat("_DetailAlbedoMapScale"), Is.EqualTo(1f).Within(0.001f));
+
+            Assert.That(cliffTemplate.shader, Is.Not.Null);
+            Assert.That(cliffTemplate.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(cliffTemplate.IsKeywordEnabled("_NORMALMAP"), Is.True, "Cliff template must serialize _NORMALMAP so standalone builds keep normal-map variants.");
+            Assert.That(cliffTemplate.GetTexture("_BumpMap"), Is.Not.Null);
+
+            var islandDetailBefore = islandTemplate.GetTexture("_DetailAlbedoMap");
+            var cliffBumpBefore = cliffTemplate.GetTexture("_BumpMap");
+
+            yield return LoadArena();
+
+            var arenaGeometry = loadedArena.GetRootGameObjects().Single(o => o.name == "ArenaGeometry");
+            var floorRenderer = arenaGeometry.transform.Find("Floor").GetComponent<MeshRenderer>();
+            for (var i = 0; i < 5; i++)
+            {
+                var mat = floorRenderer.sharedMaterials[i];
+                Assert.That(mat, Is.Not.SameAs(islandTemplate), "Runtime island material must clone template rather than mutate shared asset.");
+                Assert.That(mat.IsKeywordEnabled("_DETAIL_MULX2"), Is.True);
+            }
+            var cliffMat = floorRenderer.sharedMaterials[5];
+            Assert.That(cliffMat, Is.Not.SameAs(cliffTemplate), "Runtime cliff material must clone template rather than mutate shared asset.");
+            Assert.That(cliffMat.IsKeywordEnabled("_NORMALMAP"), Is.True);
+
+            Assert.That(islandTemplate.GetTexture("_DetailAlbedoMap"), Is.SameAs(islandDetailBefore));
+            Assert.That(cliffTemplate.GetTexture("_BumpMap"), Is.SameAs(cliffBumpBefore));
+        }
     }
 }
 #endif
