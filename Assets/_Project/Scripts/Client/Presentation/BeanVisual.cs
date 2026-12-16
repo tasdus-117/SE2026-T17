@@ -33,6 +33,7 @@ namespace SmallArena.Client.Presentation
         private IOfflineSlotSource slotSource;
         private CharacterController observedController;
         private IHealthSource offlineHealth;
+        private PlayerController offlinePlayer;
         private Vector3 previous, velocity;
         private Vector3 fixedPosition, fixedVelocity;
         private double observedFixedTime;
@@ -93,6 +94,7 @@ namespace SmallArena.Client.Presentation
             combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
             slotSource = actor.GetComponent<IOfflineSlotSource>();
             offlineHealth = actor.GetComponent<IHealthSource>();
+            offlinePlayer = actor.GetComponent<PlayerController>();
             rootPose = new RestPose(transform);
             facing = desiredFacing = actor == transform ? transform.rotation : Quaternion.LookRotation(actor.forward);
             limbPoses = new RestPose[limbs.Length];
@@ -130,6 +132,7 @@ namespace SmallArena.Client.Presentation
                 combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
                 slotSource = actor.GetComponent<IOfflineSlotSource>();
                 offlineHealth = actor.GetComponent<IHealthSource>(); motionSource = actor.GetComponent<ICombatMotionSource>();
+                offlinePlayer = actor.GetComponent<PlayerController>();
             }
             if (combatSource != null) combatSource.AttackExecuted += ObserveAction;
             if (offlineHealth != null) { observedHp = offlineHealth.CurrentHealth; offlineHealth.OnHealthChanged += ObserveHealth; }
@@ -140,9 +143,11 @@ namespace SmallArena.Client.Presentation
 #if !UNITY_SERVER
             if (actor == null) actor = transform.parent != null ? transform.parent : transform;
             if (combatSource != null) combatSource.AttackExecuted -= ObserveAction;
+            health = actor.GetComponent<NetworkHealth>();
             combat = actor.GetComponent<NetworkCombat>();
             combatSource = combat != null ? (ICombatPresentationSource)combat : actor.GetComponent<ICombatPresentationSource>();
             slotSource = actor.GetComponent<IOfflineSlotSource>();
+            offlinePlayer = actor.GetComponent<PlayerController>();
             motionSource = actor.GetComponent<ICombatMotionSource>();
             if (combatSource != null)
             {
@@ -221,10 +226,11 @@ namespace SmallArena.Client.Presentation
             velocity = Vector3.Lerp(velocity, Vector3.ClampMagnitude(observedVelocity, 12), 1 - Mathf.Exp(-dt * 12));
             var observedMove = new Vector3(observedVelocity.x, 0, observedVelocity.z);
             moving = observedMove.sqrMagnitude > (moving ? .08f * .08f : .18f * .18f);
+            var offlineHuman = health == null && offlinePlayer != null && offlinePlayer.isActiveAndEnabled;
             if (networked && combat != null) desiredFacing = Quaternion.LookRotation(PoseDirection);
-            else if (combatSource != null && combatSource.AttackPoseActive) desiredFacing = Quaternion.LookRotation(actor.forward);
+            else if (offlineHuman || combatSource != null && combatSource.AttackPoseActive) desiredFacing = ActorHorizontalFacing();
             else if (moving) desiredFacing = Quaternion.LookRotation(observedMove);
-            facing = networked ? desiredFacing : Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
+            facing = networked || offlineHuman ? desiredFacing : Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
             var localVelocity = Quaternion.Inverse(facing) * velocity;
             // Replica controllers are disabled. Probe only the replicated Environment geometry.
             // A 1cm contact margin covers the exact 8cm controller skin/float boundary on replicas.
@@ -330,7 +336,10 @@ namespace SmallArena.Client.Presentation
             if (muzzleFlash != null) muzzleFlash.SetActive(false);
             previous = actor.position; velocity = Vector3.zero; stride = idlePhase = walkWeight = airWeight = 0;
             fixedPosition = actor.position; fixedVelocity = Vector3.zero; observedFixedTime = Time.fixedTimeAsDouble;
-            desiredFacing = facing;
+            if (health == null && offlinePlayer != null && offlinePlayer.isActiveAndEnabled)
+                facing = desiredFacing = ActorHorizontalFacing();
+            else
+                desiredFacing = facing;
             moving = false;
             motionReady = grounded = landingArmed = false; airTime = landingTime = 0;
             if (health != null) { observedLife = health.LifeId; observedSession = health.SessionId; }
@@ -349,6 +358,11 @@ namespace SmallArena.Client.Presentation
             if (gun != null) gun.SetActive(false);
             if (broom != null) broom.SetActive(false);
             SetSlapHandsActive(false);
+        }
+        private Quaternion ActorHorizontalFacing()
+        {
+            var forward = new Vector3(actor.forward.x, 0, actor.forward.z);
+            return Quaternion.LookRotation(forward.sqrMagnitude > .000001f ? forward : Vector3.forward);
         }
         private void OnDestroy() { if (propMaterial != null) Destroy(propMaterial); }
     }

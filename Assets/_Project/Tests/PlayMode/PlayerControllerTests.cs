@@ -63,6 +63,8 @@ namespace SmallArena.Tests.PlayMode
             yield return WaitForGround();
             var keys = new[] { new[] { Key.W }, new[] { Key.S }, new[] { Key.A }, new[] { Key.D }, new[] { Key.W, Key.D } };
             var directions = new[] { Vector3.forward, Vector3.back, Vector3.left, Vector3.right, new Vector3(1f, 0f, 1f).normalized };
+            var visual = player.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            Assert.That(visual, Is.Not.Null);
             for (var index = 0; index < keys.Length; index++)
             {
                 SetKeys(keys[index]);
@@ -79,6 +81,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(Vector3.Distance(displacement, directions[index] * (5f * elapsed)), Is.LessThan(0.025f));
                 Assert.That(displacement.magnitude / elapsed, Is.LessThanOrEqualTo(5.05f));
                 Assert.That(Vector3.Distance(player.transform.forward, directions[index]), Is.LessThan(0.0001f));
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), directions[index]), Is.LessThan(0.1f));
             }
             SetKeys();
         }
@@ -89,6 +92,8 @@ namespace SmallArena.Tests.PlayMode
             var cameraOwner = new GameObject("movement camera", typeof(Camera));
             cameraOwner.tag = "MainCamera";
             cameraOwner.transform.rotation = Quaternion.Euler(55, 90, 0);
+            var visual = player.GetComponentInChildren<SmallArena.Client.Presentation.BeanVisual>();
+            Assert.That(visual, Is.Not.Null);
             try
             {
                 yield return WaitForGround();
@@ -100,13 +105,17 @@ namespace SmallArena.Tests.PlayMode
                 displacement.y = 0;
                 Assert.That(Vector3.Distance(displacement, new Vector3(1, 0, -1).normalized * 5 * elapsed), Is.LessThan(.025f));
                 Assert.That(Vector3.Dot(player.transform.forward, Vector3.right), Is.GreaterThan(.999f));
-                foreach (var key in new[] { Key.None, Key.S, Key.A, Key.D })
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), Vector3.right), Is.LessThan(.1f));
+                foreach (var (key, yaw) in new[] { (Key.None, -35f), (Key.S, -35f), (Key.A, 145f), (Key.D, -120f) })
                 {
                     if (key == Key.None) SetKeys(); else SetKeys(key);
-                    cameraOwner.transform.rotation = Quaternion.Euler(45, -35, 0);
-                    yield return null;
-                    Assert.That(Vector3.Angle(player.transform.forward, Quaternion.Euler(0, -35, 0) * Vector3.forward), Is.LessThan(.01f));
+                    cameraOwner.transform.rotation = Quaternion.Euler(45, yaw, 0);
+                    var expectedForward = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                    for (var frame = 0; frame < 10; frame++) yield return null;
+                    Assert.That(Vector3.Angle(player.transform.forward, expectedForward), Is.LessThan(.01f), "Root heading for " + key);
+                    Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), expectedForward), Is.LessThan(.1f), "Visual heading for " + key);
                 }
+                SetKeys();
             }
             finally { Object.DestroyImmediate(cameraOwner); }
         }
