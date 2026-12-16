@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 256" width="1280" height="256">
+  <g id="Mint" transform="translate(0,0)">
+    <ellipse cx="128" cy="224" rx="62" ry="14" fill="#253D60" opacity="0.12"/>
+    <ellipse cx="56" cy="152" rx="15" ry="21" fill="#ACE0B0" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="200" cy="152" rx="15" ry="21" fill="#ACE0B0" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="128" cy="134" rx="69" ry="81" fill="#ACE0B0" fill-opacity="1" stroke="#253D60" stroke-width="6"/>
+    <ellipse cx="102" cy="92" rx="22" ry="13" fill="#FFFFFF" opacity="0.35"/>
+    <ellipse cx="92" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="164" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="103" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="99.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <ellipse cx="153" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="149.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <path d="M 116 132 Q 128 148 140 132" fill="none" stroke="#253D60" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+  <g id="Peach" transform="translate(256,0)">
+    <ellipse cx="128" cy="224" rx="62" ry="14" fill="#253D60" opacity="0.12"/>
+    <ellipse cx="56" cy="152" rx="15" ry="21" fill="#FFAF9E" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="200" cy="152" rx="15" ry="21" fill="#FFAF9E" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="128" cy="134" rx="69" ry="81" fill="#FFAF9E" fill-opacity="1" stroke="#253D60" stroke-width="6"/>
+    <ellipse cx="102" cy="92" rx="22" ry="13" fill="#FFFFFF" opacity="0.35"/>
+    <ellipse cx="92" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="164" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="103" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="99.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <ellipse cx="153" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="149.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <path d="M 116 132 Q 128 148 140 132" fill="none" stroke="#253D60" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+  <g id="Cream" transform="translate(512,0)">
+    <ellipse cx="128" cy="224" rx="62" ry="14" fill="#253D60" opacity="0.12"/>
+    <ellipse cx="56" cy="152" rx="15" ry="21" fill="#FFE4A0" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="200" cy="152" rx="15" ry="21" fill="#FFE4A0" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="128" cy="134" rx="69" ry="81" fill="#FFE4A0" fill-opacity="1" stroke="#253D60" stroke-width="6"/>
+    <ellipse cx="102" cy="92" rx="22" ry="13" fill="#FFFFFF" opacity="0.35"/>
+    <ellipse cx="92" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="164" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="103" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="99.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <ellipse cx="153" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="149.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <path d="M 116 132 Q 128 148 140 132" fill="none" stroke="#253D60" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+  <g id="Lavender" transform="translate(768,0)">
+    <ellipse cx="128" cy="224" rx="62" ry="14" fill="#253D60" opacity="0.12"/>
+    <ellipse cx="56" cy="152" rx="15" ry="21" fill="#C7B2ED" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="200" cy="152" rx="15" ry="21" fill="#C7B2ED" stroke="#253D60" stroke-width="5"/>
+    <ellipse cx="128" cy="134" rx="69" ry="81" fill="#C7B2ED" fill-opacity="1" stroke="#253D60" stroke-width="6"/>
+    <ellipse cx="102" cy="92" rx="22" ry="13" fill="#FFFFFF" opacity="0.35"/>
+    <ellipse cx="92" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="164" cy="134" rx="14" ry="9" fill="#F57A7A" opacity="0.42"/>
+    <ellipse cx="103" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="99.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <ellipse cx="153" cy="114" rx="11" ry="13" fill="#253D60"/><ellipse cx="149.5" cy="109.5" rx="4" ry="4.5" fill="#FFFFFF"/>
+    <path d="M 116 132 Q 128 148 140 132" fill="none" stroke="#253D60" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+  <g id="Empty" transform="translate(1024,0)">
+    <ellipse cx="128" cy="224" rx="62" ry="14" fill="#253D60" opacity="0.12"/>
+    <ellipse cx="128" cy="134" rx="69" ry="81" fill="#E0D5C3" fill-opacity="0.72" stroke="#948C80" stroke-width="6"/>
+    <ellipse cx="102" cy="92" rx="22" ry="13" fill="#FFFFFF" opacity="0.35"/>
+  </g>
+</svg>

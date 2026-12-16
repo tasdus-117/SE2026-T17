@@ -98,6 +98,14 @@ namespace SmallArena.Tools
             EditorSceneManager.SaveScene(scene);
             File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
         }
+        public static void UpgradeLobbyRoom()
+        {
+            const string path = "Assets/_Project/Scenes/MainMenu.unity";
+            var scene = EditorSceneManager.OpenScene(path);
+            Object.FindAnyObjectByType<LobbyRoomView>().ApplyRoomTheme();
+            EditorSceneManager.SaveScene(scene);
+            File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
         private static void ApplySaMenu()
         {
             var controller = Object.FindAnyObjectByType<MainMenuController>();
@@ -458,6 +466,7 @@ namespace SmallArena.Tools
             ButtonAt(view.StartButton, 510, 880, 390, 84);
             ButtonAt(view.LeaveButton, 1446, 880, 390, 84);
             OnlineLobby(view);
+            view.ApplyRoomTheme();
         }
         private static void HudPrefab()
         {

@@ -167,8 +167,10 @@ namespace SmallArena.Tests.PlayMode
         {
             var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
             var screen = hub.GetComponent<MultiplayerHubView>(); var port = new Browser();
-            hub.Bind(port); OpenPanel(); screen.RoomCodeInput.text = "ABC234";
-            screen.JoinCodeButton.onClick.Invoke(); screen.JoinCodeButton.onClick.Invoke();
+            port.Rooms.Add(new RoomListingInfo("ABC234", "Local Party", "Host", 1));
+            hub.Bind(port); OpenPanel();
+            var rowJoin = screen.GetComponentsInChildren<Transform>(true).Single(t => t.name == "Room_ABC234").GetComponentInChildren<UnityEngine.UI.Button>();
+            rowJoin.onClick.Invoke(); rowJoin.onClick.Invoke();
             Assert.That(port.Joins, Is.EqualTo(1)); var callback = port.Pending;
             Assert.That(screen.LanButton.interactable || screen.OnlineButton.interactable, Is.False, "Connection modes must not race an active operation.");
             SelectMode(hub, "SelectOnline"); callback(RoomJoinFailureReason.None);

@@ -13,6 +13,7 @@ namespace SmallArena.Networking
         private readonly Func<double> now;
         private readonly string publicHost;
         private readonly Action<string, ulong> allocationChanged;
+        private readonly Action<string, bool, string> allocationMetadataChanged;
         private DirectoryRegistrationDto desired;
         private string lastJson, armedVerifier;
         private bool registered, busy, stopped;
@@ -22,10 +23,11 @@ namespace SmallArena.Networking
         public int PendingReleaseCount => releases.Count;
         public bool ShutdownPending => stopped && http.Busy;
         public DedicatedRoomDirectoryReporter(DirectoryConnectionOptions options, Func<bool> available, Func<bool> ownerPending,
-            Func<byte[], double, bool> armOwner, Func<double> clock = null, DirectoryExchange exchange = null, Action<string, ulong> allocationChanged = null)
+            Func<byte[], double, bool> armOwner, Func<double> clock = null, DirectoryExchange exchange = null, Action<string, ulong> allocationChanged = null,
+            Action<string, bool, string> allocationMetadataChanged = null)
         {
             http = new DirectoryHttpClient(options.Url, options.Token, exchange); publicHost = options.PublicHost;
-            this.allocationChanged = allocationChanged;
+            this.allocationChanged = allocationChanged; this.allocationMetadataChanged = allocationMetadataChanged;
             this.available = available; this.ownerPending = ownerPending; this.armOwner = armOwner;
             now = clock ?? (() => Time.realtimeSinceStartupAsDouble);
         }
@@ -39,7 +41,8 @@ namespace SmallArena.Networking
             }
             desired = new DirectoryRegistrationDto { roomId = endpoint.RoomInstanceId, roomCode = room.RoomCode, roomName = room.RoomName,
                 host = publicHost, port = endpoint.Port, currentPlayers = room.CurrentPlayers,
-                state = room.Phase == RoomDirectoryPhase.InMatch ? "InProgress" : "WaitingForPlayers", ownerPending = ownerPending() };
+                state = room.Phase == RoomDirectoryPhase.InMatch ? "InProgress" : "WaitingForPlayers",
+                visibility = room.IsPublic ? "public" : "private", ownerPending = ownerPending() };
             if (desired.currentPlayers == 0 && !desired.ownerPending && !available()) desired.state = "Starting";
             var json = JsonUtility.ToJson(desired);
             if (json != lastJson) { lastJson = json; next = 0; }
@@ -67,6 +70,8 @@ namespace SmallArena.Networking
                     if (desired?.roomId != id) return;
                     allocationChanged?.Invoke(id, assignment?.allocationGeneration ?? 0);
                     if (assignment?.allocated != true) return;
+                    var isPublic = !string.Equals(assignment.visibility, "private", StringComparison.OrdinalIgnoreCase);
+                    allocationMetadataChanged?.Invoke(id, isPublic, assignment.roomName);
                     var seconds = Math.Min(60, (assignment.leaseExpiresAtUtc - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) / 1000.0 - 2);
                     if (seconds <= 0 || assignment.ownerKeyVerifier == null || assignment.ownerKeyVerifier.Length != 64) return;
                     if (armedVerifier != assignment.ownerKeyVerifier)

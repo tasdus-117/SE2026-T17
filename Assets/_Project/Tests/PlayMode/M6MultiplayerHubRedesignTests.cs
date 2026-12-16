@@ -135,6 +135,14 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(view.SignInButton.gameObject.activeInHierarchy, Is.True);
             Assert.That(view.DirectConnect.Open.interactable, Is.True);
             view.LanButton.onClick.Invoke();
+            Assert.That(view.RoomCodeInput.gameObject.activeInHierarchy || view.JoinCodeButton.gameObject.activeInHierarchy, Is.False);
+            view.HostButton.onClick.Invoke();
+            Assert.That(view.HostRoom.IsOpen, Is.True);
+            view.HostRoom.Create.onClick.Invoke(); view.HostRoom.Create.onClick.Invoke(); Assert.That(browser.Creates, Is.EqualTo(1));
+            hub.ReportConnectionState(false, "Create cancelled");
+            view.HostRoom.Cancel.onClick.Invoke();
+            authorized = true; hub.SelectOnline();
+            Assert.That(view.RoomCodeInput.gameObject.activeInHierarchy && view.JoinCodeButton.gameObject.activeInHierarchy, Is.True);
             view.RoomCodeInput.text = "O0I1XX"; view.JoinCodeButton.onClick.Invoke();
             Assert.That(browser.Joins, Is.Zero); Assert.That(view.StatusText, Does.Contain("valid 6-character"));
             view.RoomCodeInput.text = "abc234"; Assert.That(view.RoomCodeInput.text, Is.EqualTo("ABC234"));
@@ -143,9 +151,6 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(view.JoinCodeButton.interactable, Is.False);
             browser.Pending(RoomJoinFailureReason.RoomNotFound);
             Assert.That(view.StatusText, Does.Contain("Room not found")); Assert.That(view.JoinCodeButton.interactable, Is.True);
-            view.HostButton.onClick.Invoke(); view.HostButton.onClick.Invoke(); Assert.That(browser.Creates, Is.EqualTo(1));
-            hub.ReportConnectionState(false, "Create cancelled");
-            authorized = true; hub.SelectOnline();
             view.DirectConnect.Open.onClick.Invoke();
             Assert.That(view.DirectConnect.Host.textComponent.color, Is.EqualTo(PartyUiTheme.DeepOcean));
             Assert.That(view.DirectConnect.Host.caretColor, Is.EqualTo(PartyUiTheme.DeepOcean));
@@ -165,7 +170,7 @@ namespace SmallArena.Tests.PlayMode
             browser.Rooms.Add(new RoomListingInfo("GHJ789", "In match", "Host C", 2, RoomDirectoryPhase.InMatch));
             browser.Rooms.Add(new RoomListingInfo("KLM234", "Private", "Host D", 1, isPublic: false));
             Open(); yield return null; Canvas.ForceUpdateCanvases();
-            Assert.That(view.RowCount, Is.EqualTo(3)); Assert.That(Text("PublicRoomCount").text, Is.EqualTo("3 PUBLIC ROOMS"));
+            Assert.That(view.RowCount, Is.EqualTo(3)); Assert.That(Text("PublicRoomCount").text, Is.EqualTo("3 LAN ROOMS"));
             Assert.That(panel.GetComponentsInChildren<Transform>(true).Any(t => t.name == "Room_KLM234"), Is.False);
             var first = Row("ABC234"); var join = first.GetComponentInChildren<UnityEngine.UI.Button>();
             Assert.That(first.Find("Details").GetComponent<TMP_Text>().richText, Is.False);
@@ -298,6 +303,7 @@ namespace SmallArena.Tests.PlayMode
                 var bounds = new List<Rect>();
                 foreach (var button in new[] { view.HostButton, view.JoinCodeButton, view.RefreshButton, view.LanButton, view.OnlineButton, view.DirectConnect.Open, lobby.BackButton })
                 {
+                    if (!button.gameObject.activeInHierarchy) continue;
                     var corners = new Vector3[4]; button.GetComponent<RectTransform>().GetWorldCorners(corners);
                     var bottom = camera.WorldToScreenPoint(corners[0]); var top = camera.WorldToScreenPoint(corners[2]);
                     Assert.That(bottom.x, Is.GreaterThanOrEqualTo(-1), button.name); Assert.That(top.x, Is.LessThanOrEqualTo(width + 1), button.name);

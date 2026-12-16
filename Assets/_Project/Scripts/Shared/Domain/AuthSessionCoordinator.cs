@@ -26,6 +26,7 @@ namespace SmallArena.Domain
         private static string MessageFor(int status, string code)
         {
             if (status == 401) return "Session expired or credentials invalid. Please sign in.";
+            if (code == "room_code_required") return "Private room requires the correct room code. Check the code and try again.";
             if (code == "no_available_rooms") return "No dedicated rooms available. Try Create Room again later.";
             if (code == "active_room_quota") return "A room or reservation is already active. Leave the room or wait up to 30s before retrying.";
             if (code == "username_unavailable") return "Username is already in use.";
@@ -45,7 +46,9 @@ namespace SmallArena.Domain
     [Serializable] public sealed class DisplayNameRequest { public string displayName; }
     [Serializable] public sealed class DisplayNameResponse { public string userId, username, displayName; }
     [Serializable] public sealed class AuthErrorDto { public string error, code; }
-    [Serializable] public sealed class DirectoryProtocolRequest { public int protocolVersion = 5; }
+    [Serializable] public class DirectoryProtocolRequest { public int protocolVersion = 5; }
+    [Serializable] public sealed class DirectoryAllocateRequest : DirectoryProtocolRequest { public string visibility = "public"; public string roomName = ""; }
+    [Serializable] public sealed class DirectoryTicketRequest : DirectoryProtocolRequest { public string roomCode; }
     [Serializable] public sealed class DirectoryTicketDto { public string ticket; public int expiresInSeconds; public ulong allocationGeneration; public DirectoryRoomDto room; }
 
     /// <summary>Pure-C# session/request policy; engine adapters supply HTTP and JSON. No credential persistence.</summary>

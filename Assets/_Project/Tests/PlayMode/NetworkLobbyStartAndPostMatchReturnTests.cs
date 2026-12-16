@@ -23,6 +23,7 @@ namespace SmallArena.Tests.PlayMode
         {
             OpenPanel(); manager.ClientDisplayName = () => "LAN Hero";
             view.HostButton.onClick.Invoke();
+            Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             Assert.That(view.SlotName(0), Does.Contain("LAN Hero (Host)").And.Not.Contain("Player 1"));
             transport.ConnectResumeVirtual(2); transport.Pump();
@@ -51,28 +52,28 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator ReadyPalette_FollowsServerReadinessLeaderAndMemberCount()
         {
             yield return Host();
-            var waiting = view.StartButton.colors;
+            var waiting = view.StartButton.colors.disabledColor;
             Assert.That(view.StartButton.interactable, Is.False);
             Connect(2); yield return Until(() => server.Room.Count == 2);
             ReadyRemote(2, true); view.ReadyButton.onClick.Invoke();
             yield return Until(() => view.StartButton.interactable);
             var ready = view.StartButton.colors;
-            Assert.That(ready.normalColor, Is.EqualTo(PocketArenaStyle.Accent));
-            Assert.That(ready.normalColor, Is.Not.EqualTo(waiting.normalColor));
-            Assert.That(ready.highlightedColor, Is.Not.EqualTo(waiting.highlightedColor));
-            Assert.That(ready.pressedColor, Is.Not.EqualTo(waiting.pressedColor));
-            Assert.That(ready.selectedColor, Is.Not.EqualTo(waiting.selectedColor));
-            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PocketArenaStyle.Ink));
+            Assert.That(ready.normalColor, Is.EqualTo(PartyUiTheme.MeadowGreen));
+            Assert.That(ready.normalColor, Is.Not.EqualTo(waiting));
+            Assert.That(ready.highlightedColor, Is.Not.EqualTo(waiting));
+            Assert.That(ready.pressedColor, Is.Not.EqualTo(waiting));
+            Assert.That(ready.selectedColor, Is.Not.EqualTo(waiting));
+            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PartyUiTheme.SurfaceHighlight));
             var guest = manager.CurrentRoom; guest.LocalConnectionId = 2;
             view.Render(guest, false, "");
             Assert.That(view.StartButton.gameObject.activeSelf || view.StartButton.interactable, Is.False);
-            Assert.That(view.StartButton.colors.normalColor, Is.EqualTo(waiting.normalColor));
+            Assert.That(view.StartButton.colors.disabledColor, Is.EqualTo(waiting));
             view.Render(manager.CurrentRoom, false, "");
             transport.DisconnectVirtual(2);
             yield return Until(() => manager.CurrentRoom.Members.Length == 1);
             Assert.That(view.StartButton.interactable, Is.False);
-            Assert.That(view.StartButton.colors.normalColor, Is.EqualTo(waiting.normalColor));
-            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PocketArenaStyle.Muted));
+            Assert.That(view.StartButton.colors.disabledColor, Is.EqualTo(waiting));
+            Assert.That(view.StartButton.GetComponentInChildren<TMP_Text>().color, Is.EqualTo(PartyUiTheme.DisabledText));
         }
 
         [UnityTest]
@@ -207,9 +208,9 @@ namespace SmallArena.Tests.PlayMode
             {
                 Assert.That(returned.ErrorMessage, Does.Contain("Connection lost"));
                 var card = returned.GetComponentsInChildren<UnityEngine.UI.Image>(true).Single(i => i.name == "ErrorCard");
-                Assert.That(card.color, Is.EqualTo(PocketArenaStyle.Surface));
-                Assert.That(card.GetComponent<UnityEngine.UI.Outline>().effectColor, Is.EqualTo(PocketArenaStyle.Border));
-                Assert.That(returned.DismissErrorButton.colors.normalColor, Is.EqualTo(PocketArenaStyle.Accent));
+                Assert.That(card.color, Is.EqualTo(PartyUiTheme.WarmCream));
+                Assert.That(card.GetComponent<UnityEngine.UI.Outline>().effectColor, Is.EqualTo(PartyUiTheme.SoftCoral));
+                Assert.That(returned.DismissErrorButton.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
             }
             manager = (ArenaNetworkManager)NetworkManager.singleton;
         }

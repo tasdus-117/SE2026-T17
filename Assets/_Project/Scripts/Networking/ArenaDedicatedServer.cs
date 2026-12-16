@@ -34,7 +34,8 @@ namespace SmallArena.Networking
             dedicatedClosingNotified = false;
             portTransport.Port = options.Port;
             maxConnections = options.MaxPlayers;
-            hostedRoomName = options.RoomName; assignedRoomCode = options.RoomCode;
+            defaultDedicatedRoomName = hostedRoomName = CurrentRoomName = options.RoomName;
+            assignedRoomCode = options.RoomCode; IsRoomPublic = true;
             offlineScene = "";
             onlineScene = arenaScenePath;
             autoCreatePlayer = false;

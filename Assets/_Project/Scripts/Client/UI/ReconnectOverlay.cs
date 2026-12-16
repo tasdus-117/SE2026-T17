@@ -48,23 +48,22 @@ namespace SmallArena.Client.UI
             PocketArenaStyle.Scale(canvas.GetComponent<CanvasScaler>());
             var dimmer = new GameObject("Input blocker", typeof(RectTransform), typeof(Image)); dimmer.transform.SetParent(canvas.transform, false);
             var dimmerRect = dimmer.GetComponent<RectTransform>(); dimmerRect.anchorMin = Vector2.zero; dimmerRect.anchorMax = Vector2.one; dimmerRect.offsetMin = dimmerRect.offsetMax = Vector2.zero;
-            dimmer.GetComponent<Image>().color = new Color(0.04f, 0.07f, 0.11f, 0.90f);
+            dimmer.GetComponent<Image>().color = new Color(37f / 255f, 61f / 255f, 96f / 255f, 0.72f);
             var panel = new GameObject("Reconnect", typeof(RectTransform), typeof(Image)); panel.transform.SetParent(canvas.transform, false);
             panel.GetComponent<RectTransform>().sizeDelta = new Vector2(920, 420);
-            var panelImg = panel.GetComponent<Image>();
-            panelImg.color = PocketArenaStyle.Surface;
-            panelImg.sprite = PocketArenaStyle.Angular; panelImg.type = Image.Type.Sliced;
-            PocketArenaStyle.EnsureBorder(panel, PocketArenaStyle.Border);
+            PartyUiTheme.StyleCard(panel.GetComponent<Image>(), PartyUiTheme.WarmCream);
             var bar = new GameObject("AccentBar", typeof(RectTransform), typeof(Image)); bar.transform.SetParent(panel.transform, false);
-            var barRect = bar.GetComponent<RectTransform>(); barRect.anchorMin = new Vector2(0, 1); barRect.anchorMax = Vector2.one; barRect.pivot = new Vector2(.5f, 1); barRect.sizeDelta = new Vector2(0, 4);
-            bar.GetComponent<Image>().color = PocketArenaStyle.Accent; bar.GetComponent<Image>().raycastTarget = false;
+            var barRect = bar.GetComponent<RectTransform>(); barRect.anchorMin = new Vector2(0.04f, 1); barRect.anchorMax = new Vector2(0.96f, 1); barRect.pivot = new Vector2(.5f, 1); barRect.sizeDelta = new Vector2(0, 6);
+            bar.GetComponent<Image>().color = PartyUiTheme.GoldenAmber; bar.GetComponent<Image>().raycastTarget = false;
             status = Label(panel.transform, "Status", new Vector2(0, 62), new Vector2(840, 190));
             retry = Action(panel.transform, "Retry Now", new Vector2(-195, -115));
-            PocketArenaStyle.SaButton(retry, true);
-            retry.GetComponentInChildren<TMP_Text>(true).color = PocketArenaStyle.Ink;
+            PartyUiTheme.StylePrimaryButton(retry, "RETRY NOW", 24f);
+            CenterLabel(retry, PartyUiTheme.DeepOcean);
             retry.onClick.AddListener(manager.RetryReconnectNow);
             var leave = Action(panel.transform, "Leave Match", new Vector2(195, -115));
-            PocketArenaStyle.CancelButton(leave);
+            PartyUiTheme.StyleNeutralButton(leave, "LEAVE MATCH", 23f);
+            PartyUiTheme.EnsureOutline(leave.gameObject, PartyUiTheme.SoftCoral, new Vector2(1.5f, -1.5f));
+            CenterLabel(leave, PartyUiTheme.DeepOcean);
             leave.onClick.AddListener(manager.CancelReconnect);
             canvas.AddComponent<ModalFocus>();
         }
@@ -72,7 +71,7 @@ namespace SmallArena.Client.UI
         {
             var obj = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)); obj.transform.SetParent(parent, false);
             var rect = obj.GetComponent<RectTransform>(); rect.anchoredPosition = position; rect.sizeDelta = size;
-            var text = obj.GetComponent<TextMeshProUGUI>(); text.fontSize = 28; text.fontStyle = FontStyles.Bold; text.color = PocketArenaStyle.Text; text.alignment = TextAlignmentOptions.Center; text.raycastTarget = false;
+            var text = obj.GetComponent<TextMeshProUGUI>(); text.fontSize = 28; text.fontStyle = FontStyles.Bold; text.color = PartyUiTheme.DeepOcean; text.alignment = TextAlignmentOptions.Center; text.raycastTarget = false;
             return text;
         }
         private static Button Action(Transform parent, string title, Vector2 position)
@@ -80,7 +79,15 @@ namespace SmallArena.Client.UI
             var obj = new GameObject(title, typeof(RectTransform), typeof(Image), typeof(Button)); obj.transform.SetParent(parent, false);
             var rect = obj.GetComponent<RectTransform>(); rect.anchoredPosition = position; rect.sizeDelta = new Vector2(340, 76);
             Label(obj.transform, title, Vector2.zero, rect.sizeDelta).text = title;
-            var button = obj.GetComponent<Button>(); PocketArenaStyle.SaButton(button, false); return button;
+            var button = obj.GetComponent<Button>();
+            (button.GetComponent<SaRoomCard>() ?? button.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
+            return button;
+        }
+        private static void CenterLabel(Button button, Color color)
+        {
+            var label = button.GetComponentInChildren<TMP_Text>(true);
+            if (label == null) return;
+            label.alignment = TextAlignmentOptions.Center; label.margin = Vector4.zero; label.color = color;
         }
         private void OnDisable()
         {

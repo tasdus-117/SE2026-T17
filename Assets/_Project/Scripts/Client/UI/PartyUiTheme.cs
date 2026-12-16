@@ -34,10 +34,14 @@ namespace SmallArena.Client.UI
         private static Sprite cardSprite;
         private static Sprite buttonSprite;
         private static Sprite pillSprite;
+        private static Sprite eyeOpenSprite;
+        private static Sprite eyeOffSprite;
 
         public static Sprite CardSprite => cardSprite != null ? cardSprite : (cardSprite = CreateRoundedSprite("PartyCardSprite", 64, 22));
         public static Sprite ButtonSprite => buttonSprite != null ? buttonSprite : (buttonSprite = CreateRoundedSprite("PartyButtonSprite", 48, 14));
         public static Sprite PillSprite => pillSprite != null ? pillSprite : (pillSprite = CreateRoundedSprite("PartyPillSprite", 48, 20));
+        public static Sprite EyeOpenSprite => eyeOpenSprite != null ? eyeOpenSprite : (eyeOpenSprite = CreateEyeSprite("PartyEyeOpenSprite", false));
+        public static Sprite EyeOffSprite => eyeOffSprite != null ? eyeOffSprite : (eyeOffSprite = CreateEyeSprite("PartyEyeOffSprite", true));
 
         private static Sprite CreateRoundedSprite(string name, int size, int radius)
         {
@@ -64,6 +68,61 @@ namespace SmallArena.Client.UI
             var border = radius + 2;
             var sprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0,
                 SpriteMeshType.FullRect, new Vector4(border, border, border, border));
+            sprite.name = name;
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            return sprite;
+        }
+
+        private static Sprite CreateEyeSprite(string name, bool slashed)
+        {
+            const int size = 48;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = name,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            var pixels = new Color[size * size];
+            for (var py = 0; py < size; py++)
+            {
+                var y = (py + 0.5f) / size * 2f - 1f;
+                for (var px = 0; px < size; px++)
+                {
+                    var x = (px + 0.5f) / size * 2f - 1f;
+                    var alpha = 0f;
+                    // Almond outline: upper & lower parabolic arcs from x in [-0.76, 0.76]
+                    var ax = Mathf.Abs(x);
+                    if (ax <= 0.80f)
+                    {
+                        var arc = 0.44f * Mathf.Max(0f, 1f - (x / 0.76f) * (x / 0.76f));
+                        var dOutline = Mathf.Abs(Mathf.Abs(y) - arc);
+                        var outlineA = Mathf.Clamp01((0.095f - dOutline) * 20f) * Mathf.Clamp01((0.80f - ax) * 20f);
+                        alpha = Mathf.Max(alpha, outlineA);
+                    }
+                    // Iris ring + pupil
+                    var r = Mathf.Sqrt(x * x + y * y);
+                    var irisA = Mathf.Clamp01((0.26f - r) * 20f) - Mathf.Clamp01((0.12f - r) * 20f);
+                    var pupilA = Mathf.Clamp01((0.13f - r) * 20f);
+                    alpha = Mathf.Max(alpha, Mathf.Max(irisA, pupilA));
+                    if (slashed)
+                    {
+                        // Diagonal slash from bottom-left (-0.68,-0.68) to top-right (0.68,0.68) with small gap cutout
+                        var diagDist = Mathf.Abs(y - x) * 0.70710678f;
+                        var along = Mathf.Abs(x + y) * 0.5f;
+                        if (along <= 0.74f)
+                        {
+                            if (diagDist < 0.145f && diagDist >= 0.085f) alpha *= 0.15f;
+                            var slashA = Mathf.Clamp01((0.085f - diagDist) * 22f) * Mathf.Clamp01((0.74f - along) * 22f);
+                            alpha = Mathf.Max(alpha, slashA);
+                        }
+                    }
+                    pixels[py * size + px] = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
+                }
+            }
+            tex.SetPixels(pixels);
+            tex.Apply(false, true);
+            var sprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
             sprite.name = name;
             sprite.hideFlags = HideFlags.HideAndDontSave;
             return sprite;

@@ -77,6 +77,7 @@ namespace SmallArena.Tests.PlayMode
         {
             OpenPanel();
             view.HostButton.onClick.Invoke();
+            Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
         }
         protected void Connect(int id) => transport.ConnectVirtual(id);
@@ -217,6 +218,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(server.Room.Count, Is.Zero);
             Assert.That(view.ConnectionVisible, Is.True);
             view.HostButton.onClick.Invoke();
+            Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => server.Room.Count == 1 && manager.CurrentRoom.Members?.Length == 1);
             Assert.That(server.Room.Members[0].IsReady, Is.False);
         }
@@ -277,6 +279,7 @@ namespace SmallArena.Tests.PlayMode
             view = Object.FindAnyObjectByType<LobbyRoomView>();
             OpenPanel();
             view.HostButton.onClick.Invoke();
+            Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             Assert.That(Object.FindObjectsByType<ArenaNetworkManager>().Length, Is.EqualTo(1));
         }

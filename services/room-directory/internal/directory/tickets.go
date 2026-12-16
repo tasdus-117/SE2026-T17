@@ -6,10 +6,12 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,6 +84,10 @@ func (s *Registry) clearRoomLocked(room *record) {
 	room.users = make(map[string]Principal)
 	room.admissionReceipts = nil
 	room.lease = nil
+	room.room.Visibility = "public"
+	if room.defaultRoomName != "" {
+		room.room.RoomName = room.defaultRoomName
+	}
 }
 func (s *Registry) releasePendingQuotaLocked(t *ticket) {
 	room := s.rooms[t.roomID]
@@ -152,7 +158,8 @@ func (s *Registry) issueTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ProtocolVersion int `json:"protocolVersion"`
+		ProtocolVersion int    `json:"protocolVersion"`
+		RoomCode        string `json:"roomCode,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -168,6 +175,18 @@ func (s *Registry) issueTicket(w http.ResponseWriter, r *http.Request) {
 	if room == nil {
 		fail(w, 404, "room_not_found")
 		return
+	}
+	if !isPublicRoom(room) {
+		if wait := s.allowResolveLocked(r.RemoteAddr); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait.Seconds())+1)))
+			fail(w, 429, "rate_limited")
+			return
+		}
+		code := strings.ToUpper(strings.TrimSpace(body.RoomCode))
+		if !validCode(code) || subtle.ConstantTimeCompare([]byte(code), []byte(room.room.RoomCode)) != 1 {
+			fail(w, 403, "room_code_required")
+			return
+		}
 	}
 	if room.room.State != "WaitingForPlayers" {
 		fail(w, 409, "match_already_in_progress")

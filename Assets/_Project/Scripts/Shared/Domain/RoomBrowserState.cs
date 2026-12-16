@@ -82,11 +82,15 @@ namespace SmallArena.Domain
                 Status = Busy ? "Connecting..." : !string.IsNullOrEmpty(port.DirectoryStatus) ? port.DirectoryStatus : FailureText(result); Changed?.Invoke();
             });
         }
-        public void Host()
+        public void Host() => Host(null, true);
+        public void Host(string roomName, bool isPublic = true)
         {
             if (!Visible || Busy) return;
+            var name = string.IsNullOrWhiteSpace(roomName) ? null : roomName.Trim();
+            if (name != null && AuthInputValidator.ValidateRoomName(name).Length > 0)
+            { Status = AuthInputValidator.ValidateRoomName(name); Changed?.Invoke(); return; }
             reportedStatus = ""; actionBusy = true; Status = "Creating room..."; Changed?.Invoke();
-            port.StartHostedRoom(isPublic: true);
+            port.StartHostedRoom(name, isPublic);
         }
         public void JoinDirect(string host, string portText)
         {

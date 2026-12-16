@@ -47,6 +47,7 @@ namespace SmallArena.Client.UI
         private RawImage hubBackground;
         private Image feedbackAccent;
         private TMP_Text roomCountText, refreshStateText, connectionText;
+        private Transform roomCodePrompt;
         public const string BackgroundResourcePath = "UI/Backgrounds/MultiplayerHubBackground";
         public RawImage Background => hubBackground;
         private GameObject accountGatePanel;
@@ -63,6 +64,7 @@ namespace SmallArena.Client.UI
         public string StatusText => statusText.text;
         public int RowCount => activeRows;
         public DirectConnectPanel DirectConnect { get; private set; }
+        public HostRoomPanel HostRoom { get; private set; }
         public Button SignInButton { get; private set; }
         public Button SwitchToLanButton { get; private set; }
 
@@ -123,16 +125,23 @@ namespace SmallArena.Client.UI
             }
         }
 
+        public void EnsureHostRoomUi()
+        {
+            ApplyPartyLayout();
+            if (HostRoom == null)
+                HostRoom = HostRoomPanel.CreateView(panel.transform, roomCodeInput, hostButton);
+        }
+
         public void EnsureDirectConnectUi()
         {
             ApplyPartyLayout();
             if (DirectConnect == null)
             {
                 DirectConnect = DirectConnectPanel.Create(panel.transform, roomCodeInput, joinCodeButton);
-                SaMenuLayout.Anchor(DirectConnect.Open.transform, .06f, .79f, .305f, .855f);
                 PartyUiTheme.StyleNeutralButton(DirectConnect.Open, "DIRECT CONNECT", 24f);
                 PartyFocus(DirectConnect.Open);
             }
+            UpdateModeActionLayout(displayedOnline == true);
         }
 
         private void Awake()
@@ -160,6 +169,7 @@ namespace SmallArena.Client.UI
         public void SetVisible(bool visible)
         {
             if (!visible && DirectConnect != null) DirectConnect.Hide();
+            if (!visible && HostRoom != null) HostRoom.Hide();
             var opening = visible && !panel.activeSelf;
             panel.SetActive(visible);
             if (opening)
@@ -180,6 +190,7 @@ namespace SmallArena.Client.UI
             ApplyPartyLayout();
             if (displayedOnline == online) return;
             displayedOnline = online;
+            fingerprint = null;
             PartyUiTheme.StyleNeutralButton(onlineButton, "Online", 25f);
             PartyUiTheme.StyleNeutralButton(lanButton, "LAN", 25f);
             PartyUiTheme.StylePrimaryButton(online ? onlineButton : lanButton, online ? "Online" : "LAN", 25f);
@@ -188,8 +199,26 @@ namespace SmallArena.Client.UI
             PartyFocus(onlineButton); PartyFocus(lanButton);
             if (modeText != null) modeText.text = online ? "Play using dedicated server rooms." : "Play with friends on the same local network.";
             if (actionHint != null) actionHint.text = "Host / IP + Port (LAN / direct)";
-            if (listTitle != null) listTitle.text = online ? "PUBLIC ONLINE ROOMS" : "PUBLIC LAN ROOMS";
+            if (listTitle != null) listTitle.text = online ? "PUBLIC ONLINE ROOMS" : "LAN ROOMS";
+            UpdateModeActionLayout(online);
             StyleCreateButton();
+        }
+
+        private void UpdateModeActionLayout(bool online)
+        {
+            if (roomCodePrompt != null) roomCodePrompt.gameObject.SetActive(online);
+            if (roomCodeInput != null) roomCodeInput.gameObject.SetActive(online);
+            if (joinCodeButton != null) joinCodeButton.gameObject.SetActive(online);
+            if (DirectConnect != null && DirectConnect.Open != null)
+            {
+                if (online) SaMenuLayout.Anchor(DirectConnect.Open.transform, .06f, .79f, .305f, .855f);
+                else SaMenuLayout.Anchor(DirectConnect.Open.transform, .06f, .535f, .305f, .615f);
+            }
+            if (actionHint != null)
+            {
+                if (online) SaMenuLayout.Anchor(actionHint.transform, .06f, .862f, .305f, .905f);
+                else SaMenuLayout.Anchor(actionHint.transform, .06f, .625f, .305f, .675f);
+            }
         }
 
         public void ShowOnlineSignInRequired()
@@ -251,17 +280,20 @@ namespace SmallArena.Client.UI
             ApplyPartyLayout();
             if (accountGatePanel != null) accountGatePanel.SetActive(false);
             if (DirectConnect != null) DirectConnect.Render(state.Busy, state.Status);
+            if (HostRoom != null && HostRoom.IsOpen) HostRoom.Render(displayedOnline == true, state.Busy, state.Status);
             joinRoom = join;
             var online = displayedOnline == true;
             emptyText.text = state.IsRefreshing ? (online ? "Loading Online rooms..." : "Loading LAN rooms...")
                 : state.ListStatus.Length > 0 ? "Unable to load rooms.\nUse Refresh to try again."
-                : online ? "No rooms found\nUse Create Room to start playing." : "No rooms found\nUse Host Room to start playing.";
+                : "No rooms found\nUse Create Room to start playing.";
             statusText.text = state.Status.Length > 0 ? state.Status
                 : state.ListStatus + (state.IsRefreshing ? (state.ListStatus.Length == 0 ? "" : "  ") + "Refreshing rooms..." : "");
             statusText.gameObject.SetActive(true);
             statusText.color = PartyUiTheme.DeepOcean;
             feedbackAccent.enabled = !state.Busy && (state.Status.Length > 0 || state.ListStatus.Length > 0);
-            roomCountText.text = state.Rooms.Count + (state.Rooms.Count == 1 ? " PUBLIC ROOM" : " PUBLIC ROOMS");
+            roomCountText.text = online
+                ? state.Rooms.Count + (state.Rooms.Count == 1 ? " PUBLIC ROOM" : " PUBLIC ROOMS")
+                : state.Rooms.Count + (state.Rooms.Count == 1 ? " LAN ROOM" : " LAN ROOMS");
             refreshStateText.text = state.IsRefreshing ? "REFRESHING..." : state.Visible ? "AUTO REFRESH" : "";
             connectionText.text = state.Busy ? "CONNECTION PENDING" : state.ListStatus.Length > 0 ? "DIRECTORY UNAVAILABLE"
                 : state.IsRefreshing ? (online ? "CHECKING DIRECTORY" : "SEARCHING LAN") : online ? "ONLINE ROOM DIRECTORY" : "LAN DISCOVERY";
@@ -295,7 +327,9 @@ namespace SmallArena.Client.UI
                     var room = state.Rooms[i]; row.Code = room.RoomCode; row.Root.name = "Room_" + room.RoomCode;
                     var bg = row.Root.GetComponent<Image>();
                     if (bg != null) bg.color = PartyUiTheme.SurfaceHighlight;
-                    row.Label.text = room.RoomName + "\n" + (string.IsNullOrEmpty(room.HostDisplayName) ? "" : room.HostDisplayName + " / ") + room.RoomCode;
+                    row.Label.text = online
+                        ? room.RoomName + "\n" + (string.IsNullOrEmpty(room.HostDisplayName) ? "" : room.HostDisplayName + " / ") + room.RoomCode
+                        : room.RoomName + "\n" + (string.IsNullOrEmpty(room.HostDisplayName) ? "Local Host" : room.HostDisplayName);
                     row.Label.richText = false;
                     var max = Mathf.Max(1, room.MaxPlayers);
                     var cur = Mathf.Clamp(room.CurrentPlayers, 0, max);
@@ -342,7 +376,8 @@ namespace SmallArena.Client.UI
                     replacement != null && replacement.IsActive() && replacement.IsInteractable() ? replacement.gameObject : null);
             }
             emptyText.gameObject.SetActive(activeRows == 0);
-            FocusAvailable(state.Busy ? GetComponent<LobbyRoomView>()?.BackButton : hostButton);
+            FocusAvailable(HostRoom != null && HostRoom.IsOpen ? HostRoom.Cancel
+                : state.Busy ? GetComponent<LobbyRoomView>()?.BackButton : hostButton);
         }
 
         private RoomRow ConfigureRow(GameObject instance)
@@ -448,9 +483,9 @@ namespace SmallArena.Client.UI
             modeText.fontSize = 23f; modeText.color = PartyUiTheme.DeepOcean; modeText.textWrappingMode = TextWrappingModes.Normal;
             SaMenuLayout.Anchor(hostButton.transform, .06f, .425f, .305f, .51f);
             StyleCreateButton();
-            var prompt = root.Find("RoomCodePrompt");
-            SaMenuLayout.Anchor(prompt, .06f, .535f, .305f, .57f);
-            var promptText = prompt.GetComponent<TMP_Text>(); promptText.text = "JOIN BY CODE";
+            roomCodePrompt = root.Find("RoomCodePrompt");
+            SaMenuLayout.Anchor(roomCodePrompt, .06f, .535f, .305f, .57f);
+            var promptText = roomCodePrompt.GetComponent<TMP_Text>(); promptText.text = "JOIN BY CODE";
             promptText.fontSize = 22f; promptText.fontStyle = FontStyles.Bold; promptText.color = PartyUiTheme.DeepOcean;
             roomCodeInput.characterLimit = 6;
             roomCodeInput.customCaretColor = true; roomCodeInput.caretColor = PartyUiTheme.DeepOcean;

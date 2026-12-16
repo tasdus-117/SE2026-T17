@@ -31,9 +31,10 @@ namespace SmallArena.Domain
 
     [Serializable] public sealed class DirectoryRoomDto
     {
-        public string roomId, roomCode, roomName, host, state, ownerKey, admissionTicket;
+        public string roomId, roomCode, roomName, host, state, visibility, ownerKey, admissionTicket;
         public ulong allocationGeneration;
         public int port, currentPlayers, maxPlayers, protocolVersion, expiresInSeconds;
+        public bool IsPublicRoom => !string.Equals(visibility, "private", StringComparison.OrdinalIgnoreCase);
         public RoomResolvedEndpoint Endpoint()
         {
             if (protocolVersion != 5 || maxPlayers != 4 || port <= 0 || port > ushort.MaxValue) throw new ArgumentException("Invalid directory protocol/endpoint.");
@@ -43,15 +44,15 @@ namespace SmallArena.Domain
         {
             _ = Endpoint();
             if (state != "WaitingForPlayers" && state != "Countdown" && state != "InProgress" && state != "Ended") throw new ArgumentException("Invalid room state.");
-            return new RoomListingInfo(roomCode, roomName, "Leader", currentPlayers, state == "WaitingForPlayers" ? RoomDirectoryPhase.Lobby : RoomDirectoryPhase.InMatch);
+            return new RoomListingInfo(roomCode, roomName, "Leader", currentPlayers, state == "WaitingForPlayers" ? RoomDirectoryPhase.Lobby : RoomDirectoryPhase.InMatch, IsPublicRoom);
         }
     }
     [Serializable] public sealed class DirectoryListDto { public DirectoryRoomDto[] rooms; }
     [Serializable] public sealed class DirectoryErrorDto { public string code; }
-    [Serializable] public sealed class DirectoryHeartbeatDto { public bool allocated; public string ownerKeyVerifier; public long leaseExpiresAtUtc; public ulong allocationGeneration; }
+    [Serializable] public sealed class DirectoryHeartbeatDto { public bool allocated; public string ownerKeyVerifier, visibility, roomName; public long leaseExpiresAtUtc; public ulong allocationGeneration; }
     [Serializable] public sealed class DirectoryRegistrationDto
     {
-        public string roomId, roomCode, roomName, host, state;
+        public string roomId, roomCode, roomName, host, state, visibility = "public";
         public int port, currentPlayers, maxPlayers = 4, protocolVersion = 5;
         public bool ownerPending;
     }

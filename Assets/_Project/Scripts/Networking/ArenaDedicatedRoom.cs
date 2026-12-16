@@ -50,7 +50,8 @@ namespace SmallArena.Networking
                 throw new InvalidOperationException("Only an empty, unreserved dedicated room can reset.");
             roomDirectory?.RemoveRoom(RoomInstanceId);
             reservedSpawns.Clear(); releasedSpawns.Clear(); ownerClaims.Clear();
-            assignedRoomCode = null;
+            assignedRoomCode = null; IsRoomPublic = true;
+            hostedRoomName = CurrentRoomName = string.IsNullOrWhiteSpace(defaultDedicatedRoomName) ? "Small Arena" : defaultDedicatedRoomName;
             BeginDirectoryHosting();
         }
     }
