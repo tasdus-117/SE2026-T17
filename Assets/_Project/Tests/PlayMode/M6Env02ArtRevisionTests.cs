@@ -252,6 +252,24 @@ namespace SmallArena.Tests.PlayMode
                 slotColors.Add(mat.GetColor("_BaseColor"));
             }
             Assert.That(slotColors.Count, Is.EqualTo(4), "All 4 Bean slot materials must stay visually distinct.");
+
+            foreach (var partPath in new[] { "Body", "Arm0", "Foot0" })
+            {
+                var mesh = prefab.transform.Find(partPath).GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(mesh, Is.Not.Null, partPath);
+                Assert.That(mesh.vertexCount, Is.GreaterThan(0), partPath);
+                Assert.That(mesh.triangles.Length, Is.GreaterThan(0), partPath);
+                var verts = mesh.vertices;
+                var norms = mesh.normals;
+                var outwardSamples = 0;
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    if (verts[i].sqrMagnitude < 0.01f || Mathf.Abs(verts[i].y) > 0.45f) continue;
+                    Assert.That(Vector3.Dot(norms[i], verts[i]), Is.GreaterThan(0.15f), $"{partPath} mesh normals must face outward.");
+                    outwardSamples++;
+                }
+                Assert.That(outwardSamples, Is.GreaterThan(20), partPath);
+            }
         }
 
         [UnityTest]

@@ -207,8 +207,8 @@ namespace SmallArena.Tools
                     var b = a + 1;
                     var c = a + (segs + 1);
                     var d = c + 1;
-                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b;
-                    tris[ti++] = b; tris[ti++] = c; tris[ti++] = d;
+                    tris[ti++] = a; tris[ti++] = b; tris[ti++] = c;
+                    tris[ti++] = b; tris[ti++] = d; tris[ti++] = c;
                 }
             }
 
@@ -254,8 +254,8 @@ namespace SmallArena.Tools
                     var b = a + 1;
                     var c = a + (segs + 1);
                     var d = c + 1;
-                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b;
-                    tris[ti++] = b; tris[ti++] = c; tris[ti++] = d;
+                    tris[ti++] = a; tris[ti++] = b; tris[ti++] = c;
+                    tris[ti++] = b; tris[ti++] = d; tris[ti++] = c;
                 }
             }
 
@@ -304,8 +304,8 @@ namespace SmallArena.Tools
                     var b = a + 1;
                     var c = a + (segs + 1);
                     var d = c + 1;
-                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b;
-                    tris[ti++] = b; tris[ti++] = c; tris[ti++] = d;
+                    tris[ti++] = a; tris[ti++] = b; tris[ti++] = c;
+                    tris[ti++] = b; tris[ti++] = d; tris[ti++] = c;
                 }
             }
 
@@ -733,7 +733,8 @@ namespace SmallArena.Tools
                 "Assets/_Project/Scenes/BeanPreview.unity"
             }
             .Concat(Directory.GetFiles(Folder, "*.mat"))
-            .Concat(Directory.GetFiles(Folder, "*.asset"));
+            .Concat(Directory.GetFiles(Folder, "*.asset"))
+            .Concat(Directory.GetFiles(Folder, "*.meta"));
 
             var utf8NoBom = new UTF8Encoding(false);
             foreach (var p in paths)
