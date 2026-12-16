@@ -16,8 +16,8 @@ namespace SmallArena.Client.UI
         [SerializeField] private MatchLifecycleHudView lifecycleHud = null;
         [SerializeField] private GameObject panel = null;
         [SerializeField] private TextMeshProUGUI rowsText = null;
-        private InGameMenuController menu;
-        private MatchStandingsTable table;
+        private InGameMenuController menu = null;
+        private MatchStandingsTable table = null;
         private GameObject kdPanel;
         private TextMeshProUGUI kdText;
         private IMatchHudState lastState;
@@ -30,10 +30,14 @@ namespace SmallArena.Client.UI
         public string LocalKdText => kdText != null ? kdText.text : "";
         private void Awake()
         {
+#if UNITY_SERVER
+            enabled = false;
+#else
             menu = FindAnyObjectByType<InGameMenuController>();
             var heading = panel.transform.Find("Heading")?.GetComponent<TMP_Text>();
             if (heading == null) foreach (var label in panel.GetComponentsInChildren<TMP_Text>(true)) if (label.name == "Heading") { heading = label; break; }
             if (heading != null) { heading.text = "MATCH SCOREBOARD"; table = MatchStandingsTable.Ensure(panel, heading, rowsText); }
+#endif
         }
         private void OnEnable() => EnsureKdHud();
         private void OnDestroy()
@@ -47,13 +51,10 @@ namespace SmallArena.Client.UI
             kdPanel.transform.SetParent(transform, false);
             var rect = kdPanel.GetComponent<RectTransform>();
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(1f, 1f);
-            rect.anchoredPosition = new Vector2(-28f, -24f);
-            rect.sizeDelta = new Vector2(360f, 64f);
+            rect.anchoredPosition = new Vector2(-32f, -88f);
+            rect.sizeDelta = new Vector2(270f, 44f);
             var bg = kdPanel.GetComponent<Image>();
-            bg.color = new Color(PocketArenaStyle.Surface.r, PocketArenaStyle.Surface.g, PocketArenaStyle.Surface.b, 0.92f);
-            bg.sprite = null;
-            PocketArenaStyle.EnsureBorder(kdPanel, PocketArenaStyle.Border);
-            bg.type = Image.Type.Sliced;
+            PartyUiTheme.StylePillSurface(bg);
             bg.raycastTarget = false;
 
             var labelGo = new GameObject("KdLabel", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -64,10 +65,10 @@ namespace SmallArena.Client.UI
             labelRect.offsetMin = new Vector2(16f, 4f);
             labelRect.offsetMax = new Vector2(-16f, -4f);
             kdText = labelGo.GetComponent<TextMeshProUGUI>();
-            kdText.fontSize = 26f;
+            kdText.fontSize = 20f;
             kdText.alignment = TextAlignmentOptions.Center;
             kdText.raycastTarget = false;
-            PocketArenaStyle.ApplyPlayfulStyle(kdText);
+            kdText.fontStyle = FontStyles.Bold; kdText.color = PartyUiTheme.DeepOcean;
             kdPanel.SetActive(false);
         }
         private void Update()

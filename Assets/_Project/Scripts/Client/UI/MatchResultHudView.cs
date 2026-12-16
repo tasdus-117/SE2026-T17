@@ -18,8 +18,8 @@ namespace SmallArena.Client.UI
         [SerializeField] private TextMeshProUGUI countdownText = null;
         [SerializeField] private Button returnButton = null;
         [SerializeField] private Button leaveButton = null;
-        private InGameMenuController menu;
-        private MatchStandingsTable table;
+        private InGameMenuController menu = null;
+        private MatchStandingsTable table = null;
         public bool IsVisible => panel.activeSelf;
         public string HeaderText => headerText.text;
         public string StandingsText => standingsText.text;
@@ -28,20 +28,24 @@ namespace SmallArena.Client.UI
         public Button LeaveButton => leaveButton;
         private void Awake()
         {
+#if UNITY_SERVER
+            enabled = false;
+#else
             menu = FindAnyObjectByType<InGameMenuController>();
             table = MatchStandingsTable.Ensure(panel, headerText, standingsText, countdownText, returnButton, leaveButton);
             if (returnButton != null)
             {
-                PocketArenaStyle.SaButton(returnButton, true);
+                PartyUiTheme.StylePrimaryButton(returnButton, "Play Again", 23);
                 var rLbl = returnButton.GetComponentInChildren<TMP_Text>(true);
-                if (rLbl != null) { rLbl.color = PocketArenaStyle.Ink; rLbl.alignment = TextAlignmentOptions.Center; rLbl.fontStyle = FontStyles.Bold; rLbl.margin = Vector4.zero; }
+                if (rLbl != null) { rLbl.color = PartyUiTheme.DeepOcean; rLbl.alignment = TextAlignmentOptions.Center; rLbl.fontStyle = FontStyles.Bold; rLbl.margin = Vector4.zero; }
             }
             if (leaveButton != null)
             {
-                PocketArenaStyle.CancelButton(leaveButton);
+                PartyUiTheme.StyleNeutralButton(leaveButton, "Leave Match", 23);
                 var lLbl = leaveButton.GetComponentInChildren<TMP_Text>(true);
-                if (lLbl != null) { lLbl.color = PocketArenaStyle.Text; lLbl.alignment = TextAlignmentOptions.Center; lLbl.fontStyle = FontStyles.Bold; lLbl.margin = Vector4.zero; }
+                if (lLbl != null) { lLbl.color = PartyUiTheme.DeepOcean; lLbl.alignment = TextAlignmentOptions.Center; lLbl.fontStyle = FontStyles.Bold; lLbl.margin = Vector4.zero; }
             }
+#endif
         }
         private void OnEnable() { returnButton.onClick.AddListener(ReturnToLobby); leaveButton.onClick.AddListener(Leave); }
         private void OnDisable()
@@ -82,8 +86,8 @@ namespace SmallArena.Client.UI
             var row = state.Scores.FirstOrDefault(s => s.ParticipantId == localId);
             headerText.text = state.WinnerParticipantId == localId ? "VICTORY" : $"DEFEAT — Rank #{row.Rank}";
             standingsText.text = ScoreboardHudView.FormatRows(state.Scores, state.DisplayNameFor);
-            headerText.color = string.IsNullOrEmpty(state.WinnerParticipantId) ? PocketArenaStyle.Text
-                : state.WinnerParticipantId == localId ? PocketArenaStyle.Health : PocketArenaStyle.Error;
+            headerText.color = string.IsNullOrEmpty(state.WinnerParticipantId) ? PartyUiTheme.DeepOcean
+                : state.WinnerParticipantId == localId ? PartyUiTheme.MeadowBevel : PartyUiTheme.SoftCoral;
             if (string.IsNullOrEmpty(state.WinnerParticipantId)) headerText.text = "DRAW";
             table.Render(state);
             var returnLabel = returnButton != null ? returnButton.GetComponentInChildren<TextMeshProUGUI>() : null;

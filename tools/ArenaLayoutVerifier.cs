@@ -93,6 +93,7 @@ internal static class ArenaLayoutVerifier
             "com.unity.ugui/Runtime/UGUI/UI/Core/Layout/ContentSizeFitter.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Image.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/VertexModifiers/Outline.cs.meta",
+            "com.unity.ugui/Runtime/UGUI/UI/Core/VertexModifiers/Shadow.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/RawImage.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Button.cs.meta",
             "com.unity.ugui/Runtime/UGUI/UI/Core/Slider.cs.meta",

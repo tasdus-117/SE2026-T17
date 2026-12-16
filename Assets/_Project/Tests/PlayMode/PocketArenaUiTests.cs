@@ -34,7 +34,7 @@ namespace SmallArena.Tests.PlayMode
                 timer.RenderClock(seconds);
                 Assert.That(timer.ClockText, Is.EqualTo(expected));
                 var clock = hud.GetComponentsInChildren<TMPro.TMP_Text>(true).Single(t => t.name == "MatchClock");
-                Assert.That(clock.color, Is.EqualTo(danger ? PocketArenaStyle.Error : PocketArenaStyle.Text));
+                Assert.That(clock.color, Is.EqualTo(danger ? PartyUiTheme.SoftCoral : PartyUiTheme.SurfaceHighlight));
                 Assert.That(clock.GetComponent<UnityEngine.UI.Shadow>(), Is.Not.Null);
                 var plate = clock.transform.parent;
                 Assert.That(plate.GetComponents<UnityEngine.UI.Image>().Any(i => i.enabled), Is.False);
@@ -61,15 +61,15 @@ namespace SmallArena.Tests.PlayMode
                 var health = new HealthSample(); view.Bind(health);
                 var backing = view.HealthBar.GetComponent<UnityEngine.UI.Image>();
                 var fill = view.HealthBar.fillRect.GetComponent<UnityEngine.UI.Image>();
-                Assert.That(backing.color, Is.EqualTo(PocketArenaStyle.Header));
-                Assert.That(backing.sprite, Is.Null);
-                Assert.That(backing.GetComponent<UnityEngine.UI.Outline>().effectColor, Is.EqualTo(PocketArenaStyle.Border));
-                Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Health));
+                Assert.That(backing.color, Is.EqualTo(PartyUiTheme.WarmNeutral));
+                Assert.That(backing.sprite, Is.Not.Null);
+                Assert.That(backing.GetComponent<UnityEngine.UI.Outline>().effectColor, Is.EqualTo(PartyUiTheme.WarmNeutralBorder));
+                Assert.That(fill.color, Is.EqualTo(PartyUiTheme.MeadowGreen));
                 health.Change(6);
                 Assert.That(view.HealthBar.value, Is.EqualTo(6)); Assert.That(view.HealthBar.maxValue, Is.EqualTo(20));
-                Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Error));
-                health.Change(7); Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Health));
-                health.Change(0); Assert.That(fill.color, Is.EqualTo(PocketArenaStyle.Error));
+                Assert.That(fill.color, Is.EqualTo(PartyUiTheme.SoftCoral));
+                health.Change(7); Assert.That(fill.color, Is.EqualTo(PartyUiTheme.MeadowGreen));
+                health.Change(0); Assert.That(fill.color, Is.EqualTo(PartyUiTheme.SoftCoral));
             }
             finally { Object.DestroyImmediate(root); }
         }

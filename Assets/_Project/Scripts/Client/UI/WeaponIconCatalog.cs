@@ -27,6 +27,9 @@ namespace SmallArena.Client.UI
 
         public static Sprite Load(string key)
         {
+#if UNITY_SERVER
+            return null;
+#else
             if (cache.TryGetValue(key, out var existing) && existing != null) return existing;
             var sprite = Resources.Load<Sprite>("UI/Icons/" + key);
             if (sprite == null)
@@ -37,6 +40,7 @@ namespace SmallArena.Client.UI
             }
             if (sprite != null) cache[key] = sprite;
             return sprite;
+#endif
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

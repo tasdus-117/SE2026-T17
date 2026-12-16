@@ -34,6 +34,7 @@ namespace SmallArena.Client.UI
             toggle.performed += Toggle;
             toggle.Enable();
             view.ResumeButton.onClick.AddListener(Resume);
+            if (view.OpenButton != null) view.OpenButton.onClick.AddListener(OpenMenu);
             if (view.SettingsButton != null) view.SettingsButton.onClick.AddListener(OpenSettings);
             view.LeaveButton.onClick.AddListener(LeaveMatch);
             view.ResultReturnButton.onClick.AddListener(LeaveMatch);
@@ -54,17 +55,26 @@ namespace SmallArena.Client.UI
             if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
             if (leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
             if (IsPaused) Resume();
-            else
-            {
-                var session = NetworkManager.singleton as ArenaNetworkManager;
-                view.SetSessionContext(session != null && (NetworkClient.active || NetworkServer.active)
-                    ? session.ActiveSessionMode : RoomSessionMode.Offline, NetworkClient.activeHost,
-                    (NetworkManager.singleton as ArenaNetworkManager)?.CurrentRoom.IsDedicatedServer == true);
-                view.ShowPause(true);
-                ApplyInputGate();
-                SceneNavigation.ShowMenuCursor();
-                if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(view.ResumeButton.gameObject);
-            }
+            else OpenMenu();
+        }
+        public void OpenMenu()
+        {
+            if (IsSettingsOpen || IsPaused || leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
+            if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
+            var session = NetworkManager.singleton as ArenaNetworkManager;
+            view.SetSessionContext(session != null && (NetworkClient.active || NetworkServer.active)
+                ? session.ActiveSessionMode : RoomSessionMode.Offline, NetworkClient.activeHost,
+                (NetworkManager.singleton as ArenaNetworkManager)?.CurrentRoom.IsDedicatedServer == true);
+            view.ShowPause(true);
+            ApplyInputGate();
+            SceneNavigation.ShowMenuCursor();
+            if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(view.ResumeButton.gameObject);
+        }
+        private void Update()
+        {
+            if (view.OpenButton == null) return;
+            var available = !Blocked && (!(NetworkManager.singleton is ArenaNetworkManager network) || network.ClientBaselineReady);
+            if (view.OpenButton.gameObject.activeSelf != available) view.OpenButton.gameObject.SetActive(available);
         }
         public void OpenSettings()
         {
@@ -153,6 +163,7 @@ namespace SmallArena.Client.UI
             if (localInput != null) localInput.AvailabilityChanged -= RefreshGameplayCursor;
             if (toggle != null) { toggle.performed -= Toggle; toggle.Disable(); }
             view.ResumeButton.onClick.RemoveListener(Resume);
+            if (view.OpenButton != null) view.OpenButton.onClick.RemoveListener(OpenMenu);
             if (view.SettingsButton != null) view.SettingsButton.onClick.RemoveListener(OpenSettings);
             view.LeaveButton.onClick.RemoveListener(LeaveMatch);
             view.ResultReturnButton.onClick.RemoveListener(LeaveMatch);
