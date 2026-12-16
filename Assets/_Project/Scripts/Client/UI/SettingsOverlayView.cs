@@ -222,7 +222,8 @@ namespace SmallArena.Client.UI
             });
             numeric.RegisterValueChangedCallback(e =>
             {
-                if (!float.TryParse(e.newValue, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                if (!float.TryParse(e.newValue, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+                    || float.IsNaN(parsed) || float.IsInfinity(parsed))
                 {
                     numeric.AddToClassList("sa-setting-number--invalid");
                     return;
