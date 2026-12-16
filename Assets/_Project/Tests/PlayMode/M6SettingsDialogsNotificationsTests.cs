@@ -28,6 +28,7 @@ namespace SmallArena.Tests.PlayMode
     {
         private Keyboard virtualKeyboard;
         private float savedFov;
+        private float savedSensitivity;
         private bool savedFovCaptured;
         private InputSettings.UpdateMode savedInputUpdateMode;
 
@@ -39,6 +40,7 @@ namespace SmallArena.Tests.PlayMode
             virtualKeyboard = InputSystem.AddDevice<Keyboard>();
             InputSystem.AddDevice<Mouse>();
             savedFov = ClientSettingsService.Shared.FieldOfView;
+            savedSensitivity = ClientSettingsService.Shared.LookSensitivity;
             savedFovCaptured = true;
             ConfirmDialogView.DismissActive();
             NotificationBannerView.ClearAll();
@@ -54,6 +56,7 @@ namespace SmallArena.Tests.PlayMode
             if (savedFovCaptured)
             {
                 ClientSettingsService.Shared.SetFloat(ClientSetting.FieldOfView, savedFov);
+                ClientSettingsService.Shared.SetFloat(ClientSetting.LookSensitivity, savedSensitivity);
                 ClientSettingsService.Shared.Flush();
                 savedFovCaptured = false;
             }
@@ -188,6 +191,31 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75).Within(0.01f));
             Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75).Within(0.01f));
 
+            var settingsChanges = 0;
+            Action observeChange = () => settingsChanges++;
+            ClientSettingsService.Shared.Changed += observeChange;
+            try
+            {
+                foreach (var rejected in new[] { "NaN", "Infinity", "-Infinity", "1e9999", "-1e9999", "", "invalid" })
+                {
+                    input.Focus();
+                    input.value = rejected;
+                    Assert.That(slider.value, Is.EqualTo(75), rejected);
+                    Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75), rejected);
+                    Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75), rejected);
+                    Assert.That(settingsChanges, Is.Zero, rejected);
+                    input.Blur();
+                    yield return null;
+                    yield return null;
+                    Assert.That(input.value, Is.EqualTo("75"), "Invalid input must restore the previous valid display: " + rejected);
+                    Assert.That(slider.value, Is.EqualTo(75), rejected);
+                    Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75), rejected);
+                    Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75), rejected);
+                    Assert.That(settingsChanges, Is.Zero, rejected);
+                }
+            }
+            finally { ClientSettingsService.Shared.Changed -= observeChange; }
+
             input.Focus();
             input.value = "999";
             input.Blur();
@@ -195,6 +223,15 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(slider.value, Is.EqualTo(100).Within(0.01f));
             Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(100).Within(0.01f));
 
+            input.Focus();
+            input.value = "-999";
+            input.Blur();
+            yield return null;
+            Assert.That(slider.value, Is.EqualTo(60));
+            Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(60));
+            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(60));
+
+            slider.value = 100;
             input.Focus();
             input.value = "";
             input.Blur();
@@ -214,6 +251,14 @@ namespace SmallArena.Tests.PlayMode
             overlay.SelectTab("Controls");
             var sensitivity = overlay.Root.Q<UnityEngine.UIElements.Slider>("Sensitivity");
             var sensitivityInput = overlay.Root.Q<TextField>("Sensitivity_Value");
+            sensitivityInput.Focus();
+            sensitivityInput.value = "1.7";
+            sensitivityInput.Blur();
+            yield return null;
+            Assert.That(sensitivity.value, Is.EqualTo(1.7f).Within(0.001f));
+            Assert.That(sensitivityInput.value, Is.EqualTo("1.7"));
+            Assert.That(ClientSettingsService.Shared.LookSensitivity, Is.EqualTo(1.7f).Within(0.001f));
+            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Sensitivity"), Is.EqualTo(1.7f).Within(0.001f));
             sensitivityInput.Focus();
             sensitivityInput.value = "0.2";
             sensitivityInput.Blur();
