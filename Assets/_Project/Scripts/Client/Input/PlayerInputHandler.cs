@@ -13,7 +13,7 @@ namespace SmallArena.Input
 {
     /// <summary>Keyboard actions to intent only. Consumers own match, movement and combat rules.</summary>
     [DisallowMultipleComponent]
-    public sealed class PlayerInputHandler : MonoBehaviour, IWeaponInputSource, ISlipperInputSource, IMatchEndParticipant, IMatchGameplayParticipant
+    public sealed class PlayerInputHandler : MonoBehaviour, IWeaponInputSource, ISlipperInputSource, IAimTargetSource, IMatchEndParticipant, IMatchGameplayParticipant
     {
         [SerializeField] private InputActionAsset inputActions;
 
@@ -57,7 +57,8 @@ namespace SmallArena.Input
         public Vector2 MoveInput { get => LifecycleAllowsInput ? moveInput : Vector2.zero; private set => moveInput = value; }
         public Vector2 WorldMoveInput => CameraAim.Move(MoveInput, AimCamera);
         public bool SprintHeld => CanCollectGameplayInput && sprint != null && sprint.IsPressed();
-        public Vector2 LookInput => CanCollectGameplayInput && Mouse.current != null && !PointerOverUI()
+        public bool CanLookCamera => isActiveAndEnabled && CanReadInput && focused && !paused && !menuInputBlocked && !PointerOverUI();
+        public Vector2 LookInput => CanLookCamera && Mouse.current != null
             ? Mouse.current.delta.ReadValue() : Vector2.zero;
         private Camera AimCamera { get { if (aimCamera == null) aimCamera = Camera.main; return aimCamera; } }
         public bool TryReadAim(out float x, out float z)
@@ -67,9 +68,18 @@ namespace SmallArena.Input
             x = direction.x; z = direction.z; return true;
         }
         public bool TryReadAim3D(out Vector3 direction)
+            => TryReadAim3D(out direction, out _);
+        public bool TryReadAim3D(out Vector3 direction, out float distance)
         {
             direction = Vector3.zero;
-            return CanCollectGameplayInput && CameraAim.TryDirection3D(AimCamera, out direction);
+            distance = 0;
+            return CanCollectGameplayInput && CameraAim.TryAim(AimCamera, transform.position + NetworkCombat.ShotMuzzleOffset,
+                transform, out direction, out distance);
+        }
+        public bool TryReadAimTarget(out Vector3 target)
+        {
+            target = transform.position + NetworkCombat.ShotMuzzleOffset;
+            return CanCollectGameplayInput && CameraAim.TryTarget(AimCamera, target, transform, out target);
         }
         public bool TryReadAim3D(out float x, out float y, out float z)
         {
@@ -80,8 +90,8 @@ namespace SmallArena.Input
         }
         public bool IsInputReady => isActiveAndEnabled && CanReadInput && ownedActions != null;
         public bool CanCaptureCursor => IsInputReady && focused && !paused && !menuInputBlocked
-            && gameplay != null && gameplay.enabled && GameplayContextAllowsInput;
-        public bool CanCollectGameplayInput => CanCaptureCursor && !requireNeutral;
+            && gameplay != null && gameplay.enabled;
+        public bool CanCollectGameplayInput => CanCaptureCursor && LifecycleAllowsInput;
         private bool CanReadInput => netIdentity == null || netIdentity.isLocalPlayer;
         private bool CanEnableGameplay => CanReadInput && focused && !paused;
 

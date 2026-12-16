@@ -59,8 +59,9 @@ namespace SmallArena.Client
                 && (!NetworkClient.active || NetworkClient.ready);
             if (!cadence.TryRequest(allowed, held, Time.unscaledTimeAsDouble,
                 SinkExists ? sink.RequestIntervalSeconds : double.NaN)) return;
-            if (aimedSink != null && aimedSink.IsRangedEquipped && CameraAim.TryDirection3D(aimCamera, out var aim3D))
-                aimedSink.SubmitAim3D(aim3D.x, aim3D.y, aim3D.z, aim3D.y > 0f ? 8f : 0f);
+            if (aimedSink != null && aimedSink.IsRangedEquipped && CameraAim.TryAim(aimCamera,
+                input.transform.position + NetworkCombat.ShotMuzzleOffset, input.transform, out var aim3D, out var distance))
+                aimedSink.SubmitAim3D(aim3D.x, aim3D.y, aim3D.z, distance);
             else if (CameraAim.TryDirection(aimCamera, out var aim))
                 sink.SubmitAim(aim.x, aim.z);
         }

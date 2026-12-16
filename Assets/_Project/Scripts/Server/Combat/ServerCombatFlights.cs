@@ -31,10 +31,28 @@ namespace SmallArena.Server.Combat
         public bool CanLaunch => NetworkServer.active && lifecycle.Session?.Phase == MatchLifecyclePhase.InProgress
             && spawner != null && spawner.LootPrefab != null && flights.Count < Ballistics.MaximumRoundObjects;
         public bool CanThrow => CanLaunch;
+        internal static Vector3 LaunchVelocity(AttackExecutedEvent action, bool sprinting, bool aimedThrow)
+        {
+            var delta = new Vector3(action.ImpactX - action.OriginX, action.ImpactY - action.OriginY, action.ImpactZ - action.OriginZ);
+            var horizontal = new Vector3(delta.x, 0, delta.z);
+            var direction = (action.IsThrow ? horizontal : delta).normalized;
+            var slipper = action.IsThrow && action.Kind == WeaponKind.Slipper;
+            var speed = action.IsThrow
+                ? (float)(slipper ? SlipperChargeRules.ThrowSpeed(action.ChargeFraction, sprinting) : SprintRules.ThrowSpeed(sprinting))
+                : (float)WeaponProfile.Ranged.ProjectileSpeed;
+            if (!action.IsThrow) return direction * speed;
+            if (aimedThrow)
+            {
+                // Keep approved horizontal speed and gravity; solve elevation for the crosshair target.
+                var time = Mathf.Max(.001f, horizontal.magnitude / speed);
+                return direction * speed + Vector3.up * (delta.y / time + 9f * time);
+            }
+            var pitch = Mathf.Clamp(delta.y / 10f, -.45f, .55f);
+            var up = (float)(slipper ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed);
+            return direction * speed + Vector3.up * (up + pitch * speed * .45f);
+        }
         public void Launch(NetworkHealth attacker, AttackExecutedEvent action, CombatWeaponDrop? drop)
         {
-            var rawDir = new Vector3(action.ImpactX - action.OriginX, action.IsThrow ? 0 : action.ImpactY - action.OriginY, action.ImpactZ - action.OriginZ);
-            var direction = rawDir.sqrMagnitude > .000001f ? rawDir.normalized : attacker.transform.forward;
             var origin = new Vector3(action.OriginX, action.OriginY, action.OriginZ);
             var radius = action.IsThrow ? .12f : .04f;
             var chest = attacker.transform.position + NetworkCombat.ShotMuzzleOffset;
@@ -47,14 +65,7 @@ namespace SmallArena.Server.Combat
                 && attacker.TryGetComponent<SmallArena.Server.Simulation.ServerPlayerMovement>(out var movement)
                 && movement.IsSprinting;
             var isSlipperThrow = action.IsThrow && action.Kind == WeaponKind.Slipper;
-            var launchSpeed = action.IsThrow
-                ? (float)(isSlipperThrow ? SlipperChargeRules.ThrowSpeed(action.ChargeFraction, sprinting) : SprintRules.ThrowSpeed(sprinting))
-                : (float)WeaponProfile.Ranged.ProjectileSpeed;
-            var aimPitch = action.IsThrow ? Mathf.Clamp((action.ImpactY - action.OriginY) / 10f, -0.45f, 0.55f) : 0f;
-            var upSpeed = action.IsThrow
-                ? (float)(isSlipperThrow ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed) + aimPitch * launchSpeed * 0.45f
-                : 0f;
-            var velocity = direction * launchSpeed + (action.IsThrow ? Vector3.up * upSpeed : Vector3.zero);
+            var velocity = LaunchVelocity(action, sprinting, action.IsThrow && attacker.GetComponent<NetworkCombat>().HasThrowTarget);
             item.ConfigureFlight(!action.IsThrow, action.SessionId, attacker.netId, action.Sequence, drop?.Ammo ?? 0, drop?.Durability ?? 0, drop?.NextAttackAt ?? 0, velocity);
             var now = NetworkTime.time;
             var flightLifetime = isSlipperThrow ? SlipperChargeRules.FlightLifetimeSeconds(action.ChargeFraction) : 4.0;

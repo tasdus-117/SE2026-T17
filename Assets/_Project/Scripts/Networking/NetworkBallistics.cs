@@ -37,8 +37,7 @@ namespace SmallArena.Networking
             if (health.Ammunition <= 0) return ShotRejection.NoAmmo;
             if (ServerLaunch == null || ServerCanLaunch?.Invoke() != true) return ShotRejection.NotPlaying;
             if (!TryBeginAttack()) return ShotRejection.Cooldown;
-            facingDirection = new Vector3(dx, 0, dz);
-            transform.rotation = Quaternion.LookRotation(facingDirection);
+            SetAttackFacing(new Vector3(dx, 0, dz));
             var origin = MuzzlePosition;
             var dir3D = new Vector3(dx, y, dz).normalized;
             var direction = aimDistance > 0

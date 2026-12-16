@@ -50,6 +50,7 @@ namespace SmallArena.Player
         { session = runtime; participantId = id; matchClock = clock; combatTargets = targets; }
         private ulong sequence;
         private ICombatInputSource inputSource;
+        private IAimTargetSource aimTargetSource;
         private ISprintStateSource sprintSource;
         private NetworkIdentity netIdentity;
         private Health health;
@@ -135,6 +136,7 @@ namespace SmallArena.Player
             IsBotControlled = true;
             inputHandler = null;
             inputSource = null;
+            aimTargetSource = null;
             sprintSource = sprint ?? GetComponent<ISprintStateSource>();
             targetLayerMask = (1 << 7) | (1 << 8);
             ConfigurePickupTemplate(template, parent);
@@ -189,6 +191,7 @@ namespace SmallArena.Player
                 foreach (var component in GetComponents<MonoBehaviour>())
                     if (component is ICombatInputSource) { inputHandler = component; break; }
             inputSource = inputHandler as ICombatInputSource;
+            aimTargetSource = inputSource as IAimTargetSource;
             sprintSource = GetComponent<ISprintStateSource>();
         }
         private void Update()
@@ -207,30 +210,49 @@ namespace SmallArena.Player
                 CancelSlipperCharge();
                 return;
             }
+            if (!throwPressed && !mouseThrowPressed && !secondaryPressed && !attack && !chargingSlipper && !holdingSlipper)
+            {
+                if (interact) TryCollectNearbyPickup();
+                return;
+            }
             var aim = transform.forward;
             var aimY = 0f;
-            if (slipperInput != null && slipperInput.TryReadAim3D(out var ax, out var ay, out var az))
+            var rmbHeld = slipperInput != null && slipperInput.TryReadSecondaryHeld(out var held) && held;
+            var needsAim = throwPressed || mouseThrowPressed || secondaryPressed || attack || chargingSlipper && !rmbHeld;
+            var needsTarget = throwPressed || mouseThrowPressed || chargingSlipper && !rmbHeld || attack && loadout.Mode == WeaponMode.Ranged;
+            if (needsAim && aimTargetSource == null && slipperInput != null && slipperInput.TryReadAim3D(out var ax, out var ay, out var az))
             {
                 aim = new Vector3(ax, 0f, az);
                 aimY = ay;
             }
             else if (weaponInput != null && weaponInput.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
+            var aimDistance = 0f;
+            if (needsTarget && aimTargetSource != null && aimTargetSource.TryReadAimTarget(out var target))
+            {
+                var delta = target - (transform.position + NetworkCombat.ShotMuzzleOffset);
+                var horizontal = new Vector2(delta.x, delta.z).magnitude;
+                if (horizontal > .001f)
+                {
+                    aim = new Vector3(delta.x / horizontal, 0, delta.z / horizontal);
+                    aimY = delta.y / horizontal;
+                    aimDistance = Mathf.Min(delta.magnitude, (float)WeaponProfile.Ranged.Range);
+                }
+            }
             // G then E: an unarmed same-frame press keeps the pickup, matching reliable online Commands.
-            if (throwPressed) TryThrow(aim.x, aimY, aim.z);
+            if (throwPressed) TryThrow(aim.x, aimY, aim.z, aimDistance);
             if (interact && CanInteract) TryCollectNearbyPickup();
             if (holdingSlipper && slipperInput != null)
             {
-                var rmbHeld = slipperInput.TryReadSecondaryHeld(out var held) && held;
                 if (rmbHeld && !chargingSlipper) BeginSlipperCharge();
-                else if (!rmbHeld && chargingSlipper) TryThrow(aim.x, aimY, aim.z);
-                else if (mouseThrowPressed && !chargingSlipper) TryThrow(aim.x, aimY, aim.z);
+                else if (!rmbHeld && chargingSlipper) TryThrow(aim.x, aimY, aim.z, aimDistance);
+                else if (mouseThrowPressed && !chargingSlipper) TryThrow(aim.x, aimY, aim.z, aimDistance);
                 else if (attack && !chargingSlipper) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null, false);
                 return;
             }
             CancelSlipperCharge();
             if (secondaryPressed && loadout.Kind == WeaponKind.Unarmed && SlapComboRules.IsEnabled(StageIndex, loadout.Kind))
                 SubmitSecondarySlap(aim.x, aimY, aim.z);
-            else if (attack) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null, false);
+            else if (attack) SubmitAttack(aim.x, aimY, aim.z, aimDistance, weaponInput == null, false);
         }
         private void FixedUpdate()
         {
@@ -263,7 +285,9 @@ namespace SmallArena.Player
             if (isSecondarySlap && !slapEnabled) return;
             if (weapon == WeaponMode.Ranged && !flights.CanLaunch) return;
             var direction = new Vector3(x, 0, z);
-            var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.6f, 0.6f) : 0f;
+            if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return;
+            var limit = weapon == WeaponMode.Ranged && aimDistance > 0 ? NetworkCombat.MaximumAimSlope : .6f;
+            var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -limit, limit) : 0f;
             var rayDirection = new Vector3(x, clampedY, z).normalized;
             var comboStep = SlapComboStep.None;
             if (session != null)
@@ -281,7 +305,8 @@ namespace SmallArena.Player
                 else standaloneSlapCombo.Reset();
                 nextAttackAt = MatchNow + cooldown;
             }
-            transform.rotation = Quaternion.LookRotation(direction);
+            var facing = ReadFacing(direction);
+            transform.rotation = Quaternion.LookRotation(facing);
             if (comboStep != SlapComboStep.None && isSecondarySlap) damage = SlapComboRules.BaseDamage(comboStep);
             var range = comboStep != SlapComboStep.None ? (float)SlapComboRules.ReachFor(comboStep, profile.Range) : (float)profile.Range;
             poseUntil = Time.timeAsDouble + (comboStep != SlapComboStep.None ? SlapComboRules.PoseSeconds(comboStep) : WeaponProfile.PoseSeconds(kind));
@@ -292,7 +317,7 @@ namespace SmallArena.Player
             action.ComboStep = comboStep;
             if (weapon == WeaponMode.Ranged)
             {
-                var muzzle = origin - Vector3.Cross(Vector3.up, direction) * .42f + direction * .65f;
+                var muzzle = origin - Vector3.Cross(Vector3.up, facing) * .42f + facing * .65f;
                 var launchDir = aimDistance > 0f ? (origin + rayDirection * aimDistance - muzzle).normalized : rayDirection;
                 action.OriginX = muzzle.x; action.OriginY = muzzle.y; action.OriginZ = muzzle.z;
                 action.ImpactX = muzzle.x + launchDir.x * range;
@@ -369,16 +394,20 @@ namespace SmallArena.Player
             return action;
         }
         public bool TryThrow(float worldX, float worldZ) => TryThrow(worldX, 0f, worldZ);
-        public bool TryThrow(float worldX, float worldY, float worldZ)
+        private Vector3 ReadFacing(Vector3 fallback) => aimTargetSource != null && inputSource is IWeaponInputSource input
+            && input.TryReadAim(out var x, out var z) ? new Vector3(x, 0, z) : fallback;
+        public bool TryThrow(float worldX, float worldY, float worldZ, float aimDistance = 0f)
         {
             var chargeFraction = loadout.Kind == WeaponKind.Slipper && chargingSlipper
                 ? SlipperChargeRules.ChargeFraction(Time.timeAsDouble - chargeStartedAt) : 0.0;
             CancelSlipperCharge();
             if (!CanInteract || !InputAllowed || !loadout.HasWeapon || MatchNow < nextAttackAt || !flights.CanThrow
                 || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var x, out var z)) return false;
+            if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range) return false;
             var direction = new Vector3(x, 0, z); var old = loadout;
             var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.45f, 0.55f) : 0f;
-            transform.rotation = Quaternion.LookRotation(direction);
+            var facing = ReadFacing(direction);
+            transform.rotation = Quaternion.LookRotation(facing);
             CombatWeaponDrop drop;
             if (session != null)
             {
@@ -391,14 +420,17 @@ namespace SmallArena.Player
                 SetLoadout(old.DropEquipped());
             }
             poseUntil = Time.timeAsDouble + .5;
-            var origin = transform.position + new Vector3(0, .25f, 0) - Vector3.Cross(Vector3.up, direction) * .42f + direction * .65f;
-            var end = origin + direction * 10f + Vector3.up * (clampedY * 10f);
+            var chest = transform.position + NetworkCombat.ShotMuzzleOffset;
+            var origin = chest - Vector3.Cross(Vector3.up, facing) * .42f + facing * .65f;
+            var end = aimDistance > 0
+                ? chest + new Vector3(x, Mathf.Clamp(worldY, -NetworkCombat.MaximumAimSlope, NetworkCombat.MaximumAimSlope), z).normalized * aimDistance
+                : origin + direction * 10f + Vector3.up * (clampedY * 10f);
             var throwDamage = old.Kind == WeaponKind.Slipper ? SlipperChargeRules.BaseThrowDamage(chargeFraction) : 1;
             var action = CreateAction(old.Mode, origin, end, throwDamage, true);
             action.Kind = old.Kind;
             action.ChargeFraction = (float)chargeFraction;
             var sprinting = sprintSource != null && sprintSource.IsSprinting;
-            flights.Launch(action, direction, drop, sprinting); AttackExecuted?.Invoke(action); return true;
+            flights.Launch(action, direction, drop, sprinting, aimDistance > 0); AttackExecuted?.Invoke(action); return true;
         }
         private AttackExecutedEvent CreateAction(WeaponMode weapon, Vector3 origin, Vector3 end, int damage, bool isThrow) => new AttackExecutedEvent
         {

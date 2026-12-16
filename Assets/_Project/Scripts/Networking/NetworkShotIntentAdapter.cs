@@ -70,7 +70,8 @@ namespace SmallArena.Networking
             if (!CanSubmit || sequence == ulong.MaxValue) return;
             if (!Ballistics.Finite(aimDistance) || aimDistance < 0 || aimDistance > WeaponProfile.Ranged.Range
                 || !CombatAim.TryNormalizeHorizontal(worldX, worldZ, out var dx, out var dz)) return;
-            var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -0.6f, 0.6f) : 0f;
+            var limit = IsRangedEquipped && aimDistance > 0 ? NetworkCombat.MaximumAimSlope : .6f;
+            var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -limit, limit) : 0f;
             CmdSubmitShot(new ShotIntent { AimX = dx, AimY = clampedY, AimZ = dz, Timestamp = NetworkTime.predictedTime,
                 Sequence = ++sequence, LifeId = health.LifeId, BindingGeneration = health.BindingGeneration, AimDistance = aimDistance,
                 IsSecondarySlap = isSecondarySlap });

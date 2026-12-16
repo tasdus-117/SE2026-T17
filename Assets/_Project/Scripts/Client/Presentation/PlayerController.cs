@@ -73,7 +73,9 @@ namespace SmallArena.Client
             IsSprinting = sprinting;
             var speed = sprinting ? moveSpeed * (float)SprintRules.SpeedMultiplier : moveSpeed;
             var moveDir = new Vector3(moveInput.x, 0f, moveInput.y) * speed;
-            if (moveDir.sqrMagnitude > .000001f && (combatPresentation == null || !combatPresentation.AttackPoseActive))
+            if (inputHandler.TryReadAim(out var facingX, out var facingZ))
+                transform.rotation = Quaternion.LookRotation(new Vector3(facingX, 0, facingZ));
+            else if (moveDir.sqrMagnitude > .000001f && (combatPresentation == null || !combatPresentation.AttackPoseActive))
                 transform.rotation = Quaternion.LookRotation(moveDir);
 
             // Consume even in the air: an ignored press must not jump on landing.

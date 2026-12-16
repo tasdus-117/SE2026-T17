@@ -14,7 +14,7 @@ namespace SmallArena.Tests.PlayMode
     // AC-005 / TC-007 / TC-008: follow, fixed heading and arena visibility.
     public sealed class ThirdPersonCameraTests
     {
-        private static readonly Vector3 Offset = new Vector3(0f, 4.5f, -6f);
+        private static readonly Vector3 Offset = new Vector3(.9f, 1.35f, -4f);
         private GameObject cameraObject;
         private GameObject target;
         private ThirdPersonCameraController follow;
@@ -63,7 +63,7 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator Tracking_AlwaysRestoresThirtyDegreePitch_AndZeroYawAndRoll()
+        public IEnumerator Tracking_KeepsInitialViewIndependentOfTargetHeading()
         {
             for (var frame = 0; frame < 20; frame++)
             {
@@ -72,8 +72,74 @@ namespace SmallArena.Tests.PlayMode
                 cameraObject.transform.rotation = Quaternion.Euler(12f, 75f, 15f);
                 yield return null;
                 Assert.That(Mathf.Abs(Mathf.DeltaAngle(cameraObject.transform.eulerAngles.y, 0f)), Is.LessThan(0.001f));
-                Assert.That(Quaternion.Angle(cameraObject.transform.rotation, Quaternion.Euler(30f, 0f, 0f)), Is.LessThan(0.01f));
+                Assert.That(Quaternion.Angle(cameraObject.transform.rotation, Quaternion.Euler(15f, 0f, 0f)), Is.LessThan(0.01f));
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CameraPitch_IsUsedDirectlyForAim()
+        {
+            foreach (var pitch in new[] { -50f, 10f, 65f })
+            {
+                cameraObject.transform.rotation = Quaternion.Euler(pitch, 35, 0);
+                Assert.That(CameraAim.TryDirection3D(cameraObject.GetComponent<Camera>(), out var direction), Is.True);
+                Assert.That(Vector3.Angle(direction, cameraObject.transform.forward), Is.LessThan(.01f));
+            }
+            yield break;
+        }
+
+        [TestCase(3f)]
+        [TestCase(10f)]
+        [TestCase(24f)]
+        public void ViewportAim_IgnoresSelfAndConvergesAtVisibleTarget(float range)
+        {
+            follow.enabled = false;
+            target.transform.position = new Vector3(200, 100, 200);
+            var camera = cameraObject.GetComponent<Camera>();
+            camera.transform.position = target.transform.position + new Vector3(.9f, 2, -3);
+            var marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            var ownCollider = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            try
+            {
+                marker.layer = 8;
+                marker.transform.position = target.transform.position + new Vector3(0, .25f, range);
+                marker.transform.localScale = Vector3.one * .5f;
+                camera.transform.LookAt(marker.transform.position);
+                ownCollider.layer = 7;
+                ownCollider.transform.SetParent(target.transform);
+                ownCollider.transform.position = camera.transform.position + camera.transform.forward;
+                Physics.SyncTransforms();
+                var origin = target.transform.position + new Vector3(0, .25f, 0);
+                Assert.That(CameraAim.TryAim(camera, origin, target.transform, out var aim, out var distance), Is.True);
+                var point = origin + aim.normalized * distance;
+                Assert.That(Vector3.Distance(point, marker.transform.position - camera.transform.forward * .25f), Is.LessThan(.002f));
+                var viewport = camera.WorldToViewportPoint(point);
+                Assert.That(viewport.x, Is.EqualTo(.5f).Within(.0001f));
+                Assert.That(viewport.y, Is.EqualTo(.5f).Within(.0001f));
+            }
+            finally { Object.DestroyImmediate(marker); Object.DestroyImmediate(ownCollider); }
+        }
+
+        [Test]
+        public void WallBehindMuzzle_UsesForwardMinimumConvergence()
+        {
+            follow.enabled = false;
+            target.transform.position = new Vector3(1500, 100, 1500);
+            var camera = cameraObject.GetComponent<Camera>();
+            camera.transform.position = target.transform.position + new Vector3(.9f, 2, -3);
+            camera.transform.rotation = Quaternion.Euler(10, 0, 0);
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                wall.layer = 6;
+                wall.transform.position = camera.transform.position + camera.transform.forward;
+                Physics.SyncTransforms();
+                var chest = target.transform.position + new Vector3(0, .25f, 0);
+                var muzzle = chest + new Vector3(-.42f, 0, .65f);
+                Assert.That(CameraAim.TryTarget(camera, chest, target.transform, out var point), Is.True);
+                Assert.That(Vector3.Dot(point - muzzle, camera.transform.forward), Is.GreaterThan(.5f));
+            }
+            finally { Object.DestroyImmediate(wall); }
         }
 
         [UnityTest]
@@ -231,7 +297,6 @@ namespace SmallArena.Tests.PlayMode
             var occlusion = sceneCamera.GetComponent<CameraOcclusionController>();
             Assert.That(sceneFollow.Target, Is.SameAs(player.transform));
             Assert.That(sceneFollow.enabled && occlusion.enabled, Is.True);
-            Assert.That(Vector3.Distance(sceneCamera.transform.position, player.transform.position + Offset), Is.LessThan(0.01f));
             yield return null; // Let offline readiness run after checking the saved initial pose.
             // This fixture moves the camera target manually; combat must not kill it during framing checks.
             var coordinator = Object.FindObjectsByType<SmallArena.Server.Simulation.OfflineMatchCoordinator>()
@@ -240,6 +305,8 @@ namespace SmallArena.Tests.PlayMode
                 if (actor.BotBrain != null) actor.BotBrain.enabled = false;
             player.GetComponent<PlayerController>().enabled = false;
             var character = player.GetComponent<CharacterController>();
+            for (var frame = 0; frame < 60; frame++) yield return null;
+            Assert.That(Vector3.Distance(sceneCamera.transform.position, player.transform.position + Offset), Is.LessThan(.01f));
 
             foreach (var height in new[] { 1f, 2.2f })
             foreach (var x in new[] { -7.3f, 0f, 7.3f })
@@ -304,6 +371,127 @@ namespace SmallArena.Tests.PlayMode
     }
 
 #if UNITY_EDITOR
+    public sealed class ProductionCameraAimTests : UnityEngine.InputSystem.InputTestFixture
+    {
+        private GameObject player, dummy, cameraObject, floor;
+        private Camera camera;
+        private ThirdPersonCameraController orbit;
+        private UnityEngine.InputSystem.Keyboard keyboard;
+        private UnityEngine.InputSystem.Mouse mouse;
+        private float previousCaptureDelta;
+
+        public override void Setup()
+        {
+            base.Setup();
+            previousCaptureDelta = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            UnityEngine.InputSystem.InputSystem.settings.updateMode = UnityEngine.InputSystem.InputSettings.UpdateMode.ProcessEventsInDynamicUpdate;
+            keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            mouse = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = new Vector3(1200, -.5f, 1200);
+            floor.transform.localScale = new Vector3(80, 1, 80);
+        }
+
+        public override void TearDown()
+        {
+            try
+            {
+                if (player != null) Object.DestroyImmediate(player);
+                if (dummy != null) Object.DestroyImmediate(dummy);
+                if (cameraObject != null) Object.DestroyImmediate(cameraObject);
+                if (floor != null) Object.DestroyImmediate(floor);
+            }
+            finally { Time.captureDeltaTime = previousCaptureDelta; base.TearDown(); }
+        }
+
+        [UnityTest]
+        public IEnumerator ProductionOrbit_HitsNearMiddleAndFarTargetsWithMouseLook()
+            => ExerciseTargets(false, new Vector2(24, 0), new Vector2(3, 0), new Vector2(10, 0));
+
+        [UnityTest]
+        public IEnumerator SerializedLegacyOrbit_HitsElevatedDistantTargetWithMouseLook()
+        {
+            yield return ExerciseTargets(true, new Vector2(24, 3));
+            Set(mouse.delta, new Vector2(0, ClientSettingsService.Shared.InvertY ? -10000 : 10000));
+            cameraObject.SendMessage("Update");
+            Set(mouse.delta, Vector2.zero);
+            for (var frame = 0; frame < 90; frame++) yield return null;
+            Assert.That(camera.transform.forward.y, Is.GreaterThan(.1f), "The upper look limit must allow actual upward aim.");
+            Assert.That(camera.transform.position.y, Is.GreaterThan(.15f), "The camera must stay above the level floor at the upper look limit.");
+        }
+
+        private IEnumerator ExerciseTargets(bool legacyProfile, params Vector2[] targets)
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Characters/Player.prefab");
+            player = OfflinePlayerFixture.Instantiate(prefab, new Vector3(1200, 1.05f, 1200), Quaternion.identity);
+            player.GetComponent<PlayerController>().enabled = false;
+            cameraObject = new GameObject("Production orbit aim camera");
+            cameraObject.SetActive(false);
+            cameraObject.tag = "MainCamera";
+            camera = cameraObject.AddComponent<Camera>();
+            orbit = cameraObject.AddComponent<ThirdPersonCameraController>();
+            if (legacyProfile)
+            {
+                // Exercise Awake migration of the existing scene's serialized camera profile.
+                var serialized = new UnityEditor.SerializedObject(orbit);
+                serialized.FindProperty("followOffset").vector3Value = new Vector3(0, 4.5f, -6);
+                serialized.FindProperty("pitchAngle").floatValue = 30;
+                serialized.FindProperty("minimumPitch").floatValue = 5;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            cameraObject.SetActive(true);
+            orbit.SetTarget(player.transform);
+            var input = player.GetComponent<SmallArena.Input.PlayerInputHandler>();
+            var combat = player.GetComponent<SmallArena.Player.CombatController>();
+            player.AddComponent<HeldFireInput>().Configure(input, camera, player.transform.Find("ShotMuzzle"), combat);
+            dummy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            dummy.layer = 8;
+            var health = dummy.AddComponent<SmallArena.Server.Combat.Health>();
+            for (var frame = 0; frame < 90; frame++) yield return null;
+
+            foreach (var target in targets)
+            {
+                dummy.transform.position = player.transform.position + new Vector3(0, target.y, target.x);
+                Physics.SyncTransforms();
+                var point = dummy.transform.position + Vector3.up * .25f;
+                for (var frame = 0; frame < 240; frame++)
+                {
+                    var delta = point - camera.transform.position;
+                    var yaw = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
+                    var pitch = -Mathf.Atan2(delta.y, new Vector2(delta.x, delta.z).magnitude) * Mathf.Rad2Deg;
+                    var yawError = Mathf.DeltaAngle(camera.transform.eulerAngles.y, yaw);
+                    var pitchError = Mathf.DeltaAngle(Mathf.DeltaAngle(0, camera.transform.eulerAngles.x), pitch);
+                    Set(mouse.delta, new Vector2(yawError * 2, -pitchError * 2 * (ClientSettingsService.Shared.InvertY ? -1 : 1)));
+                    cameraObject.SendMessage("Update");
+                    yield return null;
+                }
+                Set(mouse.delta, Vector2.zero);
+                var viewport = camera.WorldToViewportPoint(point);
+                Assert.That(viewport.z, Is.GreaterThan(0));
+                Assert.That(viewport.x, Is.EqualTo(.5f).Within(.003f), "Production camera must reach target at " + target);
+                Assert.That(viewport.y, Is.EqualTo(.5f).Within(.003f), "Production pitch clamp must reach target at " + target);
+
+                foreach (var kind in new[] { SmallArena.Domain.CombatPickupKind.RangedWeapon, SmallArena.Domain.CombatPickupKind.DamageBuff })
+                {
+                    combat.ClearFlights(); combat.ResetForLife();
+                    Assert.That(combat.TryApplyPickup(kind), Is.True);
+                    yield return null; // Arm held-fire only after a neutral frame following lifecycle invalidation.
+                    Assert.That(input.CanCollectGameplayInput, Is.True);
+                    var hp = health.CurrentHealth;
+                    if (kind == SmallArena.Domain.CombatPickupKind.RangedWeapon) Press(mouse.leftButton); else Press(keyboard.gKey);
+                    for (var frame = 0; frame < 10 && combat.HasEquippedWeapon && combat.RemainingUses == combat.MaximumUses; frame++) yield return null;
+                    Release(mouse.leftButton); Release(keyboard.gKey);
+                    Assert.That(combat.HasEquippedWeapon && combat.RemainingUses == combat.MaximumUses, Is.False, "The real input adapter must accept the attack.");
+                    var deadline = Time.timeAsDouble + 3.5;
+                    while (health.CurrentHealth == hp && Time.timeAsDouble < deadline) yield return null;
+                    Assert.That(health.CurrentHealth, Is.LessThan(hp), kind + " must physically hit using production orbit at " + target);
+                }
+            }
+        }
+    }
+
     public sealed class SprintScreenFxTests : UnityEngine.InputSystem.InputTestFixture
     {
         private UnityEngine.InputSystem.Keyboard keyboard;

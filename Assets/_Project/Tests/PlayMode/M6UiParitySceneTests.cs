@@ -101,6 +101,15 @@ namespace SmallArena.Tests.PlayMode
     }
     public sealed class M6UiParityGraphicalTests
     {
+        [UnityTearDown] public IEnumerator Cleanup()
+        {
+            if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
+            if(NetworkManager.singleton!=null) Object.Destroy(NetworkManager.singleton.gameObject);
+            yield return null; NetworkManager.ResetStatics(); Transport.active=null;
+            var scene=SceneManager.CreateScene("M6ParityCleanup"); SceneManager.SetActiveScene(scene);
+            foreach(var loaded in Enumerable.Range(0,SceneManager.sceneCount).Select(SceneManager.GetSceneAt).ToArray())
+                if(loaded!=scene) yield return SceneManager.UnloadSceneAsync(loaded);
+        }
         [UnityTest] public IEnumerator AuthCard_IsLeftAlignedWarmCreamAndHasAmberFocusAndCoralInvalidBorder()
         {
             yield return SceneManager.LoadSceneAsync("AuthMenu"); yield return null; yield return null;
