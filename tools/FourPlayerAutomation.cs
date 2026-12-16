@@ -127,8 +127,20 @@ namespace SmallArena.Client.Verification
                     menu.OnMultiplayerClicked();
                     if (!(manager.transport is PortTransport port)) throw new InvalidOperationException("KCP PortTransport required.");
                     port.Port = ushort.Parse(Arg("--four-port") ?? "7777");
-                    if (id == "0") view.HostButton.onClick.Invoke();
-                    else { view.RoomCodeInput.text = Arg("--four-code") ?? throw new ArgumentException("Room code required."); view.JoinCodeButton.onClick.Invoke(); }
+                    view.LanButton.onClick.Invoke();
+                    if (id == "0")
+                    {
+                        view.HostButton.onClick.Invoke();
+                        view.HostRoom.RoomName.text = "TV2 Session 2";
+                        view.HostRoom.Create.onClick.Invoke();
+                    }
+                    else
+                    {
+                        view.DirectConnect.Open.onClick.Invoke();
+                        view.DirectConnect.Host.text = "127.0.0.1";
+                        view.DirectConnect.Port.text = Arg("--four-port") ?? "7777";
+                        view.DirectConnect.Connect.onClick.Invoke();
+                    }
                     entered = true; Event("MENU_ENTRY");
                 }
                 if (NetworkClient.localPlayer != null)
