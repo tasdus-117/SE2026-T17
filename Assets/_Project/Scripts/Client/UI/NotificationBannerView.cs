@@ -17,9 +17,14 @@ namespace SmallArena.Client.UI
         private const float FadeOutDuration = 0.22f;
         private const int MaxMessageLength = 180;
 
-        private static readonly Regex SecretPattern = new Regex(
-            @"(?i)(bearer\s+\S+|(access_?token|refresh_?token|password|secret|authorization)\s*[:=]\s*\S+)",
+        // Notifications are presentation, not a security boundary. Callers should pass safe text; this catches common accidental credential forwarding.
+        private static readonly Regex StackTracePattern = new Regex(
+            @"(?is)\r?\n\s*(?:at\s+[^\r\n]+|---\s*end of stack trace[^\r\n]*|in\s+[^\r\n]+\.cs:line\s*\d+).*$",
             RegexOptions.Compiled);
+        private static readonly Regex SecretPattern = new Regex(
+            @"(?i)([""']?(?:access[_-]?token|refresh[_-]?token|token|password|passphrase|secret|authorization|api[_-]?key)[""']?\s*[:=]\s*)(""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'|[^\r\n,}\]]+)",
+            RegexOptions.Compiled);
+        private static readonly Regex BearerPattern = new Regex(@"(?im)\bbearer\s+[^\r\n,;]+", RegexOptions.Compiled);
 
         private sealed class ToastEntry
         {
@@ -46,9 +51,9 @@ namespace SmallArena.Client.UI
         {
             if (string.IsNullOrWhiteSpace(raw)) return "";
             var text = raw.Trim();
-            var stackIdx = text.IndexOf("\n  at ", StringComparison.Ordinal);
-            if (stackIdx >= 0) text = text.Substring(0, stackIdx).Trim();
+            text = StackTracePattern.Replace(text, "").Trim();
             text = SecretPattern.Replace(text, "[redacted]");
+            text = BearerPattern.Replace(text, "Bearer [redacted]");
             text = text.Replace("\r\n", " ").Replace('\n', ' ').Trim();
             if (text.Length > MaxMessageLength) text = text.Substring(0, MaxMessageLength).TrimEnd();
             return text;

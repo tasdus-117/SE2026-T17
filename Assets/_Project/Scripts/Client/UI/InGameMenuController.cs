@@ -103,7 +103,7 @@ namespace SmallArena.Client.UI
                 ? session.ActiveSessionMode : RoomSessionMode.Offline;
             var hint = SessionUiText.LeaveHint(mode, NetworkClient.activeHost, inMatch: true,
                 dedicatedServer: session?.CurrentRoom.IsDedicatedServer == true);
-            ConfirmDialogView.Show("LEAVE MATCH", hint, "LEAVE MATCH", "CANCEL", LeaveMatch);
+            ConfirmDialogView.Show(this, "LEAVE MATCH", hint, "LEAVE MATCH", "CANCEL", LeaveMatch);
         }
         public void LeaveMatch()
         {
@@ -177,7 +177,7 @@ namespace SmallArena.Client.UI
             if (view.SettingsButton != null) view.SettingsButton.onClick.RemoveListener(OpenSettings);
             view.LeaveButton.onClick.RemoveListener(RequestLeaveMatch);
             view.ResultReturnButton.onClick.RemoveListener(LeaveMatch);
-            ConfirmDialogView.DismissActive();
+            ConfirmDialogView.DismissOwned(this);
             if (settingsOverlay != null) settingsOverlay.Close();
             NetworkPlayer.OnLocalPlayerSpawned -= LocalSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= LocalDespawned;

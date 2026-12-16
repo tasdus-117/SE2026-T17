@@ -105,6 +105,39 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator BackFromActiveRoom_RequiresConfirmationAndCancelKeepsMembership()
+        {
+            yield return Host();
+            view.BackButton.onClick.Invoke();
+            var dialog = ConfirmDialogView.Active;
+            Assert.That(dialog, Is.Not.Null);
+            Assert.That(dialog.TitleText.text, Is.EqualTo("LEAVE ROOM"));
+            dialog.CancelButton.onClick.Invoke();
+            yield return null;
+            Assert.That(NetworkServer.active && NetworkClient.activeHost, Is.True);
+            Assert.That(view.RoomVisible, Is.True);
+
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            Press(keyboard.escapeKey);
+            InputSystem.Update();
+            Object.FindAnyObjectByType<LobbyRoomController>().SendMessage("HandleMenuKeys");
+            dialog = ConfirmDialogView.Active;
+            Assert.That(dialog, Is.Not.Null, "Escape while in a room must request confirmation.");
+            Release(keyboard.escapeKey);
+            dialog.CancelButton.onClick.Invoke();
+            yield return null;
+            Assert.That(NetworkServer.active && view.RoomVisible, Is.True, "Cancel must preserve room membership and lobby UI.");
+
+            view.BackButton.onClick.Invoke();
+            dialog = ConfirmDialogView.Active;
+            Assert.That(dialog, Is.Not.Null);
+            dialog.ConfirmButton.onClick.Invoke();
+            yield return Until(() => !NetworkServer.active && !NetworkClient.active);
+            Assert.That(view.RoomVisible, Is.False);
+            Assert.That(view.ConnectionVisible, Is.False);
+        }
+
+        [UnityTest]
         public IEnumerator HostButton_StaysInLobby_WithOneUnreadyMemberAndNoAvatar()
         {
             yield return Host();

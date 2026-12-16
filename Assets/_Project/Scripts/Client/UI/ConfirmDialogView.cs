@@ -21,6 +21,7 @@ namespace SmallArena.Client.UI
         private Action onCancel;
         private InputAction cancelAction;
         private bool resolved;
+        private Component owner;
 
         public bool IsOpen => this != null && gameObject.activeSelf && !resolved;
         public TMP_Text TitleText { get; private set; }
@@ -37,6 +38,16 @@ namespace SmallArena.Client.UI
         }
 
         public static ConfirmDialogView Show(
+            string title,
+            string message,
+            string confirmLabel,
+            string cancelLabel,
+            Action onConfirm,
+            Action onCancel = null)
+            => Show(null, title, message, confirmLabel, cancelLabel, onConfirm, onCancel);
+
+        public static ConfirmDialogView Show(
+            Component owner,
             string title,
             string message,
             string confirmLabel,
@@ -63,6 +74,7 @@ namespace SmallArena.Client.UI
             PocketArenaStyle.Scale(rootObj.GetComponent<CanvasScaler>());
 
             var view = rootObj.AddComponent<ConfirmDialogView>();
+            view.owner = owner;
             view.onConfirm = onConfirm;
             view.onCancel = onCancel;
             view.Build(
@@ -83,6 +95,11 @@ namespace SmallArena.Client.UI
         public static void DismissActive()
         {
             if (Active != null) Active.Cancel();
+        }
+
+        public static void DismissOwned(Component owner)
+        {
+            if (owner != null && Active != null && ReferenceEquals(Active.owner, owner)) Active.Cancel();
         }
 
         private void Build(string title, string message, string confirmLabel, string cancelLabel)

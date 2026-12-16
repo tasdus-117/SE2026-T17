@@ -202,29 +202,46 @@ namespace SmallArena.Client.UI
             var group = new VisualElement { name = name + "_Group" };
             group.style.flexDirection = FlexDirection.Row;
             group.style.alignItems = Align.Center;
-            var control = new Slider(min, max) { name = name, value = value, showInputField = false };
+            var control = new Slider(min, max) { name = name, value = value };
             control.style.flexGrow = 1;
             control.style.marginRight = 8;
+            var numeric = new TextField { name = name + "_Value", isDelayed = true };
+            numeric.AddToClassList("sa-setting-number");
+            numeric.style.width = 58;
+            numeric.style.minWidth = 58;
+            numeric.style.flexShrink = 0;
             var format = max <= 5f ? "0.0" : "0";
-            var readout = new Label(value.ToString(format)) { name = name + "_Value" };
-            readout.style.minWidth = 52;
-            readout.style.paddingLeft = readout.style.paddingRight = 6;
-            readout.style.paddingTop = readout.style.paddingBottom = 3;
-            readout.style.borderTopLeftRadius = readout.style.borderTopRightRadius = readout.style.borderBottomLeftRadius = readout.style.borderBottomRightRadius = 8;
-            readout.style.borderTopWidth = readout.style.borderBottomWidth = readout.style.borderLeftWidth = readout.style.borderRightWidth = 1.5f;
-            readout.style.borderTopColor = readout.style.borderBottomColor = readout.style.borderLeftColor = readout.style.borderRightColor = PartyUiTheme.WarmNeutralBorder;
-            readout.style.backgroundColor = PartyUiTheme.WarmCream;
-            readout.style.color = PartyUiTheme.DeepOcean;
-            readout.style.unityFontStyleAndWeight = FontStyle.Bold;
-            readout.style.unityTextAlign = TextAnchor.MiddleCenter;
-            readout.style.fontSize = 13;
+            var formatted = value.ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+            numeric.SetValueWithoutNotify(formatted);
+            numeric.RegisterCallback<AttachToPanelEvent>(_ => numeric.SetValueWithoutNotify(formatted));
             control.RegisterValueChangedCallback(e =>
             {
-                readout.text = e.newValue.ToString(format);
+                numeric.SetValueWithoutNotify(e.newValue.ToString(format, System.Globalization.CultureInfo.InvariantCulture));
+                numeric.RemoveFromClassList("sa-setting-number--invalid");
                 changed(e.newValue);
             });
+            numeric.RegisterValueChangedCallback(e =>
+            {
+                if (!float.TryParse(e.newValue, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                {
+                    numeric.AddToClassList("sa-setting-number--invalid");
+                    return;
+                }
+                numeric.RemoveFromClassList("sa-setting-number--invalid");
+                var normalized = Mathf.Clamp(parsed, min, max);
+                numeric.SetValueWithoutNotify(normalized.ToString(format, System.Globalization.CultureInfo.InvariantCulture));
+                if (Mathf.Approximately(control.value, normalized)) return;
+                control.SetValueWithoutNotify(normalized);
+                changed(normalized);
+            });
+            numeric.RegisterCallback<FocusOutEvent>(_ => numeric.schedule.Execute(() =>
+            {
+                if (numeric.ClassListContains("sa-setting-number--invalid"))
+                    numeric.SetValueWithoutNotify(control.value.ToString(format, System.Globalization.CultureInfo.InvariantCulture));
+                numeric.RemoveFromClassList("sa-setting-number--invalid");
+            }).ExecuteLater(0));
             group.Add(control);
-            group.Add(readout);
+            group.Add(numeric);
             Row(title, group, description);
         }
         private void Toggle(string title, string name, bool value, System.Action<bool> changed, string description)

@@ -29,10 +29,12 @@ namespace SmallArena.Tests.PlayMode
         private Keyboard virtualKeyboard;
         private float savedFov;
         private bool savedFovCaptured;
+        private InputSettings.UpdateMode savedInputUpdateMode;
 
         public override void Setup()
         {
             base.Setup();
+            savedInputUpdateMode = InputSystem.settings.updateMode;
             InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInDynamicUpdate;
             virtualKeyboard = InputSystem.AddDevice<Keyboard>();
             InputSystem.AddDevice<Mouse>();
@@ -55,6 +57,7 @@ namespace SmallArena.Tests.PlayMode
                 ClientSettingsService.Shared.Flush();
                 savedFovCaptured = false;
             }
+            InputSystem.settings.updateMode = savedInputUpdateMode;
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
             if (ClientAccountRuntime.Instance != null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
             if (NetworkManager.singleton != null) Object.Destroy(NetworkManager.singleton.gameObject);
@@ -162,6 +165,71 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SettingsNumericInput_UpdatesSliderClampsValidatesAndPersists()
+        {
+            if (!ClientAccountRuntime.CanCreateAccountView) yield break;
+            yield return SceneManager.LoadSceneAsync("MainMenu");
+            yield return null;
+            var menu = Object.FindAnyObjectByType<MainMenuController>();
+            menu.OnSettingsClicked();
+            yield return null;
+            var overlay = menu.GetComponent<SettingsOverlayView>();
+            overlay.SelectTab("Gameplay");
+            var slider = overlay.Root.Q<UnityEngine.UIElements.Slider>("Fov");
+            var input = overlay.Root.Q<TextField>("Fov_Value");
+            Assert.That(input, Is.Not.Null, "The setting value must remain keyboard-editable.");
+            Assert.That(input.isReadOnly, Is.False);
+
+            input.Focus();
+            input.value = "75";
+            input.Blur();
+            yield return null;
+            Assert.That(slider.value, Is.EqualTo(75).Within(0.01f));
+            Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75).Within(0.01f));
+            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75).Within(0.01f));
+
+            input.Focus();
+            input.value = "999";
+            input.Blur();
+            yield return null;
+            Assert.That(slider.value, Is.EqualTo(100).Within(0.01f));
+            Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(100).Within(0.01f));
+
+            input.Focus();
+            input.value = "";
+            input.Blur();
+            yield return null;
+            Assert.That(slider.value, Is.EqualTo(100).Within(0.01f), "Empty input must not overwrite the last valid value.");
+            Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(100).Within(0.01f));
+            input.Focus();
+            input.value = "invalid";
+            input.Blur();
+            yield return null;
+            Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(100).Within(0.01f));
+
+            slider.value = 60;
+            Assert.That(input.value, Is.EqualTo("60"));
+            Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(60).Within(0.01f));
+
+            overlay.SelectTab("Controls");
+            var sensitivity = overlay.Root.Q<UnityEngine.UIElements.Slider>("Sensitivity");
+            var sensitivityInput = overlay.Root.Q<TextField>("Sensitivity_Value");
+            sensitivityInput.Focus();
+            sensitivityInput.value = "0.2";
+            sensitivityInput.Blur();
+            yield return null;
+            Assert.That(sensitivity.value, Is.EqualTo(0.2f).Within(0.001f));
+            Assert.That(ClientSettingsService.Shared.LookSensitivity, Is.EqualTo(0.2f).Within(0.001f));
+            sensitivityInput.Focus();
+            sensitivityInput.value = "3.0";
+            sensitivityInput.Blur();
+            yield return null;
+            Assert.That(sensitivity.value, Is.EqualTo(3f).Within(0.001f));
+            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Sensitivity"), Is.EqualTo(3f).Within(0.001f));
+            overlay.Close();
+        }
+
+        [UnityTest]
         public IEnumerator ConfirmDialog_BlocksBackgroundPreventsDuplicatesAndRestoresFocus()
         {
             yield return SceneManager.LoadSceneAsync("MainMenu");
@@ -205,6 +273,26 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ConfirmationOwnership_UnrelatedControllerDisableCannotDismissMenuConfirmation()
+        {
+            yield return SceneManager.LoadSceneAsync("MainMenu");
+            yield return null;
+            var menu = Object.FindAnyObjectByType<MainMenuController>();
+            var dialog = ConfirmDialogView.Show(menu, "LOG OUT", "Confirm sign out?", "LOG OUT", "CANCEL", () => { });
+            Assert.That(dialog, Is.Not.Null);
+
+            var unrelated = Object.FindAnyObjectByType<LobbyRoomController>();
+            Assert.That(unrelated, Is.Not.Null);
+            unrelated.enabled = false;
+            Assert.That(ConfirmDialogView.Active, Is.EqualTo(dialog));
+            Assert.That(dialog.IsOpen, Is.True);
+
+            menu.enabled = false;
+            Assert.That(ConfirmDialogView.IsAnyOpen, Is.False, "Only the dialog owner should dismiss during teardown.");
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator Notifications_DeduplicateSanitizeSecretsAndNeverBlockInput()
         {
             yield return SceneManager.LoadSceneAsync("MainMenu");
@@ -214,6 +302,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(sanitized, Does.Not.Contain("secret-token-123"));
             Assert.That(sanitized, Does.Not.Contain("Foo.Bar"));
             Assert.That(sanitized, Does.Contain("[redacted]"));
+
+            var synthetic = "Response {\"access_token\":\"ACCESS CANARY\", \"refresh_token\":\"REFRESH CANARY\", \"password\":\"PASSWORD CANARY\", \"secret\": \"SECRET CANARY\"}\nAuthorization: Bearer HEADER CANARY\nSystem.Exception: failed\r\n   at Namespace.Type.Method() in C:\\repo\\file.cs:line 42\r\n   at Namespace.Other()";
+            var cleaned = NotificationBannerView.SanitizeMessage(synthetic);
+            foreach (var canary in new[] { "ACCESS CANARY", "REFRESH CANARY", "PASSWORD CANARY", "SECRET CANARY", "HEADER CANARY", "Namespace.Type", "file.cs" })
+                Assert.That(cleaned, Does.Not.Contain(canary), "Sanitized notification leaked synthetic input: " + canary);
+            Assert.That(cleaned, Does.Contain("[redacted]"));
 
             Assert.That(NotificationBannerView.Show(NotificationSeverity.Success, "Room code copied to clipboard.", 4f), Is.True);
             Assert.That(NotificationBannerView.Show(NotificationSeverity.Success, "Room code copied to clipboard.", 4f), Is.False, "Duplicate toast must be deduplicated.");

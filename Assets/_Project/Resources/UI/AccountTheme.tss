@@ -442,6 +442,24 @@
     background-color: #FFFFFF;
     border-color: var(--sa-party-ocean);
 }
+.party-settings .sa-setting-number .unity-text-field__input,
+.party-settings .sa-setting-number .unity-base-text-field__input {
+    min-height: 30px;
+    padding: 2px 5px;
+    border-radius: 8px;
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    background-color: var(--sa-party-cream);
+    color: var(--sa-party-ocean);
+    --unity-cursor-color: #253D60;
+    -unity-text-align: middle-center;
+    -unity-font-style: bold;
+}
+.party-settings .sa-setting-number .unity-text-field__input .unity-text-element,
+.party-settings .sa-setting-number .unity-base-text-field__input .unity-text-element { color: var(--sa-party-ocean); }
+.party-settings .sa-setting-number:focus .unity-text-field__input { border-color: var(--sa-party-ocean); background-color: #FFFFFF; }
+.party-settings .sa-setting-number--invalid .unity-text-field__input,
+.party-settings .sa-setting-number--invalid .unity-base-text-field__input { border-color: var(--sa-party-coral); }
 .party-settings .sa-setting-row Toggle .unity-toggle__checkmark {
     width: 22px;
     height: 22px;
