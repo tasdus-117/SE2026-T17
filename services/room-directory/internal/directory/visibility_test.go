@@ -142,10 +142,36 @@ func TestVisibilityAllocation_PublicAndPrivateListingResolutionAndReclamation(t 
 	if w := request(t, h, "POST", "/v1/rooms/"+alloc.RoomID+"/tickets", map[string]int{"protocolVersion": 5}, ""); w.Code != 401 {
 		t.Fatalf("expected 401 for unauthenticated ticket request, got %d", w.Code)
 	}
-	// Authenticated joiner receives single-use admission ticket for the Private room.
-	joinTicketResp := request(t, h, "POST", "/v1/rooms/"+alloc.RoomID+"/tickets", map[string]int{"protocolVersion": 5}, "joiner-token")
+	// Knowing the internal room ID and having a valid account is not Private admission proof.
+	for _, code := range []string{"", "BAD234"} {
+		denied := request(t, h, "POST", "/v1/rooms/"+alloc.RoomID+"/tickets", map[string]any{"protocolVersion": 5, "roomCode": code}, "joiner-token")
+		if denied.Code != 403 || !strings.Contains(denied.Body.String(), "room_code_required") {
+			t.Fatalf("private bypass: %d", denied.Code)
+		}
+		reg.mu.RLock()
+		_, reserved := reg.quotas["u-joiner"]
+		count := len(reg.tickets)
+		reg.mu.RUnlock()
+		if reserved || count != 0 {
+			t.Fatal("Rejected code created quota or admission ticket")
+		}
+	}
+	// The correct normalized code authorizes a single-use ticket, not repeat admission.
+	joinTicketResp := request(t, h, "POST", "/v1/rooms/"+alloc.RoomID+"/tickets", map[string]any{"protocolVersion": 5, "roomCode": " pub234 "}, "joiner-token")
 	if joinTicketResp.Code != 201 {
 		t.Fatalf("expected 201 for authenticated private join ticket, got %d %s", joinTicketResp.Code, joinTicketResp.Body.String())
+	}
+
+	var joined TicketResponse
+	if err := json.Unmarshal(joinTicketResp.Body.Bytes(), &joined); err != nil {
+		t.Fatal(err)
+	}
+	consume := map[string]any{"ticket": joined.Ticket, "roomId": alloc.RoomID, "allocationGeneration": alloc.AllocationGeneration, "protocolVersion": 5}
+	if w := request(t, h, "POST", "/v1/internal/tickets/consume", consume, "mgmt-secret"); w.Code != 200 {
+		t.Fatalf("consume private: %d", w.Code)
+	}
+	if w := request(t, h, "POST", "/v1/internal/tickets/consume", consume, "mgmt-secret"); w.Code != 401 {
+		t.Fatalf("replay private: %d", w.Code)
 	}
 
 	// When the room empties, reclamation resets visibility back to public and restores default server room name.
@@ -196,5 +222,46 @@ func TestVisibilityResolve_EnforcesRateLimitAndInvalidCodeContracts(t *testing.T
 	mu.Unlock()
 	if w := request(t, h, "GET", "/v1/rooms/code/XYZ234", nil, ""); w.Code != 404 {
 		t.Fatalf("expected 404 after window reset, got %d", w.Code)
+	}
+}
+
+func TestRoomName_UnicodeScalarsAndPrintableValidation(t *testing.T) {
+	vietnamese := strings.Repeat("\u1ec7", 32)
+	emoji := strings.Repeat("\U0001f600", 32)
+	for _, name := range []string{vietnamese, emoji, "Ph\u00f2ng c\u1ee7a b\u1ea1n"} {
+		if !validCustomRoomName(name) {
+			t.Fatal("Rejected valid Unicode room name")
+		}
+		room := fixture(0)
+		room.RoomName = name
+		if !validRoom(room.Room) {
+			t.Fatal("Registration/heartbeat room rejected accepted name")
+		}
+	}
+	for _, name := range []string{"", vietnamese + "x", emoji + "x", "bad\nname", "bad\tname", "bad\u2028name", string([]byte{0xff})} {
+		if validCustomRoomName(name) {
+			t.Fatal("Accepted invalid room name")
+		}
+	}
+}
+func TestPrivateTicket_CodeProbesShareBoundedResolveRateLimit(t *testing.T) {
+	reg := New("mgmt-secret", time.Now, time.Minute, time.Second, stubVisibilityAuth{users: map[string]identity.User{
+		"joiner-token": {ID: "u-joiner", Username: "joiner", DisplayName: "Joiner", AuthSessionID: "s-joiner"},
+	}})
+	h := reg.Handler()
+	room := fixture(1)
+	room.Visibility = "private"
+	if w := request(t, h, "POST", "/v1/rooms/register", room, "mgmt-secret"); w.Code != 200 {
+		t.Fatalf("register: %d", w.Code)
+	}
+	for i := 0; i < 30; i++ {
+		w := request(t, h, "POST", "/v1/rooms/"+room.RoomID+"/tickets", map[string]any{"protocolVersion": 5, "roomCode": "BAD234"}, "joiner-token")
+		if w.Code != 403 {
+			t.Fatalf("probe %d: %d", i, w.Code)
+		}
+	}
+	w := request(t, h, "POST", "/v1/rooms/"+room.RoomID+"/tickets", map[string]any{"protocolVersion": 5, "roomCode": "BAD234"}, "joiner-token")
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("unlimited private probes: %d", w.Code)
 	}
 }

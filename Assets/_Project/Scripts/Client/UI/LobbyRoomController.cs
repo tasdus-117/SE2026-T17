@@ -91,7 +91,7 @@ namespace SmallArena.Client.UI
             if (visible && keyboard.escapeKey.wasPressedThisFrame)
             {
                 var hubView = GetComponent<MultiplayerHubView>();
-                if (hubView != null && hubView.HostRoom != null && hubView.HostRoom.IsOpen) { hubView.HostRoom.Hide(); return; }
+                if (hubView != null && hubView.HostRoom != null && hubView.HostRoom.IsOpen) { hubView.HostRoom.Cancel.onClick.Invoke(); return; }
                 if (hubView != null && hubView.DirectConnect != null && hubView.DirectConnect.IsOpen) { hubView.DirectConnect.Hide(); return; }
                 if (view.RoomVisible) { if (view.LeaveButton.IsInteractable()) Leave(); }
                 else Back();

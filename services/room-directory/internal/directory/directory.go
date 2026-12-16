@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -152,11 +154,22 @@ func normalizeVisibility(v string) (string, bool) {
 	}
 }
 func validCustomRoomName(name string) bool {
-	return len(name) > 0 && len(name) <= 32 && !strings.ContainsAny(name, "\r\n\x00\t")
+	return validPrintableRoomName(name, 32)
+}
+func validPrintableRoomName(name string, limit int) bool {
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > limit {
+		return false
+	}
+	for _, c := range name {
+		if !unicode.IsPrint(c) {
+			return false
+		}
+	}
+	return true
 }
 func validRoom(r Room) bool {
 	_, visOk := normalizeVisibility(r.Visibility)
-	return visOk && validID(r.RoomID) && validCode(r.RoomCode) && len(r.RoomName) > 0 && len(r.RoomName) <= 64 && !strings.ContainsAny(r.RoomName, "\r\n\x00") && len(r.Host) > 0 && len(r.Host) <= 253 && !strings.ContainsAny(r.Host, "/:?#@ \r\n") && r.Port > 0 && r.Port <= 65535 && r.MaxPlayers == 4 && r.CurrentPlayers >= 0 && r.CurrentPlayers <= 4 && validState(r.State)
+	return visOk && validID(r.RoomID) && validCode(r.RoomCode) && validPrintableRoomName(r.RoomName, 64) && len(r.Host) > 0 && len(r.Host) <= 253 && !strings.ContainsAny(r.Host, "/:?#@ \r\n") && r.Port > 0 && r.Port <= 65535 && r.MaxPlayers == 4 && r.CurrentPlayers >= 0 && r.CurrentPlayers <= 4 && validState(r.State)
 }
 func (s *Registry) pruneLocked() {
 	now := s.now()

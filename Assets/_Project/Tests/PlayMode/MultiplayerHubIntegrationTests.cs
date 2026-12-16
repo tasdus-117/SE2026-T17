@@ -23,7 +23,7 @@ namespace SmallArena.Tests.PlayMode
         {
             public RoomSessionMode DirectoryMode { get; private set; } = RoomSessionMode.Lan;
             public RoomSessionMode ActiveSessionMode => RoomSessionMode.Offline;
-            public bool OnlineConfigured => false;
+            public bool OnlineConfigured => DirectoryMode == RoomSessionMode.Online;
             public bool DirectoryBusy => false;
             public bool DirectoryRefreshing => false;
             public string DirectoryStatus => "";

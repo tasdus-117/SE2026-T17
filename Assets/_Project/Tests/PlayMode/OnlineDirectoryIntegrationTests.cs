@@ -34,12 +34,12 @@ namespace SmallArena.Tests.PlayMode
             SmallArena.Client.ClientAccountRuntime.Ensure(manager);
             UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>().OnlineAuthorized = () => true;
             manager.ClientOnlineError = () => "";
-            manager.ClientAllocateRoom = done => exchange.Send("POST", "/v1/rooms/allocate", "{\"protocolVersion\":5}", (status, text) =>
+            manager.ClientAllocateRoomWithOptions = (name, isPublic, done) => exchange.Send("POST", "/v1/rooms/allocate", "{\"protocolVersion\":5}", (status, text) =>
             {
                 if (status == 200) done(JsonUtility.FromJson<DirectoryRoomDto>(text), RoomJoinFailureReason.None);
                 else done(null, DirectoryFailure.Map(status, JsonUtility.FromJson<DirectoryErrorDto>(text)?.code));
             });
-            manager.ClientJoinTicket = (id, done) => { done(JsonUtility.FromJson<DirectoryRoomDto>(Room(id)), RoomJoinFailureReason.None); return () => { }; };
+            manager.ClientJoinTicket = (id, code, done) => { done(JsonUtility.FromJson<DirectoryRoomDto>(Room(id)), RoomJoinFailureReason.None); return () => { }; };
         }
         private static string Room(string id, int port = 7777, string key = null) => JsonUtility.ToJson(new DirectoryRoomDto {
             roomId = id, roomCode = "ABC234", roomName = "Online", host = "127.0.0.1", port = port, currentPlayers = 1,
@@ -131,7 +131,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(empty.text, Does.Contain("Create Room").And.Not.Contain("Host"));
             screen.HostButton.onClick.Invoke();
             screen.HostRoom.Create.onClick.Invoke();
-            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(view.BackButton.gameObject));
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(screen.HostRoom.Cancel.gameObject));
             exchange.Replies.Last()(503, "{\"code\":\"no_available_rooms\"}");
             Assert.That(screen.StatusText, Does.Contain("Create Room").And.Contain("later"));
             yield return null;
@@ -277,6 +277,40 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(NetworkServer.active || NetworkClient.active, Is.False);
             Assert.That(exchange.Aborts, Is.GreaterThan(0));
             Assert.That(manager.DirectoryMode, Is.EqualTo(RoomSessionMode.Lan));
+            yield return null;
+        }
+        [UnityTest]
+        public IEnumerator HostDialogCancel_FencesLateAllocation_AndReopenSubmitsOnlyOnce()
+        {
+            var exchange = new Exchange(); ConfigureOnlineTestDirectory(exchange);
+            OpenPanel(); var hub = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>(); hub.SelectOnline();
+            var screen = hub.GetComponent<MultiplayerHubView>();
+            screen.HostButton.onClick.Invoke(); screen.HostRoom.Create.onClick.Invoke();
+            var late = exchange.Replies.Last();
+            Assert.That(screen.HostRoom.Cancel.interactable, Is.True);
+            screen.HostRoom.Cancel.onClick.Invoke();
+            Assert.That(screen.HostRoom.IsOpen, Is.False);
+            var credential = Room(Guid.NewGuid().ToString("N"), key: RoomOwnerKeyValidator.Generate());
+            late(200, credential);
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            Assert.That(exchange.Aborts, Is.GreaterThan(0));
+            Assert.That(screen.HostButton.interactable, Is.True);
+            hub.enabled = false; hub.enabled = true; hub.Show();
+            screen.HostButton.onClick.Invoke(); screen.HostRoom.Create.onClick.Invoke(); screen.HostRoom.Create.onClick.Invoke();
+            Assert.That(exchange.Paths.Count(path => path == "POST /v1/rooms/allocate"), Is.EqualTo(2));
+            var escapeLate = exchange.Replies.Last();
+            var keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            Press(keyboard.escapeKey); UnityEngine.InputSystem.InputSystem.Update();
+            hub.GetComponent<LobbyRoomController>().SendMessage("HandleMenuKeys");
+            Release(keyboard.escapeKey); UnityEngine.InputSystem.InputSystem.Update();
+            Assert.That(screen.HostRoom.IsOpen, Is.False, "Escape must cancel the allocation, not merely hide its modal.");
+            escapeLate(200, credential);
+            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            screen.HostButton.onClick.Invoke(); screen.HostRoom.Create.onClick.Invoke();
+            Assert.That(exchange.Paths.Count(path => path == "POST /v1/rooms/allocate"), Is.EqualTo(3));
+            exchange.Replies.Last()(503, "{\"code\":\"no_available_rooms\"}");
+            Assert.That(screen.HostButton.interactable && screen.HostRoom.Create.interactable, Is.True);
+            Assert.That(screen.HostRoom.Status.text, Does.Contain("No dedicated rooms available"));
             yield return null;
         }
         [UnityTest]

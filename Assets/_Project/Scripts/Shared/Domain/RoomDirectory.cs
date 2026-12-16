@@ -45,7 +45,10 @@ namespace SmallArena.Domain
             RoomDirectoryPhase phase = RoomDirectoryPhase.Lobby, bool isPublic = true, long lastHeartbeatUtcMs = 0)
         {
             if (!RoomCodeGenerator.IsValid(roomCode)) throw new ArgumentException("Invalid room code.", nameof(roomCode));
-            RequireLabel(roomName, 64); RequireLabel(hostDisplayName, 32);
+            var roomNameLength = AuthInputValidator.PasswordLength(roomName);
+            if (string.IsNullOrWhiteSpace(roomName) || roomNameLength < 1 || roomNameLength > 64 || roomName.Any(char.IsControl))
+                throw new ArgumentException("Room name is empty, too long or contains invalid text.", nameof(roomName));
+            RequireLabel(hostDisplayName, 32);
             if (currentPlayers < 0 || currentPlayers > 4) throw new ArgumentOutOfRangeException(nameof(currentPlayers));
             if (!Enum.IsDefined(typeof(RoomDirectoryPhase), phase)) throw new ArgumentOutOfRangeException(nameof(phase));
             if (lastHeartbeatUtcMs < 0) throw new ArgumentOutOfRangeException(nameof(lastHeartbeatUtcMs));

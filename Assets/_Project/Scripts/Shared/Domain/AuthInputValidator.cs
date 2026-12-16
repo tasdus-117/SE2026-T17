@@ -26,6 +26,11 @@ namespace SmallArena.Domain
             return "";
         }
         public static int PasswordLength(string value) => ScalarCount(value, false);
+        public static string ValidateRoomName(string value)
+        {
+            var length = ScalarCount(value?.Trim(), true);
+            return length >= 1 && length <= 32 ? "" : "Room name must have 1-32 printable Unicode characters.";
+        }
         public static string ValidateDisplayName(string value)
         {
             var length = ScalarCount(value?.Trim(), true);

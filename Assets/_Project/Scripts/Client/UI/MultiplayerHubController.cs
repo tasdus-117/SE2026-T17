@@ -66,6 +66,7 @@ namespace SmallArena.Client.UI
             RenderAccount();
             view.DirectConnect.JoinRequested += JoinDirect;
             view.HostRoom.CreateRequested += CreateHostedRoom;
+            view.HostRoom.Cancel.onClick.AddListener(CancelHosting);
             view.HostButton.onClick.AddListener(Host);
             view.JoinCodeButton.onClick.AddListener(JoinCode);
             view.RefreshButton.onClick.AddListener(RefreshRooms);
@@ -127,6 +128,11 @@ namespace SmallArena.Client.UI
             if (!AuthorizeOnline()) return;
             if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(roomName, isPublic);
         }
+        private void CancelHosting()
+        {
+            if (transportConnecting) return;
+            state?.Hide(); view.HostRoom.Hide(); Show();
+        }
         private void JoinCode() { if (!OnlineSelected || !AuthorizeOnline()) return; if (port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
 
         private void JoinDirect(string host, string portText)
@@ -153,7 +159,8 @@ namespace SmallArena.Client.UI
                 if (view.SignInButton != null) view.SignInButton.onClick.RemoveListener(SignIn);
                 if (view.SwitchToLanButton != null) view.SwitchToLanButton.onClick.RemoveListener(SelectLan);
                 if (view.DirectConnect != null) view.DirectConnect.JoinRequested -= JoinDirect;
-                if (view.HostRoom != null) view.HostRoom.CreateRequested -= CreateHostedRoom;
+                if (view.HostRoom != null)
+                { view.HostRoom.CreateRequested -= CreateHostedRoom; view.HostRoom.Cancel.onClick.RemoveListener(CancelHosting); }
                 view.HostButton.onClick.RemoveListener(Host);
                 view.JoinCodeButton.onClick.RemoveListener(JoinCode);
                 view.RefreshButton.onClick.RemoveListener(RefreshRooms);

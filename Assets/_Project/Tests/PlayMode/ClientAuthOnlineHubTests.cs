@@ -196,7 +196,7 @@ namespace SmallArena.Tests.PlayMode
                 });
                 yield return Until(() => allocated);
                 var ticketed = false;
-                manager.ClientJoinTicket(backend.RoomId, (room, failure) =>
+                manager.ClientJoinTicket(backend.RoomId, "ABC234", (room, failure) =>
                 {
                     Assert.That(failure, Is.EqualTo(RoomJoinFailureReason.None));
                     Assert.That(room.admissionTicket, Has.Length.EqualTo(43)); ticketed = true;

@@ -140,6 +140,52 @@ namespace SmallArena.Tests.EditMode
             Assert.That(dto.ticket, Is.Null); room.admissionTicket = null;
         }
         [Test]
+        public async Task PrivateAllocation_RequiresExplicitVisibilityConfirmationAndClearsRejectedCredentials()
+        {
+            foreach (var visibility in new[] { null, "public", "private" })
+            {
+                var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session()); var http = new Http();
+                var rooms = new AuthenticatedRoomRequests(new AuthSessionCoordinator(store, http, () => Now), http);
+                var task = rooms.AllocateRoomAsync("Friends", false);
+                Assert.That(((DirectoryAllocateRequest)http.Requests[0].Body).visibility, Is.EqualTo("private"));
+                var dto = new DirectoryRoomDto { roomId = Guid.NewGuid().ToString("N"), roomCode = "ABC234", host = "127.0.0.1",
+                    port = 7777, maxPlayers = 4, protocolVersion = 5, expiresInSeconds = 30, allocationGeneration = 1,
+                    admissionTicket = new string('t', 43), ownerKey = new string('o', 43), visibility = visibility };
+                http.Reply(0, 200, dto);
+                if (visibility == "private") Assert.That(await task, Is.SameAs(dto));
+                else
+                {
+                    try { await task; Assert.Fail("An older Public-only response must not satisfy a Private request."); }
+                    catch (ClientServiceException error) { Assert.That(error.Code, Is.EqualTo("invalid_room_response")); }
+                    Assert.That(dto.ownerKey, Is.Null); Assert.That(dto.admissionTicket, Is.Null);
+                }
+            }
+        }
+        [Test]
+        public async Task PrivateJoinTicket_SendsNormalizedRoomCodeWithAuthenticatedRequest()
+        {
+            var store = new ClientAuthSessionStore(); store.SetAuthenticatedSession(Session()); var http = new Http();
+            var rooms = new AuthenticatedRoomRequests(new AuthSessionCoordinator(store, http, () => Now), http);
+            var id = Guid.NewGuid().ToString("N"); var task = rooms.RequestJoinTicketAsync(id, " abc234 ");
+            Assert.That(((DirectoryTicketRequest)http.Requests[0].Body).roomCode, Is.EqualTo("ABC234"));
+            Assert.That(http.Requests[0].Headers["Authorization"], Is.EqualTo("Bearer " + new string('a', 43)));
+            http.Reply(0, 403, new AuthErrorDto { code = "room_code_required" });
+            try { await task; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(403)); }
+            try { await rooms.RequestJoinTicketAsync(id, "000000"); Assert.Fail(); } catch (ArgumentException) { }
+            Assert.That(http.Requests.Count, Is.EqualTo(1));
+        }
+        [Test]
+        public void RoomNameValidation_CountsPrintableUnicodeScalarsRatherThanBytesOrUtf16Units()
+        {
+            var vietnamese = new string('\u1ec7', 32); var emoji = string.Concat(System.Linq.Enumerable.Repeat("\ud83d\ude00", 32));
+            Assert.That(AuthInputValidator.ValidateRoomName(vietnamese), Is.Empty);
+            Assert.That(AuthInputValidator.ValidateRoomName(emoji), Is.Empty);
+            Assert.That(new RoomListingInfo("ABC234", vietnamese, "Host", 1).RoomName, Is.EqualTo(vietnamese));
+            Assert.That(new RoomListingInfo("ABC234", emoji, "Host", 1).RoomName, Is.EqualTo(emoji));
+            foreach (var invalid in new[] { "", " ", vietnamese + "x", emoji + "x", "bad\nname", "bad\tname", "bad\u2028name", "\ud800" })
+                Assert.That(AuthInputValidator.ValidateRoomName(invalid), Is.Not.Empty, "Reject invalid scalar count/control text.");
+        }
+        [Test]
         public async Task GuestCannotAllocate_AndCancelledAccountCannotAcceptLateLogin()
         {
             var store = new ClientAuthSessionStore(); var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);

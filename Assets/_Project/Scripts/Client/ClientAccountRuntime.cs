@@ -122,7 +122,7 @@ namespace SmallArena.Client
         private Action Allocate(Action<DirectoryRoomDto, RoomJoinFailureReason> done) => RunRoomAction(token => rooms.AllocateRoomAsync(token), done);
         private Action AllocateWithOptions(string roomName, bool isPublic, Action<DirectoryRoomDto, RoomJoinFailureReason> done)
             => RunRoomAction(token => rooms.AllocateRoomAsync(roomName, isPublic, token), done);
-        private Action Ticket(string roomId, Action<DirectoryRoomDto, RoomJoinFailureReason> done) => RunRoomAction(token => rooms.RequestJoinTicketAsync(roomId, token), done);
+        private Action Ticket(string roomId, string roomCode, Action<DirectoryRoomDto, RoomJoinFailureReason> done) => RunRoomAction(token => rooms.RequestJoinTicketAsync(roomId, roomCode, token), done);
         private Action RunRoomAction(Func<CancellationToken, Task<DirectoryRoomDto>> action, Action<DirectoryRoomDto, RoomJoinFailureReason> done)
         {
             LastError = "";

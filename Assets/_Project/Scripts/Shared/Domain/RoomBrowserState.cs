@@ -87,8 +87,8 @@ namespace SmallArena.Domain
         {
             if (!Visible || Busy) return;
             var name = string.IsNullOrWhiteSpace(roomName) ? null : roomName.Trim();
-            if (name != null && name.Length > 32)
-            { Status = "Room name must be 1-32 characters."; Changed?.Invoke(); return; }
+            if (name != null && AuthInputValidator.ValidateRoomName(name).Length > 0)
+            { Status = AuthInputValidator.ValidateRoomName(name); Changed?.Invoke(); return; }
             reportedStatus = ""; actionBusy = true; Status = "Creating room..."; Changed?.Invoke();
             port.StartHostedRoom(name, isPublic);
         }

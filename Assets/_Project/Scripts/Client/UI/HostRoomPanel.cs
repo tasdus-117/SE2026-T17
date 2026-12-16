@@ -67,7 +67,7 @@ namespace SmallArena.Client.UI
 
             view.RoomName = CopyInput(inputSource, card.transform, "RoomNameInput");
             SaMenuLayout.Anchor(view.RoomName.transform, 0.06f, 0.30f, 0.94f, 0.415f);
-            view.RoomName.characterLimit = 32;
+            view.RoomName.characterLimit = 64; // Up to 32 Unicode scalars can occupy 64 UTF-16 code units.
             view.RoomName.text = "Small Arena";
             if (view.RoomName.placeholder is TMP_Text ph) { ph.text = "Small Arena"; ph.color = PartyUiTheme.OceanMuted; }
 
@@ -157,7 +157,7 @@ namespace SmallArena.Client.UI
                 }
             }
             Create.interactable = !busy;
-            Cancel.interactable = !busy;
+            Cancel.interactable = true;
             ApplyVisibilityStyle();
             if (Status != null && !string.IsNullOrEmpty(status))
             {
@@ -187,9 +187,9 @@ namespace SmallArena.Client.UI
         {
             if (!Create.interactable) return;
             var trimmed = RoomName != null ? RoomName.text.Trim() : "Small Arena";
-            if (string.IsNullOrEmpty(trimmed) || trimmed.Length > 32)
+            if (SmallArena.Domain.AuthInputValidator.ValidateRoomName(trimmed).Length > 0)
             {
-                if (Status != null) { Status.text = "Enter a room name (1-32 characters)."; Status.color = PartyUiTheme.SoftCoral; }
+                if (Status != null) { Status.text = SmallArena.Domain.AuthInputValidator.ValidateRoomName(trimmed); Status.color = PartyUiTheme.SoftCoral; }
                 return;
             }
             if (Status != null) { Status.text = "Creating room..."; Status.color = PartyUiTheme.DeepOcean; }

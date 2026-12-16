@@ -376,7 +376,8 @@ namespace SmallArena.Client.UI
                     replacement != null && replacement.IsActive() && replacement.IsInteractable() ? replacement.gameObject : null);
             }
             emptyText.gameObject.SetActive(activeRows == 0);
-            FocusAvailable(state.Busy ? GetComponent<LobbyRoomView>()?.BackButton : hostButton);
+            FocusAvailable(HostRoom != null && HostRoom.IsOpen ? HostRoom.Cancel
+                : state.Busy ? GetComponent<LobbyRoomView>()?.BackButton : hostButton);
         }
 
         private RoomRow ConfigureRow(GameObject instance)
