@@ -54,6 +54,7 @@ namespace SmallArena.Client.UI
             view.ReadyButton.onClick.RemoveListener(Ready);
             view.StartButton.onClick.RemoveListener(StartMatch);
             view.LeaveButton.onClick.RemoveListener(Leave);
+            ConfirmDialogView.DismissOwned(this);
             if (view.DismissErrorButton != null) view.DismissErrorButton.onClick.RemoveListener(view.DismissError);
             if (manager != null) { manager.RoomChanged -= Refresh; manager.RoomRejected -= Rejected; }
         }
@@ -81,6 +82,7 @@ namespace SmallArena.Client.UI
         private void HandleMenuKeys()
         {
             if (ClientAccountRuntime.Instance != null && ClientAccountRuntime.Instance.GateVisible) return;
+            if (ConfirmDialogView.IsAnyOpen || ConfirmDialogView.WasDismissedThisFrame) return;
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
             if (view.ErrorVisible)
@@ -117,11 +119,32 @@ namespace SmallArena.Client.UI
         private void Join() { view.DismissError(); if (manager != null) manager.JoinRoom(view.Address.text); Refresh(); }
         private void Back()
         {
+            if (view.RoomVisible && manager != null && manager.CurrentRoom.Phase != LobbyPhase.Offline)
+            {
+                if (ConfirmDialogView.IsAnyOpen) return;
+                var hint = SessionUiText.LeaveHint(manager.ActiveSessionMode, NetworkClient.activeHost, inMatch: false,
+                    dedicatedServer: manager.CurrentRoom.IsDedicatedServer);
+                ConfirmDialogView.Show(this, "LEAVE ROOM", hint, "LEAVE ROOM", "CANCEL", ConfirmBackToMenu);
+                return;
+            }
             visible = false;
             if (manager != null) manager.LeaveRoom();
             view.ShowMenu();
         }
-        private void Leave() { if (manager != null) manager.LeaveRoom(); Refresh(); }
+        private void Leave()
+        {
+            if (manager == null || ConfirmDialogView.IsAnyOpen) return;
+            var hint = SessionUiText.LeaveHint(manager.ActiveSessionMode, NetworkClient.activeHost, inMatch: false,
+                dedicatedServer: manager.CurrentRoom.IsDedicatedServer);
+            ConfirmDialogView.Show(this, "LEAVE ROOM", hint, "LEAVE ROOM", "CANCEL", ConfirmLeave);
+        }
+        private void ConfirmLeave() { if (manager != null) manager.LeaveRoom(); Refresh(); }
+        private void ConfirmBackToMenu()
+        {
+            if (manager != null) manager.LeaveRoom();
+            visible = false;
+            view.ShowMenu();
+        }
         private void Ready()
         {
             if (manager == null) return;

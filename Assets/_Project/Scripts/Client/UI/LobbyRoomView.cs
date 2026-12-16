@@ -108,6 +108,7 @@ namespace SmallArena.Client.UI
             GUIUtility.systemCopyBuffer = roomCode;
             if (copyCodeLabel != null) copyCodeLabel.text = "Copied!";
             copiedUntil = Time.unscaledTime + 2;
+            NotificationBannerView.Show(NotificationSeverity.Success, "Room code copied to clipboard.");
         }
         private void TogglePrivateCodeVisibility()
         {
@@ -150,6 +151,21 @@ namespace SmallArena.Client.UI
             {
                 PartyUiTheme.StyleCard(card.GetComponent<Image>(), PartyUiTheme.WarmCream);
                 PartyUiTheme.EnsureOutline(card.gameObject, PartyUiTheme.SoftCoral, new Vector2(2f, -2f));
+                var bar = card.Find("AccentBar");
+                if (bar == null)
+                {
+                    bar = new GameObject("AccentBar", typeof(RectTransform), typeof(Image)).transform;
+                    bar.SetParent(card, false);
+                }
+                var barRect = (RectTransform)bar;
+                barRect.anchorMin = new Vector2(0.04f, 1f);
+                barRect.anchorMax = new Vector2(0.96f, 1f);
+                barRect.pivot = new Vector2(0.5f, 1f);
+                barRect.anchoredPosition = Vector2.zero;
+                barRect.sizeDelta = new Vector2(0f, 6f);
+                var barImg = bar.GetComponent<Image>();
+                barImg.color = PartyUiTheme.SoftCoral;
+                barImg.raycastTarget = false;
             }
             foreach (var txt in errorPanel.GetComponentsInChildren<TMP_Text>(true))
             {
@@ -200,9 +216,12 @@ namespace SmallArena.Client.UI
                 var identity = hasLeader ? (!string.IsNullOrEmpty(leader.PlayerSessionId) ? leader.PlayerSessionId : "connection:" + leader.ConnectionId) : "";
                 var room = snapshot.RoomInstanceId ?? snapshot.LobbySessionId ?? snapshot.RoomCode;
                 if (observedOnlineRoom && room == observedRoom && identity != observedLeader)
+                {
                     leadershipNotice = !hasLeader ? "Choosing a new Leader..."
                         : leader.ConnectionId == snapshot.LocalConnectionId ? "You are now the Leader."
                         : $"Player {leader.ConnectionId + 1} is now the Leader.";
+                    NotificationBannerView.Show(NotificationSeverity.Info, leadershipNotice);
+                }
                 else if (!observedOnlineRoom || room != observedRoom) leadershipNotice = "";
                 observedOnlineRoom = true; observedRoom = room; observedLeader = identity;
             }

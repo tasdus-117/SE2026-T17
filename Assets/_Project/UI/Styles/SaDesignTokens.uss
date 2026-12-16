@@ -53,6 +53,9 @@
     --sa-party-neutral-border: #DEC8A2;
     --sa-party-neutral-bevel: #C7B08A;
     --sa-party-coral: #DF7061;
+    --sa-party-coral-hover: #E98071;
+    --sa-party-coral-pressed: #C65C4E;
+    --sa-party-coral-bevel: #AA4A3E;
     --sa-party-coral-text: #C94A3B;
     --sa-party-radius-card: 28px;
     --sa-party-radius-button: 16px;

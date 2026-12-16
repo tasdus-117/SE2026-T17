@@ -306,3 +306,338 @@
     color: #3D6B2A;
     -unity-font-style: bold;
 }
+
+/* M6-UI-06 Party Casual Settings Overlay (scoped to .party-settings) */
+.party-settings.sa-modal-root {
+    background-color: rgba(37, 61, 96, 0.72);
+    color: var(--sa-party-ocean);
+    font-size: 16px;
+}
+.party-settings .sa-tabbed-sheet {
+    background-color: rgba(255, 243, 222, 0.98);
+    color: var(--sa-party-ocean);
+    border-radius: 26px;
+    border-width: 2.5px;
+    border-color: var(--sa-party-neutral-border);
+    border-bottom-width: 7px;
+    border-bottom-color: var(--sa-party-neutral-bevel);
+    padding: 22px 26px 20px 26px;
+}
+.party-settings .sa-sheet-title {
+    color: var(--sa-party-ocean);
+    font-size: 28px;
+    -unity-font-style: bold;
+    letter-spacing: 2px;
+    margin-bottom: 10px;
+}
+.party-settings .sa-tab-bar {
+    background-color: var(--sa-party-neutral);
+    border-radius: 16px;
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    padding: 4px;
+    margin-bottom: 14px;
+}
+.party-settings .sa-tab-bar Button {
+    min-height: 44px;
+    margin: 0 3px;
+    padding: 6px 12px;
+    border-radius: 12px;
+    border-width: 2px;
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--sa-party-ocean-muted);
+    font-size: 15px;
+    -unity-font-style: bold;
+}
+.party-settings .sa-tab-bar Button:hover {
+    background-color: rgba(255, 253, 248, 0.72);
+    color: var(--sa-party-ocean);
+}
+.party-settings .sa-tab-bar Button:focus {
+    border-color: var(--sa-party-ocean);
+}
+.party-settings .sa-tab-bar Button.sa-card--selected {
+    background-color: var(--sa-party-amber);
+    color: var(--sa-party-ocean);
+    border-color: #E0A832;
+    border-bottom-width: 4px;
+    border-bottom-color: var(--sa-party-amber-bevel);
+}
+.party-settings .sa-tab-bar Button.sa-card--selected:hover {
+    background-color: var(--sa-party-amber-hover);
+}
+.party-settings .sa-tab-bar Button.sa-card--selected:focus {
+    border-color: var(--sa-party-ocean);
+}
+.party-settings .sa-setting-row {
+    min-height: 50px;
+    margin-bottom: 8px;
+    padding: 6px 14px;
+    border-radius: 14px;
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    background-color: var(--sa-party-highlight);
+}
+.party-settings .sa-setting-row:hover {
+    border-color: var(--sa-party-amber);
+    background-color: #FFFFFF;
+}
+.party-settings .sa-setting-row:focus {
+    border-color: var(--sa-party-ocean);
+    background-color: #FFFFFF;
+}
+.party-settings .sa-setting-label {
+    color: var(--sa-party-ocean);
+    font-size: 15px;
+    -unity-font-style: bold;
+}
+.party-settings .sa-setting-row Slider .unity-base-slider__tracker {
+    height: 8px;
+    margin-top: -4px;
+    border-radius: 4px;
+    background-color: var(--sa-party-neutral);
+    border-width: 1px;
+    border-color: var(--sa-party-neutral-border);
+}
+.party-settings .sa-setting-row Slider .unity-base-slider__dragger {
+    width: 18px;
+    height: 18px;
+    margin-top: -9px;
+    border-radius: 9px;
+    background-color: var(--sa-party-amber);
+    border-width: 2px;
+    border-color: var(--sa-party-ocean);
+}
+.party-settings .sa-setting-row Slider:hover .unity-base-slider__dragger {
+    background-color: var(--sa-party-amber-hover);
+}
+.party-settings .sa-setting-row Slider:focus .unity-base-slider__dragger {
+    border-color: var(--sa-party-ocean);
+    background-color: var(--sa-party-amber-hover);
+}
+.party-settings .sa-setting-row Slider .unity-text-field__input,
+.party-settings .sa-setting-row Slider .unity-base-text-field__input,
+.party-settings .sa-setting-row .unity-base-text-field__input {
+    background-color: var(--sa-party-cream);
+    color: var(--sa-party-ocean);
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    border-radius: 8px;
+    min-height: 28px;
+    padding: 2px 6px;
+    font-size: 13px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    --unity-cursor-color: #253D60;
+}
+.party-settings .sa-setting-row Slider .unity-text-field__input .unity-text-element,
+.party-settings .sa-setting-row Slider .unity-base-text-field__input .unity-text-element,
+.party-settings .sa-setting-row .unity-base-text-field__input .unity-text-element,
+.party-settings .sa-setting-row TextElement {
+    color: var(--sa-party-ocean);
+}
+.party-settings .sa-setting-row Slider .unity-text-field__input:focus,
+.party-settings .sa-setting-row Slider .unity-base-text-field__input:focus {
+    background-color: #FFFFFF;
+    border-color: var(--sa-party-ocean);
+}
+.party-settings .sa-setting-number .unity-text-field__input,
+.party-settings .sa-setting-number .unity-base-text-field__input {
+    min-height: 30px;
+    padding: 2px 5px;
+    border-radius: 8px;
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    background-color: var(--sa-party-cream);
+    color: var(--sa-party-ocean);
+    --unity-cursor-color: #253D60;
+    -unity-text-align: middle-center;
+    -unity-font-style: bold;
+}
+.party-settings .sa-setting-number .unity-text-field__input .unity-text-element,
+.party-settings .sa-setting-number .unity-base-text-field__input .unity-text-element { color: var(--sa-party-ocean); }
+.party-settings .sa-setting-number:focus .unity-text-field__input { border-color: var(--sa-party-ocean); background-color: #FFFFFF; }
+.party-settings .sa-setting-number--invalid .unity-text-field__input,
+.party-settings .sa-setting-number--invalid .unity-base-text-field__input { border-color: var(--sa-party-coral); }
+.party-settings .sa-setting-row Toggle .unity-toggle__checkmark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border-width: 2px;
+    border-color: var(--sa-party-ocean);
+    background-color: var(--sa-party-cream);
+    -unity-background-image-tint-color: var(--sa-party-highlight);
+}
+.party-settings .sa-setting-row Toggle:checked .unity-toggle__checkmark {
+    background-color: var(--sa-party-meadow);
+    border-color: var(--sa-party-meadow-bevel);
+}
+.party-settings .sa-setting-row Toggle:focus .unity-toggle__checkmark {
+    border-color: var(--sa-party-ocean);
+    border-width: 2.5px;
+}
+.party-settings .sa-setting-row .unity-base-popup-field__input {
+    min-height: 34px;
+    padding: 4px 10px;
+    border-radius: 10px;
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    background-color: var(--sa-party-cream);
+    color: var(--sa-party-ocean);
+    font-size: 14px;
+    -unity-font-style: bold;
+}
+.party-settings .sa-setting-row .unity-base-popup-field__input:hover {
+    background-color: var(--sa-party-neutral-hover);
+    border-color: var(--sa-party-amber);
+}
+.party-settings .sa-setting-row .unity-base-popup-field:focus .unity-base-popup-field__input {
+    border-color: var(--sa-party-ocean);
+    background-color: #FFFFFF;
+}
+.party-settings .sa-setting-row .unity-base-popup-field__text {
+    color: var(--sa-party-ocean);
+}
+.party-settings .sa-setting-row .unity-base-popup-field__arrow {
+    -unity-background-image-tint-color: var(--sa-party-ocean);
+}
+.party-settings .sa-info-card {
+    background-color: var(--sa-party-highlight);
+    color: var(--sa-party-ocean);
+    border-radius: 18px;
+    border-width: 2px;
+    border-color: var(--sa-party-neutral-border);
+    padding: 16px 18px;
+}
+.party-settings .sa-info-title {
+    color: var(--sa-party-ocean);
+    font-size: 18px;
+    -unity-font-style: bold;
+    margin-bottom: 10px;
+}
+.party-settings .sa-info-text {
+    color: var(--sa-party-ocean-muted);
+    font-size: 14px;
+}
+.party-settings .sa-keybinds {
+    color: var(--sa-party-ocean-muted);
+    background-color: var(--sa-party-neutral);
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: var(--sa-party-neutral-border);
+    padding: 10px 14px;
+    font-size: 14px;
+}
+.party-settings .sa-keybind-binding {
+    background-color: var(--sa-party-neutral);
+    border-color: var(--sa-party-neutral-border);
+    border-radius: 10px;
+    border-width: 1.5px;
+    color: var(--sa-party-ocean);
+    font-size: 13px;
+    -unity-font-style: bold;
+}
+.party-settings .sa-keybind-listening {
+    background-color: #FFF4D6;
+    border-color: var(--sa-party-amber-bevel);
+    color: var(--sa-party-ocean);
+}
+.party-settings .sa-keybind-edit {
+    min-height: 36px;
+    min-width: 84px;
+    border-radius: 10px;
+    background-color: var(--sa-party-neutral);
+    color: var(--sa-party-ocean);
+    border-width: 1.5px;
+    border-color: var(--sa-party-neutral-border);
+    border-bottom-width: 3px;
+    border-bottom-color: var(--sa-party-neutral-bevel);
+    font-size: 13px;
+    -unity-font-style: bold;
+}
+.party-settings .sa-keybind-edit:hover {
+    background-color: var(--sa-party-amber);
+    border-color: #E0A832;
+    border-bottom-color: var(--sa-party-amber-bevel);
+}
+.party-settings .sa-keybind-edit:focus {
+    border-color: var(--sa-party-ocean);
+}
+.party-settings .sa-keybind-status {
+    color: var(--sa-party-ocean);
+    font-size: 13px;
+    -unity-font-style: bold;
+}
+.party-settings .sa-keybind-error {
+    color: var(--sa-party-coral-text);
+}
+.party-settings .sa-sheet-footer Button {
+    min-height: 46px;
+    min-width: 168px;
+    border-radius: 14px;
+    font-size: 15px;
+    -unity-font-style: bold;
+}
+.party-settings #SettingsReset {
+    background-color: var(--sa-party-neutral);
+    color: var(--sa-party-ocean);
+    border-width: 2px;
+    border-color: var(--sa-party-neutral-border);
+    border-bottom-width: 4px;
+    border-bottom-color: var(--sa-party-neutral-bevel);
+}
+.party-settings #SettingsReset:hover {
+    background-color: #FCE9E6;
+    border-color: var(--sa-party-coral);
+    border-bottom-color: var(--sa-party-coral-bevel);
+    color: var(--sa-party-coral-text);
+}
+.party-settings #SettingsReset:focus {
+    border-color: var(--sa-party-ocean);
+}
+.party-settings #SettingsClose {
+    background-color: var(--sa-party-amber);
+    color: var(--sa-party-ocean);
+    border-width: 2px;
+    border-color: #E0A832;
+    border-bottom-width: 5px;
+    border-bottom-color: var(--sa-party-amber-bevel);
+}
+.party-settings #SettingsClose:hover {
+    background-color: var(--sa-party-amber-hover);
+}
+.party-settings #SettingsClose:active {
+    background-color: var(--sa-party-amber-pressed);
+    border-bottom-width: 2px;
+}
+.party-settings #SettingsClose:focus {
+    border-color: var(--sa-party-ocean);
+}
+.party-settings .sa-scroll-dark .unity-scroller--vertical {
+    background-color: rgba(210, 184, 146, 0.28);
+}
+.party-settings .sa-scroll-dark .unity-scroller--vertical #unity-dragger {
+    background-color: rgba(37, 61, 96, 0.35);
+}
+.party-settings .sa-scroll-dark .unity-scroller--vertical #unity-dragger:hover {
+    background-color: rgba(37, 61, 96, 0.62);
+}
+.unity-base-dropdown .unity-base-dropdown__container-inner {
+    background-color: var(--sa-party-highlight);
+    border-width: 2px;
+    border-color: var(--sa-party-neutral-border);
+    border-radius: 12px;
+}
+.unity-base-dropdown .unity-base-dropdown__item {
+    color: var(--sa-party-ocean);
+    min-height: 36px;
+}
+.unity-base-dropdown .unity-base-dropdown__item:hover {
+    background-color: var(--sa-party-amber);
+    color: var(--sa-party-ocean);
+}
+.unity-base-dropdown .unity-base-dropdown__label {
+    color: var(--sa-party-ocean);
+    -unity-font-style: bold;
+}

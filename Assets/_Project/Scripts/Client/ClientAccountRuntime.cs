@@ -104,7 +104,12 @@ namespace SmallArena.Client
             var utcNow = DateTimeOffset.UtcNow;
             var session = Store.Current;
             if (session != null && utcNow >= session.RefreshExpiresAtUtc)
-            { LastError = "Session expired. Sign in again for Online rooms."; Store.Clear(); return; }
+            {
+                LastError = "Session expired. Sign in again for Online rooms.";
+                NotificationBannerView.Show(NotificationSeverity.Warning, LastError);
+                Store.Clear();
+                return;
+            }
             if (Auth != null && !refreshing && Time.realtimeSinceStartupAsDouble >= nextSilentRefresh
                 && session != null && utcNow.AddSeconds(60) < session.AbsoluteExpiresAtUtc
                 && Store.NeedsProactiveRefresh(utcNow, TimeSpan.FromSeconds(60))) RefreshSilently();

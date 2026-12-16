@@ -9,9 +9,14 @@ namespace SmallArena.Client.UI
     [DisallowMultipleComponent]
     public sealed class ReconnectOverlay : MonoBehaviour
     {
+        private const float ReconnectWindowSeconds = 15f;
         private ArenaNetworkManager manager;
         private GameObject canvas;
+        private TMP_Text title;
         private TMP_Text status;
+        private Image accentBar;
+        private GameObject progressTrack;
+        private RectTransform progressFill;
         private Button retry;
         public bool IsVisible => canvas != null && canvas.activeSelf;
         public static void Observe(ArenaNetworkManager manager)
@@ -37,8 +42,20 @@ namespace SmallArena.Client.UI
         {
             if (!IsVisible) return;
             SceneNavigation.ShowMenuCursor();
-            status.text = manager.ReconnectStatus + (manager.IsReconnecting ? $"\n{manager.ReconnectRemaining:F1}s remaining" : "");
-            retry.interactable = manager.IsReconnecting && !Mirror.NetworkClient.active;
+            var reconnecting = manager.IsReconnecting;
+            if (title != null) title.text = reconnecting ? "RECONNECTING..." : "CONNECTION LOST";
+            if (accentBar != null) accentBar.color = reconnecting ? PartyUiTheme.GoldenAmber : PartyUiTheme.SoftCoral;
+            var statusMsg = string.IsNullOrWhiteSpace(manager.ReconnectStatus)
+                ? (reconnecting ? "Reconnecting to match..." : "Connection to the match was lost. Leave match to return to Main Menu.")
+                : manager.ReconnectStatus;
+            status.text = statusMsg + (reconnecting ? $"\n{manager.ReconnectRemaining:F1}s remaining" : "");
+            if (progressTrack != null) progressTrack.SetActive(reconnecting);
+            if (reconnecting && progressFill != null)
+            {
+                var ratio = Mathf.Clamp01((float)manager.ReconnectRemaining / ReconnectWindowSeconds);
+                progressFill.anchorMax = new Vector2(ratio, 0.88f);
+            }
+            retry.interactable = reconnecting && !Mirror.NetworkClient.active;
         }
         private void Create()
         {
@@ -50,20 +67,36 @@ namespace SmallArena.Client.UI
             var dimmerRect = dimmer.GetComponent<RectTransform>(); dimmerRect.anchorMin = Vector2.zero; dimmerRect.anchorMax = Vector2.one; dimmerRect.offsetMin = dimmerRect.offsetMax = Vector2.zero;
             dimmer.GetComponent<Image>().color = new Color(37f / 255f, 61f / 255f, 96f / 255f, 0.72f);
             var panel = new GameObject("Reconnect", typeof(RectTransform), typeof(Image)); panel.transform.SetParent(canvas.transform, false);
-            panel.GetComponent<RectTransform>().sizeDelta = new Vector2(920, 420);
+            panel.GetComponent<RectTransform>().sizeDelta = new Vector2(860, 420);
             PartyUiTheme.StyleCard(panel.GetComponent<Image>(), PartyUiTheme.WarmCream);
             var bar = new GameObject("AccentBar", typeof(RectTransform), typeof(Image)); bar.transform.SetParent(panel.transform, false);
             var barRect = bar.GetComponent<RectTransform>(); barRect.anchorMin = new Vector2(0.04f, 1); barRect.anchorMax = new Vector2(0.96f, 1); barRect.pivot = new Vector2(.5f, 1); barRect.sizeDelta = new Vector2(0, 6);
-            bar.GetComponent<Image>().color = PartyUiTheme.GoldenAmber; bar.GetComponent<Image>().raycastTarget = false;
-            status = Label(panel.transform, "Status", new Vector2(0, 62), new Vector2(840, 190));
-            retry = Action(panel.transform, "Retry Now", new Vector2(-195, -115));
-            PartyUiTheme.StylePrimaryButton(retry, "RETRY NOW", 24f);
+            accentBar = bar.GetComponent<Image>(); accentBar.color = PartyUiTheme.GoldenAmber; accentBar.raycastTarget = false;
+            title = Label(panel.transform, "Title", new Vector2(0, 142), new Vector2(780, 52));
+            title.text = "RECONNECTING..."; title.fontSize = 32;
+            status = Label(panel.transform, "Status", new Vector2(0, 44), new Vector2(780, 128));
+            status.fontSize = 23; status.fontStyle = FontStyles.Normal; status.color = PartyUiTheme.OceanMuted;
+            status.textWrappingMode = TextWrappingModes.Normal;
+            progressTrack = new GameObject("ProgressTrack", typeof(RectTransform), typeof(Image));
+            progressTrack.transform.SetParent(panel.transform, false);
+            var ptRect = (RectTransform)progressTrack.transform;
+            ptRect.anchoredPosition = new Vector2(0, -34); ptRect.sizeDelta = new Vector2(680, 18);
+            var ptImg = progressTrack.GetComponent<Image>();
+            ptImg.sprite = PartyUiTheme.PillSprite; ptImg.type = Image.Type.Sliced; ptImg.color = PartyUiTheme.WarmNeutral; ptImg.raycastTarget = false;
+            var fillObj = new GameObject("ProgressFill", typeof(RectTransform), typeof(Image));
+            fillObj.transform.SetParent(progressTrack.transform, false);
+            progressFill = (RectTransform)fillObj.transform;
+            progressFill.anchorMin = new Vector2(0f, 0.12f); progressFill.anchorMax = new Vector2(1f, 0.88f);
+            progressFill.offsetMin = progressFill.offsetMax = Vector2.zero;
+            var fillImg = fillObj.GetComponent<Image>();
+            fillImg.sprite = PartyUiTheme.PillSprite; fillImg.type = Image.Type.Sliced; fillImg.color = PartyUiTheme.GoldenAmber; fillImg.raycastTarget = false;
+            retry = Action(panel.transform, "Retry Now", new Vector2(-190, -125));
+            PartyUiTheme.StylePrimaryButton(retry, "RETRY NOW", 23f);
             CenterLabel(retry, PartyUiTheme.DeepOcean);
             retry.onClick.AddListener(manager.RetryReconnectNow);
-            var leave = Action(panel.transform, "Leave Match", new Vector2(195, -115));
-            PartyUiTheme.StyleNeutralButton(leave, "LEAVE MATCH", 23f);
-            PartyUiTheme.EnsureOutline(leave.gameObject, PartyUiTheme.SoftCoral, new Vector2(1.5f, -1.5f));
-            CenterLabel(leave, PartyUiTheme.DeepOcean);
+            var leave = Action(panel.transform, "Leave Match", new Vector2(190, -125));
+            PartyUiTheme.StyleDangerButton(leave, "LEAVE MATCH", 23f);
+            CenterLabel(leave, PartyUiTheme.SurfaceHighlight);
             leave.onClick.AddListener(manager.CancelReconnect);
             canvas.AddComponent<ModalFocus>();
         }

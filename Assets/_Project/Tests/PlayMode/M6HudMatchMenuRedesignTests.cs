@@ -154,6 +154,7 @@ namespace SmallArena.Tests.PlayMode
             }
             view.ResumeButton.onClick.Invoke(); Assert.That(menu.IsPaused, Is.False);
             menu.OpenMenu(); view.LeaveButton.onClick.Invoke();
+            ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
             yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !MatchSessionNavigation.IsReturning);
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
         }

@@ -175,6 +175,7 @@ namespace SmallArena.Tests.PlayMode
                 yield break;
             }
             logout.onClick.Invoke();
+            ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
             var deadline=Time.realtimeSinceStartup+5f;
             while(SceneManager.GetActiveScene().name!="AuthMenu" && Time.realtimeSinceStartup<deadline) yield return null;
             Assert.That(runtime.Store.IsGuestMode,Is.False);
