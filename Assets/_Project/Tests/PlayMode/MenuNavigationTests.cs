@@ -282,7 +282,9 @@ namespace SmallArena.Tests.PlayMode
                 if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
                 else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
                 PlayerPrefs.Save();
+                bindings.Dispose();
             }
+            yield return null;
             multiplayer.onClick.Invoke();
             Assert.That(controller.GetComponent<LobbyRoomView>().ConnectionVisible, Is.True);
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));

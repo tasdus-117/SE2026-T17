@@ -286,7 +286,9 @@ namespace SmallArena.Tests.PlayMode
                 if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
                 else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
                 PlayerPrefs.Save();
+                bindings.Dispose();
             }
+            yield return null;
 
             var sizes = new[]
             {
