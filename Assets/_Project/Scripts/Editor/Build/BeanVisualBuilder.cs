@@ -383,6 +383,25 @@ namespace SmallArena.Tools
             }
         }
 
+        /// <summary>Evaluates the exact front (+Z) world-local surface Z of the sculpted Body mesh at (x, y).</summary>
+        private static float BodyFrontZ(float x, float y)
+        {
+            // Body transform: localPosition = (0, -0.05, 0), localScale = (1.05, 1.50, 0.83)
+            var ly = Mathf.Clamp((y + 0.05f) / 1.50f, -0.499f, 0.499f);
+            var phi = Mathf.Asin(Mathf.Clamp(ly * 2f, -1f, 1f));
+            var v = phi / Mathf.PI + 0.5f;
+            var cosP = Mathf.Cos(phi);
+            var tummyBoost = 1f + 0.085f * Mathf.Exp(-Mathf.Pow((v - 0.34f) / 0.24f, 2f));
+            var crownTaper = 1f - 0.055f * Mathf.SmoothStep(0.62f, 0.96f, v);
+            var radXZ = Mathf.Max(0.001f, 0.5f * cosP * tummyBoost * crownTaper);
+            var lx = x / 1.05f;
+            var sinT = Mathf.Clamp(lx / radXZ, -0.99f, 0.99f);
+            var cosT = Mathf.Sqrt(Mathf.Max(0f, 1f - sinT * sinT));
+            var bellyOut = 0.038f * cosT * Mathf.Exp(-Mathf.Pow((v - 0.33f) / 0.22f, 2f));
+            var faceFlatten = cosT > 0.35f ? -0.015f * (cosT - 0.35f) * Mathf.Exp(-Mathf.Pow((v - 0.64f) / 0.18f, 2f)) : 0f;
+            return (cosT * radXZ + bellyOut + faceFlatten) * 0.83f;
+        }
+
         private static void Face(Transform parent, float scale = 1f)
         {
             var face = new GameObject("Face").transform;
@@ -408,21 +427,25 @@ namespace SmallArena.Tools
                 var brow = Ball(face, "Brow" + i, new Vector3(x * 1.04f, 0.535f, 0.39f), new Vector3(0.16f, 0.052f, 0.055f), ink);
                 brow.transform.localRotation = Quaternion.Euler(-12f, sign * 14f, sign * (i == 0 ? 11f : -7f));
 
-                // Soft rosy plush blush cheeks.
-                var cheek = Ball(face, "Cheek" + i, new Vector3(sign * 0.365f, 0.035f, 0.378f), new Vector3(0.22f, 0.125f, 0.065f), blush);
+                // Soft rosy plush blush cheeks conformed cleanly outside the sculpted torso.
+                var cheekX = sign * 0.365f;
+                const float cheekY = 0.035f;
+                var cheekZ = BodyFrontZ(cheekX, cheekY) + 0.012f;
+                var cheek = Ball(face, "Cheek" + i, new Vector3(cheekX, cheekY, cheekZ), new Vector3(0.22f, 0.125f, 0.065f), blush);
                 cheek.transform.localRotation = Quaternion.Euler(0f, sign * 24f, -sign * 6f);
             }
 
-            // Smooth curved happy open smile.
+            // Smooth curved happy open smile conformed cleanly outside the sculpted Body front surface.
             const int smileSteps = 20;
             var vertices = new Vector3[smileSteps + 2];
-            vertices[0] = new Vector3(0f, -0.058f, 0.412f);
+            vertices[0] = new Vector3(0f, -0.058f, BodyFrontZ(0f, -0.058f) + 0.016f);
             for (var i = 0; i <= smileSteps; i++)
             {
                 var t = i / (float)smileSteps;
                 var angle = Mathf.PI + t * Mathf.PI;
-                var zCurve = 0.424f - 0.018f * Mathf.Pow(Mathf.Cos(angle), 2f);
-                vertices[i + 1] = new Vector3(Mathf.Cos(angle) * 0.23f, -0.042f + Mathf.Sin(angle) * 0.215f, zCurve);
+                var sx = Mathf.Cos(angle) * 0.23f;
+                var sy = -0.042f + Mathf.Sin(angle) * 0.215f;
+                vertices[i + 1] = new Vector3(sx, sy, BodyFrontZ(sx, sy) + 0.016f);
             }
             var triangles = new int[smileSteps * 3];
             for (var i = 0; i < smileSteps; i++)
@@ -432,8 +455,8 @@ namespace SmallArena.Tools
                 triangles[i * 3 + 2] = i + 2;
             }
             MeshPart(face, "SmileMesh", vertices, triangles, mouth);
-            Ball(face, "InnerTongue", new Vector3(-0.025f, -0.175f, 0.422f), new Vector3(0.16f, 0.095f, 0.042f), blush);
-            Ball(face, "OneTooth", new Vector3(0.038f, -0.088f, 0.436f), new Vector3(0.115f, 0.135f, 0.048f), white);
+            Ball(face, "InnerTongue", new Vector3(-0.025f, -0.175f, BodyFrontZ(-0.025f, -0.175f) + 0.020f), new Vector3(0.16f, 0.095f, 0.042f), blush);
+            Ball(face, "OneTooth", new Vector3(0.038f, -0.088f, BodyFrontZ(0.038f, -0.088f) + 0.028f), new Vector3(0.115f, 0.135f, 0.048f), white);
         }
 
         private static GameObject EnsureBean(GameObject stick)

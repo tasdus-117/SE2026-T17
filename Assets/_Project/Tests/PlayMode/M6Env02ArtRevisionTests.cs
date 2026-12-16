@@ -270,6 +270,20 @@ namespace SmallArena.Tests.PlayMode
                 }
                 Assert.That(outwardSamples, Is.GreaterThan(20), partPath);
             }
+
+            // Verify SmileMesh sits strictly in front of the sculpted Body torso so it is never depth-occluded.
+            var bodyTransform = prefab.transform.Find("Body");
+            var bodyVerts = bodyTransform.GetComponent<MeshFilter>().sharedMesh.vertices;
+            var maxBodyFrontZAtSmileBand = 0f;
+            foreach (var bv in bodyVerts)
+            {
+                var p = bodyTransform.localPosition + Vector3.Scale(bv, bodyTransform.localScale);
+                if (p.z > 0f && Mathf.Abs(p.x) <= 0.12f && p.y >= -0.28f && p.y <= -0.02f)
+                    maxBodyFrontZAtSmileBand = Mathf.Max(maxBodyFrontZAtSmileBand, p.z);
+            }
+            var smileVerts = prefab.transform.Find("Face/SmileMesh").GetComponent<MeshFilter>().sharedMesh.vertices;
+            Assert.That(smileVerts[0].z, Is.GreaterThan(maxBodyFrontZAtSmileBand + 0.005f),
+                "Smile center must sit strictly in front of the sculpted Body front surface.");
         }
 
         [UnityTest]

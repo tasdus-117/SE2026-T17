@@ -615,7 +615,7 @@ namespace SmallArena.Networking
             return BuildDualFormatNormalMap("ArenaCliffNormal", heights, size, strength: 3.4f, tileV: false);
         }
 
-        /// <summary>Encodes tangent-space normals as (R=nx, G=ny, B=nz, A=nx) so both DXT5nm (AG) and RGB unpacking work across platforms.</summary>
+        /// <summary>Encodes tangent-space normals as (R=nx, G=ny, B=nz, A=255) so URP UnpackNormalAG (a*r) and RGB decoders both reconstruct exact normals.</summary>
         private static Texture2D BuildDualFormatNormalMap(string name, float[] heights, int size, float strength, bool tileV)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
@@ -639,7 +639,7 @@ namespace SmallArena.Networking
                     var bx = (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255);
                     var by = (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255);
                     var bz = (byte)Mathf.Clamp(Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 0, 255);
-                    pixels[y * size + x] = new Color32(bx, by, bz, bx);
+                    pixels[y * size + x] = new Color32(bx, by, bz, 255);
                 }
             }
             tex.SetPixels32(pixels);
