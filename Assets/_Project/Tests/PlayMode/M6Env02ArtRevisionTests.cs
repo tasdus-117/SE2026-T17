@@ -284,6 +284,26 @@ namespace SmallArena.Tests.PlayMode
             var smileVerts = prefab.transform.Find("Face/SmileMesh").GetComponent<MeshFilter>().sharedMesh.vertices;
             Assert.That(smileVerts[0].z, Is.GreaterThan(maxBodyFrontZAtSmileBand + 0.005f),
                 "Smile center must sit strictly in front of the sculpted Body front surface.");
+
+            // Verify Curl tube normals point radially outward from its spline centerline.
+            var curlMesh = prefab.transform.Find("Curl").GetComponent<MeshFilter>().sharedMesh;
+            Assert.That(curlMesh, Is.Not.Null);
+            const int curlSegments = 18;
+            const int curlSides = 12;
+            Assert.That(curlMesh.vertexCount, Is.EqualTo((curlSegments + 1) * curlSides));
+            var curlVerts = curlMesh.vertices;
+            var curlNorms = curlMesh.normals;
+            for (var seg = 0; seg <= curlSegments; seg++)
+            {
+                var t = seg / (float)curlSegments;
+                var center = new Vector3(0.30f * t * t, 0.66f + 0.62f * t - 0.34f * t * t, 0.02f * Mathf.Sin(t * Mathf.PI));
+                for (var side = 0; side < curlSides; side++)
+                {
+                    var idx = seg * curlSides + side;
+                    Assert.That(Vector3.Dot(curlNorms[idx], curlVerts[idx] - center), Is.GreaterThan(0.01f),
+                        $"Curl vertex {idx} normal must face radially outward.");
+                }
+            }
         }
 
         [UnityTest]

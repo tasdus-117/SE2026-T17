@@ -482,11 +482,11 @@ namespace SmallArena.Networking
             return tex;
         }
 
-        /// <summary>Neutral-gray (0.5) centered stylized brushwork micro-detail albedo for URP _DETAIL_MULX2.</summary>
+        /// <summary>Linear-space neutral (0.5) centered stylized brushwork micro-detail albedo for URP _DETAIL_MULX2.</summary>
         private static Texture2D CreateMicroDetailAlbedoTexture()
         {
             const int size = 256;
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)
             {
                 name = "ArenaTerrainDetailAlbedo",
                 wrapMode = TextureWrapMode.Repeat,

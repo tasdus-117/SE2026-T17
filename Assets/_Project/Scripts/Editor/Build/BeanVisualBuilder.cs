@@ -322,8 +322,8 @@ namespace SmallArena.Tools
                 var t = i / (float)segments;
                 var p = new Vector3(0.30f * t * t, 0.66f + 0.62f * t - 0.34f * t * t, 0.02f * Mathf.Sin(t * Mathf.PI));
                 var tangent = new Vector3(0.60f * t, 0.62f - 0.68f * t, 0.02f * Mathf.PI * Mathf.Cos(t * Mathf.PI)).normalized;
-                var normal = Vector3.Cross(tangent, Vector3.forward).normalized;
-                var binormal = Vector3.Cross(normal, tangent).normalized;
+                var normal = Vector3.Cross(Vector3.forward, tangent).normalized;
+                var binormal = Vector3.Cross(tangent, normal).normalized;
                 var radius = Mathf.Lerp(0.088f, 0.046f, t);
                 for (var j = 0; j < sides; j++)
                 {
