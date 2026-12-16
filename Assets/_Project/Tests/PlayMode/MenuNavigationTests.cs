@@ -222,6 +222,9 @@ namespace SmallArena.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
 
+            // The covered screen coordinate may hit a topic inside the modal.
+            ButtonNamed("TutorialTopic_Controls").onClick.Invoke();
+
             var labels = view.GetComponentsInChildren<TMP_Text>();
             var body = labels.Single(label => label.name == "TutorialBody");
             var heading = labels.Single(label => label.name == "TutorialHeading");
