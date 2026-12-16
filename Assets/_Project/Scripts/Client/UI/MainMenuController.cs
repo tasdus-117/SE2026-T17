@@ -50,6 +50,7 @@ namespace SmallArena.Client.UI
 
         private void OnDisable()
         {
+            ConfirmDialogView.DismissActive();
             UnbindIdentity();
             if (backgroundStage != null) backgroundStage.SetStageActive(false);
             if (characterPreviewCamera == null) return;
@@ -120,6 +121,13 @@ namespace SmallArena.Client.UI
             => (GetComponent<SettingsOverlayView>() ?? gameObject.AddComponent<SettingsOverlayView>()).Show();
 
         public void OnLogoutClicked()
-            => (ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu())?.SignOutToAuth();
+        {
+            var runtime = ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu();
+            if (runtime == null) return;
+            var message = runtime.Store.IsGuestMode
+                ? "Leave Guest mode and return to the account screen?"
+                : "Sign out of your account and return to the account screen?";
+            ConfirmDialogView.Show("LOG OUT", message, "LOG OUT", "CANCEL", () => runtime.SignOutToAuth());
+        }
     }
 }

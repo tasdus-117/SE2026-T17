@@ -36,7 +36,7 @@ namespace SmallArena.Client.UI
             view.ResumeButton.onClick.AddListener(Resume);
             if (view.OpenButton != null) view.OpenButton.onClick.AddListener(OpenMenu);
             if (view.SettingsButton != null) view.SettingsButton.onClick.AddListener(OpenSettings);
-            view.LeaveButton.onClick.AddListener(LeaveMatch);
+            view.LeaveButton.onClick.AddListener(RequestLeaveMatch);
             view.ResultReturnButton.onClick.AddListener(LeaveMatch);
             NetworkPlayer.OnLocalPlayerSpawned += LocalSpawned;
             NetworkPlayer.OnLocalPlayerDespawned += LocalDespawned;
@@ -51,7 +51,7 @@ namespace SmallArena.Client.UI
         }
         private void Toggle(InputAction.CallbackContext context)
         {
-            if (IsSettingsOpen) return;
+            if (IsSettingsOpen || ConfirmDialogView.IsAnyOpen || ConfirmDialogView.WasDismissedThisFrame) return;
             if (NetworkManager.singleton is ArenaNetworkManager network && !network.ClientBaselineReady) return;
             if (leaving || view.ResultVisible || competitiveResultVisible || OfflineEnded || MatchSessionNavigation.IsReturning) return;
             if (IsPaused) Resume();
@@ -94,6 +94,16 @@ namespace SmallArena.Client.UI
             ApplyInputGate();
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
             GameplayCursor();
+        }
+        private void RequestLeaveMatch()
+        {
+            if (leaving || ConfirmDialogView.IsAnyOpen) return;
+            var session = NetworkManager.singleton as ArenaNetworkManager;
+            var mode = session != null && (NetworkClient.active || NetworkServer.active)
+                ? session.ActiveSessionMode : RoomSessionMode.Offline;
+            var hint = SessionUiText.LeaveHint(mode, NetworkClient.activeHost, inMatch: true,
+                dedicatedServer: session?.CurrentRoom.IsDedicatedServer == true);
+            ConfirmDialogView.Show("LEAVE MATCH", hint, "LEAVE MATCH", "CANCEL", LeaveMatch);
         }
         public void LeaveMatch()
         {
@@ -165,8 +175,9 @@ namespace SmallArena.Client.UI
             view.ResumeButton.onClick.RemoveListener(Resume);
             if (view.OpenButton != null) view.OpenButton.onClick.RemoveListener(OpenMenu);
             if (view.SettingsButton != null) view.SettingsButton.onClick.RemoveListener(OpenSettings);
-            view.LeaveButton.onClick.RemoveListener(LeaveMatch);
+            view.LeaveButton.onClick.RemoveListener(RequestLeaveMatch);
             view.ResultReturnButton.onClick.RemoveListener(LeaveMatch);
+            ConfirmDialogView.DismissActive();
             if (settingsOverlay != null) settingsOverlay.Close();
             NetworkPlayer.OnLocalPlayerSpawned -= LocalSpawned;
             NetworkPlayer.OnLocalPlayerDespawned -= LocalDespawned;

@@ -214,6 +214,7 @@ namespace SmallArena.Tests.PlayMode
             Connect(2);
             yield return Until(() => server.Room.Count == 2);
             view.LeaveButton.onClick.Invoke();
+            ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
             yield return Until(() => !NetworkServer.active && !NetworkClient.active);
             Assert.That(server.Room.Count, Is.Zero);
             Assert.That(view.ConnectionVisible, Is.True);

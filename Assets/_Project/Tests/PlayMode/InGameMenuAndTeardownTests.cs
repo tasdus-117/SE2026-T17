@@ -219,6 +219,7 @@ namespace SmallArena.Tests.PlayMode
             yield return OfflineArena();
             Escape();
             view.LeaveButton.onClick.Invoke();
+            ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
             yield return Returned();
             AssertFreshMenu();
         }

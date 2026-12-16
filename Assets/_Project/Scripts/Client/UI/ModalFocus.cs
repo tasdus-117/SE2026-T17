@@ -86,10 +86,11 @@ namespace SmallArena.Client.UI
             blocked.Clear();
             var top = Top();
             if (top != null) top.FocusFirst();
-            else if (EventSystem.current != null && previous != null && previous.activeInHierarchy)
+            else if (EventSystem.current != null)
             {
-                var selectable = previous.GetComponent<Selectable>();
+                var selectable = previous != null && previous.activeInHierarchy ? previous.GetComponent<Selectable>() : null;
                 if (selectable != null && selectable.IsInteractable()) EventSystem.current.SetSelectedGameObject(previous);
+                else EventSystem.current.SetSelectedGameObject(null);
             }
             previous = null;
         }

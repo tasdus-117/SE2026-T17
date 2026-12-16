@@ -26,6 +26,10 @@ namespace SmallArena.Client.UI
         public static readonly Color WarmNeutralBorder = new Color32(222, 200, 162, 255);  // #DEC8A2
         public static readonly Color WarmNeutralBevel = new Color32(199, 176, 138, 255);   // #C7B08A
         public static readonly Color SoftCoral = new Color32(223, 112, 97, 255);           // #DF7061
+        public static readonly Color SoftCoralHover = new Color32(233, 128, 113, 255);     // #E98071
+        public static readonly Color SoftCoralPressed = new Color32(198, 92, 78, 255);     // #C65C4E
+        public static readonly Color SoftCoralBevel = new Color32(170, 74, 62, 255);       // #AA4A3E
+        public static readonly Color SoftCoralText = new Color32(201, 74, 59, 255);        // #C94A3B
         public static readonly Color DisabledSurface = new Color32(236, 223, 201, 235);    // Muted warm neutral
         public static readonly Color DisabledText = new Color32(108, 125, 148, 255);       // Readable AA contrast on cream/neutral
         public static readonly Color DisabledBadgeBg = new Color32(226, 211, 185, 255);
@@ -165,6 +169,12 @@ namespace SmallArena.Client.UI
         {
             ApplyButtonBlock(button, WarmNeutral, WarmNeutralHover, WarmNeutralPressed, DisabledSurface, WarmNeutralBorder, DeepOcean, text, fontSize, 1f, 34f);
             EnsureBevel(button.transform, WarmNeutralBevel, 4f, ButtonSprite);
+        }
+
+        public static void StyleDangerButton(Button button, string text, float fontSize)
+        {
+            ApplyButtonBlock(button, SoftCoral, SoftCoralHover, SoftCoralPressed, DisabledSurface, SoftCoralBevel, SurfaceHighlight, text, fontSize, 1.5f, 34f);
+            EnsureBevel(button.transform, SoftCoralBevel, 5f, ButtonSprite);
         }
 
         public static void StylePillButton(Button button, string text, float fontSize)

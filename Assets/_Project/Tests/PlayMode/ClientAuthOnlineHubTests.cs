@@ -564,6 +564,7 @@ namespace SmallArena.Tests.PlayMode
                     }
                     Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
                     GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                    ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
                     Assert.That(runtime.Store.IsGuestMode || runtime.Store.IsAuthenticated, Is.False);
                     yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                     for (var attempt = 0; attempt < 2; attempt++)
@@ -585,6 +586,7 @@ namespace SmallArena.Tests.PlayMode
                         try
                         {
                             logout.onClick.Invoke();
+                            ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
                             yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                             Assert.That(runtime.Auth.IsEndingSession, Is.False);
                             Assert.That(runtime.Store.Current, Is.Null); Assert.That(runtime.Store.IsGuestMode, Is.False);
