@@ -250,6 +250,43 @@ namespace SmallArena.Tests.PlayMode
             var dir = Path.GetFullPath("TestResults/M6MainMenu/screenshots");
             Directory.CreateDirectory(dir);
 
+            // Exercise the actual Settings > Keybind EDIT flow, then restore both runtime and saved preferences.
+            var bindings = ClientKeybindService.Shared;
+            var jump = ClientKeybindService.Entries.Single(entry => entry.Id == "jump");
+            var oldPath = bindings.GetEffectivePath(jump);
+            var hadPreference = PlayerPrefs.HasKey("SmallArena.UI.Keybinds");
+            var savedPreference = PlayerPrefs.GetString("SmallArena.UI.Keybinds");
+            var keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            SettingsOverlayView settingsView = null;
+            try
+            {
+                controller.OnSettingsClicked();
+                settingsView = controller.GetComponent<SettingsOverlayView>();
+                settingsView.SelectTab("Keybind");
+                yield return null;
+                var edit = root.panel != null ? settingsView.Root.Q<UnityEngine.UIElements.Button>("KeybindEdit_jump") : null;
+                Assert.That(edit, Is.Not.Null);
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = edit; edit.SendEvent(submit); }
+                Assert.That(settingsView.IsRebinding, Is.True);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.K));
+                for (var frame = 0; frame < 30 && settingsView.IsRebinding; frame++) yield return null;
+                Assert.That(bindings.GetEffectivePath(jump), Is.EqualTo("<Keyboard>/k").IgnoreCase);
+                settingsView.Close();
+                controller.OnTutorialClicked();
+                var view = controller.GetComponent<TutorialView>();
+                Assert.That(view.GetComponentsInChildren<TMP_Text>().Single(label => label.name == "TutorialBody").text, Does.Contain("Jump: K."));
+                view.GetComponentsInChildren<UiButton>().Single(button => button.name == "TutorialClose").onClick.Invoke();
+            }
+            finally
+            {
+                if (settingsView != null) settingsView.Close();
+                UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);
+                Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
+                if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
+                else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
+                PlayerPrefs.Save();
+            }
+
             var sizes = new[]
             {
                 (width: 1920, height: 1080, file: "mainmenu_conceptA_1920x1080.png"),
@@ -261,11 +298,23 @@ namespace SmallArena.Tests.PlayMode
             {
                 yield return CaptureMainMenuFrame(stage.StageCamera, canvas, doc.panelSettings, root,
                     entry.width, entry.height, Path.Combine(dir, entry.file));
+
+                controller.OnTutorialClicked();
+                var tutorial = controller.GetComponent<TutorialView>();
+                var topics = tutorial.GetComponentsInChildren<UiButton>().Where(button => button.name.StartsWith("TutorialTopic_")).ToArray();
+                Assert.That(topics.Length, Is.EqualTo(6));
+                foreach (var topic in topics)
+                {
+                    topic.onClick.Invoke();
+                    yield return CaptureMainMenuFrame(stage.StageCamera, canvas, doc.panelSettings, root,
+                        entry.width, entry.height, Path.Combine(dir, topic.name + "_" + entry.width + "x" + entry.height + ".png"), tutorial);
+                }
+                tutorial.GetComponentsInChildren<UiButton>().Single(button => button.name == "TutorialClose").onClick.Invoke();
             }
         }
 
         private static IEnumerator CaptureMainMenuFrame(Camera stageCam, Canvas menuCanvas, PanelSettings profilePanel, VisualElement profileRoot,
-            int width, int height, string outputPath)
+            int width, int height, string outputPath, TutorialView tutorial = null)
         {
             var camRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
             var uiCamRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
@@ -308,10 +357,22 @@ namespace SmallArena.Tests.PlayMode
                 // Assert nameplate remains inside bounds on the right showcase side (never overlapping the left nav card).
                 var plate = profileRoot.Q("CharacterNameplate");
                 Assert.That(plate, Is.Not.Null);
-                Assert.That(plate.worldBound.xMin, Is.GreaterThan(profileRoot.worldBound.center.x * 0.85f),
-                    "Nameplate must stay on the right character showcase side, clear of the left navigation card.");
-                Assert.That(plate.worldBound.xMax, Is.LessThanOrEqualTo(profileRoot.worldBound.xMax + 2f));
-                Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(profileRoot.worldBound.yMax + 2f));
+                if (tutorial == null)
+                {
+                    Assert.That(plate.worldBound.xMin, Is.GreaterThan(profileRoot.worldBound.center.x * 0.85f),
+                        "Nameplate must stay on the right character showcase side, clear of the left navigation card.");
+                    Assert.That(plate.worldBound.xMax, Is.LessThanOrEqualTo(profileRoot.worldBound.xMax + 2f));
+                    Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(profileRoot.worldBound.yMax + 2f));
+                }
+                else
+                {
+                    Assert.That(plate.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                    foreach (var label in tutorial.GetComponentsInChildren<TMP_Text>())
+                    {
+                        label.ForceMeshUpdate();
+                        Assert.That(label.isTextOverflowing, Is.False, label.name + " overflows at " + width + "x" + height);
+                    }
+                }
 
                 stageCam.targetTexture = camRt;
                 stageCam.Render();
