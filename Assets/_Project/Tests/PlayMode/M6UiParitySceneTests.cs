@@ -77,15 +77,15 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.GetComponent<MatchResultHudView>().IsVisible,Is.True);
             Assert.That(hud.GetComponent<MatchResultHudView>().ReturnButton.GetComponentInChildren<TMP_Text>().text,Is.EqualTo("Play Again"));
         }
-        // Keep the registered identity; the redesigned menu retains Tutorial as a disabled placeholder.
+        // Keep the registered identity; Tutorial and Logout now both have a working action.
         [UnityTest] public IEnumerator MainMenu_ReplacesTutorialWithLogoutButtonInNavigationStack()
         {
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
             var buttons=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include);
             var tutorial=buttons.Single(b=>b.name=="TutorialButton");
             Assert.That(tutorial.gameObject.activeInHierarchy,Is.True);
-            Assert.That(tutorial.interactable,Is.False);
-            Assert.That(tutorial.onClick.GetPersistentEventCount(),Is.Zero);
+            Assert.That(tutorial.interactable,Is.True);
+            Assert.That(tutorial.onClick.GetPersistentMethodName(0),Is.EqualTo("OnTutorialClicked"));
             var logout=buttons.Single(b=>b.name=="LogoutButton");
             var single=buttons.Single(b=>b.name=="SinglePlayerButton");
             Assert.That(logout.gameObject.activeInHierarchy,Is.True);
@@ -162,7 +162,7 @@ namespace SmallArena.Tests.PlayMode
             var logout=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="LogoutButton");
             Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
             var tutorial=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="TutorialButton");
-            Assert.That(tutorial.interactable,Is.False);
+            Assert.That(tutorial.interactable,Is.True);
             if(!ClientAccountRuntime.CanCreateAccountView)
             {
                 Assert.That(logout.onClick.GetPersistentMethodName(0),Is.EqualTo("OnLogoutClicked"));

@@ -28,8 +28,6 @@ namespace SmallArena.Client.UI
         public static readonly Color SoftCoral = new Color32(223, 112, 97, 255);           // #DF7061
         public static readonly Color DisabledSurface = new Color32(236, 223, 201, 235);    // Muted warm neutral
         public static readonly Color DisabledText = new Color32(108, 125, 148, 255);       // Readable AA contrast on cream/neutral
-        public static readonly Color DisabledBadgeBg = new Color32(226, 211, 185, 255);
-        public static readonly Color DisabledBadgeText = new Color32(86, 109, 138, 255);
 
         private static Sprite cardSprite;
         private static Sprite buttonSprite;
@@ -200,84 +198,6 @@ namespace SmallArena.Client.UI
             }
         }
 
-        public static void StyleDisabledComingSoonButton(Button button, string titleText, string badgeText, string subtitleText, TMP_FontAsset font)
-        {
-            if (button == null) return;
-            button.interactable = false;
-            button.navigation = new Navigation { mode = Navigation.Mode.None };
-
-            var colors = button.colors;
-            colors.normalColor = DisabledSurface;
-            colors.highlightedColor = DisabledSurface;
-            colors.selectedColor = DisabledSurface;
-            colors.pressedColor = DisabledSurface;
-            colors.disabledColor = DisabledSurface;
-            colors.colorMultiplier = 1f;
-            colors.fadeDuration = 0.08f;
-            button.colors = colors;
-
-            if (button.targetGraphic is Image img)
-            {
-                img.sprite = ButtonSprite;
-                img.type = Image.Type.Sliced;
-                img.pixelsPerUnitMultiplier = 1f;
-                img.color = Color.white;
-            }
-            EnsureOutline(button.gameObject, WarmNeutralBorder, new Vector2(1.5f, -1.5f));
-            EnsureBevel(button.transform, WarmNeutralBevel, 3f, ButtonSprite);
-
-            var mainLabel = button.GetComponentInChildren<TMP_Text>(true);
-            if (mainLabel != null)
-            {
-                var lRect = mainLabel.rectTransform;
-                lRect.anchorMin = new Vector2(0f, 0.42f);
-                lRect.anchorMax = new Vector2(0.58f, 0.94f);
-                lRect.offsetMin = new Vector2(30f, 0f);
-                lRect.offsetMax = Vector2.zero;
-                if (font != null) mainLabel.font = font;
-                mainLabel.text = titleText;
-                mainLabel.fontSize = 24f;
-                mainLabel.fontStyle = FontStyles.Bold;
-                mainLabel.characterSpacing = 1.2f;
-                mainLabel.alignment = TextAlignmentOptions.MidlineLeft;
-                mainLabel.margin = Vector4.zero;
-                mainLabel.color = DisabledText;
-                mainLabel.raycastTarget = false;
-                mainLabel.enableAutoSizing = false;
-            }
-
-            var sub = EnsureChildLabel(button.transform, "TutorialSubtitle", subtitleText, font, 14f, FontStyles.Normal, OceanMuted, TextAlignmentOptions.MidlineLeft);
-            var subRect = sub.rectTransform;
-            subRect.anchorMin = new Vector2(0f, 0.08f);
-            subRect.anchorMax = new Vector2(0.62f, 0.46f);
-            subRect.offsetMin = new Vector2(30f, 0f);
-            subRect.offsetMax = Vector2.zero;
-
-            var badgeObj = button.transform.Find("ComingSoonBadge");
-            if (badgeObj == null)
-            {
-                badgeObj = new GameObject("ComingSoonBadge", typeof(RectTransform), typeof(Image)).transform;
-                badgeObj.SetParent(button.transform, false);
-            }
-            var badgeRect = (RectTransform)badgeObj;
-            badgeRect.anchorMin = new Vector2(0.60f, 0.22f);
-            badgeRect.anchorMax = new Vector2(0.95f, 0.78f);
-            badgeRect.offsetMin = Vector2.zero;
-            badgeRect.offsetMax = Vector2.zero;
-            var badgeImg = badgeObj.GetComponent<Image>();
-            badgeImg.sprite = PillSprite;
-            badgeImg.type = Image.Type.Sliced;
-            badgeImg.color = DisabledBadgeBg;
-            badgeImg.raycastTarget = false;
-
-            var badgeLabel = EnsureChildLabel(badgeObj, "ComingSoonLabel", badgeText, font, 13f, FontStyles.Bold, DisabledBadgeText, TextAlignmentOptions.Center);
-            var blRect = badgeLabel.rectTransform;
-            blRect.anchorMin = Vector2.zero;
-            blRect.anchorMax = Vector2.one;
-            blRect.offsetMin = Vector2.zero;
-            blRect.offsetMax = Vector2.zero;
-        }
-
         private static void ApplyButtonBlock(Button button, Color normal, Color hover, Color pressed, Color disabled,
             Color border, Color textColor, string text, float fontSize, float charSpacing, float leftMargin)
         {
@@ -350,28 +270,6 @@ namespace SmallArena.Client.UI
             img.type = Image.Type.Sliced;
             img.color = color;
             img.raycastTarget = false;
-        }
-
-        private static TMP_Text EnsureChildLabel(Transform parent, string name, string text, TMP_FontAsset font,
-            float size, FontStyles style, Color color, TextAlignmentOptions align)
-        {
-            var node = parent.Find(name);
-            if (node == null)
-            {
-                node = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)).transform;
-                node.SetParent(parent, false);
-            }
-            var label = node.GetComponent<TMP_Text>();
-            if (font != null) label.font = font;
-            label.text = text;
-            label.fontSize = size;
-            label.fontStyle = style;
-            label.color = color;
-            label.alignment = align;
-            label.raycastTarget = false;
-            label.richText = false;
-            label.enableAutoSizing = false;
-            return label;
         }
     }
 }

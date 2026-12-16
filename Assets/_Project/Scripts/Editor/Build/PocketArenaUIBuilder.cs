@@ -128,20 +128,15 @@ namespace SmallArena.Tools
         private static void ApplySaMenu()
         {
             var controller = Object.FindAnyObjectByType<MainMenuController>();
-            SaMenuLayout.Apply(controller);
+            var tutorial = SaMenuLayout.Apply(controller);
             var settings = Find(controller.transform, "SettingsButton").GetComponent<Button>();
             if (settings.onClick.GetPersistentEventCount() == 0)
                 UnityEditor.Events.UnityEventTools.AddPersistentListener(settings.onClick, controller.OnSettingsClicked);
             var logout = Find(controller.transform, "LogoutButton").GetComponent<Button>();
             if (logout.onClick.GetPersistentEventCount() == 0)
                 UnityEditor.Events.UnityEventTools.AddPersistentListener(logout.onClick, controller.OnLogoutClicked);
-            var tutorial = Find(controller.transform, "TutorialButton")?.GetComponent<Button>();
-            if (tutorial != null)
-            {
-                tutorial.interactable = false;
-                while (tutorial.onClick.GetPersistentEventCount() > 0)
-                    UnityEditor.Events.UnityEventTools.RemovePersistentListener(tutorial.onClick, 0);
-            }
+            if (tutorial != null && tutorial.onClick.GetPersistentEventCount() == 0)
+                UnityEditor.Events.UnityEventTools.AddPersistentListener(tutorial.onClick, controller.OnTutorialClicked);
             var legacyStage = GameObject.Find("MenuCharacterStage");
             if (legacyStage != null) legacyStage.SetActive(false);
         }

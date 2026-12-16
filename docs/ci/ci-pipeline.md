@@ -643,7 +643,7 @@ kiểm key art không tương tác/không gameplay, `AuthMenu_Teardown_ReleasesO
 kiểm hủy view/document khi unload scene mà không hủy asset dùng chung;
 `AuthMenu_SwitchingForms_PreservesBackgroundInstance` kiểm backdrop tĩnh;
 `MainMenu_ReplacesTutorialWithLogoutButtonInNavigationStack` giữ tên lịch sử nhưng
-kiểm hợp đồng hiện tại có Tutorial vô hiệu hóa và Logout. Các invariant 3D cũ
+kiểm vị trí và callback của Tutorial và Logout. Các invariant 3D cũ
 được kiểm ở `MainMenuBackgroundStage`, không khôi phục 3D trên AuthMenu.
 
 Kiểm chứng R03 (15/12/2026): inventory EditMode giữ **547**, PlayMode tăng

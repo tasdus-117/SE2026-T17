@@ -55,16 +55,14 @@ namespace SmallArena.Tools
             single.GetComponentInChildren<TextMeshProUGUI>().fontStyle = FontStyles.Bold;
             var multiplayer = OfflineMatchSceneBuilder.CreateButton("MultiplayerButton", card, font, "Multiplayer (Coming Soon)",
                 new Vector2(0f, -10f), new Vector2(480f, 80f), new Color(0.14f, 0.2f, 0.28f));
-            var tutorial = OfflineMatchSceneBuilder.CreateButton("TutorialButton", card, font, "Tutorial (Coming Soon)",
+            var tutorial = OfflineMatchSceneBuilder.CreateButton("TutorialButton", card, font, "Tutorial",
                 new Vector2(0f, -110f), new Vector2(480f, 80f), new Color(0.14f, 0.2f, 0.28f));
-            foreach (var future in new[] { multiplayer, tutorial })
-            {
-                future.interactable = false;
-                future.GetComponentInChildren<TextMeshProUGUI>().color = new Color(0.5f, 0.6f, 0.7f);
-            }
+            multiplayer.interactable = false;
+            multiplayer.GetComponentInChildren<TextMeshProUGUI>().color = new Color(0.5f, 0.6f, 0.7f);
             var logout = OfflineMatchSceneBuilder.CreateButton("LogoutButton", card, font, "Logout",
                 new Vector2(0f, -210f), new Vector2(480f, 80f), new Color(0.14f, 0.2f, 0.28f));
             UnityEventTools.AddPersistentListener(single.onClick, controller.OnSinglePlayerClicked);
+            UnityEventTools.AddPersistentListener(tutorial.onClick, controller.OnTutorialClicked);
             UnityEventTools.AddPersistentListener(logout.onClick, controller.OnLogoutClicked);
             var hint = OfflineMatchSceneBuilder.Text("Hint", card, font, "Single Player: play with the bot", 20f,
                 new Color(0.65f, 0.73f, 0.82f), center, center, new Vector2(0f, -320f), new Vector2(560f, 50f));

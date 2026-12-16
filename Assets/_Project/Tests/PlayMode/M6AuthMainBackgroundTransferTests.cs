@@ -109,9 +109,9 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(buttons.Select(b => b.name),
                 Is.EquivalentTo(new[] { "MultiplayerButton", "SinglePlayerButton", "TutorialButton", "LogoutButton", "SettingsButton" }));
             var tutorial = buttons.Single(b => b.name == "TutorialButton");
-            Assert.That(tutorial.interactable, Is.False);
-            Assert.That(tutorial.navigation.mode, Is.EqualTo(Navigation.Mode.None));
-            Assert.That(tutorial.onClick.GetPersistentEventCount(), Is.Zero);
+            Assert.That(tutorial.interactable, Is.True);
+            Assert.That(tutorial.navigation.mode, Is.EqualTo(Navigation.Mode.Explicit));
+            Assert.That(tutorial.onClick.GetPersistentMethodName(0), Is.EqualTo("OnTutorialClicked"));
 
             var stage = Object.FindAnyObjectByType<MainMenuBackgroundStage>()
                 ?? MainMenuBackgroundStage.TryCreateForScene(SceneManager.GetActiveScene(), hasGraphicsDevice: true);

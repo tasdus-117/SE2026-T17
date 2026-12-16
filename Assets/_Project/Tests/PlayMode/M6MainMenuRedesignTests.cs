@@ -48,6 +48,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
         }
 
+        // Preserve the historical CI inventory identity while testing the enabled tutorial.
         [UnityTest]
         public IEnumerator MainMenu_HasFiveNavigationButtons_WithDisabledUnboundTutorialPlaceholder()
         {
@@ -83,28 +84,22 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(settingsRect.anchorMin.x, Is.GreaterThan(0.75f));
             Assert.That(settingsRect.anchorMin.y, Is.GreaterThan(0.85f));
 
-            // Tutorial disabled, excluded from keyboard navigation, unbound, and shows COMING SOON.
-            Assert.That(tutorial.gameObject.activeInHierarchy, Is.True);
-            Assert.That(tutorial.interactable, Is.False);
-            Assert.That(tutorial.navigation.mode, Is.EqualTo(Navigation.Mode.None));
-            Assert.That(tutorial.onClick.GetPersistentEventCount(), Is.Zero);
-            var tutorialTexts = tutorial.GetComponentsInChildren<TMP_Text>(true).Select(t => t.text).ToArray();
-            Assert.That(tutorialTexts.Any(t => t != null && t.IndexOf("TUTORIAL", StringComparison.OrdinalIgnoreCase) >= 0), Is.True);
-            Assert.That(tutorialTexts.Any(t => t != null && t.IndexOf("COMING SOON", StringComparison.OrdinalIgnoreCase) >= 0), Is.True);
-
-            // Clicking Tutorial does not transition scenes or start gameplay.
-            tutorial.onClick.Invoke();
-            yield return null;
-            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
-            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            Assert.That(tutorial.interactable, Is.True);
+            Assert.That(tutorial.navigation.mode, Is.EqualTo(Navigation.Mode.Explicit));
+            Assert.That(tutorial.onClick.GetPersistentEventCount(), Is.EqualTo(1));
+            Assert.That(tutorial.onClick.GetPersistentMethodName(0), Is.EqualTo("OnTutorialClicked"));
+            Assert.That(tutorial.GetComponentsInChildren<TMP_Text>().Select(label => label.text),
+                Is.EquivalentTo(new[] { "TUTORIAL" }));
+            Assert.That(single.navigation.selectOnDown, Is.EqualTo(tutorial));
+            Assert.That(tutorial.navigation.selectOnUp, Is.EqualTo(single));
+            Assert.That(tutorial.navigation.selectOnDown, Is.EqualTo(logout));
+            Assert.That(logout.navigation.selectOnUp, Is.EqualTo(tutorial));
 
             // Existing callbacks remain wired.
             Assert.That(multi.onClick.GetPersistentMethodName(0), Is.EqualTo("OnMultiplayerClicked"));
             Assert.That(single.onClick.GetPersistentMethodName(0), Is.EqualTo("OnSinglePlayerClicked"));
             Assert.That(settings.onClick.GetPersistentMethodName(0), Is.EqualTo("OnSettingsClicked"));
             Assert.That(logout.onClick.GetPersistentMethodName(0), Is.EqualTo("OnLogoutClicked"));
-            Assert.That(single.navigation.selectOnDown, Is.EqualTo(logout), "Keyboard down from SinglePlayer must skip disabled Tutorial.");
-            Assert.That(logout.navigation.selectOnUp, Is.EqualTo(single), "Keyboard up from Logout must skip disabled Tutorial.");
         }
 
         [UnityTest]
@@ -121,7 +116,7 @@ namespace SmallArena.Tests.PlayMode
 
             Assert.That(multi.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
             Assert.That(single.colors.normalColor, Is.EqualTo(PartyUiTheme.MeadowGreen));
-            Assert.That(tutorial.colors.disabledColor, Is.EqualTo(PartyUiTheme.DisabledSurface));
+            Assert.That(tutorial.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
             Assert.That(logout.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
 
             var navCard = controller.transform.Find("MenuCard/NavigationCard")?.GetComponent<UnityEngine.UI.Image>();
