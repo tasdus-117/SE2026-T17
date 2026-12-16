@@ -27,13 +27,33 @@ namespace SmallArena.Domain
         public int MaxActiveWeapons { get; }
     }
 
+    public readonly struct WeaponSpawnWeight
+    {
+        public WeaponSpawnWeight(CombatPickupKind kind, int weight)
+        {
+            if (weight <= 0) throw new ArgumentOutOfRangeException(nameof(weight));
+            Kind = kind;
+            Weight = weight;
+        }
+        public CombatPickupKind Kind { get; }
+        public int Weight { get; }
+    }
+
     public static class MatchStageRules
     {
         public const int TotalStages = 5;
         public const double PrepDurationSeconds = 10.0;
         public const double BannerDurationSeconds = 4.0;
-        // Legacy standalone throw limit; staged matches allow cumulative weapon waves.
+        // Legacy standalone throw limit; staged matches use per-stage MaxActiveWeapons caps.
         public const int MaxWeaponsPerIsland = 4;
+
+        // Single centralized weighted table for Đảo 5 (AllWeapons) and standalone renewals.
+        public static readonly WeaponSpawnWeight[] AllWeaponsSpawnWeights =
+        {
+            new WeaponSpawnWeight(CombatPickupKind.DamageBuff, 40),
+            new WeaponSpawnWeight(CombatPickupKind.Broom, 30),
+            new WeaponSpawnWeight(CombatPickupKind.RangedWeapon, 30)
+        };
 
         public static int ThrowSlotsToFree(int activeWeapons) => Math.Max(0, activeWeapons - MaxWeaponsPerIsland + 1);
 
@@ -51,7 +71,51 @@ namespace SmallArena.Domain
                 && AllowsAttack(stageIndex, WeaponProfile.KindOf(kind), kind == CombatPickupKind.DamageBuff);
 
         public static double SpawnIntervalSeconds(int stageIndex, CombatPickupKind kind)
-            => !AllowsPickup(stageIndex, kind) ? 0 : kind == CombatPickupKind.DamageBuff ? 1 : 12;
+            => !AllowsPickup(stageIndex, kind) ? 0 : ForStage(stageIndex).WeaponSpawnIntervalSeconds;
+
+        public static int ComputeBatchSpawnCount(int stageIndex, int activeCount, int requestedBatchCount)
+        {
+            if (stageIndex < 0 || stageIndex >= TotalStages || activeCount < 0 || requestedBatchCount <= 0) return 0;
+            var remaining = ForStage(stageIndex).MaxActiveWeapons - activeCount;
+            return remaining <= 0 ? 0 : Math.Min(requestedBatchCount, remaining);
+        }
+
+        public static CombatPickupKind SelectWeightedPickup(Random rng)
+            => SelectWeightedPickup(AllWeaponsSpawnWeights, rng);
+
+        public static CombatPickupKind SelectWeightedPickup(IReadOnlyList<WeaponSpawnWeight> weights, Random rng)
+        {
+            if (weights == null || weights.Count == 0) throw new ArgumentException("At least one spawn weight is required.", nameof(weights));
+            if (rng == null) throw new ArgumentNullException(nameof(rng));
+            var total = 0;
+            for (var i = 0; i < weights.Count; i++)
+            {
+                if (weights[i].Weight <= 0) throw new ArgumentOutOfRangeException(nameof(weights));
+                total += weights[i].Weight;
+            }
+            var roll = rng.Next(total);
+            var cumulative = 0;
+            for (var i = 0; i < weights.Count; i++)
+            {
+                cumulative += weights[i].Weight;
+                if (roll < cumulative) return weights[i].Kind;
+            }
+            return weights[weights.Count - 1].Kind;
+        }
+
+        public static bool TrySelectPickupForStage(int stageIndex, Random rng, out CombatPickupKind kind)
+        {
+            kind = default;
+            if (stageIndex < 0 || stageIndex >= TotalStages) return false;
+            switch (ForStage(stageIndex).WeaponPolicy)
+            {
+                case StageWeaponPolicy.SlipperOnly: kind = CombatPickupKind.DamageBuff; return true;
+                case StageWeaponPolicy.BroomOnly: kind = CombatPickupKind.Broom; return true;
+                case StageWeaponPolicy.FishGunOnly: kind = CombatPickupKind.RangedWeapon; return true;
+                case StageWeaponPolicy.AllWeapons: kind = SelectWeightedPickup(rng); return true;
+                default: return false;
+            }
+        }
 
         public static bool ShowsBanner(MatchLifecyclePhase phase, double prepElapsedSeconds)
             => phase == MatchLifecyclePhase.Countdown && Ballistics.Finite(prepElapsedSeconds)
@@ -60,10 +124,10 @@ namespace SmallArena.Domain
         public static readonly MatchStageDefinition[] Stages =
         {
             new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 180, StageWeaponPolicy.None, 0, 0),
-            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 180, StageWeaponPolicy.SlipperOnly, 1.0, int.MaxValue),
-            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 180, StageWeaponPolicy.BroomOnly, 12.0, int.MaxValue),
-            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 180, StageWeaponPolicy.FishGunOnly, 12.0, int.MaxValue),
-            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 5 phút", 300, StageWeaponPolicy.AllWeapons, 4.0, int.MaxValue)
+            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 180, StageWeaponPolicy.SlipperOnly, 3.0, 8),
+            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 180, StageWeaponPolicy.BroomOnly, 8.0, 6),
+            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 180, StageWeaponPolicy.FishGunOnly, 8.0, 6),
+            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 5 phút", 300, StageWeaponPolicy.AllWeapons, 4.0, 10)
         };
 
         public static MatchStageDefinition ForStage(int index)
@@ -71,43 +135,65 @@ namespace SmallArena.Domain
     }
     public sealed class StageWeaponSpawnSchedule
     {
-        private static readonly CombatPickupKind[] Kinds = { CombatPickupKind.DamageBuff, CombatPickupKind.Broom, CombatPickupKind.RangedWeapon };
-        private readonly double[] due = new double[3];
-        private int stage = -1, cursor;
+        private readonly Random random;
+        private double nextDue = double.PositiveInfinity;
+        private int stage = -1;
+        private bool hasPendingKind;
+        private CombatPickupKind pendingKind;
+
+        public StageWeaponSpawnSchedule() : this(new Random()) { }
+        public StageWeaponSpawnSchedule(int seed) : this(new Random(seed)) { }
+        private StageWeaponSpawnSchedule(Random rng) { random = rng; }
 
         public void Reset(int stageIndex, double startsAt)
         {
-            stage = stageIndex; cursor = 0;
-            for (var i = 0; i < Kinds.Length; i++)
+            stage = stageIndex;
+            hasPendingKind = false;
+            if (stage < 0 || stage >= MatchStageRules.TotalStages || !Ballistics.Finite(startsAt))
             {
-                var interval = MatchStageRules.SpawnIntervalSeconds(stage, Kinds[i]);
-                due[i] = interval > 0 ? startsAt + interval : double.PositiveInfinity;
+                nextDue = double.PositiveInfinity;
+                return;
             }
+            var definition = MatchStageRules.ForStage(stage);
+            nextDue = definition.WeaponPolicy != StageWeaponPolicy.None && definition.WeaponSpawnIntervalSeconds > 0
+                ? startsAt + definition.WeaponSpawnIntervalSeconds
+                : double.PositiveInfinity;
         }
 
         public bool TrySelect(int stageIndex, MatchLifecyclePhase phase, double now, int activeCount, out CombatPickupKind kind)
         {
             kind = default;
-            if (stage != stageIndex || phase != MatchLifecyclePhase.InProgress || !Ballistics.Finite(now)
-                || activeCount < 0) return false;
-            for (var n = 0; n < Kinds.Length; n++)
+            if (stage != stageIndex || stageIndex < 0 || stageIndex >= MatchStageRules.TotalStages
+                || phase != MatchLifecyclePhase.InProgress || !Ballistics.Finite(now) || activeCount < 0)
+                return false;
+            var definition = MatchStageRules.ForStage(stageIndex);
+            if (definition.WeaponPolicy == StageWeaponPolicy.None || definition.MaxActiveWeapons <= 0
+                || activeCount >= definition.MaxActiveWeapons || now < nextDue)
+                return false;
+            if (!hasPendingKind)
             {
-                var i = (cursor + n) % Kinds.Length;
-                if (now < due[i]) continue;
-                kind = Kinds[i]; return true;
+                if (!MatchStageRules.TrySelectPickupForStage(stageIndex, random, out pendingKind)) return false;
+                hasPendingKind = true;
             }
-            return false;
+            kind = pendingKind;
+            return true;
+        }
+
+        public CombatPickupKind SelectPickupKind(int stageIndex)
+        {
+            if (!MatchStageRules.TrySelectPickupForStage(stageIndex, random, out var kind))
+                throw new InvalidOperationException($"Stage {stageIndex} does not permit weapon spawns.");
+            return kind;
         }
 
         public void ConfirmSpawn(CombatPickupKind kind, double now)
         {
-            for (var i = 0; i < Kinds.Length; i++)
-                if (Kinds[i] == kind)
-                {
-                    var interval = MatchStageRules.SpawnIntervalSeconds(stage, kind);
-                    due[i] = interval > 0 ? now + interval : double.PositiveInfinity;
-                    cursor = (i + 1) % Kinds.Length; return;
-                }
+            if (stage < 0 || stage >= MatchStageRules.TotalStages || !Ballistics.Finite(now)
+                || !MatchStageRules.AllowsPickup(stage, kind))
+                return;
+            var interval = MatchStageRules.SpawnIntervalSeconds(stage, kind);
+            nextDue = interval > 0 ? now + interval : double.PositiveInfinity;
+            hasPendingKind = false;
         }
     }
 

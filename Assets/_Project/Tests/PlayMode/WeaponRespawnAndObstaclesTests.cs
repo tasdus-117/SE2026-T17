@@ -102,15 +102,24 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Begin(playerCount: playerCount);
             var started = lifecycle.Session.Match.StartedAtSeconds.Value;
+            var stageDef = MatchStageRules.ForStage(1);
+            var cap = stageDef.MaxActiveWeapons;
+            var interval = stageDef.WeaponSpawnIntervalSeconds;
             Assert.That(Items, Is.Empty);
             uint[] previousIds = Array.Empty<uint>();
             for (var wave = 1; wave <= 3; wave++)
             {
-                var expected = wave * playerCount;
-                var previousCount = (wave - 1) * playerCount;
+                var previousCount = Items.Length;
+                var expected = Math.Min(cap, previousCount + playerCount);
+                if (expected == previousCount)
+                {
+                    yield return new WaitForSeconds((float)interval + .5f);
+                    Assert.That(Items.Length, Is.EqualTo(cap), "Active ground weapons must never exceed MaxActiveWeapons.");
+                    break;
+                }
                 yield return Until(() => Items.Length > previousCount);
-                Assert.That(Items.Length, Is.EqualTo(expected), "Each spawn must commit one full player-sized wave.");
-                Assert.That(NetworkTime.localTime - started, Is.GreaterThanOrEqualTo(wave));
+                Assert.That(Items.Length, Is.EqualTo(expected), "Each spawn must commit a player-sized wave clamped to MaxActiveWeapons.");
+                Assert.That(NetworkTime.localTime - started, Is.GreaterThanOrEqualTo(wave * interval));
                 Assert.That(Items.All(i => i.Kind == CombatPickupKind.DamageBuff), Is.True);
                 foreach (var item in Items) AssertPlacement(item);
                 var current = Items;
@@ -163,7 +172,7 @@ namespace SmallArena.Tests.PlayMode
             Physics.SyncTransforms();
             try
             {
-                yield return new WaitForSeconds(1.3f); Assert.That(Items, Is.Empty);
+                yield return new WaitForSeconds(3.3f); Assert.That(Items, Is.Empty);
                 blocker.SetActive(false); Physics.SyncTransforms();
                 yield return Until(() => Items.Length > 0);
                 Assert.That(Items.Length, Is.EqualTo(2)); foreach (var item in Items) AssertPlacement(item);
@@ -181,8 +190,22 @@ namespace SmallArena.Tests.PlayMode
             var started = lifecycle.Session.Match.StartedAtSeconds.Value;
             yield return new WaitForSeconds(1.2f); Assert.That(Items, Is.Empty);
             yield return Until(() => Items.Length > 0);
-            Assert.That(NetworkTime.localTime - started, Is.GreaterThanOrEqualTo(12));
+            Assert.That(NetworkTime.localTime - started, Is.GreaterThanOrEqualTo(MatchStageRules.ForStage(2).WeaponSpawnIntervalSeconds));
             Assert.That(Items.All(i => i.Kind == CombatPickupKind.Broom), Is.True);
+        }
+        [UnityTest] public IEnumerator OnlineStage5_RespectsMaxActiveWeaponsCapAndSpawnsOnlyAllowedPickups()
+        {
+            yield return Begin(stage: 4, playerCount: 4);
+            var cap = MatchStageRules.ForStage(4).MaxActiveWeapons;
+            var interval = MatchStageRules.ForStage(4).WeaponSpawnIntervalSeconds;
+            yield return Until(() => Items.Length == 4);
+            yield return Until(() => Items.Length == 8);
+            yield return Until(() => Items.Length == cap);
+            Assert.That(Items.Length, Is.EqualTo(cap), "Stage 5 wave 3 must clamp batch to MaxActiveWeapons (10).");
+            yield return new WaitForSeconds((float)interval + .5f);
+            Assert.That(Items.Length, Is.EqualTo(cap), "Online Stage 5 must never exceed MaxActiveWeapons.");
+            Assert.That(Items.All(i => MatchStageRules.AllowsPickup(4, i.Kind)), Is.True);
+            foreach (var item in Items) AssertPlacement(item);
         }
         [UnityTest] public IEnumerator MatchEndCancelsStageScheduleAndDestroysRoundLoot()
         {

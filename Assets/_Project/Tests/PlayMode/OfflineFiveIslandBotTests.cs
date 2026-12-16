@@ -162,7 +162,7 @@ namespace SmallArena.Tests.PlayMode
             // Stage 2 (Đảo Dép): each wave supplies the player and all three bots.
             EnterOfflineStage(1);
             coordinator.AdvanceClockForTesting(10.5);
-            yield return new WaitForSeconds(1.6f);
+            yield return new WaitForSeconds(3.5f);
             var stage2Items = WeaponPickup.ActivePickups.Where(p => p != null && p.isActiveAndEnabled && !p.IsCollected && !p.IsBullet).ToArray();
             var anyBotArmedWithSlipper = coordinator.Combatants.Skip(1).Any(c => c.Combat.EquippedKind == WeaponKind.Slipper);
             Assert.That(stage2Items.Length > 0 || anyBotArmedWithSlipper, Is.True, "Stage 2 must spawn Slippers on Island 2.");
@@ -398,7 +398,7 @@ namespace SmallArena.Tests.PlayMode
             var item = WeaponPickup.ActivePickups.First(p => p != null && !p.IsBullet && !p.IsCollected);
             Teleport(player, item.transform.position);
             Assert.That(item.TryCollect(playerCombat, player.transform.position), Is.True);
-            for (var frame = 0; frame < 150 && loot.ActivePickupCount < 7; frame++) yield return null;
+            for (var frame = 0; frame < 300 && loot.ActivePickupCount < 7; frame++) yield return null;
             Assert.That(loot.ActivePickupCount, Is.EqualTo(7), "Second wave must add four after the first collection.");
             var previousItems = WeaponPickup.ActivePickups.Where(p => p != null && !p.IsBullet && !p.IsCollected).ToArray();
             for (var a = 0; a < previousItems.Length; a++)
@@ -408,6 +408,50 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(playerCombat.TryThrow(1, 0), Is.True);
             yield return null;
             Assert.That(previousItems.All(p => p != null && !p.IsCollected), Is.True, "Throw must preserve accumulated weapons.");
+        }
+
+        [UnityTest]
+        public IEnumerator OfflineStageLoot_NeverExceedsMaxActiveWeaponsCapOnIsland2AndIsland5()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            var loot = player.GetComponent<SmallArena.Server.Combat.OfflineLootRespawnController>();
+
+            // Stage 2 (Đảo Dép): interval 3.0s, cap 8.
+            EnterOfflineStage(1);
+            coordinator.AdvanceClockForTesting(10.1);
+            yield return null;
+            var stage2Cap = MatchStageRules.ForStage(1).MaxActiveWeapons;
+            coordinator.AdvanceClockForTesting(3.2); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
+            coordinator.AdvanceClockForTesting(3.2); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(stage2Cap));
+            coordinator.AdvanceClockForTesting(6.5); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(stage2Cap), "Offline Stage 2 must never exceed MaxActiveWeapons.");
+
+            // Picking up 1 leaves 7; next wave must clamp batch of 4 to 1 -> back to cap 8.
+            var collectedItem = WeaponPickup.ActivePickups.First(p => p != null && !p.IsBullet && !p.IsCollected);
+            Teleport(player, collectedItem.transform.position);
+            Assert.That(collectedItem.TryCollect(playerCombat, player.transform.position), Is.True);
+            yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(stage2Cap - 1));
+            coordinator.AdvanceClockForTesting(3.2); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(stage2Cap), "Clamped offline wave must top up to MaxActiveWeapons without overflowing.");
+
+            // Stage 5 (Đảo Tổng Lực): interval 4.0s, cap 10.
+            EnterOfflineStage(4);
+            coordinator.AdvanceClockForTesting(10.1);
+            yield return null;
+            var stage5Cap = MatchStageRules.ForStage(4).MaxActiveWeapons;
+            coordinator.AdvanceClockForTesting(4.2); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(4));
+            coordinator.AdvanceClockForTesting(4.2); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(8));
+            coordinator.AdvanceClockForTesting(4.2); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(stage5Cap), "Stage 5 wave 3 must clamp from 4 to 2 to hit cap 10.");
+            coordinator.AdvanceClockForTesting(8.5); yield return null;
+            Assert.That(loot.ActivePickupCount, Is.EqualTo(stage5Cap), "Offline Stage 5 must never exceed MaxActiveWeapons.");
+            var stage5Items = WeaponPickup.ActivePickups.Where(p => p != null && !p.IsBullet && !p.IsCollected).ToArray();
+            Assert.That(stage5Items.All(p => MatchStageRules.AllowsPickup(4, p.Kind)), Is.True);
         }
 
         [UnityTest]
