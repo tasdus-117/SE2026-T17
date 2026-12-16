@@ -256,7 +256,8 @@ namespace SmallArena.Tests.PlayMode
             var oldPath = bindings.GetEffectivePath(jump);
             var hadPreference = PlayerPrefs.HasKey("SmallArena.UI.Keybinds");
             var savedPreference = PlayerPrefs.GetString("SmallArena.UI.Keybinds");
-            var keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            var keyboard = UnityEngine.InputSystem.Keyboard.current;
+            Assert.That(keyboard, Is.Not.Null, "Graphical verification requires a keyboard device.");
             SettingsOverlayView settingsView = null;
             try
             {
@@ -280,7 +281,7 @@ namespace SmallArena.Tests.PlayMode
             finally
             {
                 if (settingsView != null) settingsView.Close();
-                UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
                 Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
                 if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
                 else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
