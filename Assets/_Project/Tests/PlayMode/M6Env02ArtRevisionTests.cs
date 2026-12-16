@@ -221,34 +221,63 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(loadedArena.IsValid() && loadedArena.isLoaded, Is.True);
         }
 
-        [Test]
-        public void UpgradedBeanPrefab_HasSculptedHierarchyAccessories_AndZeroPhysics()
+        [UnityTest]
+        public IEnumerator UpgradedBeanPrefab_HasSculptedHierarchyAccessories_AndZeroPhysics()
         {
             var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
             Assert.That(prefab, Is.Not.Null);
+            AssertPlushHierarchy(prefab);
+            yield return CheckSlotMotionAndReset(prefab);
+            yield return CheckSprintJumpAndLanding(prefab);
+            yield return CheckWarmLateUpdateAllocations(prefab);
+        }
+
+        private static void AssertPlushHierarchy(GameObject prefab)
+        {
             Assert.That(prefab.GetComponentsInChildren<Collider>(true), Is.Empty);
             Assert.That(prefab.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
             Assert.That(prefab.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
 
             foreach (var path in new[]
             {
-                "Body", "BellyPatch", "Ear0", "Ear1", "Curl", "CurlTip",
-                "MiniPack/PackBody", "MiniPack/PackEmblem",
-                "Face/Eye0/EyeRim", "Face/Eye1/EyeRim",
-                "Face/Pupil0/CatchlightMain", "Face/Pupil1/CatchlightMain",
-                "Face/Cheek0", "Face/Cheek1", "Face/SmileMesh", "Face/OneTooth",
-                "Arm0", "Arm1", "Foot0", "Foot1", "WeaponSocket"
+                "Body", "BellyPatch", "Face/Eye0", "Face/Eye1", "Face/Pupil0", "Face/Pupil1",
+                "Face/Muzzle", "Face/Nose", "Face/Mouth", "Face/Cheek0", "Face/Cheek1",
+                "Face/DeathEyes", "Face/Tongue", "Arm0", "Arm1", "Foot0", "Foot1", "WeaponSocket/BuffStick"
             })
             {
                 Assert.That(prefab.transform.Find(path), Is.Not.Null, "Missing upgraded Bean visual part: " + path);
             }
 
+            var removed = new[] { "Curl", "CurlTip", "MiniPack", "EyeRim", "Brow0", "Brow1", "SmileMesh",
+                "InnerTongue", "OneTooth", "WristBand", "ShoeToeCap", "ShoeSoleTrim" };
+            foreach (var part in prefab.GetComponentsInChildren<Transform>(true))
+                Assert.That(removed, Does.Not.Contain(part.name));
+            var data = new UnityEditor.SerializedObject(prefab.GetComponent<BeanVisual>());
+            var limbs = data.FindProperty("limbs");
+            Assert.That(limbs.arraySize, Is.EqualTo(4));
+            var index = 0;
+            foreach (var name in new[] { "Arm0", "Arm1", "Foot0", "Foot1" })
+                Assert.That(limbs.GetArrayElementAtIndex(index++).objectReferenceValue, Is.SameAs(prefab.transform.Find(name)));
+            var variants = data.FindProperty("speciesVariants");
+            Assert.That(variants.arraySize, Is.EqualTo(4));
+            var slot = 0;
             var slotColors = new System.Collections.Generic.HashSet<Color>();
             foreach (var slotName in new[] { "Mint", "Peach", "Cream", "Lavender" })
             {
                 var mat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>($"Assets/_Project/Art/Bean/{slotName}.mat");
                 Assert.That(mat, Is.Not.Null, slotName);
                 Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+                Assert.That(mat.GetFloat("_Metallic"), Is.Zero);
+                Assert.That(mat.GetFloat("_Smoothness"), Is.InRange(.12f, .16f));
+                var variant = (GameObject)variants.GetArrayElementAtIndex(slot).objectReferenceValue;
+                Assert.That(variant.name, Is.EqualTo(new[] { "Corgi", "Bunny", "Cat", "Bear" }[slot]));
+                foreach (var part in new[] { "Ear0", "Ear1", "Tail" })
+                {
+                    var pivot = variant.transform.Find(part);
+                    Assert.That(pivot.GetComponent<MeshRenderer>().sharedMaterial, Is.SameAs(mat));
+                    Assert.That(pivot.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(100));
+                }
+                slot++;
                 slotColors.Add(mat.GetColor("_BaseColor"));
             }
             Assert.That(slotColors.Count, Is.EqualTo(4), "All 4 Bean slot materials must stay visually distinct.");
@@ -271,39 +300,132 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(outwardSamples, Is.GreaterThan(20), partPath);
             }
 
-            // Verify SmileMesh sits strictly in front of the sculpted Body torso so it is never depth-occluded.
-            var bodyTransform = prefab.transform.Find("Body");
-            var bodyVerts = bodyTransform.GetComponent<MeshFilter>().sharedMesh.vertices;
-            var maxBodyFrontZAtSmileBand = 0f;
-            foreach (var bv in bodyVerts)
-            {
-                var p = bodyTransform.localPosition + Vector3.Scale(bv, bodyTransform.localScale);
-                if (p.z > 0f && Mathf.Abs(p.x) <= 0.12f && p.y >= -0.28f && p.y <= -0.02f)
-                    maxBodyFrontZAtSmileBand = Mathf.Max(maxBodyFrontZAtSmileBand, p.z);
-            }
-            var smileVerts = prefab.transform.Find("Face/SmileMesh").GetComponent<MeshFilter>().sharedMesh.vertices;
-            Assert.That(smileVerts[0].z, Is.GreaterThan(maxBodyFrontZAtSmileBand + 0.005f),
-                "Smile center must sit strictly in front of the sculpted Body front surface.");
+            Assert.That(prefab.transform.Find("Body").GetComponent<MeshFilter>().sharedMesh.vertexCount,
+                Is.GreaterThanOrEqualTo(32 * 36));
+            var muzzle = prefab.transform.Find("Face/Muzzle");
+            Assert.That(prefab.transform.Find("Face/Nose").localPosition.z, Is.GreaterThan(muzzle.localPosition.z));
+            Assert.That(prefab.transform.Find("Face/Eye0").GetComponent<Renderer>().sharedMaterial.name, Is.EqualTo("Ink"));
+            Assert.That(prefab.transform.Find("Face/Pupil0").GetComponent<Renderer>().sharedMaterial.name, Is.EqualTo("EyeWhite"));
+        }
 
-            // Verify Curl tube normals point radially outward from its spline centerline.
-            var curlMesh = prefab.transform.Find("Curl").GetComponent<MeshFilter>().sharedMesh;
-            Assert.That(curlMesh, Is.Not.Null);
-            const int curlSegments = 18;
-            const int curlSides = 12;
-            Assert.That(curlMesh.vertexCount, Is.EqualTo((curlSegments + 1) * curlSides));
-            var curlVerts = curlMesh.vertices;
-            var curlNorms = curlMesh.normals;
-            for (var seg = 0; seg <= curlSegments; seg++)
+        private static IEnumerator CheckSlotMotionAndReset(GameObject prefab)
+        {
+            var model = Object.Instantiate(prefab);
+            var visual = model.GetComponent<BeanVisual>();
+            var data = new UnityEditor.SerializedObject(visual);
+            var variants = data.FindProperty("speciesVariants");
+            var dt = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            try
             {
-                var t = seg / (float)curlSegments;
-                var center = new Vector3(0.30f * t * t, 0.66f + 0.62f * t - 0.34f * t * t, 0.02f * Mathf.Sin(t * Mathf.PI));
-                for (var side = 0; side < curlSides; side++)
+                for (var slot = 0; slot < 4; slot++)
                 {
-                    var idx = seg * curlSides + side;
-                    Assert.That(Vector3.Dot(curlNorms[idx], curlVerts[idx] - center), Is.GreaterThan(0.01f),
-                        $"Curl vertex {idx} normal must face radially outward.");
+                    data.FindProperty("offlineSlot").intValue = slot;
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                    visual.enabled = true;
+                    yield return null;
+                    for (var i = 0; i < 4; i++)
+                    {
+                        var variant = (GameObject)variants.GetArrayElementAtIndex(i).objectReferenceValue;
+                        Assert.That(variant.activeSelf, Is.EqualTo(i == slot));
+                    }
+                    var active = ((GameObject)variants.GetArrayElementAtIndex(slot).objectReferenceValue).transform;
+                    Assert.That(model.transform.Find("Body").GetComponent<Renderer>().sharedMaterial,
+                        Is.SameAs(active.Find("Ear0").GetComponent<Renderer>().sharedMaterial));
+                    var joints = new[] { active.Find("Ear0"), active.Find("Ear1"), active.Find("Tail") };
+                    var rotations = joints.Select(j => j.localRotation).ToArray();
+                    for (var frame = 0; frame < 18; frame++) yield return null;
+                    for (var i = 0; i < joints.Length; i++)
+                        Assert.That(Quaternion.Angle(joints[i].localRotation, rotations[i]), Is.GreaterThan(.1f));
+                    visual.enabled = false;
+                    foreach (var joint in joints)
+                    {
+                        var rest = prefab.transform.Find(active.name + "/" + joint.name);
+                        Assert.That(Quaternion.Angle(joint.localRotation, rest.localRotation), Is.LessThan(.05f));
+                    }
                 }
             }
+            finally { Time.captureDeltaTime = dt; Object.Destroy(model); }
+        }
+
+        private static IEnumerator CheckSprintJumpAndLanding(GameObject prefab)
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = new Vector3(500, -.5f, 500);
+            floor.transform.localScale = new Vector3(40, 1, 40);
+            var actor = new GameObject("Plush motion sample");
+            actor.transform.position = new Vector3(500, 1, 500);
+            var model = Object.Instantiate(prefab, actor.transform);
+            var visual = model.GetComponent<BeanVisual>();
+            var arm = model.transform.Find("Arm0");
+            var foot = model.transform.Find("Foot0");
+            var restArm = arm.localPosition;
+            var restFoot = foot.localPosition;
+            var dt = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms();
+                yield return null;
+                for (var i = 0; i < 45; i++)
+                {
+                    actor.transform.position += Vector3.forward * (8f / 60);
+                    yield return null;
+                }
+                Assert.That(model.transform.forward.y, Is.LessThan(-.15f));
+                actor.transform.position += Vector3.up;
+                for (var i = 0; i < 18; i++) yield return null;
+                var raised = arm.localRotation;
+                var footMin = float.PositiveInfinity;
+                var footMax = float.NegativeInfinity;
+                var flail = 0f;
+                for (var i = 0; i < 24; i++)
+                {
+                    yield return null;
+                    flail = Mathf.Max(flail, Quaternion.Angle(arm.localRotation, raised));
+                    footMin = Mathf.Min(footMin, foot.localPosition.z);
+                    footMax = Mathf.Max(footMax, foot.localPosition.z);
+                    Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(model.transform.forward, Vector3.up),
+                        Vector3.forward), Is.LessThan(10));
+                }
+                Assert.That(flail, Is.GreaterThan(25));
+                Assert.That(footMax - footMin, Is.GreaterThan(.25f));
+                actor.transform.position -= Vector3.up;
+                var compressed = false;
+                var rebounded = false;
+                for (var i = 0; i < 20; i++)
+                {
+                    yield return null;
+                    compressed |= model.transform.localScale.y < .94f;
+                    rebounded |= compressed && model.transform.localScale.y > 1.03f;
+                }
+                Assert.That(rebounded, Is.True);
+                visual.enabled = false;
+                Assert.That(arm.localPosition, Is.EqualTo(restArm));
+                Assert.That(foot.localPosition, Is.EqualTo(restFoot));
+                Assert.That(model.transform.localScale, Is.EqualTo(Vector3.one));
+            }
+            finally { Time.captureDeltaTime = dt; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
+        private static IEnumerator CheckWarmLateUpdateAllocations(GameObject prefab)
+        {
+            var actor = new GameObject("Plush allocation sample");
+            actor.AddComponent<SmallArena.Player.CombatController>();
+            var model = Object.Instantiate(prefab, actor.transform);
+            try
+            {
+                yield return null;
+                var visual = model.GetComponent<BeanVisual>();
+                var tick = (System.Action)System.Delegate.CreateDelegate(typeof(System.Action), visual, "LateUpdate");
+                tick();
+                var before = System.GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < 60; i++) tick();
+                var bytes = System.GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.That(bytes, Is.Zero, "60 cached presentation updates");
+            }
+            finally { Object.Destroy(actor); }
         }
 
         [UnityTest]

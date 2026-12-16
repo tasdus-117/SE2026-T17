@@ -10,8 +10,10 @@ namespace SmallArena.Client.Presentation
 #if !UNITY_SERVER
         private GameObject leftSlapHand, rightSlapHand;
         private MaterialPropertyBlock slapHandProperties;
+        private Renderer[] handRenderers;
+        private Color[,] handColors;
 #endif
-        private Transform smile, tooth, innerTongue, fishTail, bristles;
+        private Transform fishTail, bristles;
         private Vector3 fishScale, slipperScale, broomScale;
         private ICombatMotionSource motionSource;
         private int observedHp;
@@ -43,7 +45,7 @@ namespace SmallArena.Client.Presentation
             }
             if (broom == null)
             {
-                if (stick != null) { stick.SetActive(false); stick.name = "Legacy weapon (hidden)"; }
+                if (stick != null) stick.SetActive(false);
                 stick = CombatModels.Build(socket, propMaterial, CombatPickupKind.DamageBuff); stick.SetActive(false);
                 broom = CombatModels.Build(socket, propMaterial, CombatPickupKind.Broom); broom.SetActive(false);
                 slipperScale = stick.transform.localScale; broomScale = broom.transform.localScale;
@@ -63,27 +65,48 @@ namespace SmallArena.Client.Presentation
                 ? ReadBaseColor(slotMaterials[0]) : new Color(0.95f, 0.55f, 0.25f);
             if (leftSlapHand == null) { leftSlapHand = CombatModels.BuildSlapHand(transform, propMaterial, true, baseColor); leftSlapHand.SetActive(false); }
             if (rightSlapHand == null) { rightSlapHand = CombatModels.BuildSlapHand(transform, propMaterial, false, baseColor); rightSlapHand.SetActive(false); }
+
+            // Resolve the model-specific palette and renderer layout once, before LateUpdate.
+            var left = leftSlapHand.GetComponentsInChildren<Renderer>(true);
+            var right = rightSlapHand.GetComponentsInChildren<Renderer>(true);
+            handRenderers = new Renderer[left.Length + right.Length];
+            left.CopyTo(handRenderers, 0);
+            right.CopyTo(handRenderers, left.Length);
+            handColors = new Color[slotMaterials.Length, handRenderers.Length];
+            for (var slot = 0; slot < slotMaterials.Length; slot++)
+            {
+                var color = ReadBaseColor(slotMaterials[slot]);
+                CombatModels.TintSlapHand(leftSlapHand, color, slapHandProperties);
+                CombatModels.TintSlapHand(rightSlapHand, color, slapHandProperties);
+                for (var i = 0; i < handRenderers.Length; i++)
+                {
+                    handRenderers[i].GetPropertyBlock(slapHandProperties);
+                    handColors[slot, i] = slapHandProperties.GetColor("_BaseColor");
+                }
+            }
 #endif
         }
 
         private static Color ReadBaseColor(Material mat)
             => mat == null ? Color.white : mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : mat.color;
 
-        private void TintSlapHandsForSlot(Material slotMaterial)
+        private void TintSlapHandsForSlot(int slot)
         {
 #if !UNITY_SERVER
-            if (leftSlapHand == null && rightSlapHand == null) return;
-            if (slapHandProperties == null) slapHandProperties = new MaterialPropertyBlock();
-            var color = ReadBaseColor(slotMaterial);
-            CombatModels.TintSlapHand(leftSlapHand, color, slapHandProperties);
-            CombatModels.TintSlapHand(rightSlapHand, color, slapHandProperties);
+            if (handRenderers == null) return;
+            for (var i = 0; i < handRenderers.Length; i++)
+            {
+                var color = handColors[slot, i];
+                slapHandProperties.SetColor("_BaseColor", color);
+                slapHandProperties.SetColor("_Color", color);
+                handRenderers[i].SetPropertyBlock(slapHandProperties);
+            }
 #endif
         }
 
         private void SetSlapHandsActive(bool active)
         {
 #if !UNITY_SERVER
-            if (active && (leftSlapHand == null || rightSlapHand == null)) EnsureSlapHands();
             if (leftSlapHand != null && leftSlapHand.activeSelf != active) leftSlapHand.SetActive(active);
             if (rightSlapHand != null && rightSlapHand.activeSelf != active) rightSlapHand.SetActive(active);
 #endif
@@ -134,7 +157,7 @@ namespace SmallArena.Client.Presentation
                 hand.localRotation = Quaternion.Euler(-82f, -sign * (sweep * 0.85f), sign * (22f + sweep * 0.35f));
                 hand.localScale = Vector3.one * pop;
                 offHand.localPosition += new Vector3(-sign * 0.08f, -0.04f, -0.10f);
-                transform.localRotation *= Quaternion.Euler(0f, -sign * twist, sign * twist * 0.22f);
+                AddTilt(0, sign * twist * .36f);
             }
             else if (step == SlapComboStep.DoubleClap)
             {
@@ -180,7 +203,7 @@ namespace SmallArena.Client.Presentation
                 rightSlapHand.transform.localRotation = Quaternion.Euler(-85f, -yaw, -90f);
                 leftSlapHand.transform.localScale = Vector3.one * scalePop;
                 rightSlapHand.transform.localScale = Vector3.one * scalePop;
-                transform.localRotation *= Quaternion.Euler(lean, 0f, 0f);
+                AddTilt(lean, 0);
                 transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1f + squash * 0.75f, 1f - squash, 1f + squash * 0.75f));
             }
 #endif
@@ -204,17 +227,8 @@ namespace SmallArena.Client.Presentation
             var face = transform.Find("Face");
             if (face != null)
             {
-                smile = face.Find("SmileMesh"); tooth = face.Find("OneTooth"); innerTongue = face.Find("InnerTongue");
-                deathEyes = new GameObject("DeathEyes"); deathEyes.transform.SetParent(face, false);
-                for (var i = 0; i < 2; i++) for (var arm = -1; arm <= 1; arm += 2)
-                {
-                    var line = CombatModels.Part(deathEyes.transform, propMaterial, new Color(.12f,.10f,.19f),
-                        new Vector3(i == 0 ? -.22f : .22f, .32f, .55f), new Vector3(.075f,.36f,.055f));
-                    line.transform.localRotation = Quaternion.Euler(0,0,arm * 43);
-                }
-                tongue = CombatModels.Named(face, propMaterial, "Tongue", new Color(1,.30f,.43f),
-                    new Vector3(.10f,-.27f,.46f),new Vector3(.16f,.26f,.09f),PrimitiveType.Capsule);
-                tongue.transform.localRotation=Quaternion.Euler(-25,0,-12);
+                deathEyes = face.Find("DeathEyes").gameObject;
+                tongue = face.Find("Tongue").gameObject;
             }
             angel = new GameObject("Angel"); angel.transform.SetParent(transform,false);
             var halo = new GameObject("Halo").transform; halo.SetParent(angel.transform,false); halo.localPosition=Vector3.up*1.08f;
@@ -247,19 +261,17 @@ namespace SmallArena.Client.Presentation
             if(deathEyes!=null)deathEyes.SetActive(!alive);
             if(tongue!=null)tongue.SetActive(!alive);
             foreach(var eye in eyePoses) if(eye.Target!=null) eye.Target.gameObject.SetActive(alive);
-            if(tooth!=null)tooth.gameObject.SetActive(alive);
-            if(innerTongue!=null)innerTongue.gameObject.SetActive(alive);
             var remaining=alive && motionSource!=null ? motionSource.ProtectionUntil-now : 0;
             if(angel!=null)angel.SetActive(remaining>0);
             if(!alive)
             {
                 var t=Mathf.SmoothStep(0,1,Mathf.Clamp01((float)(now-deathStarted)/.24f));
-                transform.localRotation*=Quaternion.Euler(0,0,-22*t);
+                AddTilt(0, -22 * t);
                 transform.localScale=Vector3.Scale(rootPose.Scale,new Vector3(1+.12f*t,1-.15f*t,1));
                 if(limbPoses.Length>1)
                 {
-                    limbPoses[0].Target.localRotation=limbPoses[0].Rotation*Quaternion.Euler(-40,0,-45*t);
-                    limbPoses[1].Target.localRotation=limbPoses[1].Rotation*Quaternion.Euler(-40,0,45*t);
+                    RotateArm(limbPoses[0], Quaternion.Euler(-40, 0, -45 * t));
+                    RotateArm(limbPoses[1], Quaternion.Euler(-40, 0, 45 * t));
                 }
                 return;
             }
@@ -282,13 +294,14 @@ namespace SmallArena.Client.Presentation
             if(now<hurtUntil)
             {
                 var elapsed=.22f-(float)(hurtUntil-now);
-                foreach(var eye in eyePoses)if(eye.Target!=null && elapsed<.16f)
-                    eye.Target.localScale=Vector3.Scale(eye.Scale,new Vector3(1.05f,.12f,1));
-                var flinch=Mathf.Sin(Mathf.Clamp01(elapsed/.22f)*Mathf.PI);
-                transform.localRotation*=Quaternion.Euler(-12*flinch,0,6*flinch);
-                transform.localScale=Vector3.Scale(transform.localScale,new Vector3(1+.06f*flinch,1-.08f*flinch,1));
-                for(var i=0;i<2 && i<limbPoses.Length;i++)
-                    limbPoses[i].Target.localRotation=limbPoses[i].Rotation*Quaternion.Euler(-35*flinch,0,(i==0?-1:1)*25*flinch);
+                if (elapsed < .16f) SetEyeOpenness(.12f);
+                var progress = Mathf.Clamp01(elapsed / .22f);
+                var flinch = Mathf.Sin(progress * Mathf.PI * 2) * (1 - progress) * 1.35f;
+                AddTilt(-12 * flinch, 8 * flinch);
+                transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1 + .06f * flinch, 1 - .08f * flinch, 1));
+                if (!WeaponVisible && !GunVisible && (broom == null || !broom.activeSelf))
+                    for (var i = 0; i < 2; i++)
+                        RotateArm(limbPoses[i], Quaternion.Euler(-35 * flinch, 0, (i == 0 ? -1 : 1) * 25 * flinch));
             }
         }
         private void ApplyProtectionTint(float amount)
@@ -306,9 +319,6 @@ namespace SmallArena.Client.Presentation
             hurtUntil=deathStarted=0;
             if(deathEyes!=null)deathEyes.SetActive(false);if(tongue!=null)tongue.SetActive(false);if(angel!=null)angel.SetActive(false);
             if(eyePoses!=null)foreach(var eye in eyePoses)if(eye.Target!=null){eye.Restore();eye.Target.gameObject.SetActive(true);}
-            if(tooth!=null)tooth.gameObject.SetActive(true);
-            if(innerTongue!=null)innerTongue.gameObject.SetActive(true);
-            if(smile!=null)smile.gameObject.SetActive(true);
             ApplyProtectionTint(0);
             if(gun!=null){gun.transform.localPosition=Vector3.zero;gun.transform.localScale=fishScale;gun.transform.localRotation=Quaternion.identity;}
             if(stick!=null){stick.transform.localScale=slipperScale;stick.transform.localRotation=Quaternion.identity;}
@@ -328,11 +338,11 @@ namespace SmallArena.Client.Presentation
             if(kind==WeaponKind.FishGun)
             {
                 var recoil=active && !action.IsThrow ? Mathf.Sin(Mathf.Clamp01(age/.10f)*Mathf.PI*.5f)*Mathf.Clamp01(1-age/.26f):0;
+                AddTilt(recoil * 5, 0);
                 socketPose.Target.position=actor.position+Vector3.up*.25f-Vector3.Cross(Vector3.up,direction)*.42f-direction*(recoil*.10f);
                 socketPose.Target.rotation=Quaternion.LookRotation(direction)*Quaternion.Euler(-recoil*12,0,0);
                 gun.transform.localScale=Vector3.Scale(fishScale,new Vector3(1+recoil*.12f,1-recoil*.12f,1));
                 if(fishTail!=null)fishTail.localRotation=Quaternion.Euler(0,active?Mathf.Sin(age*42)*Mathf.Exp(-age*10)*25:0,0);
-                transform.localRotation*=Quaternion.Euler(recoil*5,0,0);
             }
             else if(active && kind!=WeaponKind.Unarmed)
             {
