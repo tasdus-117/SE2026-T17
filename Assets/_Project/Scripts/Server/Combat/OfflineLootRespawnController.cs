@@ -56,6 +56,7 @@ namespace SmallArena.Server.Combat
             nextPlacement = 0;
             nextRenewal = 0;
             scheduledStage = -1;
+            scheduledStart = 0;
         }
         public void ClearForStageTransition()
         {
@@ -74,6 +75,7 @@ namespace SmallArena.Server.Combat
             nextPlacement = 0;
             nextRenewal = 0;
             scheduledStage = -1;
+            scheduledStart = 0;
         }
         private void Awake() => BindTemplate();
         private void BindTemplate()
@@ -113,11 +115,11 @@ namespace SmallArena.Server.Combat
             }
             if (now < nextPlacement || initialGunPlaced && initialBroomPlaced && now < nextRenewal) return;
             nextPlacement = now + .5;
-            if (ActivePickupCount >= 4) return;
+            if (ActivePickupCount >= MatchStageRules.MaxWeaponsPerIsland) return;
             CollectOccupancy();
             if (!LootSpawnPlacement.TrySelect(arenaFloor, players, pickups, random.Next(), out var position, out _)) return;
             var kind = !initialGunPlaced ? CombatPickupKind.RangedWeapon : !initialBroomPlaced ? CombatPickupKind.Broom
-                : new[] { CombatPickupKind.DamageBuff, CombatPickupKind.Broom, CombatPickupKind.RangedWeapon }[random.Next(3)];
+                : MatchStageRules.SelectWeightedPickup(random);
             var created = WeaponPickup.Create(initialPickup, position, kind, arenaFloor.transform);
             spawned.Add(created);
             if (!initialGunPlaced) initialGunPlaced = true;
@@ -126,7 +128,8 @@ namespace SmallArena.Server.Combat
         private void UpdateStageLoot(double now)
         {
             if (stagePhaseProvider == null || stageDefinitionProvider == null) return;
-            if (stagePhaseProvider() != MatchLifecyclePhase.InProgress) return;
+            var phase = stagePhaseProvider();
+            if (phase != MatchLifecyclePhase.InProgress) return;
             var stage = stageDefinitionProvider();
             var start = stageStartProvider();
             if (scheduledStage != stage.StageIndex || scheduledStart != start)
@@ -136,12 +139,18 @@ namespace SmallArena.Server.Combat
             }
             if (now < nextPlacement) return;
             nextPlacement = now + .25;
-            if (!stageSpawns.TrySelect(stage.StageIndex, stagePhaseProvider(), now, ActivePickupCount, out var kind)) return;
+            var activeCount = ActivePickupCount;
+            if (!stageSpawns.TrySelect(stage.StageIndex, phase, now, activeCount, out var kind)) return;
+            var batchCount = MatchStageRules.ComputeBatchSpawnCount(stage.StageIndex, activeCount, stagePlayerCountProvider());
+            if (batchCount <= 0) return;
             CollectOccupancy();
-            if (!LootSpawnPlacement.TrySelectBatch(arenaFloor, players, pickups, random.Next(), stagePlayerCountProvider(),
+            if (!LootSpawnPlacement.TrySelectBatch(arenaFloor, players, pickups, random.Next(), batchCount,
                 out var positions, out _, stage.IslandIndex)) return;
             for (var i = 0; i < positions.Length; i++)
-                spawned.Add(WeaponPickup.Create(initialPickup, positions[i], kind, arenaFloor.transform));
+            {
+                var itemKind = i == 0 ? kind : stageSpawns.SelectPickupKind(stage.StageIndex);
+                spawned.Add(WeaponPickup.Create(initialPickup, positions[i], itemKind, arenaFloor.transform));
+            }
             stageSpawns.ConfirmSpawn(kind, now);
         }
         private void CollectOccupancy()

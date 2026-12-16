@@ -31,25 +31,105 @@ namespace SmallArena.Tests.EditMode
 
         [Test] public void SharedSpawnScheduleUsesIntervalsWithoutGroundCapOrCatchupBurst()
         {
-            var schedule = new StageWeaponSpawnSchedule();
+            var schedule = new StageWeaponSpawnSchedule(seed: 42);
             schedule.Reset(4, 10);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.Countdown, 12, 0, out _), Is.False);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 10.999, 0, out _), Is.False);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 11, 12, out _), Is.True,
-                "Existing weapons must not suppress the next wave.");
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 22, 0, out var first), Is.True);
-            Assert.That(first, Is.EqualTo(CombatPickupKind.DamageBuff)); schedule.ConfirmSpawn(first, 22);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 22, 1, out var second), Is.True);
-            Assert.That(second, Is.EqualTo(CombatPickupKind.Broom)); schedule.ConfirmSpawn(second, 22);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 22, 2, out var third), Is.True);
-            Assert.That(third, Is.EqualTo(CombatPickupKind.RangedWeapon)); schedule.ConfirmSpawn(third, 22);
-            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 22, 3, out _), Is.False);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.Countdown, 14, 0, out _), Is.False);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 13.999, 0, out _), Is.False);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 14, 10, out _), Is.False,
+                "Active ground weapons at or above MaxActiveWeapons must suppress spawning.");
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 14, 9, out var first), Is.True);
+            Assert.That(MatchStageRules.AllowsPickup(4, first), Is.True);
+            schedule.ConfirmSpawn(first, 14);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 17.999, 0, out _), Is.False,
+                "Confirmed spawn must wait the full stage interval with no catch-up burst.");
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 18, 0, out var second), Is.True);
+            Assert.That(MatchStageRules.AllowsPickup(4, second), Is.True);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 18.25, 0, out var retryStage5), Is.True);
+            Assert.That(retryStage5, Is.EqualTo(second), "A failed placement on Stage 5 must keep its rolled kind without consuming the due spawn.");
+            schedule.ConfirmSpawn(second, 18.25);
+
             schedule.Reset(2, 30);
-            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 41.999, 0, out _), Is.False);
-            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 42, 0, out var broom), Is.True);
+            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 37.999, 0, out _), Is.False);
+            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 38, 6, out _), Is.False);
+            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 38, 0, out var broom), Is.True);
             Assert.That(broom, Is.EqualTo(CombatPickupKind.Broom));
-            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 42, 0, out var retry), Is.True);
+            Assert.That(schedule.TrySelect(2, MatchLifecyclePhase.InProgress, 38, 0, out var retry), Is.True);
             Assert.That(retry, Is.EqualTo(broom), "A failed placement does not consume its due spawn.");
+        }
+
+        [Test] public void Stage5AllWeapons_DeterministicWeightedDistribution_Matches40_30_30()
+        {
+            const int sampleCount = 1000;
+            const int seed = 20261216;
+            var scheduleA = new StageWeaponSpawnSchedule(seed);
+            var scheduleB = new StageWeaponSpawnSchedule(seed);
+            scheduleA.Reset(4, 0);
+            scheduleB.Reset(4, 0);
+
+            var slippers = 0;
+            var brooms = 0;
+            var fishGuns = 0;
+            var now = 4.0;
+            for (var i = 0; i < sampleCount; i++)
+            {
+                Assert.That(scheduleA.TrySelect(4, MatchLifecyclePhase.InProgress, now, 0, out var kindA), Is.True);
+                Assert.That(scheduleB.TrySelect(4, MatchLifecyclePhase.InProgress, now, 0, out var kindB), Is.True);
+                Assert.That(kindA, Is.EqualTo(kindB), "Identical seed must produce identical Stage 5 spawn sequences.");
+                scheduleA.ConfirmSpawn(kindA, now);
+                scheduleB.ConfirmSpawn(kindB, now);
+                now += 4.0;
+
+                if (kindA == CombatPickupKind.DamageBuff) slippers++;
+                else if (kindA == CombatPickupKind.Broom) brooms++;
+                else if (kindA == CombatPickupKind.RangedWeapon) fishGuns++;
+                else Assert.Fail($"Unexpected pickup kind {kindA} on Stage 5.");
+            }
+
+            Assert.That(slippers + brooms + fishGuns, Is.EqualTo(sampleCount));
+            Assert.That((double)slippers / sampleCount, Is.InRange(0.35, 0.45), $"Slipper ratio {slippers}/{sampleCount} must stay within 40% ± 5%.");
+            Assert.That((double)brooms / sampleCount, Is.InRange(0.25, 0.35), $"Broom ratio {brooms}/{sampleCount} must stay within 30% ± 5%.");
+            Assert.That((double)fishGuns / sampleCount, Is.InRange(0.25, 0.35), $"FishGun ratio {fishGuns}/{sampleCount} must stay within 30% ± 5%.");
+        }
+
+        [Test] public void StageSpawnSchedule_EnforcesPerStagePoliciesIntervalsAndActiveCaps()
+        {
+            var schedule = new StageWeaponSpawnSchedule(seed: 7);
+
+            // Stage 0 (Đảo Tát): never spawns weapons.
+            schedule.Reset(0, 0);
+            Assert.That(schedule.TrySelect(0, MatchLifecyclePhase.InProgress, 100, 0, out _), Is.False);
+            Assert.That(MatchStageRules.ComputeBatchSpawnCount(0, 0, 4), Is.Zero);
+            Assert.That(MatchStageRules.SpawnIntervalSeconds(0, CombatPickupKind.DamageBuff), Is.Zero);
+
+            // Stages 1..3: single weapon policy, exact interval and active cap.
+            var singleStages = new[]
+            {
+                (Stage: 1, Kind: CombatPickupKind.DamageBuff, Interval: 3.0, Cap: 8),
+                (Stage: 2, Kind: CombatPickupKind.Broom, Interval: 8.0, Cap: 6),
+                (Stage: 3, Kind: CombatPickupKind.RangedWeapon, Interval: 8.0, Cap: 6)
+            };
+            foreach (var entry in singleStages)
+            {
+                schedule.Reset(entry.Stage, 10);
+                Assert.That(MatchStageRules.SpawnIntervalSeconds(entry.Stage, entry.Kind), Is.EqualTo(entry.Interval));
+                Assert.That(schedule.TrySelect(entry.Stage, MatchLifecyclePhase.InProgress, 10 + entry.Interval - 0.001, 0, out _), Is.False);
+                Assert.That(schedule.TrySelect(entry.Stage, MatchLifecyclePhase.InProgress, 10 + entry.Interval, entry.Cap, out _), Is.False);
+                Assert.That(schedule.TrySelect(entry.Stage, MatchLifecyclePhase.InProgress, 10 + entry.Interval, entry.Cap - 1, out var selected), Is.True);
+                Assert.That(selected, Is.EqualTo(entry.Kind));
+                Assert.That(MatchStageRules.ComputeBatchSpawnCount(entry.Stage, entry.Cap - 2, 4), Is.EqualTo(2));
+                Assert.That(MatchStageRules.ComputeBatchSpawnCount(entry.Stage, entry.Cap, 4), Is.Zero);
+                schedule.ConfirmSpawn(selected, 10 + entry.Interval);
+                Assert.That(schedule.TrySelect(entry.Stage, MatchLifecyclePhase.InProgress, 10 + entry.Interval + 0.1, 0, out _), Is.False);
+            }
+
+            // Stage 4 (Đảo Tổng Lực): 4.0s interval, cap 10, batch clamped to remaining capacity.
+            schedule.Reset(4, 10);
+            Assert.That(MatchStageRules.ComputeBatchSpawnCount(4, 0, 4), Is.EqualTo(4));
+            Assert.That(MatchStageRules.ComputeBatchSpawnCount(4, 8, 4), Is.EqualTo(2));
+            Assert.That(MatchStageRules.ComputeBatchSpawnCount(4, 10, 4), Is.Zero);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 14, 10, out _), Is.False);
+            Assert.That(schedule.TrySelect(4, MatchLifecyclePhase.InProgress, 14, 9, out var stage5Kind), Is.True);
+            Assert.That(MatchStageRules.AllowsPickup(4, stage5Kind), Is.True);
         }
 
         [Test] public void WeaponWaveCountsSpawnedPlayersDuringRespawnAndGraceButExcludesDepartedPlayers()
@@ -309,8 +389,8 @@ namespace SmallArena.Tests.EditMode
                 StageWeaponPolicy.None, StageWeaponPolicy.SlipperOnly, StageWeaponPolicy.BroomOnly,
                 StageWeaponPolicy.FishGunOnly, StageWeaponPolicy.AllWeapons
             };
-            var expectedIntervals = new[] { 0d, 1d, 12d, 12d, 4d };
-            var expectedCaps = new[] { 0, int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue };
+            var expectedIntervals = new[] { 0d, 3d, 8d, 8d, 4d };
+            var expectedCaps = new[] { 0, 8, 6, 6, 10 };
             var now = 0d;
             for (var stage = 0; stage < 5; stage++)
             {

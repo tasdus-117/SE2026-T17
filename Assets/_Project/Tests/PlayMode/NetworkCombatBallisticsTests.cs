@@ -1258,7 +1258,7 @@ namespace SmallArena.Tests.PlayMode
             confirmed = null; baseline = null; credential = default; covers.Clear(); transport.MessageToVirtual += Observe;
             yield return Host(); lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
-                countdownDurationSeconds: .25, matchDurationSeconds: 1.4, respawnDelaySeconds: 4, spawnProtectionSeconds: .01,
+                countdownDurationSeconds: .25, matchDurationSeconds: 3.6, respawnDelaySeconds: 4, spawnProtectionSeconds: .01,
                 enableRangedWeapons: true, stageCount: 5),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             Connect(2); yield return Until(() => server.Room.Count == 2 && credential.ReconnectToken != null);
@@ -1295,13 +1295,13 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => lifecycle.Session.StageIndex == 2 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(ArenaTerrain.Islands[2].Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
             Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False,
-                "A 1.4s accelerated stage cannot reach the authoritative 12s broom spawn deadline.");
+                "A 3.6s accelerated stage cannot reach the authoritative 8s broom spawn deadline.");
 
             // Stage 4 (Đảo Súng): teleports to Islands[3], spawns only FishGun.
             yield return Until(() => lifecycle.Session.StageIndex == 3 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(ArenaTerrain.Islands[3].Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
             Assert.That(NetworkServer.spawned.Values.Any(i => i.GetComponent<NetworkLootItem>() != null), Is.False,
-                "A 1.4s accelerated stage cannot reach the authoritative 12s gun spawn deadline.");
+                "A 3.6s accelerated stage cannot reach the authoritative 8s gun spawn deadline.");
 
             // Stage 5 (Đảo Tổng Lực): teleports to Islands[4] and ends match after Stage 5 finishes.
             yield return Until(() => lifecycle.Session.StageIndex == 4 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);

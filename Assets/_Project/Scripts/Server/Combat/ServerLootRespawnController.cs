@@ -38,6 +38,18 @@ namespace SmallArena.Server.Combat
         public double RemainingSeconds => tracker?.RemainingSeconds ?? 0;
         public string CarrierId => tracker?.CarrierId;
         public NetworkLootItem MapItem => mapItem;
+        public int ActivePickupCount
+        {
+            get
+            {
+                if (!NetworkServer.active) return 0;
+                var count = 0;
+                foreach (var identity in NetworkServer.spawned.Values)
+                    if (identity != null && identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected)
+                        count++;
+                return count;
+            }
+        }
         public IReadOnlyList<Vector3> LastCandidates { get; private set; } = Array.Empty<Vector3>();
         public IReadOnlyList<Vector3> LastPlayers { get; private set; } = Array.Empty<Vector3>();
 
@@ -83,6 +95,7 @@ namespace SmallArena.Server.Combat
             nextCombatPlacement = 0;
             nextCombatRenewal = 0;
             scheduledStage = -1;
+            scheduledStart = 0;
             ReleaseCarrier();
             var toDestroy = new List<GameObject>();
             foreach (var identity in NetworkServer.spawned.Values)
@@ -104,13 +117,16 @@ namespace SmallArena.Server.Combat
             }
             if (now < nextCombatPlacement) return;
             nextCombatPlacement = now + .25;
-            combatItems.RemoveAll(item => item == null);
-            if (!stageSpawns.TrySelect(current.StageIndex, current.Phase, now, combatItems.Count, out var pickupKind)
-                || !TrySelectPositions(random.Next(), stage.IslandIndex, current.WeaponSpawnPlayerCount, out var positions)) return;
+            combatItems.RemoveAll(item => item == null || item.IsCollected);
+            var activeCount = ActivePickupCount;
+            if (!stageSpawns.TrySelect(current.StageIndex, current.Phase, now, activeCount, out var pickupKind)) return;
+            var batchCount = MatchStageRules.ComputeBatchSpawnCount(current.StageIndex, activeCount, current.WeaponSpawnPlayerCount);
+            if (batchCount <= 0 || !TrySelectPositions(random.Next(), stage.IslandIndex, batchCount, out var positions)) return;
             for (var i = 0; i < positions.Length; i++)
             {
+                var itemKind = i == 0 ? pickupKind : stageSpawns.SelectPickupKind(current.StageIndex);
                 var spawned = Instantiate(spawner.LootPrefab, positions[i], Quaternion.identity).GetComponent<NetworkLootItem>();
-                spawned.ConfigureKind(pickupKind);
+                spawned.ConfigureKind(itemKind);
                 NetworkServer.Spawn(spawned.gameObject);
                 combatItems.Add(spawned);
                 combatItemsSpawned++;
@@ -122,17 +138,14 @@ namespace SmallArena.Server.Combat
         {
             if (now < nextCombatPlacement || current.Phase != MatchLifecyclePhase.Countdown && current.Phase != MatchLifecyclePhase.InProgress) return;
             nextCombatPlacement = now + .5;
-            combatItems.RemoveAll(item => item == null);
-            // Two initial types ensure each match exposes both weapons; renewals are random.
+            combatItems.RemoveAll(item => item == null || item.IsCollected);
+            // Two initial types ensure each match exposes both weapons; renewals are weighted via Domain.
             if (combatItemsSpawned >= 3 && (current.Phase != MatchLifecyclePhase.InProgress || now < nextCombatRenewal)) return;
-            var count = 0;
-            foreach (var identity in NetworkServer.spawned.Values)
-                if (identity.TryGetComponent<NetworkLootItem>(out var item) && !item.IsBullet && !item.IsCollected) count++;
-            if (count >= 4 || !TrySelectPosition(random.Next(), out var spot)) return;
+            if (ActivePickupCount >= MatchStageRules.MaxWeaponsPerIsland || !TrySelectPosition(random.Next(), out var spot)) return;
             var extra = Instantiate(spawner.LootPrefab, spot, Quaternion.identity).GetComponent<NetworkLootItem>();
             extra.ConfigureKind(combatItemsSpawned == 0 ? CombatPickupKind.DamageBuff : combatItemsSpawned == 1
                 ? CombatPickupKind.RangedWeapon : combatItemsSpawned == 2 ? CombatPickupKind.Broom
-                : random.Next(3) == 0 ? CombatPickupKind.Broom : random.Next(2) == 0 ? CombatPickupKind.DamageBuff : CombatPickupKind.RangedWeapon);
+                : MatchStageRules.SelectWeightedPickup(random));
             NetworkServer.Spawn(extra.gameObject); combatItems.Add(extra); combatItemsSpawned++;
             nextCombatRenewal = now + current.Configuration.WeaponRespawnDelaySeconds;
         }
@@ -190,7 +203,7 @@ namespace SmallArena.Server.Combat
         private void Close()
         {
             Cancel(); tracker = null; session = null; requested = false; nextPlacement = respawnNotBefore = 0;
-            combatItemsSpawned = 0; trackedStageIndex = -1; nextCombatPlacement = nextCombatRenewal = 0;
+            combatItemsSpawned = 0; trackedStageIndex = -1; scheduledStage = -1; scheduledStart = 0; nextCombatPlacement = nextCombatRenewal = 0;
             LastCandidates = Array.Empty<Vector3>();
             LastPlayers = Array.Empty<Vector3>();
         }
