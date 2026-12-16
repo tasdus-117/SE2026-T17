@@ -41,7 +41,7 @@ namespace SmallArena.Tests.PlayMode
             hud.GetComponent<MatchLifecycleHudView>().RenderClock(time);
             var clock = hud.GetComponentsInChildren<TMP_Text>(true).Single(t => t.name == "MatchClock");
             Assert.That(clock.text, Is.EqualTo(text));
-            Assert.That(clock.color, Is.EqualTo(red ? PocketArenaStyle.Error : PocketArenaStyle.Text));
+            Assert.That(clock.color, Is.EqualTo(red ? PartyUiTheme.SoftCoral : PartyUiTheme.SurfaceHighlight));
             Assert.That(clock.transform.parent.GetComponents<Image>().Any(i => i.enabled), Is.False);
             Assert.That(clock.transform.parent.GetComponents<Outline>().Any(i => i.enabled), Is.False);
         }
@@ -67,11 +67,11 @@ namespace SmallArena.Tests.PlayMode
             var board = hud.GetComponentsInChildren<MatchStandingsTable>(true).Single(t => t.name=="ScoreboardPanel");
             board.Render(state);
             var card = board.transform.Find("StandingsCard");
-            Assert.That(card.GetComponent<Image>().color, Is.EqualTo(PocketArenaStyle.Surface));
+            Assert.That(card.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmCream));
             Assert.That(card.Find("StandingRow0/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Guest"));
             Assert.That(card.Find("StandingRow0/Cell2").GetComponent<TMP_Text>().text, Is.EqualTo("3"));
             Assert.That(card.Find("StandingRow1/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Bot 1"));
-            Assert.That(card.Find("StandingRow0").GetComponent<Image>().color, Is.EqualTo(PocketArenaStyle.Raised));
+            Assert.That(card.Find("StandingRow0").GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmNeutral));
             state.CurrentPhase = MatchLifecyclePhase.Ended; yield return null;
             var result=hud.GetComponent<MatchResultHudView>();
             Assert.That(result.IsVisible, Is.True); Assert.That(result.HeaderText, Is.EqualTo("VICTORY"));
@@ -89,7 +89,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(health.HealthText, Does.Contain("20/20"));
                 Assert.That(health.HealthBar.value, Is.EqualTo(20));
                 source.Change(6); Assert.That(health.HealthText, Does.Contain("6/20"));
-                Assert.That(health.HealthBar.fillRect.GetComponent<Image>().color, Is.EqualTo(PocketArenaStyle.Error));
+                Assert.That(health.HealthBar.fillRect.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.SoftCoral));
                 if(prefab=="NetworkHUD") Assert.That(hud.GetComponent<NetworkHealthHUD>().WeaponIcon, Is.Not.Null);
             }
             finally { if(root!=hud) Object.DestroyImmediate(root); }
@@ -132,7 +132,7 @@ namespace SmallArena.Tests.PlayMode
                 var title=header.GetComponent<TMP_Text>();
                 Assert.That(title.fontSize, Is.InRange(18f, 28f));
                 Assert.That(title.enableAutoSizing, Is.False);
-                Assert.That(title.color, Is.EqualTo(PocketArenaStyle.Text));
+                Assert.That(title.color, Is.EqualTo(PartyUiTheme.DeepOcean));
                 var cardCorners=new Vector3[4]; var headerCorners=new Vector3[4];
                 card.GetWorldCorners(cardCorners); header.GetWorldCorners(headerCorners);
                 Assert.That(headerCorners[0].x, Is.GreaterThanOrEqualTo(cardCorners[0].x - 0.5f));

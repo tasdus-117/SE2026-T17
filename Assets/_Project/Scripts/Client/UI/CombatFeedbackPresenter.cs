@@ -11,7 +11,9 @@ namespace SmallArena.Client.UI
     /// <summary>Cosmetic only. Pooled melee/impact feedback; flight bodies are replicated loot identities.</summary>
     public sealed class CombatFeedbackPresenter : MonoBehaviour
     {
+        #if !UNITY_SERVER
         [SerializeField] private MonoBehaviour offlineCombat = null;
+#endif
         private sealed class Effect
         {
             public LineRenderer Line;
@@ -43,7 +45,7 @@ namespace SmallArena.Client.UI
         private ISlipperChargePresentationSource chargeSource;
         private ICombatPresentationSource combat, configuredCombat;
         private IHealthSource healthSource, configuredHealth;
-        private InGameMenuController menu;
+        private InGameMenuController menu = null;
         private double markerUntil, injuryUntil, damagePopupUntil, damagePopupStarted;
         public HitOutcome? LastHit { get; private set; }
         public HitZone LastHitZone { get; private set; }
@@ -56,6 +58,9 @@ namespace SmallArena.Client.UI
         public float ChargeFillAmount => chargeFill != null ? chargeFill.fillAmount : 0f;
         private void OnEnable()
         {
+#if UNITY_SERVER
+            enabled = false; return;
+#else
             Create(); menu = FindAnyObjectByType<InGameMenuController>();
             NetworkPlayer.OnLocalPlayerSpawned += Spawned; NetworkPlayer.OnLocalPlayerDespawned += Despawned;
             NetworkCombat.AttackObserved += OtherAttack;
@@ -68,6 +73,7 @@ namespace SmallArena.Client.UI
                 else BindSource(configuredCombat, configuredHealth, null);
             }
             else Bind(null);
+#endif
         }
         public void ConfigureOffline(ICombatPresentationSource source, IHealthSource sourceHealth)
         {
@@ -146,15 +152,15 @@ namespace SmallArena.Client.UI
                     damagePopupStarted = now;
                     damagePopupUntil = now + .85;
                     damagePopup.SetText("-{0} HP", delta);
-                    damagePopup.color = PocketArenaStyle.DamageFlash;
+                    damagePopup.color = PartyUiTheme.SoftCoral;
                     damagePopup.rectTransform.anchoredPosition = new Vector2(0f, -80f);
                     damagePopup.enabled = true;
                 }
             }
             previousHp = hp;
         }
-        private static Color Tint(HitOutcome outcome) => outcome == HitOutcome.Elimination ? Color.red
-            : outcome == HitOutcome.Buffed ? new Color(1, .75f, .1f) : outcome == HitOutcome.BlockedByObstacle ? Color.gray : Color.white;
+        private static Color Tint(HitOutcome outcome) => outcome == HitOutcome.Elimination ? PartyUiTheme.SoftCoral
+            : outcome == HitOutcome.Buffed ? PartyUiTheme.GoldenAmber : outcome == HitOutcome.BlockedByObstacle ? PartyUiTheme.OceanMuted : PartyUiTheme.SurfaceHighlight;
         private void Confirmed(AttackExecutedEvent hit)
         {
             if (!Allowed) return;
@@ -201,6 +207,7 @@ namespace SmallArena.Client.UI
         }
         private void Update()
         {
+            if (canvas == null) return;
             var allowed = Allowed && (menu == null || !menu.IsPaused);
             var now = Time.unscaledTimeAsDouble;
             var damageVisible = DamageFeedbackAllowed && now < damagePopupUntil && (menu == null || !menu.IsPaused);
@@ -213,7 +220,7 @@ namespace SmallArena.Client.UI
                 {
                     var progress = Mathf.Clamp01((float)((now - damagePopupStarted) / System.Math.Max(0.01, damagePopupUntil - damagePopupStarted)));
                     damagePopup.rectTransform.anchoredPosition = new Vector2(0f, -80f + progress * 52f);
-                    var color = PocketArenaStyle.DamageFlash;
+                    var color = PartyUiTheme.SoftCoral;
                     color.a = 1f - progress;
                     damagePopup.color = color;
                 }
@@ -240,7 +247,7 @@ namespace SmallArena.Client.UI
                 {
                     var progress = chargeSource.ChargeProgress;
                     chargeFill.fillAmount = progress;
-                    chargeFill.color = Color.Lerp(PocketArenaStyle.Accent, new Color(1f, 0.36f, 0.12f, 1f), progress);
+                    chargeFill.color = Color.Lerp(PartyUiTheme.GoldenAmber, PartyUiTheme.SoftCoral, progress);
                     chargeLabel.SetText(progress >= 0.95f ? "MAX CHARGE!" : "CHARGING...");
                 }
             }
@@ -265,6 +272,7 @@ namespace SmallArena.Client.UI
                 else weaponLabel.SetText("SLIPPER | {0}/{1}", (float)lastUses, lastMaximum);
             }
             var tenth = Mathf.CeilToInt((float)combat.CooldownRemaining * 10);
+            cooldown.enabled = tenth > 0;
             if (lastTenth != tenth) { lastTenth = tenth; cooldown.SetText("Cooldown: {0:1}s", tenth / 10f); }
             foreach (var effect in effects)
                 if (effect.Until <= now) { effect.Line.enabled = false; effect.Impact.SetActive(false); }
@@ -303,28 +311,27 @@ namespace SmallArena.Client.UI
             var canvasRect = canvas.GetComponent<RectTransform>();
             canvasRect.anchorMin = Vector2.zero; canvasRect.anchorMax = Vector2.one;
             canvasRect.offsetMin = canvasRect.offsetMax = Vector2.zero;
+            var scaler = canvas.AddComponent<CanvasScaler>(); scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080); scaler.matchWidthOrHeight = .5f;
             var root = canvas.GetComponent<Canvas>(); root.renderMode = RenderMode.ScreenSpaceOverlay; root.sortingOrder = 20;
             pickupPlate = new GameObject("Pickup prompt panel", typeof(RectTransform), typeof(Image)); pickupPlate.transform.SetParent(canvas.transform, false);
             var pickupRect = pickupPlate.GetComponent<RectTransform>(); pickupRect.anchorMin = pickupRect.anchorMax = pickupRect.pivot = new Vector2(.5f, 0);
             pickupRect.anchoredPosition = new Vector2(0, 56); pickupRect.sizeDelta = new Vector2(700, 58);
-            pickupPlate.GetComponent<Image>().color = PocketArenaStyle.Surface; pickupPlate.GetComponent<Image>().raycastTarget = false;
-            pickupPlate.GetComponent<Image>().sprite = PocketArenaStyle.Rounded; pickupPlate.GetComponent<Image>().type = Image.Type.Sliced;
+            PartyUiTheme.StyleCard(pickupPlate.GetComponent<Image>(), PartyUiTheme.WarmCreamPanel); pickupPlate.GetComponent<Image>().raycastTarget = false;
             pickupPrompt = Label("Nearby pickup", new Vector2(.5f, 0), new Vector2(0, 56), new Vector2(700, 58));
-            pickupPrompt.fontSize = 28; pickupPrompt.alignment = TextAlignmentOptions.Center; pickupPrompt.color = PocketArenaStyle.Text;
+            pickupPrompt.fontSize = 28; pickupPrompt.alignment = TextAlignmentOptions.Center; pickupPrompt.color = PartyUiTheme.DeepOcean;
             var loadout = new GameObject("Loadout panel", typeof(RectTransform), typeof(Image)); loadout.transform.SetParent(canvas.transform, false);
-            var loadoutRect = loadout.GetComponent<RectTransform>(); loadoutRect.anchorMin = loadoutRect.anchorMax = loadoutRect.pivot = Vector2.right;
-            loadoutRect.anchoredPosition = new Vector2(-48, 48); loadoutRect.sizeDelta = new Vector2(440, 132);
+            var loadoutRect = loadout.GetComponent<RectTransform>(); loadoutRect.anchorMin = loadoutRect.anchorMax = loadoutRect.pivot = Vector2.zero;
+            loadoutRect.anchoredPosition = new Vector2(32, 32); loadoutRect.sizeDelta = new Vector2(384, 152);
             var loadoutImg = loadout.GetComponent<Image>();
-            loadoutImg.color = PocketArenaStyle.Surface; loadoutImg.raycastTarget = false;
-            loadoutImg.sprite = PocketArenaStyle.Angular; loadoutImg.type = Image.Type.Sliced;
-            PocketArenaStyle.EnsureBorder(loadout, PocketArenaStyle.Border);
+            PartyUiTheme.StyleCard(loadoutImg, PartyUiTheme.WarmCreamPanel); loadoutImg.raycastTarget = false;
 
             var iconSlot = new GameObject("WeaponIconSlot", typeof(RectTransform), typeof(Image)); iconSlot.transform.SetParent(loadout.transform, false);
             var slotRect = iconSlot.GetComponent<RectTransform>(); slotRect.anchorMin = slotRect.anchorMax = slotRect.pivot = new Vector2(0, 0.5f);
             slotRect.anchoredPosition = new Vector2(18, 0); slotRect.sizeDelta = new Vector2(88, 88);
             var slotImg = iconSlot.GetComponent<Image>();
-            slotImg.color = PocketArenaStyle.Header; slotImg.sprite = PocketArenaStyle.Angular; slotImg.type = Image.Type.Sliced; slotImg.raycastTarget = false;
-            PocketArenaStyle.EnsureBorder(iconSlot, PocketArenaStyle.Border);
+            slotImg.color = PartyUiTheme.SurfaceHighlight; slotImg.sprite = PartyUiTheme.ButtonSprite; slotImg.type = Image.Type.Sliced; slotImg.raycastTarget = false;
+            PartyUiTheme.EnsureOutline(iconSlot, PartyUiTheme.WarmNeutralBorder, new Vector2(1, -1));
 
             var iconGo = new GameObject("WeaponIcon", typeof(RectTransform), typeof(Image)); iconGo.transform.SetParent(iconSlot.transform, false);
             var iconRect = iconGo.GetComponent<RectTransform>(); iconRect.anchorMin = Vector2.zero; iconRect.anchorMax = Vector2.one;
@@ -336,14 +343,19 @@ namespace SmallArena.Client.UI
             marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(280, 56)); marker.alignment = TextAlignmentOptions.Center;
             marker.fontStyle = FontStyles.Bold;
             var crosshair = Label("Crosshair", new Vector2(.5f, .5f), Vector2.zero, new Vector2(30, 30));
-            crosshair.SetText("+"); crosshair.alignment = TextAlignmentOptions.Center;
+            crosshair.SetText("+"); crosshair.alignment = TextAlignmentOptions.Center; crosshair.color = PartyUiTheme.SurfaceHighlight;
+            foreach (var label in new[] { crosshair, marker })
+            {
+                var shadow = label.gameObject.AddComponent<Shadow>(); shadow.effectColor = PartyUiTheme.DeepOcean; shadow.effectDistance = new Vector2(1, -1);
+                label.outlineColor = PartyUiTheme.DeepOcean; label.outlineWidth = .14f; label.fontMaterial.EnableKeyword("OUTLINE_ON");
+            }
             damagePopup = Label("Damage popup", new Vector2(.5f, .5f), new Vector2(0, -80), new Vector2(220, 48));
             damagePopup.alignment = TextAlignmentOptions.Center; damagePopup.fontSize = 30;
-            PocketArenaStyle.ApplyPlayfulStyle(damagePopup); damagePopup.color = PocketArenaStyle.DamageFlash; damagePopup.enabled = false;
-            chargeBar = new GameObject("Slipper charge", typeof(RectTransform), typeof(Image)); chargeBar.transform.SetParent(canvas.transform, false);
-            var chargeRect = chargeBar.GetComponent<RectTransform>(); chargeRect.anchorMin = chargeRect.anchorMax = chargeRect.pivot = new Vector2(.5f, .5f);
-            chargeRect.anchoredPosition = new Vector2(0, -46); chargeRect.sizeDelta = new Vector2(180, 14);
-            var chargeBg = chargeBar.GetComponent<Image>(); chargeBg.color = PocketArenaStyle.Surface; chargeBg.raycastTarget = false;
+            PocketArenaStyle.ApplyPlayfulStyle(damagePopup); damagePopup.color = PartyUiTheme.SoftCoral; damagePopup.enabled = false;
+            chargeBar = new GameObject("Slipper charge", typeof(RectTransform), typeof(Image)); chargeBar.transform.SetParent(loadout.transform, false);
+            var chargeRect = chargeBar.GetComponent<RectTransform>(); chargeRect.anchorMin = chargeRect.anchorMax = chargeRect.pivot = Vector2.zero;
+            chargeRect.anchoredPosition = new Vector2(116, 42); chargeRect.sizeDelta = new Vector2(246, 9);
+            var chargeBg = chargeBar.GetComponent<Image>(); chargeBg.color = PartyUiTheme.WarmNeutral; chargeBg.raycastTarget = false;
             var chargeFillGo = new GameObject("ChargeFill", typeof(RectTransform), typeof(Image)); chargeFillGo.transform.SetParent(chargeBar.transform, false);
             var chargeFillRect = chargeFillGo.GetComponent<RectTransform>(); chargeFillRect.anchorMin = Vector2.zero; chargeFillRect.anchorMax = Vector2.one;
             chargeFillRect.offsetMin = new Vector2(2, 2); chargeFillRect.offsetMax = new Vector2(-2, -2);
@@ -354,16 +366,16 @@ namespace SmallArena.Client.UI
             var chargeLabelRect = chargeLabel.rectTransform; chargeLabelRect.anchorMin = chargeLabelRect.anchorMax = chargeLabelRect.pivot = new Vector2(.5f, 0);
             chargeLabelRect.anchoredPosition = new Vector2(0, -24); chargeLabelRect.sizeDelta = new Vector2(200, 24);
             chargeLabel.fontSize = 18; chargeLabel.fontStyle = FontStyles.Bold; chargeLabel.alignment = TextAlignmentOptions.Center;
-            chargeLabel.color = PocketArenaStyle.Accent; chargeLabel.raycastTarget = false;
+            chargeLabel.color = PartyUiTheme.DeepOcean; chargeLabel.raycastTarget = false;
             chargeBar.SetActive(false);
-            weaponLabel = Label("Weapon", Vector2.right, new Vector2(-68, 108), new Vector2(300, 46));
-            weaponLabel.fontSize = 26; weaponLabel.fontStyle = FontStyles.Bold; weaponLabel.alignment = TextAlignmentOptions.MidlineRight; weaponLabel.color = PocketArenaStyle.Text;
-            cooldown = Label("Cooldown", Vector2.right, new Vector2(-68, 66), new Vector2(300, 32));
-            cooldown.fontSize = 20; cooldown.alignment = TextAlignmentOptions.MidlineRight; cooldown.color = PocketArenaStyle.Muted;
+            weaponLabel = Label("Weapon", Vector2.zero, new Vector2(148, 138), new Vector2(246, 32));
+            weaponLabel.fontSize = 22; weaponLabel.fontStyle = FontStyles.Bold; weaponLabel.alignment = TextAlignmentOptions.MidlineLeft; weaponLabel.color = PartyUiTheme.DeepOcean;
+            cooldown = Label("Cooldown", Vector2.zero, new Vector2(148, 110), new Vector2(246, 24));
+            cooldown.fontSize = 18; cooldown.alignment = TextAlignmentOptions.MidlineLeft; cooldown.color = PartyUiTheme.OceanMuted;
             usageBar = new GameObject("Weapon uses", typeof(RectTransform), typeof(Image)); usageBar.transform.SetParent(canvas.transform, false);
-            var barRect = usageBar.GetComponent<RectTransform>(); barRect.anchorMin = barRect.anchorMax = barRect.pivot = Vector2.right;
-            barRect.anchoredPosition = new Vector2(-68, 156); barRect.sizeDelta = new Vector2(300, 8);
-            var background = usageBar.GetComponent<Image>(); background.color = PocketArenaStyle.Header; background.raycastTarget = false;
+            var barRect = usageBar.GetComponent<RectTransform>(); barRect.anchorMin = barRect.anchorMax = barRect.pivot = Vector2.zero;
+            barRect.anchoredPosition = new Vector2(148, 100); barRect.sizeDelta = new Vector2(246, 6);
+            var background = usageBar.GetComponent<Image>(); background.color = PartyUiTheme.WarmNeutral; background.raycastTarget = false;
             var fill = new GameObject("Remaining", typeof(RectTransform), typeof(Image)); fill.transform.SetParent(usageBar.transform, false);
             var fillRect = fill.GetComponent<RectTransform>(); fillRect.anchorMin = Vector2.zero; fillRect.anchorMax = Vector2.one;
             fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
@@ -371,7 +383,7 @@ namespace SmallArena.Client.UI
             usageSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(.5f, .5f));
             remaining.sprite = usageSprite;
             if (chargeFill != null) chargeFill.sprite = usageSprite;
-            remaining.color = PocketArenaStyle.Accent; remaining.raycastTarget = false;
+            remaining.color = PartyUiTheme.MeadowGreen; remaining.raycastTarget = false;
             var flash = new GameObject("Damage taken", typeof(RectTransform), typeof(Image)); flash.transform.SetParent(canvas.transform, false);
             var rect = flash.GetComponent<RectTransform>(); rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
             injury = flash.GetComponent<Image>(); injury.color = new Color(1, 0, 0, .15f); injury.raycastTarget = false;

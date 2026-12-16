@@ -77,7 +77,7 @@ namespace SmallArena.Client.UI
             if (rootImage != null) { rootImage.sprite = null; rootImage.color = Color.clear; rootImage.raycastTarget = false; }
             foreach (var border in root.GetComponents<Outline>()) border.enabled = false;
             var rect = (RectTransform)root; rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
-            rect.anchoredPosition = new Vector2(-32, -126); rect.sizeDelta = new Vector2(620, 240);
+            rect.anchoredPosition = new Vector2(-32, -148); rect.sizeDelta = new Vector2(620, 240);
             for (var i = 0; i < labels.Length; i++)
             {
                 var row = root.Find("FeedRow" + i);

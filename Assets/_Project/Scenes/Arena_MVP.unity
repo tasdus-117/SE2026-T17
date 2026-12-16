@@ -2972,6 +2972,10 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 9000003, guid: 3781f993103f45148150b1a81735116b, type: 3}
+      propertyPath: m_AdditionalShaderChannelsFlag
+      value: 25
+      objectReference: {fileID: 0}
     - target: {fileID: 9000054, guid: 3781f993103f45148150b1a81735116b, type: 3}
       propertyPath: offlineInput
       value:
@@ -3016,6 +3020,14 @@ PrefabInstance:
       propertyPath: offlineSource
       value:
       objectReference: {fileID: 2000004}
+    - target: {fileID: 2354241271723516505, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_fontColor32.rgba
+      value: 4284497189
+      objectReference: {fileID: 0}
+    - target: {fileID: 2354241271723516505, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 3206395261912140729, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_TextStyleHashCode
       value: -1183493901
@@ -3024,9 +3036,25 @@ PrefabInstance:
       propertyPath: m_TextStyleHashCode
       value: -1183493901
       objectReference: {fileID: 0}
+    - target: {fileID: 3359686784482552657, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_fontColor32.rgba
+      value: 4284497189
+      objectReference: {fileID: 0}
+    - target: {fileID: 3359686784482552657, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 4289589290411360377, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_AdditionalShaderChannelsFlag
       value: 25
+      objectReference: {fileID: 0}
+    - target: {fileID: 4807205321915579058, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_fontColor32.rgba
+      value: 4287262038
+      objectReference: {fileID: 0}
+    - target: {fileID: 4807205321915579058, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
       objectReference: {fileID: 0}
     - target: {fileID: 5691350036398370954, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_TextStyleHashCode
@@ -3116,9 +3144,21 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 8435179326602132165, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 8678135219507602914, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
       propertyPath: m_TextStyleHashCode
       value: -1183493901
+      objectReference: {fileID: 0}
+    - target: {fileID: 8702530508018619290, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_AnchorMax.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8702530508018619290, guid: 2859a924e645ba54c9babad7419d2388, type: 3}
+      propertyPath: m_AnchorMax.y
+      value: 0
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

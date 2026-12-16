@@ -15,36 +15,39 @@ namespace SmallArena.Client.UI
         private uint generation;
         private int lastHealth = -1;
         private Image fillImage;
-        private Color baseFillColor = PocketArenaStyle.Health;
+        private Color baseFillColor = PartyUiTheme.MeadowGreen;
         private bool hasBaseFillColor;
         private double flashUntil;
+#if !UNITY_SERVER
         private bool styled;
+#endif
         public Slider HealthBar => healthBar;
         public string HealthText => healthText.text;
+        public TMP_Text HealthLabel => healthText;
         public void EnsureStyle()
         {
+#if !UNITY_SERVER
             if (styled) return;
             styled = true;
             var panelImg = GetComponent<Image>();
             if (panelImg != null)
             {
-                panelImg.color = PocketArenaStyle.Surface;
-                panelImg.sprite = null;
-                panelImg.type = Image.Type.Simple;
-                PocketArenaStyle.EnsureBorder(gameObject, PocketArenaStyle.Border);
+                PartyUiTheme.StyleCard(panelImg, PartyUiTheme.WarmCreamPanel);
             }
             if (healthBar != null)
             {
                 var backing = healthBar.GetComponent<Image>();
                 if (backing != null)
                 {
-                    backing.color = PocketArenaStyle.Header; backing.sprite = null; backing.type = Image.Type.Simple;
-                    PocketArenaStyle.EnsureBorder(backing.gameObject, PocketArenaStyle.Border);
+                    backing.color = PartyUiTheme.WarmNeutral; backing.sprite = PartyUiTheme.ButtonSprite; backing.type = Image.Type.Sliced;
+                    PartyUiTheme.EnsureOutline(backing.gameObject, PartyUiTheme.WarmNeutralBorder, new Vector2(1, -1));
                 }
                 if (healthBar.fillRect != null) fillImage = healthBar.fillRect.GetComponent<Image>();
             }
-            if (fillImage != null) { fillImage.sprite = null; fillImage.type = Image.Type.Simple; fillImage.color = PocketArenaStyle.Health; }
-            if (healthText != null) healthText.color = PocketArenaStyle.Text;
+            if (fillImage != null) { fillImage.sprite = PartyUiTheme.ButtonSprite; fillImage.type = Image.Type.Sliced; fillImage.color = PartyUiTheme.MeadowGreen; }
+            if (healthText != null) healthText.color = PartyUiTheme.DeepOcean;
+
+#endif
         }
         public void Bind(IHealthSource health)
         {
@@ -90,13 +93,13 @@ namespace SmallArena.Client.UI
             if (fillImage == null && healthBar != null && healthBar.fillRect != null)
                 fillImage = healthBar.fillRect.GetComponent<Image>();
             var isLowHealth = max > 0 && current <= max * 0.3f;
-            baseFillColor = isLowHealth ? PocketArenaStyle.Error : PocketArenaStyle.Health;
+            baseFillColor = isLowHealth ? PartyUiTheme.SoftCoral : PartyUiTheme.MeadowGreen;
             hasBaseFillColor = true;
             if (fillImage != null)
             {
                 if (lastHealth > current && !isLowHealth)
                 {
-                    fillImage.color = PocketArenaStyle.DamageFlash;
+                    fillImage.color = PartyUiTheme.GoldenAmber;
                     flashUntil = Time.unscaledTimeAsDouble + 0.25;
                 }
                 else

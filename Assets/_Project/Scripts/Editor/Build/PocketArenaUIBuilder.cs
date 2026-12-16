@@ -63,6 +63,25 @@ namespace SmallArena.Tools
             foreach (var path in new[] { "Assets/_Project/Scenes/Arena_MVP.unity", "Assets/_Project/Prefabs/UI/NetworkHUD.prefab", "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab" })
                 File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
         }
+        public static void UpgradeMatchHud()
+        {
+            HudPrefab(); MenuPrefab(); OverheadPrefab();
+            var scene = EditorSceneManager.OpenScene("Assets/_Project/Scenes/Arena_MVP.unity");
+            foreach (var view in Object.FindObjectsByType<NetworkHealthHUD>(FindObjectsInactive.Include)) Hud(view.transform);
+            foreach (var view in Object.FindObjectsByType<InGameMenuView>(FindObjectsInactive.Include)) view.EnsureDesignSystem();
+            PersistPartySprites(scene.GetRootGameObjects());
+            EditorSceneManager.SaveScene(scene); AssetDatabase.SaveAssets();
+            foreach (var path in new[] { "Assets/_Project/Scenes/Arena_MVP.unity", "Assets/_Project/Prefabs/UI/NetworkHUD.prefab", "Assets/_Project/Prefabs/UI/InGameMenu.prefab", "Assets/_Project/Prefabs/UI/OpponentHealthBar.prefab" })
+                File.WriteAllText(path, string.Join("\n", File.ReadAllLines(path).Select(line => line.TrimEnd())) + "\n", new UTF8Encoding(false));
+        }
+        private static void PersistPartySprites(params GameObject[] roots)
+        {
+            // Cached runtime sprites are HideAndDontSave; saved assets use the existing persistent rounded surface.
+            foreach (var root in roots)
+                foreach (var image in root.GetComponentsInChildren<Image>(true))
+                    if (image.sprite != null && string.IsNullOrEmpty(AssetDatabase.GetAssetPath(image.sprite)) && image.sprite.name.StartsWith("Party", StringComparison.Ordinal))
+                        image.sprite = Rounded;
+        }
         public static void UpgradeUiParity()
         {
             UpgradeRoomHud(); MenuPrefab();
@@ -472,7 +491,7 @@ namespace SmallArena.Tools
         {
             const string path = "Assets/_Project/Prefabs/UI/NetworkHUD.prefab";
             var root = PrefabUtility.LoadPrefabContents(path); Style(root.transform); Hud(root.transform);
-            PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
+            PersistPartySprites(root); PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
         }
         private static void OverheadPrefab()
         {
@@ -480,7 +499,7 @@ namespace SmallArena.Tools
             var root = PrefabUtility.LoadPrefabContents(path); Style(root.transform);
             foreach (var health in root.GetComponentsInChildren<NetworkHealthBarView>(true)) health.EnsureStyle();
             foreach (var graphic in root.GetComponentsInChildren<Graphic>(true)) graphic.raycastTarget = false;
-            PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
+            PersistPartySprites(root); PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
         }
         private static void Hud(Transform root)
         {
@@ -579,6 +598,8 @@ namespace SmallArena.Tools
                     MatchStandingsTable.Ensure(result.gameObject, header, standings, Find(result, "LobbyCountdown")?.GetComponent<TMP_Text>(),
                         Find(result, "ReturnToLobby")?.GetComponent<Button>(), Find(result, "LeaveMatch")?.GetComponent<Button>());
             }
+            root.GetComponent<NetworkHealthHUD>()?.EnsurePartyLayout();
+            root.GetComponent<MatchLifecycleHudView>()?.EnsurePartyLayout();
             root.GetComponent<KillFeedHudView>()?.EnsureLayout();
         }
 
@@ -602,7 +623,7 @@ namespace SmallArena.Tools
             TextAt(result, "MatchResultHeader", 510, 320, 900, 100, 64);
             ButtonAt(view.ResultReturnButton, 510, 540, 900, 84, true);
             view.EnsureDesignSystem();
-            PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
+            PersistPartySprites(root); PrefabUtility.SaveAsPrefabAsset(root, path); PrefabUtility.UnloadPrefabContents(root);
         }
         private static void Arena()
         {
