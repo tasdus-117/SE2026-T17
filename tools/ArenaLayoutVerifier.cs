@@ -121,7 +121,7 @@ internal static class ArenaLayoutVerifier
         foreach (var visualName in new[] { "Bean", "GoofyStick", "FishWaterToy" })
         {
             var decoration = Read(System.IO.Path.Combine(prefix, "Prefabs/Visuals/" + visualName + ".prefab"));
-            Check(decoration.Records.Values.All(item => new[] { "GameObject", "Transform", "MeshFilter", "MeshRenderer", "MonoBehaviour", "PrefabInstance" }.Contains(item.Type)),
+            Check(decoration.Records.Values.All(item => new[] { "GameObject", "Transform", "MeshFilter", "MeshRenderer", "SkinnedMeshRenderer", "MonoBehaviour", "PrefabInstance" }.Contains(item.Type)),
                 "Visual prefab must have no collider, body, camera or other gameplay component.");
             var scripts = decoration.OfType("MonoBehaviour").ToArray();
             Check(scripts.Length == (visualName == "Bean" ? 1 : 0), "Unexpected visual script.");

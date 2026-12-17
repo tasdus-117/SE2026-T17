@@ -452,6 +452,7 @@ namespace SmallArena.Tests.PlayMode
             var allowed = new[] { typeof(Transform), typeof(MeshFilter), typeof(MeshRenderer), typeof(CharacterController), typeof(CapsuleCollider), typeof(BoxCollider), typeof(Rigidbody) }.ToList();
             if (name == "Player" || name == "Bot")
             {
+                allowed.Add(typeof(SkinnedMeshRenderer));
                 allowed.Add(typeof(SmallArena.Client.Presentation.BeanVisual));
                 allowed.Add(typeof(SmallArena.Server.Combat.Health));
                 allowed.Add(typeof(SmallArena.Server.Simulation.FallDamage));

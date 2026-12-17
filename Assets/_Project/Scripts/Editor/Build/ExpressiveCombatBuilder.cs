@@ -43,9 +43,9 @@ namespace SmallArena.Tools
                     Object.DestroyImmediate(stroke.GetComponent<Collider>());
                     stroke.name = "Cross" + i + (sign < 0 ? "A" : "B");
                     stroke.transform.SetParent(crosses.transform, false);
-                    stroke.transform.localPosition = eye.localPosition + eye.localRotation * Vector3.forward * .01f;
+                    stroke.transform.localPosition = eye.localPosition + eye.localRotation * Vector3.forward * .11f + Vector3.up * .05f;
                     stroke.transform.localRotation = eye.localRotation * Quaternion.Euler(0, 0, 45 * sign);
-                    stroke.transform.localScale = new Vector3(.042f, .21f, .038f);
+                    stroke.transform.localScale = new Vector3(.048f, .23f, .042f);
                     stroke.GetComponent<Renderer>().sharedMaterial = ink;
                 }
             }
@@ -54,7 +54,7 @@ namespace SmallArena.Tools
             Object.DestroyImmediate(tongue.GetComponent<Collider>());
             tongue.name = "Tongue";
             tongue.transform.SetParent(face, false);
-            tongue.transform.localPosition = new Vector3(.044f, .11f, .547f);
+            tongue.transform.localPosition = new Vector3(.044f, .14f, .64f);
             tongue.transform.localRotation = Quaternion.Euler(8, 0, 14);
             tongue.transform.localScale = new Vector3(.079f, .125f, .042f);
             tongue.GetComponent<Renderer>().sharedMaterial = blush;
