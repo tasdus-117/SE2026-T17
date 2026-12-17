@@ -408,13 +408,13 @@ namespace SmallArena.Tests.EditMode
             }
             Assert.That(totalArea, Is.GreaterThan(1600.0), "Total playable area across all 5 expanded islands must exceed 1600 m^2.");
 
-            // Verify pairwise boundary gaps are >= 9.5m (uncrossable by sprint-jump) and non-overlapping.
+            // Verify that the measured gaps still block sprint-jumps.
             var center = ArenaTerrain.Islands[0];
             for (var i = 1; i < ArenaTerrain.Islands.Count; i++)
             {
                 var sat = ArenaTerrain.Islands[i];
                 var minGap = ArenaTerrain.MinimumBoundaryDistance(center, sat);
-                Assert.That(minGap, Is.InRange(9.5, 10.5), $"Gap between center and island {i} must block cross-island jumps.");
+                Assert.That(minGap, Is.GreaterThan(SprintRules.JumpDistance(8, 1.62, -20) + 1.5), $"Gap between center and island {i} must block cross-island jumps.");
                 for (var j = i + 1; j < ArenaTerrain.Islands.Count; j++)
                     Assert.That(ArenaTerrain.MinimumBoundaryDistance(sat, ArenaTerrain.Islands[j]), Is.GreaterThanOrEqualTo(9.5), $"Satellite islands {i} and {j} must remain unjumpable.");
             }

@@ -126,7 +126,7 @@ namespace SmallArena.Networking
             var shapes = new[] { PrimitiveType.Cube, PrimitiveType.Sphere, PrimitiveType.Capsule };
             var firstShape = random.Next(3);
             var result = new List<ArenaObstacle>();
-            var centerIsland = SmallArena.Domain.ArenaTerrain.Islands[0];
+            var centerIsland = SmallArena.Domain.ArenaTerrain.BaselineMeadow;
             for (var index = 0; index < centerCount; index++)
             {
                 var shape = shapes[index == 0 ? firstShape : index == 1 ? (firstShape + random.Next(1, 3)) % 3 : random.Next(3)];
@@ -152,6 +152,27 @@ namespace SmallArena.Networking
                     var shape = islandIndex == 2 && n < 2 ? PrimitiveType.Capsule : shapes[random.Next(3)];
                     PlaceOnIsland(island, shape, random, reservations, result);
                 }
+            }
+            // Preserve the baseline random stream and satellite layout for every seed.
+            result.RemoveRange(0, centerCount);
+            var meadow = SmallArena.Domain.ArenaTerrain.Islands[0];
+            var meadowCount = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                var angle = (i + .5f) * Mathf.PI * .5f;
+                var radial = (float)meadow.RadiusAt(angle) - 1.35f;
+                var size = i % 2 == 0 ? new Vector3(.7f, 1.85f, .7f) : Vector3.one * .95f;
+                var x = radial * Mathf.Cos(angle);
+                var z = radial * Mathf.Sin(angle);
+                var y = (float)SmallArena.Domain.ArenaTerrain.MinHeight(x-size.x*.5f, z-size.z*.5f, x+size.x*.5f, z+size.z*.5f);
+                var obstacle = new ArenaObstacle { Shape = i % 2 == 0 ? PrimitiveType.Capsule : PrimitiveType.Sphere,
+                    Position = new Vector3(x, y + size.y*.5f, z), Size = size };
+                var clearance = obstacle.Bounds;
+                clearance.Expand(Clearance * 2f);
+                var blocked = false;
+                foreach (var spawn in reservations)
+                    if (OverlapsHorizontal(clearance, spawn)) { blocked = true; break; }
+                if (!blocked) result.Insert(meadowCount++, obstacle);
             }
             return result;
         }
