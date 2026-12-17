@@ -39,7 +39,7 @@ namespace SmallArena.Client.UI
             RenderAccount();
             if (OnlineAuthorized?.Invoke() != true)
             {
-                if (OnlineSelected && view.Visible) { state?.Hide(); view.ShowOnlineSignInRequired(); }
+                if (view.Visible) AuthorizeOnline();
                 return;
             }
             if (OnlineSelected && view.Visible) Show();
@@ -47,8 +47,12 @@ namespace SmallArena.Client.UI
 
         private bool AuthorizeOnline()
         {
-            if (!OnlineSelected || port?.OnlineConfigured != true || OnlineAuthorized?.Invoke() == true) return true;
-            state?.Hide(); view.ShowOnlineSignInRequired();
+            if (OnlineAuthorized?.Invoke() == true) return true;
+#if UNITY_EDITOR
+            if (SmallArena.Networking.ArenaNetworkManager.EditorFixture && port is SmallArena.Networking.ArenaNetworkManager fixture &&
+                fixture.FixtureAdmission != null && (!OnlineSelected || !port.OnlineConfigured)) return true;
+#endif
+            state?.Hide(); view.ShowOnlineSignInRequired(); view.SetMode(OnlineSelected);
             return false;
         }
 
@@ -147,7 +151,7 @@ namespace SmallArena.Client.UI
                 var displayName = account?.Store.Current?.DisplayName;
                 if (string.IsNullOrWhiteSpace(displayName) && port is SmallArena.Networking.ArenaNetworkManager net)
                     displayName = net.ClientDisplayName?.Invoke();
-                if (string.IsNullOrWhiteSpace(displayName)) displayName = "Guest";
+                if (string.IsNullOrWhiteSpace(displayName)) displayName = "Player";
                 var defaultRoomName = AuthInputValidator.FormatDefaultRoomName(displayName);
                 view.HostRoom.Show(OnlineSelected, state?.Busy ?? transportConnecting, state?.Status ?? "", defaultRoomName);
             }
@@ -167,7 +171,7 @@ namespace SmallArena.Client.UI
 
         private void JoinDirect(string host, string portText)
         {
-            if (transportConnecting) return;
+            if (transportConnecting || !AuthorizeOnline()) return;
             if (OnlineSelected) SelectLan();
             state?.JoinDirect(host, portText);
         }

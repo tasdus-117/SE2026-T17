@@ -20,7 +20,7 @@ namespace SmallArena.Client.UI
         private const float RightAnchorOffset = -252f; // MatchMenuButton is at -32 with width 210 -> left edge -242, minus 10px gap.
         private const float TopAnchorOffset = -28f;
 
-        private ClientSettingsService settings;
+        private ClientSettingsService settings = null;
         private GameObject container;
         private RectTransform fpsRect;
         private RectTransform pingRect;

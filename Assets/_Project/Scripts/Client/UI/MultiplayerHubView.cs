@@ -84,7 +84,7 @@ namespace SmallArena.Client.UI
             SaMenuLayout.Anchor(heading.transform, 0.06f, 0.12f, 0.94f, 0.28f);
 
             accountGateText = MakeText(accountGatePanel.transform, "GateMessage",
-                "Online rooms require a signed-in account. Sign in or switch to LAN to play on your local network.",
+                "Sign in to create or join rooms.",
                 font, 21f, FontStyles.Normal, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
             accountGateText.textWrappingMode = TextWrappingModes.Normal;
             SaMenuLayout.Anchor(accountGateText.transform, 0.08f, 0.30f, 0.92f, 0.56f);
@@ -225,7 +225,7 @@ namespace SmallArena.Client.UI
         {
             ShowOnlineUnavailable();
             connectionText.text = "ACCOUNT REQUIRED";
-            statusText.text = "Sign in for Online rooms. Guest can use Offline, LAN and Direct Connect.";
+            statusText.text = "Sign in to create or join rooms.";
             emptyText.text = "";
             emptyText.gameObject.SetActive(false);
             EnsureAccountUi();
@@ -233,15 +233,19 @@ namespace SmallArena.Client.UI
             {
                 accountGatePanel.SetActive(true);
                 if (accountGateText != null)
-                    accountGateText.text = "Online rooms require a signed-in account.\nSign in to create or join Online rooms, or switch to LAN.";
+                    accountGateText.text = "Sign in to play.\nReturn to the account screen and try again.";
                 if (SignInButton != null) SignInButton.gameObject.SetActive(true);
             }
             DirectConnect?.Render(false, statusText.text);
+            if (DirectConnect != null) DirectConnect.Open.interactable = false;
+            if (SwitchToLanButton != null) SwitchToLanButton.gameObject.SetActive(false);
+            if (SignInButton != null) SaMenuLayout.Anchor(SignInButton.transform, .25f, .62f, .75f, .84f);
         }
 
         public void ShowOnlineUnavailable()
         {
             SetVisible(true); SetMode(true);
+            if (SwitchToLanButton != null) SwitchToLanButton.gameObject.SetActive(true);
             if (lanButton != null) lanButton.interactable = true;
             if (onlineButton != null) onlineButton.interactable = true;
             statusText.text = "Online unavailable. Room service is not configured. Choose LAN or contact the game provider.";

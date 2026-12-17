@@ -26,7 +26,7 @@ namespace SmallArena.Client.UI
         public string FeedText => feedText != null ? feedText.text : "";
         public static string HighlightName(string name)
         {
-            name = name ?? "Guest";
+            name = name ?? "Player";
             // Disarm user markup while retaining literal names visually inside the color wrapper.
             if (name.IndexOf('<') >= 0) name = "<noparse>" + name.Replace("<", "<\u200b") + "</noparse>";
             return "<color=#FACC15><b>" + name + "</b></color>";

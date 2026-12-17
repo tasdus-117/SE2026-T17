@@ -76,6 +76,7 @@ namespace SmallArena.Networking
         }
         private void ConnectRoomClient(string host)
         {
+            if (!CanEnterRoom()) return;
             CancelRoomCodeJoin();
             ConfigureRoom();
             ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Lan;
@@ -196,7 +197,6 @@ namespace SmallArena.Networking
             {
                 // A full-room peer is already unauthenticated; ignore its in-flight admission
                 // without preempting the separate rejection/ACK exchange.
-                NetworkServer.RegisterHandler<LobbyGuestNameRequest>(ReceiveGuestName, false);
                 NetworkServer.RegisterHandler<LobbyAdmissionRequest>(ReceiveRoomAdmission, false);
                 NetworkServer.RegisterHandler<DedicatedRoomAdmissionRequest>(ReceiveDedicatedAdmission, false);
                 NetworkServer.maxConnections = LobbyLimits.Capacity + 1;
@@ -220,6 +220,8 @@ namespace SmallArena.Networking
             rejectionReason = null;
             if (roomEnabled)
             {
+                proofRequested = false;
+                NetworkClient.RegisterHandler<LanChallenge>(AnswerChallenge);
                 NetworkClient.RegisterHandler<LobbySnapshot>(snapshot =>
                 {
                     if (!AcceptDirectorySnapshot(snapshot)) return;
@@ -253,9 +255,7 @@ namespace SmallArena.Networking
             }
             if (roomEnabled)
             {
-                // Online identity is supplied by ticket consumption; Guest presentation belongs to LAN/direct admission.
-                if (ActiveSessionMode != SmallArena.Domain.RoomSessionMode.Online)
-                    NetworkClient.Send(new LobbyGuestNameRequest { DisplayName = ClientDisplayName?.Invoke() ?? "Guest" });
+                if (ActiveSessionMode == SmallArena.Domain.RoomSessionMode.Lan && !UsesFixture) return;
                 if (clientOwnerClaim.HasValue)
                 {
                     NetworkClient.Send(new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
@@ -340,6 +340,7 @@ namespace SmallArena.Networking
         public override void Start()
         {
             var launch = ArenaLaunchOptions.ReadProcessOptions();
+            if (!EditorFixture && !launch.DedicatedServer.Enabled && !roomEnabled) return;
             // Bootstrap retains its legacy debug root; dedicated rooms require the production controllers.
             if (launch.DedicatedServer.Enabled && !roomEnabled)
             { Destroy(gameObject); SceneManager.LoadSceneAsync("MainMenu"); return; }
@@ -395,9 +396,19 @@ namespace SmallArena.Networking
             }
             if (roomEnabled)
             {
-                if (pendingRoomAdmissions.Add(conn)) StartCoroutine(ExpireRoomAdmission(conn));
+                if (pendingRoomAdmissions.Add(conn))
+                {
+                    StartCoroutine(ExpireRoomAdmission(conn));
+                    if (!IsDedicatedServer && !UsesFixture)
+                    {
+                        var nonce = Guid.NewGuid().ToString("N");
+                        challenges.Add(conn, nonce);
+                        conn.Send(new LanChallenge { Nonce = nonce });
+                    }
+                }
                 return;
             }
+            if (!EditorFixture) { conn.Disconnect(); return; }
             base.OnServerConnect(conn);
             ServerConnected?.Invoke(conn);
             Debug.Log($"[TV1] Client connected: {conn.connectionId}");
@@ -484,7 +495,7 @@ namespace SmallArena.Networking
             processedDisconnects.Add(conn, new object());
             if (NetworkServer.connections.TryGetValue(conn.connectionId, out var current) && !ReferenceEquals(current, conn)) return;
             pendingRoomAdmissions.Remove(conn);
-            guestNames.Remove(conn);
+            challenges.Remove(conn);
             CancelTicketAdmission(conn);
             rejectedConnections.Remove(conn);
             if (ServerTryRetainConnection?.Invoke(conn) == true)
@@ -511,7 +522,7 @@ namespace SmallArena.Networking
             UnregisterDedicatedShutdown();
             processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
             pendingRoomAdmissions.Clear();
-            guestNames.Clear();
+            challenges.Clear();
             ResetTicketAdmissions();
             StopDirectoryHosting();
             rejectedConnections.Clear();

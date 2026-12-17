@@ -61,9 +61,9 @@ namespace SmallArena.Client.UI
             var session = runtime.Store.Current;
             var focused = nameField.focusController?.focusedElement as VisualElement;
             if (!saving && (session == null || focused == null || focused != nameField && !nameField.Contains(focused)))
-                nameField.SetValueWithoutNotify(session?.DisplayName ?? "Guest");
+                nameField.SetValueWithoutNotify(session?.DisplayName ?? "Player");
             nameField.isReadOnly = session == null || runtime.Auth == null || runtime.Auth.IsEndingSession || saving;
-            nameField.label = nameField.isReadOnly ? "GUEST" : "DISPLAY NAME  [EDIT]";
+            nameField.label = nameField.isReadOnly ? "SIGN IN" : "DISPLAY NAME  [EDIT]";
             if (session == null) { savedUntil = 0; feedback.RemoveFromClassList("sa-saved"); feedback.text = "Sign in to edit your Online name"; }
         }
         private void LateUpdate()

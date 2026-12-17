@@ -18,6 +18,7 @@ namespace SmallArena.Client.UI
 
         public static void LoadSinglePlayer()
         {
+            if (!ClientAccountRuntime.RequirePlayer()) return;
             SceneManager.sceneLoaded -= BeginTutorial;
             SceneManager.LoadScene(OfflineArenaScene, LoadSceneMode.Single);
         }
@@ -25,7 +26,7 @@ namespace SmallArena.Client.UI
         internal static void LoadTutorial()
         {
 #if !UNITY_SERVER
-            if (NetworkClient.active || NetworkServer.active) return;
+            if (NetworkClient.active || NetworkServer.active || !ClientAccountRuntime.RequirePlayer()) return;
             SceneManager.sceneLoaded -= BeginTutorial;
             SceneManager.sceneLoaded += BeginTutorial;
             try { SceneManager.LoadScene(OfflineArenaScene, LoadSceneMode.Single); }

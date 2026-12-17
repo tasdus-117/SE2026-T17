@@ -24,11 +24,11 @@ namespace SmallArena.Server.Sessions
 
         public void Open(bool dedicated = false) { members.Clear(); identities.Clear(); leadership = dedicated ? new RoomLeadershipState() : null; Phase = LobbyPhase.Waiting; }
         public void Close() { members.Clear(); identities.Clear(); leadership = null; Phase = LobbyPhase.Offline; }
-        public bool TryJoin(int id, bool isHost, VerifiedPlayerIdentity? identity = null, string guestDisplayName = "Guest")
+        public bool TryJoin(int id, bool isHost, VerifiedPlayerIdentity? identity = null)
         {
             if (Phase != LobbyPhase.Waiting || members.ContainsKey(id) || Count >= Capacity || HasUser(identity?.UserId)) return false;
             var slot = Enumerable.Range(0, Capacity).First(index => !members.Values.Any(member => member.SlotIndex == index));
-            members.Add(id, new LobbyMember { ConnectionId = id, SlotIndex = slot, IsHost = isHost, UserId = identity?.UserId, Username = identity?.Username, DisplayName = identity?.DisplayName ?? guestDisplayName });
+            members.Add(id, new LobbyMember { ConnectionId = id, SlotIndex = slot, IsHost = isHost, UserId = identity?.UserId, Username = identity?.Username, DisplayName = identity?.DisplayName ?? string.Empty });
             if (identity.HasValue) identities.Add(id, identity.Value);
             if (leadership != null) { leadership.Add(id); PromoteNextLeader(); }
             return true;

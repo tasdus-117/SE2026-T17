@@ -27,7 +27,7 @@ namespace SmallArena.Tests.PlayMode
         private const string Ticket = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         private string IdentityJson => JsonUtility.ToJson(new TicketConsumptionResponse
             { userId = user, username = "verified_user", displayName = "Verified <Player>", authSessionId = new string('s', 43) });
-        private IEnumerator Boot(bool guest = false, bool configured = true)
+        private IEnumerator Boot(bool configured = true)
         {
             consumes = 0; consumeStatus = 200; hold = false; delayed = null; lastRequest = null; user = new string('u', 43);
             identityOverride = null; releasedReceipts = 0;
@@ -48,8 +48,8 @@ namespace SmallArena.Tests.PlayMode
                 return () => { };
             });
             var args = new System.Collections.Generic.List<string> { "--dedicated-server" };
-            if (guest) args.Add("--allow-guest");
             if (configured) args.AddRange(new[] { "--directory-url", "http://127.0.0.1:8080", "--directory-token", "management-test-only" });
+            manager.FixtureAdmission = null;
             manager.StartDedicatedServer(DedicatedServerOptions.Read(args.ToArray()));
             yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene
                 && (!configured || manager.ServerAllocationGeneration == 7));
@@ -60,14 +60,14 @@ namespace SmallArena.Tests.PlayMode
         {
             var writer = new NetworkWriter(); writer.WriteUShort(97); writer.WriteByte(1);
             var reader = new NetworkReader(writer.ToArraySegment());
-            Assert.DoesNotThrow(() => Assert.That(reader.ReadGuestName().DisplayName, Is.Null));
+            Assert.DoesNotThrow(() => Assert.That(reader.ReadLanChallenge().Nonce, Is.Null));
             Assert.That(reader.Remaining, Is.Zero);
         }
         private IEnumerator Admit(int id, string ticket = Ticket, ulong generation = 7, string ownerKey = null, int protocolVersion = LobbyAdmissionRequest.CurrentVersion)
         {
             transport.ConnectResumeVirtual(id);
             yield return Until(() => NetworkServer.connections.ContainsKey(id));
-            transport.SendFromVirtual(id, new LobbyGuestNameRequest { DisplayName = "Spoofed Guest Name" });
+            Assert.That(manager.FixtureAdmission, Is.Null, "Only ticket-backed identities can enter.");
             if (ownerKey != null)
                 transport.SendFromVirtual(id, new DedicatedRoomAdmissionRequest { ProtocolVersion = protocolVersion, AdmissionTicket = ticket, AllocationGeneration = generation,
                     Claim = new RoomOwnerClaim { Version = RoomOwnerClaim.ContractVersion, RoomInstanceId = manager.RoomInstanceId,
@@ -169,44 +169,45 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator ExplicitGuestDevServer_StillAdmitsWithoutBackend()
         {
-            yield return Boot(guest: true, configured: false); yield return Admit(20, null);
-            Assert.That(server.Room.Members.Single().UserId, Is.Null.Or.Empty);
-            Assert.That(manager.AllowGuest, Is.True);
+            Assert.Throws<ArgumentException>(() => DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }));
+            yield return Boot(configured: false); yield return Admit(20, null);
+            Assert.That(server.Room.Count, Is.Zero);
+            Assert.That(transport.RejectionTo(20), Is.Not.Null);
             Assert.That(consumes, Is.Zero);
         }
         [UnityTest]
         public IEnumerator ProtocolCompatibility_RejectsMismatchedOwnerAndJoiner_WithoutConsumingTicketsOrMutatingRoom()
         {
-            Assert.That(ReconnectProtocol.Version, Is.EqualTo(11));
+            Assert.That(ReconnectProtocol.Version, Is.EqualTo(12));
             Assert.That(RoomOwnerClaim.ContractVersion, Is.EqualTo(2));
             yield return Boot();
             var key = RoomOwnerKeyValidator.Generate(); server.ConfigureOwnerKey(RoomOwnerKeyValidator.ComputeVerifier(key));
 
-            // v10 owner -> v11 server: rejected before VerifyAdmission (0 consumes, 0 members, owner lease intact).
-            yield return Admit(30, ownerKey: key, protocolVersion: 10);
+            // v11 owner -> v12 server: rejected before VerifyAdmission (0 consumes, 0 members, owner lease intact).
+            yield return Admit(30, ownerKey: key, protocolVersion: 11);
             Assert.That(transport.RejectionTo(30), Does.Contain("incompatible client"));
             Assert.That(consumes, Is.Zero, "Incompatible owner must never consume an admission ticket.");
             Assert.That(server.Room.Count, Is.Zero);
 
-            // v11 owner -> v11 server: accepted with the same owner key.
-            yield return Admit(31, ownerKey: key, protocolVersion: 11);
+            // v12 owner -> v12 server: accepted with the same owner key.
+            yield return Admit(31, ownerKey: key, protocolVersion: LobbyAdmissionRequest.CurrentVersion);
             Assert.That(consumes, Is.EqualTo(1));
             Assert.That(server.Room.Count, Is.EqualTo(1));
             Assert.That(server.Room.Members.Single().IsLeader, Is.True);
 
-            // v10 joiner -> v11 server: rejected before VerifyAdmission (consumes stays 1, room stays 1/4).
+            // v11 joiner -> v12 server: rejected before VerifyAdmission (consumes stays 1, room stays 1/4).
             user = new string('w', 43);
-            yield return Admit(32, protocolVersion: 10);
+            yield return Admit(32, protocolVersion: 11);
             Assert.That(transport.RejectionTo(32), Does.Contain("incompatible client"));
             Assert.That(consumes, Is.EqualTo(1), "Incompatible joiner must never consume an admission ticket.");
             Assert.That(server.Room.Count, Is.EqualTo(1));
 
-            // v11 joiner -> v11 server: accepted (consumes=2, room=2/4).
-            yield return Admit(33, protocolVersion: 11);
+            // v12 joiner -> v12 server: accepted (consumes=2, room=2/4).
+            yield return Admit(33, protocolVersion: LobbyAdmissionRequest.CurrentVersion);
             Assert.That(consumes, Is.EqualTo(2));
             Assert.That(server.Room.Count, Is.EqualTo(2));
 
-            // Wire-level proof for v11 owner -> legacy v7/v6 server: leading int32 is 11 (!= RoomOwnerClaim.ContractVersion 2).
+            // Wire-level proof for v12 owner -> legacy v7/v6 server: leading int32 is 12 (!= RoomOwnerClaim.ContractVersion 2).
             using (var writer = NetworkWriterPool.Get())
             {
                 writer.Write(new DedicatedRoomAdmissionRequest
@@ -219,7 +220,7 @@ namespace SmallArena.Tests.PlayMode
                 {
                     // Mirror Weaver serializes int fields via Read<int>() (VarInt); legacy v7/v6 servers read leading field into Claim.Version.
                     var legacyClaimVersion = reader.Read<int>();
-                    Assert.That(legacyClaimVersion, Is.EqualTo(11));
+                    Assert.That(legacyClaimVersion, Is.EqualTo(12));
                     Assert.That(legacyClaimVersion, Is.Not.EqualTo(RoomOwnerClaim.ContractVersion));
                 }
             }
@@ -227,7 +228,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void ValidAdmissionSerializers_RoundTripAndStopAtExactMessageBoundary()
         {
-            var guest = new LobbyGuestNameRequest { DisplayName = "LAN Player" };
+            var guest = new LanChallenge { Nonce = Guid.NewGuid().ToString("N") };
             var joiner = new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, RoomCode = "ABC234",
                 RoomInstanceId = "room-id", AdmissionTicket = Ticket, AllocationGeneration = 7 };
             var owner = new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
@@ -239,7 +240,7 @@ namespace SmallArena.Tests.PlayMode
             writer.Write(owner); var ownerEnd = writer.Position;
             writer.WriteInt(123456);
             var reader = new NetworkReader(writer.ToArraySegment());
-            Assert.That(reader.Read<LobbyGuestNameRequest>().DisplayName, Is.EqualTo(guest.DisplayName));
+            Assert.That(reader.Read<LanChallenge>().Nonce, Is.EqualTo(guest.Nonce));
             Assert.That(reader.Position, Is.EqualTo(guestEnd));
             var actualJoiner = reader.Read<LobbyAdmissionRequest>();
             Assert.That(actualJoiner.Version, Is.EqualTo(joiner.Version));

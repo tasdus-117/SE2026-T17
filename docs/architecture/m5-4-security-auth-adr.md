@@ -95,11 +95,13 @@ User tối đa1 room, gồm reservation/pending ticket/active membership; reserv
 
 `ServerLobbyController` dùng claims từ backend, không tin tên/ID client. Duplicate UserID bị từ chối; retained session bind verified UserID ngoài reconnect proof và BindingGeneration. Tên profile mới được backend đọc khi issue ticket tiếp theo, không dùng DisplayName để cấp Leader.
 
-## SEC-ADR-07 — Guest và Dedicated fail-closed
+## SEC-ADR-07 — Bắt buộc xác thực người chơi (M6-UI-09)
 
-Offline/LAN Listen Host giữ Guest. Production Dedicated mặc định `AllowGuest=false`, cả Direct IP cũng phải có ticket hợp lệ. Chỉ server admin cấu hình `--allow-guest` / `SMALLARENA_ALLOW_GUEST` để cho phép Guest dev; client không thể tự bật policy này. Directory URL/token thiếu hoặc HTTP error không fallback Guest.
+AuthMenu chỉ cho đăng nhập hoặc đăng ký. Một tài khoản hợp lệ trong RAM là điều kiện vào mọi chế độ, kể cả Tutorial và Singleplayer. Tham số legacy `--arena-*` không mở phiên người chơi chưa xác thực. Fixture giả chỉ hoạt động trong Unity Editor chạy test. Dedicated tự khởi động độc lập và luôn kiểm tra ticket.
 
-AuthMenu/MainMenu/Hub giữ Guest Online gating, CLI/headless không cần login tương tác và không được tự có Online authority. MainMenu Logout gọi bounded revocation/cleanup rồi AuthMenu, không quit app. Quyền Leader là room governance, không suy từ account name hoặc GUI chọn mode.
+LAN/Direct tới listen host dùng challenge theo connection. Auth phát proof ngẫu nhiên dùng một lần, lưu digest 10 giây. Host xác thực bằng phiên HTTP của chính host và đổi proof lấy danh tính từ DB. Client không khai báo danh tính và không gửi mật khẩu hoặc Bearer qua Mirror. Direct tới Dedicated vẫn yêu cầu ticket Online. Proof không mã hóa KCP và không thay thế bảo vệ đường truyền trước relay chủ động. Giữ nguyên reconnect credential và kiểm tra retention của trận đã vào.
+
+Settings API xác định chủ sở hữu từ phiên HTTP. Cache local là dữ liệu tùy chọn không có quyền xác thực. Logout hủy đồng bộ, xóa override trong RAM và giữ pending riêng từng User ID. Settings lỗi không được ngắt trận.
 
 ## Ownership và security acceptance gate
 

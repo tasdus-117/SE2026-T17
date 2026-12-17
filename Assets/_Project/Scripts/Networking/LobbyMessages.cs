@@ -31,8 +31,8 @@ namespace SmallArena.Networking
         public LobbyMember[] Members;
     }
 
-    // Optional Guest presentation message; existing v8 admission layouts remain unchanged.
-    public struct LobbyGuestNameRequest : NetworkMessage { public string DisplayName; }
+    // One challenge per pending LAN connection. Only the one-use proof returns through lobby admission.
+    public struct LanChallenge : NetworkMessage { public string Nonce; }
     public struct LobbyReadyRequest : NetworkMessage { public bool IsReady; }
     public struct LobbyAdmissionRequest : NetworkMessage
     {
@@ -63,8 +63,8 @@ namespace SmallArena.Networking
 
     public static class LobbyAdmissionSerialization
     {
-        public static void WriteGuestName(this NetworkWriter writer, LobbyGuestNameRequest value) => writer.WriteString(value.DisplayName);
-        public static LobbyGuestNameRequest ReadGuestName(this NetworkReader reader)
+        public static void WriteLanChallenge(this NetworkWriter writer, LanChallenge value) => writer.WriteString(value.Nonce);
+        public static LanChallenge ReadLanChallenge(this NetworkReader reader)
         {
             try
             {
@@ -73,7 +73,7 @@ namespace SmallArena.Networking
                     var position = reader.Position;
                     var size = reader.ReadUShort();
                     if (size <= 97 && (size == 0 || reader.Remaining >= size - 1))
-                    { reader.Position = position; return new LobbyGuestNameRequest { DisplayName = reader.ReadString() }; }
+                    { reader.Position = position; return new LanChallenge { Nonce = reader.ReadString() }; }
                 }
             }
             catch (ArgumentException) { }

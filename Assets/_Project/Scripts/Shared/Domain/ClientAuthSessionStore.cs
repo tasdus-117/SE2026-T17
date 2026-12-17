@@ -5,6 +5,7 @@ namespace SmallArena.Domain
     public sealed class AuthenticatedUserSession
     {
         public string UserId { get; }
+        public long SettingsRevision { get; }
         public string Username { get; }
         public string DisplayName { get; private set; }
         public string AccessToken { get; private set; }
@@ -13,11 +14,11 @@ namespace SmallArena.Domain
         public DateTimeOffset RefreshExpiresAtUtc { get; }
         public DateTimeOffset AbsoluteExpiresAtUtc { get; }
         public AuthenticatedUserSession(string userId, string username, string displayName, string accessToken, string refreshToken,
-            DateTimeOffset accessExpiresAtUtc, DateTimeOffset refreshExpiresAtUtc, DateTimeOffset absoluteExpiresAtUtc)
+            DateTimeOffset accessExpiresAtUtc, DateTimeOffset refreshExpiresAtUtc, DateTimeOffset absoluteExpiresAtUtc, long settingsRevision = 0)
         {
             if (!AuthInputValidator.IsValidProfile(userId, username, displayName) || !ValidToken(accessToken) || !ValidToken(refreshToken) || accessExpiresAtUtc > absoluteExpiresAtUtc
                 || refreshExpiresAtUtc > absoluteExpiresAtUtc) throw new ArgumentException("Invalid auth session.");
-            UserId = userId; Username = username; DisplayName = displayName; AccessToken = accessToken; RefreshToken = refreshToken;
+            SettingsRevision = settingsRevision; UserId = userId; Username = username; DisplayName = displayName; AccessToken = accessToken; RefreshToken = refreshToken;
             AccessExpiresAtUtc = accessExpiresAtUtc; RefreshExpiresAtUtc = refreshExpiresAtUtc; AbsoluteExpiresAtUtc = absoluteExpiresAtUtc;
         }
         private static bool ValidToken(string token)
@@ -37,7 +38,6 @@ namespace SmallArena.Domain
         private AuthenticatedUserSession current;
         private long generation;
         private long profileRevision;
-        private bool guest;
         public event Action Changed;
         public AuthenticatedUserSession Current { get { lock (sync) return current; } }
         public AuthenticatedUserSession CurrentAtGeneration(long expectedGeneration)
@@ -45,20 +45,19 @@ namespace SmallArena.Domain
         public long Generation { get { lock (sync) return generation; } }
         public long ProfileRevision { get { lock (sync) return profileRevision; } }
         public bool IsAuthenticated { get { lock (sync) return current != null; } }
-        public bool IsGuestMode { get { lock (sync) return guest; } }
         public bool NeedsProactiveRefresh(DateTimeOffset utcNow, TimeSpan leadWindow)
         { lock (sync) return current != null && utcNow + leadWindow >= current.AccessExpiresAtUtc; }
         public void SetAuthenticatedSession(AuthenticatedUserSession session)
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
-            lock (sync) { current?.ClearSecrets(); current = session; guest = false; generation++; }
+            lock (sync) { current?.ClearSecrets(); current = session; generation++; }
             Changed?.Invoke();
         }
         public bool TryReplace(long expectedGeneration, AuthenticatedUserSession session, long? expectedProfileRevision = null)
         {
             lock (sync)
             {
-                if (generation != expectedGeneration || current == null) { session.ClearSecrets(); return false; }
+                if (generation != expectedGeneration || current == null || current.UserId != session.UserId) { session.ClearSecrets(); return false; }
                 if (expectedProfileRevision.HasValue && profileRevision != expectedProfileRevision.Value) session.SetDisplayName(current.DisplayName);
                 current.ClearSecrets(); current = session;
             }
@@ -74,20 +73,18 @@ namespace SmallArena.Domain
             }
             Changed?.Invoke(); return true;
         }
-        public void EnterGuestMode() => Reset(true);
-        public void Clear() => Reset(false);
         public bool TryClear(long expectedGeneration)
         {
             lock (sync)
             {
                 if (generation != expectedGeneration) return false;
-                current?.ClearSecrets(); current = null; guest = false; generation++;
+                current?.ClearSecrets(); current = null; generation++;
             }
             Changed?.Invoke(); return true;
         }
-        private void Reset(bool asGuest)
+        public void Clear()
         {
-            lock (sync) { current?.ClearSecrets(); current = null; guest = asGuest; generation++; }
+            lock (sync) { current?.ClearSecrets(); current = null; generation++; }
             Changed?.Invoke();
         }
     }

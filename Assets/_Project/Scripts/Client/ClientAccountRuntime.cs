@@ -18,38 +18,64 @@ namespace SmallArena.Client
         public ClientAuthSessionStore Store { get; } = new ClientAuthSessionStore();
         public AuthDirectoryClient Auth { get; private set; }
         public string LastError { get; private set; } = "";
-        public bool OnlineAuthorized => Store.IsAuthenticated && Auth?.IsEndingSession != true;
+        public bool OnlineAuthorized => !signingOut && Auth?.IsEndingSession != true &&
+            Store.Current is AuthenticatedUserSession session && DateTimeOffset.UtcNow < session.RefreshExpiresAtUtc;
         public bool GateVisible => CanCreateAccountView && SceneManager.GetActiveScene().name == "AuthMenu";
         public void ShowLogin()
         {
-            if (CanCreateAccountView && !NetworkClient.active && !NetworkServer.active && !signingOut)
-            { CancelOnlineAction(); Store.Clear(); SceneManager.LoadSceneAsync("AuthMenu"); }
+            if (!CanCreateAccountView || NetworkClient.active || NetworkServer.active || signingOut) return;
+            signingOut = true;
+            try { Store.Clear(); }
+            finally { signingOut = false; }
+            ClientSettingsService.Shared.Activate(null);
+            settingsActive = false;
+            SceneManager.LoadSceneAsync("AuthMenu");
         }
         public async void SignOutToAuth()
         {
             if (!CanCreateAccountView || NetworkClient.active || NetworkServer.active || signingOut) return;
-            signingOut = true; CancelOnlineAction(); var epoch = Store.Generation;
+            signingOut = true; ClientSettingsService.Shared.Activate(null); CancelOnlineAction(); var epoch = Store.Generation;
             try { if (Auth != null) await Auth.LogoutAsync(); else Store.Clear(); }
             catch (Exception error) when (error is ClientServiceException || error is OperationCanceledException || error is System.Net.Http.HttpRequestException) { }
             finally
             {
                 signingOut = false;
-                if (this != null && !Store.IsAuthenticated && !Store.IsGuestMode && Store.Generation >= epoch)
+                if (this != null && !Store.IsAuthenticated && Store.Generation >= epoch)
                     _ = SceneManager.LoadSceneAsync("AuthMenu");
             }
         }
         public void CompleteAccountSelection()
         {
-            if (CanCreateAccountView && (Store.IsAuthenticated || Store.IsGuestMode)
+            if (CanCreateAccountView && OnlineAuthorized
                 && SceneManager.GetActiveScene().name == "AuthMenu") SceneManager.LoadSceneAsync("MainMenu");
         }
         private RoomDirectoryClient rooms;
         private ArenaNetworkManager manager;
         private string configuredUrl = "";
-        private bool refreshing, signingOut;
+        private bool refreshing, signingOut, settingsActive;
         private double nextSilentRefresh;
+        private NetworkReachability reachability;
         private int mainThread, accountChangePending;
         public static bool CanCreateAccountView => !Application.isBatchMode && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
+        public static bool RequirePlayer()
+        {
+            if (ArenaNetworkManager.EditorFixture || Instance != null && Instance.OnlineAuthorized) return true;
+            if (!NetworkServer.active && !NetworkClient.active) SceneManager.LoadSceneAsync("AuthMenu");
+            return false;
+        }
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void GuardDirectEntry()
+        {
+            SceneManager.sceneLoaded -= GuardScene;
+            SceneManager.sceneLoaded += GuardScene;
+        }
+        private static void GuardScene(Scene scene, LoadSceneMode mode)
+        {
+            if (scene.name != "Arena_MVP" || NetworkClient.active || NetworkServer.active ||
+                ArenaLaunchOptions.ReadProcessOptions().DedicatedServer.Enabled) return;
+            if (!RequirePlayer())
+                foreach (var root in scene.GetRootGameObjects()) root.SetActive(false);
+        }
         private void Awake() => mainThread = Thread.CurrentThread.ManagedThreadId;
         public static ClientAccountRuntime EnsureForMenu()
         {
@@ -64,7 +90,7 @@ namespace SmallArena.Client
         }
         public static ClientAccountRuntime Ensure(ArenaNetworkManager manager)
         {
-            var launch = ArenaLaunchOptions.Read(Environment.GetCommandLineArgs(), Environment.GetEnvironmentVariable);
+            var launch = ArenaLaunchOptions.ReadProcessOptions();
             if (manager == null || manager.IsDedicatedServer || launch.Role != ArenaNetworkRole.None || launch.DedicatedServer.Enabled) return null;
             if (Instance == null)
             {
@@ -81,14 +107,42 @@ namespace SmallArena.Client
             manager.ClientAllocateRoomWithOptions = AllocateWithOptions;
             manager.ClientJoinTicket = Ticket;
             manager.ClientOnlineError = () => LastError;
-            manager.ClientDisplayName = () => Store.Current?.DisplayName ?? "Guest";
+            manager.ClientSignedIn = () => OnlineAuthorized;
+            manager.IssueLanProof = IssueProof;
+            manager.ConsumeLanProof = ConsumeProof;
+            manager.ClientDisplayName = () => Store.Current?.DisplayName ?? "";
             Configure(target.ClientDirectoryUrl);
         }
+        [Serializable] private sealed class LanProof { public string challenge, ticket; }
+        private async Task<string> IssueProof(string challenge)
+        {
+            if (!OnlineAuthorized || Auth == null) return null;
+            try
+            {
+                var response = await Auth.SendAuthenticatedAsync("POST", "/v1/auth/lan-proof", new LanProof { challenge = challenge });
+                return JsonUtility.FromJson<LanProof>(response.Body)?.ticket;
+            }
+            catch (Exception ex) when (ProofFailed(ex)) { return null; }
+        }
+        private async Task<VerifiedPlayerIdentity?> ConsumeProof(string challenge, string ticket)
+        {
+            if (!OnlineAuthorized || Auth == null) return null;
+            try
+            {
+                var response = await Auth.SendAuthenticatedAsync("POST", "/v1/auth/lan-consume", new LanProof { challenge = challenge, ticket = ticket });
+                return JsonUtility.FromJson<TicketConsumptionResponse>(response.Body)?.Verified();
+            }
+            catch (Exception ex) when (ProofFailed(ex)) { return null; }
+        }
+        private static bool ProofFailed(Exception ex) => ex is ClientServiceException || ex is OperationCanceledException ||
+            ex is System.Net.Http.HttpRequestException || ex is ArgumentException || ex is ObjectDisposedException;
+
         private void Configure(string url)
         {
             if (url == configuredUrl) return;
             CancelOnlineAction(); Auth?.Dispose(); Auth = null; rooms = null;
-            Store.Clear(); configuredUrl = url;
+            configuredUrl = url;
+            if (Store.IsAuthenticated) Store.Clear();
             if (url.Length > 0) { Auth = new AuthDirectoryClient(url, Store); rooms = new RoomDirectoryClient(Auth); }
         }
         private void Update()
@@ -101,11 +155,17 @@ namespace SmallArena.Client
                 if (manager.IsDedicatedServer) { Unbind(); return; }
             }
             if (signingOut || Auth?.IsEndingSession == true) return;
+            if (settingsActive && reachability != Application.internetReachability)
+            {
+                reachability = Application.internetReachability;
+                if (reachability != NetworkReachability.NotReachable && ClientSettingsService.Shared.SyncStatus == "Sync failed")
+                    ClientSettingsService.Shared.Retry();
+            }
             var utcNow = DateTimeOffset.UtcNow;
             var session = Store.Current;
             if (session != null && utcNow >= session.RefreshExpiresAtUtc)
             {
-                LastError = "Session expired. Sign in again for Online rooms.";
+                LastError = "Session expired. Sign in again to start a new game.";
                 NotificationBannerView.Show(NotificationSeverity.Warning, LastError);
                 Store.Clear();
                 return;
@@ -132,7 +192,7 @@ namespace SmallArena.Client
         {
             LastError = "";
             if (!OnlineAuthorized || rooms == null)
-            { LastError = "Sign in to create or join Online rooms. Guest can use Offline, LAN and Direct Connect."; done(null, RoomJoinFailureReason.Unauthorized); return () => { }; }
+            { LastError = "Sign in to create or join rooms."; done(null, RoomJoinFailureReason.Unauthorized); return () => { }; }
             var cancellation = new CancellationTokenSource(); var epoch = Store.Generation;
             var finished = false;
             CompleteRoomAction(action, done, cancellation, epoch, () => finished = true);
@@ -171,16 +231,32 @@ namespace SmallArena.Client
         private void AccountChanged()
         {
             if (Thread.CurrentThread.ManagedThreadId != mainThread) { Interlocked.Exchange(ref accountChangePending, 1); return; }
-            if (!Store.IsAuthenticated) CancelOnlineAction();
+            if (!Store.IsAuthenticated)
+            {
+                CancelOnlineAction();
+                if (!signingOut && !ArenaNetworkManager.EditorFixture && !NetworkClient.active && !NetworkServer.active
+                    && SceneManager.GetActiveScene().name == "MainMenu") SceneManager.LoadSceneAsync("AuthMenu");
+            }
+            if (!signingOut && (Auth != null || settingsActive))
+            {
+                ClientSettingsService.Shared.Activate(Auth);
+                settingsActive = Store.IsAuthenticated;
+            }
         }
         private void Unbind()
         {
             if (manager == null) return;
             manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientAllocateRoomWithOptions = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null; manager.ClientDisplayName = null;
+            manager.ClientSignedIn = null; manager.IssueLanProof = null; manager.ConsumeLanProof = null;
             manager = null;
+        }
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused && settingsActive && !signingOut) ClientSettingsService.Shared.Retry();
         }
         private void OnDestroy()
         {
+            if (settingsActive) ClientSettingsService.Shared.Activate(null);
             Unbind(); Auth?.Dispose(); Store.Clear();
             if (Instance == this) Instance = null;
         }

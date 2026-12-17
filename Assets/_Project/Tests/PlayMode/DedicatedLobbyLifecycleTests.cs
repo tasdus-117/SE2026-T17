@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
         private IEnumerator Boot(double grace = 15)
         {
             transport.MessageToVirtual += Observe;
-            manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }));
+            manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server" }));
             yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene);
             lifecycle = manager.GetComponent<ServerMatchLifecycleController>(); reconnect = manager.GetComponent<ServerReconnectController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
@@ -146,7 +146,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(server.CanResetDedicatedRoom, Is.False);
             transport.ConnectResumeVirtual(40); yield return Until(() => NetworkServer.connections.ContainsKey(40));
             transport.SendFromVirtual(40, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest { Version = ReconnectProtocol.Version,
-                RoomCode = proof.RoomCode, RoomInstanceId = proof.RoomInstanceId, PlayerSessionId = proof.PlayerSessionId,
+                RoomCode = proof.RoomCode, RoomInstanceId = proof.RoomInstanceId, PlayerSessionId = proof.PlayerSessionId, UserId = proof.UserId,
                 ReconnectToken = proof.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(40, new ReadyMessage());
             yield return Until(() => baselines.ContainsKey(40));

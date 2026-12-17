@@ -42,7 +42,7 @@ namespace SmallArena.Tests.PlayMode
 
         private static IEnumerator LoadMainMenuAsGuest()
         {
-            ClientAccountRuntime.EnsureForMenu().Store.EnterGuestMode();
+            TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             yield return null;
@@ -242,8 +242,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(root.ClassListContains("party-profile"), Is.True);
             var nameField = root.Q<TextField>("MainMenuDisplayName");
             Assert.That(nameField, Is.Not.Null);
-            Assert.That(nameField.isReadOnly, Is.True, "Guest mode Display Name must be read-only.");
-            Assert.That(nameField.value, Is.EqualTo("Guest"));
+            Assert.That(nameField.isReadOnly, Is.True, "A missing service cannot save profile changes.");
+            Assert.That(nameField.value, Is.EqualTo("Player"));
 
             var controller = Object.FindAnyObjectByType<MainMenuController>();
             var canvas = controller.GetComponent<Canvas>();
@@ -279,10 +279,8 @@ namespace SmallArena.Tests.PlayMode
                 if (settingsView != null) settingsView.Close();
                 UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
                 Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
-                if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
-                else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
-                PlayerPrefs.Save();
-                bindings.Dispose();
+                Assert.That(PlayerPrefs.HasKey("SmallArena.UI.Keybinds"), Is.EqualTo(hadPreference));
+                Assert.That(PlayerPrefs.GetString("SmallArena.UI.Keybinds"), Is.EqualTo(savedPreference));
             }
             yield return null;
 

@@ -63,7 +63,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => NetworkServer.connections.ContainsKey(newId));
             transport.SendFromVirtual(newId, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest {
                 Version = protocolVersion, RoomCode = proof.RoomCode, RoomInstanceId = proof.RoomInstanceId,
-                PlayerSessionId = proof.PlayerSessionId, ReconnectToken = wrongToken ? ReconnectTokenGenerator.Generate() : proof.ReconnectToken,
+                PlayerSessionId = proof.PlayerSessionId, UserId = proof.UserId, ReconnectToken = wrongToken ? ReconnectTokenGenerator.Generate() : proof.ReconnectToken,
                 RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(newId, new ReadyMessage());
             yield return Until(() => wrongToken || deny || protocolVersion != ReconnectProtocol.Version ? rejected.ContainsKey(newId) : baselines.ContainsKey(newId));

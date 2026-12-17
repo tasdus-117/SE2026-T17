@@ -18,6 +18,18 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
+    internal static class TestAccount
+    {
+        public static void Login(SmallArena.Client.ClientAccountRuntime runtime)
+        {
+            var now = DateTimeOffset.UtcNow;
+            runtime.Store.SetAuthenticatedSession(new SmallArena.Domain.AuthenticatedUserSession(new string('u',43),
+                "player", "Player", new string('a',43), new string('r',43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+        }
+        public static SmallArena.Domain.VerifiedPlayerIdentity Identity(int id)
+            => new SmallArena.Domain.VerifiedPlayerIdentity(id.ToString().PadLeft(43, 'u'), "player", "Player " + id, new string('s',43));
+    }
+
     public abstract class LobbyTestFixture : UiInputTestFixture
     {
         protected ArenaNetworkManager manager;
@@ -31,6 +43,7 @@ namespace SmallArena.Tests.PlayMode
             yield return SceneManager.LoadSceneAsync("MainMenu");
             yield return null;
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             manager.SetRoomDirectoryService(new SmallArena.Domain.InMemoryRoomDirectoryService());
             // A mode switch may recreate the LAN adapter; even that fallback must not use the production discovery port.
             using (var socket = new System.Net.Sockets.UdpClient(0))
@@ -311,6 +324,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             Assert.That(previous == null, Is.True, "Mirror destroys the stopped session root when leaving the arena.");
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             server = manager.GetComponent<ServerLobbyController>();
             manager.transport.enabled = false;
             transport = manager.gameObject.AddComponent<M1LoopbackTransport>();

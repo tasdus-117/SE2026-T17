@@ -24,7 +24,7 @@ namespace SmallArena.Client.UI
         private VisualElement modal, form;
         private Label message, title, usernameError, passwordError, passwordHint;
         private TextField username, password;
-        private ToolkitButton submit, loginTab, registerTab, guest;
+        private ToolkitButton submit, loginTab, registerTab;
         private CancellationTokenSource request;
         private bool register, busy, endingSession;
         private bool usernameTouched, passwordTouched;
@@ -80,10 +80,6 @@ namespace SmallArena.Client.UI
             message = new Label { name = "AuthFeedback", enableRichText = false, focusable = true }; message.AddToClassList("account-feedback"); form.Add(message);
             submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("btn-primary"); form.Add(submit);
             submit.AddToClassList("sa-btn-primary");
-            var divider = new Label("or"); divider.AddToClassList("account-divider"); form.Add(divider);
-            guest = Button("Continue as Guest", EnterGuest); guest.name = "AuthGuest"; guest.AddToClassList("account-secondary"); form.Add(guest);
-            guest.AddToClassList("sa-btn-secondary");
-            var guestHint = new Label("Offline / LAN / Direct Connect only. Online rooms require an account."); guestHint.AddToClassList("account-helper"); form.Add(guestHint);
             BuildShowcase();
             modal.RegisterCallback<KeyDownEvent>(e =>
             {
@@ -105,7 +101,7 @@ namespace SmallArena.Client.UI
             stage.AddToClassList("auth-showcase"); modal.Add(stage);
             var bottom = new VisualElement { pickingMode = PickingMode.Ignore };
             bottom.AddToClassList("showcase-bottom"); stage.Add(bottom);
-            var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Online ready" : "Offline / LAN available"));
+            var status = new Label("v" + Application.version + " / " + (runtime.Auth != null ? "Online ready" : "Service not configured"));
             status.pickingMode = PickingMode.Ignore;
             status.AddToClassList("showcase-status"); bottom.Add(status);
             status.AddToClassList("sa-pill");
@@ -143,7 +139,7 @@ namespace SmallArena.Client.UI
         {
             if (!CanApply(viewGeneration) || NetworkClient.active || NetworkServer.active) return;
             modal.style.display = DisplayStyle.Flex;
-            register = false; retryAt = 0; message.text = runtime.Auth == null ? "Room service is not configured. Offline / LAN are available." : "Sign in for Online rooms. Guest can play Offline / LAN / Direct Connect.";
+            register = false; retryAt = 0; message.text = runtime.Auth == null ? "Configure the account service to sign in." : "Sign in to play. Your controls and preferences travel with you.";
             RenderForm(); username.Focus();
         }
         private void RenderForm()
@@ -157,13 +153,13 @@ namespace SmallArena.Client.UI
             loginTab.EnableInClassList("selected", !register); registerTab.EnableInClassList("selected", register);
             submit.SetEnabled(FormReady && !busy && !endingSession && Time.realtimeSinceStartupAsDouble >= retryAt);
             username.SetEnabled(!busy); password.SetEnabled(!busy);
-            loginTab.SetEnabled(!busy && !endingSession); registerTab.SetEnabled(!busy && !endingSession); guest.SetEnabled(!busy && !endingSession);
+            loginTab.SetEnabled(!busy && !endingSession); registerTab.SetEnabled(!busy && !endingSession);
         }
         private async void Submit()
         {
             if (!CanApply(viewGeneration) || busy || runtime.Auth?.IsEndingSession == true || Time.realtimeSinceStartupAsDouble < retryAt) return;
             if (!ValidateFields()) { message.text = "Please check the highlighted fields."; message.Focus(); return; }
-            if (runtime.Auth == null) { message.text = "Room service is not configured. Offline / LAN are available through Guest."; return; }
+            if (runtime.Auth == null) { message.text = "Service not configured. Set --directory-url and restart."; return; }
             request?.Dispose(); request = new CancellationTokenSource(); var operation = request; var generation = viewGeneration;
             busy = true; RenderForm(); message.text = "Please wait...";
             var secret = password.value; password.SetValueWithoutNotify("");
@@ -203,11 +199,6 @@ namespace SmallArena.Client.UI
             usernameTouched = passwordTouched = true;
             usernameError.text = passwordError.text = reason;
             username.AddToClassList("invalid"); password.AddToClassList("invalid");
-        }
-        public void EnterGuest()
-        {
-            if (!CanApply(viewGeneration) || busy || runtime.Auth?.IsEndingSession == true) return;
-            runtime.CancelOnlineAction(); runtime.Store.EnterGuestMode(); runtime.CompleteAccountSelection();
         }
         private void CancelVisualRequest()
         {
