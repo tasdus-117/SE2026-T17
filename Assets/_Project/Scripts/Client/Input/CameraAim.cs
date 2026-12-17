@@ -37,8 +37,9 @@ namespace SmallArena.Client
             var range = (float)WeaponProfile.Ranged.Range;
             if (perpendicularSq >= range * range) return false;
             var maximum = along + Mathf.Sqrt(range * range - perpendicularSq);
-            // Targets behind the hand (camera against cover) must never reverse the shot.
-            var minimum = Mathf.Max(0, along + 1.25f);
+            // Ignore hits behind the player/hand plane so foreground cover behind the character never hijacks aim,
+            // while keeping close-range targets (>= 0.35m ahead of origin) accurate.
+            var minimum = Mathf.Max(0, along + 0.35f);
             if (maximum <= minimum) return false;
             var count = Physics.RaycastNonAlloc(ray, hits, maximum, (1 << 6) | (1 << 7) | (1 << 8), QueryTriggerInteraction.Ignore);
             var contacts = count == hits.Length
@@ -48,6 +49,7 @@ namespace SmallArena.Client
             for (var i = 0; i < count; i++)
             {
                 var hit = contacts[i];
+                if (hit.distance < minimum) continue;
                 if (owner != null && hit.collider.transform.IsChildOf(owner)) continue;
                 distance = Mathf.Min(distance, hit.distance);
             }
@@ -57,10 +59,12 @@ namespace SmallArena.Client
                 if (identity == null || identity.transform == owner || !identity.gameObject.activeInHierarchy
                     || !identity.TryGetComponent<CharacterController>(out var capsule) || capsule.enabled) continue;
                 if (identity.TryGetComponent<SmallArena.Networking.NetworkHealth>(out var health) && health.IsDead) continue;
-                distance = Mathf.Min(distance, CapsuleDistance(ray, capsule));
+                var capsuleDistance = CapsuleDistance(ray, capsule);
+                if (capsuleDistance >= minimum) distance = Mathf.Min(distance, capsuleDistance);
             }
             target = ray.GetPoint(Mathf.Max(minimum, distance));
-            return true;
+            return !float.IsNaN(target.x) && !float.IsNaN(target.y) && !float.IsNaN(target.z)
+                && !float.IsInfinity(target.x) && !float.IsInfinity(target.y) && !float.IsInfinity(target.z);
         }
 
         private static float CapsuleDistance(Ray ray, CharacterController capsule)

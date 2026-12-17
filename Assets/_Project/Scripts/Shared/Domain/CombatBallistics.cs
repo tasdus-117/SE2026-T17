@@ -333,8 +333,56 @@ namespace SmallArena.Domain
     public static class Ballistics
     {
         public const int MaximumRoundObjects = 64;
+        public const double ThrowGravity = 18.0;
+        public const double MinThrowVerticalSpeed = -32.0;
+        public const double MaxThrowVerticalSpeed = 32.0;
         public static bool Finite(double n) => !double.IsNaN(n) && !double.IsInfinity(n);
         private static bool Valid(BallisticPoint p) => Finite(p.X) && Finite(p.Y) && Finite(p.Z);
+
+        /// <summary>Solves bounded parabolic launch velocity from actual throw origin to resolved aim point.</summary>
+        public static bool SolveThrowVelocity(
+            BallisticPoint origin,
+            BallisticPoint target,
+            double horizontalSpeed,
+            double gravity,
+            double fallbackDirX,
+            double fallbackDirZ,
+            double fallbackUpwardSpeed,
+            out BallisticPoint velocity)
+        {
+            velocity = default;
+            if (!Valid(origin) || !Valid(target) || !Finite(horizontalSpeed) || horizontalSpeed <= 1e-4
+                || !Finite(gravity) || gravity < 0)
+                return false;
+
+            var dx = target.X - origin.X;
+            var dy = target.Y - origin.Y;
+            var dz = target.Z - origin.Z;
+            if (!Finite(dx) || !Finite(dy) || !Finite(dz)) return false;
+
+            var horizontal = Math.Sqrt(dx * dx + dz * dz);
+            if (!Finite(horizontal) || horizontal < 0.05)
+            {
+                var fl = Finite(fallbackDirX) && Finite(fallbackDirZ)
+                    ? Math.Sqrt(fallbackDirX * fallbackDirX + fallbackDirZ * fallbackDirZ) : 0;
+                var fx = fl > 1e-6 ? fallbackDirX / fl : 0;
+                var fz = fl > 1e-6 ? fallbackDirZ / fl : 1;
+                var up = Finite(fallbackUpwardSpeed) ? fallbackUpwardSpeed : SprintRules.ThrowUpwardSpeed;
+                if (up < MinThrowVerticalSpeed) up = MinThrowVerticalSpeed;
+                else if (up > MaxThrowVerticalSpeed) up = MaxThrowVerticalSpeed;
+                velocity = new BallisticPoint(fx * horizontalSpeed, up, fz * horizontalSpeed);
+                return true;
+            }
+
+            var time = horizontal / horizontalSpeed;
+            var vy = dy / time + 0.5 * gravity * time;
+            if (!Finite(vy)) vy = Finite(fallbackUpwardSpeed) ? fallbackUpwardSpeed : SprintRules.ThrowUpwardSpeed;
+            if (vy < MinThrowVerticalSpeed) vy = MinThrowVerticalSpeed;
+            else if (vy > MaxThrowVerticalSpeed) vy = MaxThrowVerticalSpeed;
+
+            velocity = new BallisticPoint(dx / horizontal * horizontalSpeed, vy, dz / horizontal * horizontalSpeed);
+            return true;
+        }
         private static bool Slab(double origin, double direction, double min, double max, ref double near, ref double far)
         {
             if (min > max) return false;

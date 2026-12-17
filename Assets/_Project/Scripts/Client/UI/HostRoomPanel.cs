@@ -25,6 +25,8 @@ namespace SmallArena.Client.UI
         private RectTransform cardRect;
         private TMP_Text visibilityLabel;
         private TMP_Text visibilityHint;
+        private string currentDefaultName = "Player's room";
+        private bool customNameEdited;
 
         public static HostRoomPanel CreateView(Transform parent, TMP_InputField inputSource, Button buttonSource)
         {
@@ -68,8 +70,8 @@ namespace SmallArena.Client.UI
             view.RoomName = CopyInput(inputSource, card.transform, "RoomNameInput");
             SaMenuLayout.Anchor(view.RoomName.transform, 0.06f, 0.30f, 0.94f, 0.415f);
             view.RoomName.characterLimit = 64; // Up to 32 Unicode scalars can occupy 64 UTF-16 code units.
-            view.RoomName.text = "Small Arena";
-            if (view.RoomName.placeholder is TMP_Text ph) { ph.text = "Small Arena"; ph.color = PartyUiTheme.OceanMuted; }
+            view.RoomName.SetTextWithoutNotify(view.currentDefaultName);
+            if (view.RoomName.placeholder is TMP_Text ph) { ph.text = view.currentDefaultName; ph.color = PartyUiTheme.OceanMuted; }
 
             view.visibilityLabel = MakeLabel(buttonSource, card.transform, "VisibilityLabel", "VISIBILITY", 18f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.MidlineLeft);
             SaMenuLayout.Anchor(view.visibilityLabel.transform, 0.06f, 0.44f, 0.94f, 0.50f);
@@ -109,11 +111,21 @@ namespace SmallArena.Client.UI
             return view;
         }
 
-        public void Show(bool online, bool busy, string status)
+        public void Show(bool online, bool busy, string status, string defaultRoomName = null)
         {
             OnlineMode = online;
             IsPublic = true;
-            if (string.IsNullOrWhiteSpace(RoomName.text)) RoomName.text = "Small Arena";
+            var resolvedDefault = !string.IsNullOrWhiteSpace(defaultRoomName) ? defaultRoomName.Trim() : currentDefaultName;
+            currentDefaultName = resolvedDefault;
+            if (RoomName != null)
+            {
+                if (RoomName.placeholder is TMP_Text ph) ph.text = resolvedDefault;
+                if (!customNameEdited || string.IsNullOrWhiteSpace(RoomName.text))
+                {
+                    RoomName.SetTextWithoutNotify(resolvedDefault);
+                    customNameEdited = false;
+                }
+            }
             if (Status != null) Status.text = "";
             dialog.SetActive(true);
             Render(online, busy, status);
@@ -183,10 +195,16 @@ namespace SmallArena.Client.UI
             CenterLabel(PrivateButton, PrivateButton.interactable ? PartyUiTheme.DeepOcean : PartyUiTheme.DisabledText);
         }
 
+        private void OnRoomNameChanged(string value)
+        {
+            customNameEdited = !string.IsNullOrWhiteSpace(value)
+                && !string.Equals(value.Trim(), currentDefaultName, StringComparison.Ordinal);
+        }
+
         private void Submit()
         {
             if (!Create.interactable) return;
-            var trimmed = RoomName != null ? RoomName.text.Trim() : "Small Arena";
+            var trimmed = RoomName != null ? RoomName.text.Trim() : currentDefaultName;
             if (SmallArena.Domain.AuthInputValidator.ValidateRoomName(trimmed).Length > 0)
             {
                 if (Status != null) { Status.text = SmallArena.Domain.AuthInputValidator.ValidateRoomName(trimmed); Status.color = PartyUiTheme.SoftCoral; }
@@ -254,6 +272,7 @@ namespace SmallArena.Client.UI
         private void Wire()
         {
             if (Create == null) return;
+            if (RoomName != null) RoomName.onValueChanged.AddListener(OnRoomNameChanged);
             PublicButton.onClick.AddListener(SelectPublic);
             PrivateButton.onClick.AddListener(SelectPrivate);
             Create.onClick.AddListener(Submit);
@@ -264,6 +283,7 @@ namespace SmallArena.Client.UI
         private void OnDisable()
         {
             if (Create == null) return;
+            if (RoomName != null) RoomName.onValueChanged.RemoveListener(OnRoomNameChanged);
             PublicButton.onClick.RemoveListener(SelectPublic);
             PrivateButton.onClick.RemoveListener(SelectPrivate);
             Create.onClick.RemoveListener(Submit);

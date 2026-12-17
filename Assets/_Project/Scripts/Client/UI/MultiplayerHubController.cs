@@ -85,6 +85,15 @@ namespace SmallArena.Client.UI
             state = new RoomBrowserState(port); state.Changed += Render;
         }
 
+        public void PrepareDefaultOnlineMode()
+        {
+            if (transportConnecting || port == null) return;
+            view?.HostRoom?.Hide();
+            state?.Hide();
+            if (port.SelectDirectoryMode(RoomSessionMode.Online))
+                OnlineSelected = true;
+        }
+
         public void Show() { RenderAccount(); if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
 
         public void SelectOnline()
@@ -120,7 +129,14 @@ namespace SmallArena.Client.UI
         {
             if (!AuthorizeOnline()) return;
             if (!OnlineSelected || port?.OnlineConfigured == true)
-                view.HostRoom.Show(OnlineSelected, state?.Busy ?? transportConnecting, state?.Status ?? "");
+            {
+                var displayName = account?.Store.Current?.DisplayName;
+                if (string.IsNullOrWhiteSpace(displayName) && port is SmallArena.Networking.ArenaNetworkManager net)
+                    displayName = net.ClientDisplayName?.Invoke();
+                if (string.IsNullOrWhiteSpace(displayName)) displayName = "Guest";
+                var defaultRoomName = AuthInputValidator.FormatDefaultRoomName(displayName);
+                view.HostRoom.Show(OnlineSelected, state?.Busy ?? transportConnecting, state?.Status ?? "", defaultRoomName);
+            }
         }
 
         private void CreateHostedRoom(string roomName, bool isPublic)

@@ -72,7 +72,11 @@ namespace SmallArena.Tests.PlayMode
             while (!condition() && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.That(condition(), Is.True, "Timed out waiting for lobby protocol/scene transition.");
         }
-        protected void OpenPanel() => Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+        protected void OpenPanel()
+        {
+            Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+            Object.FindAnyObjectByType<MultiplayerHubController>()?.SelectLan();
+        }
         protected IEnumerator Host()
         {
             OpenPanel();
@@ -95,6 +99,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(view.ConnectionVisible || view.RoomVisible, Is.False);
             button.onClick.Invoke();
             Assert.That(view.ConnectionVisible && !view.RoomVisible, Is.True);
+            Object.FindAnyObjectByType<MultiplayerHubController>()?.SelectLan();
             Assert.That(view.Address.text, Is.EqualTo("localhost"));
             Assert.That(view.HostButton.interactable && view.JoinButton.interactable, Is.True);
             Assert.That(Object.FindAnyObjectByType<NetworkManagerHUD>(), Is.Null);

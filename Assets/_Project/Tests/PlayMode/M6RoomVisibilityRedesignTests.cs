@@ -99,6 +99,7 @@ namespace SmallArena.Tests.PlayMode
         {
             browser.Rooms.Add(new RoomListingInfo("LAN234", "Living Room Party", "Host Bean", 2));
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
 
             // LAN Hub hides Join by Code controls and removes room codes from LAN room cards.
@@ -185,6 +186,7 @@ namespace SmallArena.Tests.PlayMode
             // Online Host Room defaults to PUBLIC and allows selecting PRIVATE with custom room name.
             authorized = true;
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
             hub.SelectOnline();
             browser.Rooms.Add(publicDto.Listing());
@@ -214,6 +216,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator OnlinePrivateLobby_DefaultsMasked_TogglesEyeIcon_CopiesActualCodeWithoutRevealing()
         {
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
 
             // Online Public Lobby shows plain code without an eye toggle.
@@ -269,6 +272,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator OnlinePrivateLobby_ResetsMaskingAcrossRoomsLeaveAndReconnect_PreservesDuringRosterUpdates()
         {
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
             lobby.SetOnlineSession(true);
             lobby.SetRoomVisibility(false);
@@ -310,6 +314,7 @@ namespace SmallArena.Tests.PlayMode
             // Guest cannot access Online room creation or Join by Code.
             authorized = false;
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
             hub.SelectOnline();
             Assert.That(hubView.StatusText, Does.Contain("Sign in"));
@@ -368,6 +373,7 @@ namespace SmallArena.Tests.PlayMode
             }
 
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
 
             // 1. LAN Hub (no Join by Code, no room code on cards)
@@ -398,6 +404,7 @@ namespace SmallArena.Tests.PlayMode
             lobby.ShowMenu();
             authorized = true;
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
             hub.SelectOnline();
             browser.Rooms.Clear();

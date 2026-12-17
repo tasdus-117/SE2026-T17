@@ -85,6 +85,7 @@ namespace SmallArena.Tests.PlayMode
             using (var browser = new LanRoomDirectoryService(manager.DiscoveryPort))
             {
                 Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+                Object.FindAnyObjectByType<MultiplayerHubController>()?.SelectLan();
                 var hub = Object.FindAnyObjectByType<MultiplayerHubView>(); hub.HostButton.onClick.Invoke();
                 hub.HostRoom.Create.onClick.Invoke();
                 Assert.That(NetworkServer.active || NetworkClient.active, Is.False);

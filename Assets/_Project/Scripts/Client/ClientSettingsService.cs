@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 namespace SmallArena.Client
 {
     public enum ClientSetting { FieldOfView, LookSensitivity, MasterVolume, SfxVolume, UiVolume }
-    public enum ClientToggle { SprintFx, Nameplates, InvertY, VSync }
+    public enum ClientToggle { SprintFx, Nameplates, InvertY, VSync, ShowFps, ShowPing }
 
     /// <summary>Local presentation preferences only. Authentication never enters this store.</summary>
     public sealed class ClientSettingsService : IDisposable
@@ -26,6 +26,8 @@ namespace SmallArena.Client
         public bool Nameplates { get; private set; }
         public bool InvertY { get; private set; }
         public bool VSync { get; private set; }
+        public bool ShowFps { get; private set; }
+        public bool ShowPing { get; private set; }
         public bool Fullscreen { get; private set; }
         public Vector2Int Resolution { get; private set; }
 
@@ -36,6 +38,7 @@ namespace SmallArena.Client
             FieldOfView = Read("Fov", DefaultFov, 60, 100); LookSensitivity = Read("Sensitivity", 1, .2f, 3);
             MasterVolume = Read("Master", 1, 0, 1); SfxVolume = Read("Sfx", 1, 0, 1); UiVolume = Read("Ui", 1, 0, 1);
             SprintFx = Flag("SprintFx", true); Nameplates = Flag("Nameplates", true); InvertY = Flag("InvertY", false); VSync = Flag("VSync", true);
+            ShowFps = Flag("ShowFps", false); ShowPing = Flag("ShowPing", false);
             Fullscreen = Flag("Fullscreen", Screen.fullScreen);
             var width = PlayerPrefs.GetInt(prefix + "Width", 1280);
             Resolution = width == 1600 ? new Vector2Int(1600, 900) : width == 1920 ? new Vector2Int(1920, 1080) : new Vector2Int(1280, 720);
@@ -76,6 +79,8 @@ namespace SmallArena.Client
                 case ClientToggle.Nameplates: Nameplates = value; break;
                 case ClientToggle.InvertY: InvertY = value; break;
                 case ClientToggle.VSync: VSync = value; break;
+                case ClientToggle.ShowFps: ShowFps = value; break;
+                case ClientToggle.ShowPing: ShowPing = value; break;
                 default: throw new ArgumentOutOfRangeException(nameof(setting));
             }
             SaveAndApply();
@@ -89,7 +94,7 @@ namespace SmallArena.Client
         public void ResetDefaults()
         {
             FieldOfView = DefaultFov; LookSensitivity = MasterVolume = SfxVolume = UiVolume = 1;
-            SprintFx = Nameplates = VSync = Fullscreen = true; InvertY = false; Resolution = new Vector2Int(1280, 720);
+            SprintFx = Nameplates = VSync = Fullscreen = true; InvertY = ShowFps = ShowPing = false; Resolution = new Vector2Int(1280, 720);
             SaveAndApply(); if (applyRuntime) ApplyDisplay(); Flush();
         }
         private void SaveAndApply()
@@ -98,6 +103,7 @@ namespace SmallArena.Client
             PlayerPrefs.SetFloat(prefix + "Master", MasterVolume); PlayerPrefs.SetFloat(prefix + "Sfx", SfxVolume); PlayerPrefs.SetFloat(prefix + "Ui", UiVolume);
             PlayerPrefs.SetInt(prefix + "SprintFx", SprintFx ? 1 : 0); PlayerPrefs.SetInt(prefix + "Nameplates", Nameplates ? 1 : 0);
             PlayerPrefs.SetInt(prefix + "InvertY", InvertY ? 1 : 0); PlayerPrefs.SetInt(prefix + "VSync", VSync ? 1 : 0);
+            PlayerPrefs.SetInt(prefix + "ShowFps", ShowFps ? 1 : 0); PlayerPrefs.SetInt(prefix + "ShowPing", ShowPing ? 1 : 0);
             PlayerPrefs.SetInt(prefix + "Fullscreen", Fullscreen ? 1 : 0); PlayerPrefs.SetInt(prefix + "Width", Resolution.x);
             if (applyRuntime) ApplyAudioVideo(); Changed?.Invoke();
         }

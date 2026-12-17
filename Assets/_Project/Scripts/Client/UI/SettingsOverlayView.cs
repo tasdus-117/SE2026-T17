@@ -15,6 +15,7 @@ namespace SmallArena.Client.UI
         private VisualElement list;
         private Label infoTitle, infoDescription, keybindStatus;
         private DropdownField displayMode, resolutionChoice;
+        private Toggle showFpsToggle, showPingToggle;
         private CanvasGroup menu;
         private bool previousInteractable, previousBlocksRaycasts;
         private GameObject previousSelection;
@@ -95,7 +96,7 @@ namespace SmallArena.Client.UI
             if (!IsVisible || (tab != "Gameplay" && tab != "Controls" && tab != "Keybind" && tab != "Video" && tab != "Audio")) return;
             if (IsRebinding) keybinds.CancelRebind();
             listeningId = null;
-            ActiveTab = tab; list.Clear(); displayMode = resolutionChoice = null; keybindStatus = null;
+            ActiveTab = tab; list.Clear(); displayMode = resolutionChoice = null; showFpsToggle = showPingToggle = null; keybindStatus = null;
             foreach (var button in Root.Query<Button>().ToList())
                 if (button.name.StartsWith("SettingsTab_", System.StringComparison.Ordinal))
                     button.EnableInClassList("sa-card--selected", button.name == "SettingsTab_" + tab);
@@ -123,6 +124,8 @@ namespace SmallArena.Client.UI
                     Choice("Display Mode", "Display", new[] { "Fullscreen", "Windowed" }, settings.Fullscreen ? "Fullscreen" : "Windowed", v => settings.SetDisplay(v == "Fullscreen", settings.Resolution), "Borderless fullscreen or a centered window. F11 remains available.");
                     Choice("Resolution", "Resolution", new[] { "1280x720", "1600x900", "1920x1080" }, settings.Resolution.x + "x" + settings.Resolution.y, v => settings.SetDisplay(settings.Fullscreen, v == "1920x1080" ? new Vector2Int(1920, 1080) : v == "1600x900" ? new Vector2Int(1600, 900) : new Vector2Int(1280, 720)), "Requested output resolution, clamped to the current display.");
                     Toggle("VSync", "VSync", settings.VSync, v => settings.SetToggle(ClientToggle.VSync, v), "Synchronize rendered frames to the display refresh rate.");
+                    showFpsToggle = Toggle("Display FPS", "ShowFps", settings.ShowFps, v => settings.SetToggle(ClientToggle.ShowFps, v), "Show smoothed frames per second in the upper-right HUD.");
+                    showPingToggle = Toggle("Display Ping", "ShowPing", settings.ShowPing, v => settings.SetToggle(ClientToggle.ShowPing, v), "Show network round-trip latency (ms) in multiplayer matches.");
                     break;
                 case "Audio":
                     Slider("Master Volume %", "Master", settings.MasterVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.MasterVolume, v / 100), "Overall listening volume, including both UI and sound effects.");
@@ -245,10 +248,11 @@ namespace SmallArena.Client.UI
             group.Add(numeric);
             Row(title, group, description);
         }
-        private void Toggle(string title, string name, bool value, System.Action<bool> changed, string description)
+        private Toggle Toggle(string title, string name, bool value, System.Action<bool> changed, string description)
         {
             var control = new Toggle { name = name, value = value };
             control.RegisterValueChangedCallback(e => changed(e.newValue)); Row(title, control, description);
+            return control;
         }
         private void Choice(string title, string name, string[] choices, string value, System.Action<string> changed, string description)
         {
@@ -260,6 +264,8 @@ namespace SmallArena.Client.UI
         {
             displayMode?.SetValueWithoutNotify(settings.Fullscreen ? "Fullscreen" : "Windowed");
             resolutionChoice?.SetValueWithoutNotify(settings.Resolution.x + "x" + settings.Resolution.y);
+            showFpsToggle?.SetValueWithoutNotify(settings.ShowFps);
+            showPingToggle?.SetValueWithoutNotify(settings.ShowPing);
         }
 
         public void Close()
