@@ -24,7 +24,7 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
-    public sealed class M6SettingsDialogsNotificationsTests : InputTestFixture
+    public sealed class M6SettingsDialogsNotificationsTests : UiInputTestFixture
     {
         private Keyboard virtualKeyboard;
         private float savedFov;
@@ -277,6 +277,46 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             Assert.That(sensitivity.value, Is.EqualTo(3f).Within(0.001f));
             Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Sensitivity"), Is.EqualTo(3f).Within(0.001f));
+            if (!Application.isBatchMode)
+                foreach (var size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1280, 720) })
+                using (var resolution = new GameViewResolutionScope(size.x, size.y))
+                {
+                    yield return GameViewResolutionScope.Ready(size.x, size.y);
+                    foreach (var tab in new[] { "Gameplay", "Controls", "Audio" })
+                    {
+                        overlay.SelectTab(tab);
+                        yield return new WaitForEndOfFrame();
+                        if (tab == "Audio")
+                        {
+                            foreach (var volume in new[] { "Master", "Sfx", "Ui" })
+                            {
+                                var volumeInput = overlay.Root.Q<TextField>(volume + "_Value");
+                                Assert.That(volumeInput.isReadOnly, Is.False);
+                                Assert.That(volumeInput.Q<TextElement>().text, Is.Not.Empty);
+                                Assert.That(volumeInput.Q<TextElement>().contentRect.height, Is.GreaterThanOrEqualTo(volumeInput.resolvedStyle.fontSize));
+                            }
+                            yield return new WaitForEndOfFrame();
+                            resolution.Capture(Path.GetFullPath($"TestResults/PR116R01/screenshots/settings_{tab}_{size.x}x{size.y}.png"));
+                            continue;
+                        }
+                        var name = tab == "Gameplay" ? "Fov" : "Sensitivity";
+                        var text = tab == "Gameplay" ? "75" : "1.7";
+                        var field = overlay.Root.Q<TextField>(name + "_Value");
+                        field.Focus(); field.SelectAll();
+                        foreach (var character in text)
+                            using (var key = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, character = character }))
+                                field.panel.focusController.focusedElement.SendEvent(key);
+                        field.Blur();
+                        yield return null;
+                        Assert.That(field.value, Is.EqualTo(text), "Keyboard entry must reach the live TextField.");
+                        Assert.That(overlay.Root.Q<UnityEngine.UIElements.Slider>(name).value,
+                            Is.EqualTo(float.Parse(text, System.Globalization.CultureInfo.InvariantCulture)).Within(.001f));
+                        Assert.That(PlayerPrefs.GetFloat("SmallArena.UI." + (name == "Fov" ? "Fov" : "Sensitivity")),
+                            Is.EqualTo(float.Parse(text, System.Globalization.CultureInfo.InvariantCulture)).Within(.001f));
+                        yield return new WaitForEndOfFrame();
+                        resolution.Capture(Path.GetFullPath($"TestResults/PR116R01/screenshots/settings_{tab}_{size.x}x{size.y}.png"));
+                    }
+                }
             overlay.Close();
         }
 

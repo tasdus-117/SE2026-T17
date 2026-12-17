@@ -18,7 +18,7 @@ using UnityEngine.UIElements;
 using Object=UnityEngine.Object;
 namespace SmallArena.Tests.PlayMode
 {
-    public sealed class M6UiParitySceneTests : InputTestFixture
+    public sealed class M6UiParitySceneTests : UiInputTestFixture
     {
         public override void Setup()
         { base.Setup(); InputSystem.settings.updateMode=InputSettings.UpdateMode.ProcessEventsInDynamicUpdate; }

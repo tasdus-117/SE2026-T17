@@ -249,6 +249,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator ResponsiveFixtures_CaptureActualRuntimeStatesAndCheckBounds()
         {
             Open();
+            authorized = true;
             var canvas = menu.GetComponent<Canvas>();
             var rootRect = (RectTransform)canvas.transform;
             var oldMode = canvas.renderMode;
@@ -259,15 +260,22 @@ namespace SmallArena.Tests.PlayMode
                 foreach (var size in new[] { new Vector2(1920, 1080), new Vector2(1600, 900), new Vector2(1280, 720), new Vector2(1366, 768), new Vector2(2560, 1440), new Vector2(3440, 1440) })
                 {
                     rootRect.sizeDelta = size;
-                    Canvas.ForceUpdateCanvases();
-                    foreach (var control in new Selectable[] { view.HostButton, view.JoinCodeButton, view.RefreshButton, view.RoomCodeInput, view.LanButton, view.OnlineButton, lobby.BackButton })
+                    foreach (var online in new[] { false, true })
                     {
-                        if (!control.gameObject.activeInHierarchy) continue;
-                        var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(rootRect, control.transform);
-                        Assert.That(bounds.min.x, Is.GreaterThanOrEqualTo(rootRect.rect.xMin - 1), control.name + " " + size);
-                        Assert.That(bounds.max.x, Is.LessThanOrEqualTo(rootRect.rect.xMax + 1), control.name + " " + size);
-                        Assert.That(bounds.min.y, Is.GreaterThanOrEqualTo(rootRect.rect.yMin - 1), control.name + " " + size);
-                        Assert.That(bounds.max.y, Is.LessThanOrEqualTo(rootRect.rect.yMax + 1), control.name + " " + size);
+                        if (online) hub.SelectOnline(); else hub.SelectLan();
+                        Canvas.ForceUpdateCanvases();
+                        Assert.That(view.JoinCodeButton.gameObject.activeInHierarchy, Is.EqualTo(online));
+                        Assert.That(view.RoomCodeInput.gameObject.activeInHierarchy, Is.EqualTo(online));
+                        foreach (var control in new Selectable[] { view.HostButton, view.RefreshButton, view.LanButton, view.OnlineButton, lobby.BackButton,
+                            online ? (Selectable)view.JoinCodeButton : view.DirectConnect.Open, online ? (Selectable)view.RoomCodeInput : view.DirectConnect.Open }.Distinct())
+                        {
+                            Assert.That(control.gameObject.activeInHierarchy, Is.True, control.name);
+                            var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(rootRect, control.transform);
+                            Assert.That(bounds.min.x, Is.GreaterThanOrEqualTo(rootRect.rect.xMin - 1), control.name + " " + size);
+                            Assert.That(bounds.max.x, Is.LessThanOrEqualTo(rootRect.rect.xMax + 1), control.name + " " + size);
+                            Assert.That(bounds.min.y, Is.GreaterThanOrEqualTo(rootRect.rect.yMin - 1), control.name + " " + size);
+                            Assert.That(bounds.max.y, Is.LessThanOrEqualTo(rootRect.rect.yMax + 1), control.name + " " + size);
+                        }
                     }
                 }
             }
@@ -279,6 +287,26 @@ namespace SmallArena.Tests.PlayMode
                 yield break;
             }
             Populate(); authorized = true; browser.SelectDirectoryMode(RoomSessionMode.Online); hub.Bind(browser); Open();
+            foreach (var size in new[] { new Vector2Int(1920,1080), new Vector2Int(1600,900), new Vector2Int(1280,720), new Vector2Int(1366,768), new Vector2Int(2560,1440), new Vector2Int(3440,1440) })
+            using (var resolution = new GameViewResolutionScope(size.x, size.y))
+            {
+                yield return GameViewResolutionScope.Ready(size.x, size.y);
+                foreach (var online in new[] { false, true })
+                {
+                    if (online) hub.SelectOnline(); else hub.SelectLan();
+                    yield return null; Canvas.ForceUpdateCanvases();
+                    GameViewResolutionScope.AssertCanvas(canvas, size.x, size.y);
+                    Assert.That(view.JoinCodeButton.gameObject.activeInHierarchy, Is.EqualTo(online));
+                    foreach (var control in new Selectable[] { view.HostButton, view.RefreshButton, view.LanButton, view.OnlineButton, lobby.BackButton,
+                        online ? (Selectable)view.JoinCodeButton : view.DirectConnect.Open, online ? (Selectable)view.RoomCodeInput : view.DirectConnect.Open }.Distinct())
+                        GameViewResolutionScope.AssertControl(control, size.x, size.y);
+                    if (size.x == 1920 || size.x == 1280)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        resolution.Capture(Path.GetFullPath($"TestResults/PR116R01/screenshots/hub_{(online ? "online" : "lan")}_{size.x}x{size.y}.png"));
+                    }
+                }
+            }
             yield return Capture(1920, 1080, "multiplayer_hub_online_1920x1080.png");
             hub.SelectLan(); yield return Capture(1920, 1080, "multiplayer_hub_lan_1920x1080.png");
             yield return Capture(1280, 720, "multiplayer_hub_1280x720.png");

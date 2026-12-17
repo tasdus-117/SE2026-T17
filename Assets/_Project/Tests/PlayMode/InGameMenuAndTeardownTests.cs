@@ -19,7 +19,7 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
-    public sealed class InGameMenuAndTeardownTests : InputTestFixture
+    public sealed class InGameMenuAndTeardownTests : UiInputTestFixture
     {
         private Keyboard keyboard;
         private ArenaNetworkManager manager;

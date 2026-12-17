@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
-    public abstract class LobbyTestFixture : InputTestFixture
+    public abstract class LobbyTestFixture : UiInputTestFixture
     {
         protected ArenaNetworkManager manager;
         protected ServerLobbyController server;

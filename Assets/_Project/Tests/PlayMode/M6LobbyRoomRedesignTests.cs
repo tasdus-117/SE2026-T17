@@ -367,6 +367,32 @@ namespace SmallArena.Tests.PlayMode
             yield return Capture(1280, 720, "room_lobby_1280x720.png");
             yield return Capture(1440, 1080, "room_lobby_1440x1080.png");
             yield return Capture(2560, 1440, "room_lobby_2560x1440.png");
+            foreach (var size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1600, 900), new Vector2Int(1280, 720),
+                new Vector2Int(1366, 768), new Vector2Int(2560, 1440), new Vector2Int(3440, 1440) })
+            using (var resolution = new GameViewResolutionScope(size.x, size.y))
+            {
+                yield return GameViewResolutionScope.Ready(size.x, size.y);
+                foreach (var state in new[] { "LAN", "Public", "Private" })
+                {
+                    var online = state != "LAN";
+                    lobby.SetOnlineSession(online); lobby.SetRoomVisibility(state != "Private");
+                    lobby.Render(full, false, "Ready to start");
+                    yield return null; Canvas.ForceUpdateCanvases();
+                    Assert.That(lobby.RoomVisible, Is.True);
+                    Assert.That(lobby.RoomCodeControlsVisible, Is.EqualTo(online));
+                    var canvas = hubView.GetComponent<Canvas>();
+                    GameViewResolutionScope.AssertCanvas(canvas, size.x, size.y);
+                    foreach (var control in new Selectable[] { lobby.ReadyButton, lobby.StartButton, lobby.LeaveButton })
+                        GameViewResolutionScope.AssertControl(control, size.x, size.y);
+                    if (online) GameViewResolutionScope.AssertControl(lobby.CopyCodeButton, size.x, size.y);
+                    if (state == "Private") GameViewResolutionScope.AssertControl(lobby.ToggleCodeVisibilityButton, size.x, size.y);
+                    if (size.x == 1920 || size.x == 1280)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        resolution.Capture(Path.GetFullPath($"TestResults/PR116R01/screenshots/lobby_{state}_{size.x}x{size.y}.png"));
+                    }
+                }
+            }
         }
 
         private static LobbySnapshot Snapshot(string code, int localConn, bool canStart, params LobbyMember[] members)

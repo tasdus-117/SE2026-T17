@@ -24,7 +24,7 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
-    public sealed class MenuNavigationTests : InputTestFixture
+    public sealed class MenuNavigationTests : UiInputTestFixture
     {
         private Mouse mouse;
         private float previousCaptureDeltaTime;
