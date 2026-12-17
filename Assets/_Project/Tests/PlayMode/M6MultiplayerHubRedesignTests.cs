@@ -248,6 +248,30 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator ResponsiveFixtures_CaptureActualRuntimeStatesAndCheckBounds()
         {
+            Open();
+            var canvas = menu.GetComponent<Canvas>();
+            var rootRect = (RectTransform)canvas.transform;
+            var oldMode = canvas.renderMode;
+            var oldSize = rootRect.sizeDelta;
+            try
+            {
+                canvas.renderMode = RenderMode.WorldSpace;
+                foreach (var size in new[] { new Vector2(1920, 1080), new Vector2(1600, 900), new Vector2(1280, 720), new Vector2(1366, 768), new Vector2(2560, 1440), new Vector2(3440, 1440) })
+                {
+                    rootRect.sizeDelta = size;
+                    Canvas.ForceUpdateCanvases();
+                    foreach (var control in new Selectable[] { view.HostButton, view.JoinCodeButton, view.RefreshButton, view.RoomCodeInput, view.LanButton, view.OnlineButton, lobby.BackButton })
+                    {
+                        if (!control.gameObject.activeInHierarchy) continue;
+                        var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(rootRect, control.transform);
+                        Assert.That(bounds.min.x, Is.GreaterThanOrEqualTo(rootRect.rect.xMin - 1), control.name + " " + size);
+                        Assert.That(bounds.max.x, Is.LessThanOrEqualTo(rootRect.rect.xMax + 1), control.name + " " + size);
+                        Assert.That(bounds.min.y, Is.GreaterThanOrEqualTo(rootRect.rect.yMin - 1), control.name + " " + size);
+                        Assert.That(bounds.max.y, Is.LessThanOrEqualTo(rootRect.rect.yMax + 1), control.name + " " + size);
+                    }
+                }
+            }
+            finally { rootRect.sizeDelta = oldSize; canvas.renderMode = oldMode; }
             if (!ClientAccountRuntime.CanCreateAccountView)
             {
                 Open(); Assert.That(view.Background.texture, Is.Null);

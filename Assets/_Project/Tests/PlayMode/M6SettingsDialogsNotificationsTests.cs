@@ -112,7 +112,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(overlay.IsVisible, Is.True);
                 Assert.That(overlay.Root.ClassListContains("party-settings"), Is.True);
 
-                foreach (var size in new[] { new Vector2(1280, 720), new Vector2(1440, 1080), new Vector2(1920, 1080), new Vector2(2560, 1440) })
+                foreach (var size in new[] { new Vector2(1280, 720), new Vector2(1366, 768), new Vector2(1600, 900), new Vector2(1440, 1080), new Vector2(1920, 1080), new Vector2(2560, 1440), new Vector2(3440, 1440) })
                 {
                     overlay.Root.style.width = size.x;
                     overlay.Root.style.height = size.y;
@@ -182,6 +182,12 @@ namespace SmallArena.Tests.PlayMode
             var input = overlay.Root.Q<TextField>("Fov_Value");
             Assert.That(input, Is.Not.Null, "The setting value must remain keyboard-editable.");
             Assert.That(input.isReadOnly, Is.False);
+            yield return null;
+            var valueText = input.Q<TextElement>();
+            Assert.That(valueText.text, Is.EqualTo(slider.value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.That(valueText.visible, Is.True);
+            Assert.That(valueText.worldBound.height, Is.GreaterThanOrEqualTo(valueText.resolvedStyle.fontSize));
+            Assert.That(valueText.contentRect.height, Is.GreaterThanOrEqualTo(valueText.resolvedStyle.fontSize), "Numeric glyphs need an unclipped content box.");
 
             input.Focus();
             input.value = "75";
@@ -272,6 +278,32 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(sensitivity.value, Is.EqualTo(3f).Within(0.001f));
             Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Sensitivity"), Is.EqualTo(3f).Within(0.001f));
             overlay.Close();
+        }
+
+        [UnityTest]
+        public IEnumerator MatchResults_CloseSettingsAndOwnedConfirmation_WithoutLeavingMatch()
+        {
+            foreach (var competitive in new[] { true, false })
+            {
+                yield return SceneManager.LoadSceneAsync("Arena_MVP");
+                yield return null;
+                var menu = Object.FindAnyObjectByType<InGameMenuController>();
+                var view = menu.GetComponent<InGameMenuView>();
+                menu.OpenMenu();
+                menu.OpenSettings();
+                Assert.That(menu.IsSettingsOpen, Is.EqualTo(ClientAccountRuntime.CanCreateAccountView));
+                var calls = 0;
+                var dialog = ConfirmDialogView.Show(menu, "LEAVE MATCH", "Leave this match?", "LEAVE", "CANCEL", () => calls++);
+                Assert.That(dialog, Is.Not.Null);
+                if (competitive) menu.SetCompetitiveResultVisible(true);
+                else menu.ShowMatchResult(true);
+                Assert.That(menu.IsSettingsOpen, Is.False, "Settings must not obscure the authoritative result.");
+                Assert.That(ConfirmDialogView.IsAnyOpen, Is.False, "A stale leave dialog must not cover match results.");
+                Assert.That(calls, Is.Zero, "Result cleanup must not confirm a leave action.");
+                Assert.That(view.PauseVisible, Is.False);
+                Assert.That(competitive ? menu.CompetitiveResultVisible : view.ResultVisible, Is.True);
+                Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("Arena_MVP"));
+            }
         }
 
         [UnityTest]
@@ -448,6 +480,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             yield return null;
             yield return Capture(1920, 1080, "settings_mainmenu_1920x1080.png");
+            yield return Capture(1280, 720, "settings_mainmenu_1280x720.png");
             menu.GetComponent<SettingsOverlayView>().Close();
             yield return null;
 

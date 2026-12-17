@@ -121,12 +121,18 @@ namespace SmallArena.Client.UI
         public void SetCompetitiveResultVisible(bool visible)
         {
             competitiveResultVisible = visible;
-            if (visible) { view.ShowPause(false); SceneNavigation.ShowMenuCursor(); }
+            if (visible) { CloseSettingsAndConfirmation(); view.ShowPause(false); SceneNavigation.ShowMenuCursor(); }
             ApplyInputGate();
+        }
+        private void CloseSettingsAndConfirmation()
+        {
+            settingsOverlay?.Close();
+            ConfirmDialogView.DismissOwned(this);
         }
         private void ShowResult(string header)
         {
             if (leaving) return;
+            CloseSettingsAndConfirmation();
             view.ShowResult(header);
             ApplyInputGate();
             SceneNavigation.ShowMenuCursor();
@@ -164,6 +170,7 @@ namespace SmallArena.Client.UI
         private void MatchChanged(MatchState state)
         {
             if ((state != MatchState.Victory && state != MatchState.Defeat) || NetworkClient.active || NetworkServer.active) return;
+            CloseSettingsAndConfirmation();
             view.ShowPause(false); // Preserve the existing offline Victory banner/replay controls.
             ApplyInputGate();
             SceneNavigation.ShowMenuCursor();
