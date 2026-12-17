@@ -52,7 +52,11 @@ namespace SmallArena.Server.Combat
             var chest = owner.transform.position + new Vector3(0, .25f, 0);
             var arm = origin - chest;
             var muzzle = CombatPhysicsTrace.Trace(owner.transform, chest, arm.normalized, arm.magnitude, action.IsThrow ? .12f : .04f);
-            if (muzzle.Contact) origin = muzzle.Point;
+            if (muzzle.Contact)
+            {
+                origin = muzzle.Point;
+                action.OriginX = origin.x; action.OriginY = origin.y; action.OriginZ = origin.z;
+            }
             var item = WeaponPickup.Create(owner.PickupTemplate, origin, drop?.Kind ?? CombatPickupKind.RangedWeapon, owner.RoundObjectParent);
             if (drop.HasValue) item.ConfigureDropped(drop.Value);
             var isSlipperThrow = action.IsThrow && action.Kind == WeaponKind.Slipper;

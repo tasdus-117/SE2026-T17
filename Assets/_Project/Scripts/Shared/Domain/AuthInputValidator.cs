@@ -31,6 +31,46 @@ namespace SmallArena.Domain
             var length = ScalarCount(value?.Trim(), true);
             return length >= 1 && length <= 32 ? "" : "Room name must have 1-32 printable Unicode characters.";
         }
+        public static string FormatDefaultRoomName(string displayName)
+        {
+            const string suffix = "'s room";
+            const int maxPrefixScalars = 32 - 7;
+            var cleaned = SanitizePrintableScalars(displayName, maxPrefixScalars);
+            if (cleaned.Length == 0) cleaned = "Player";
+            return cleaned + suffix;
+        }
+        private static string SanitizePrintableScalars(string raw, int maxScalars)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || maxScalars <= 0) return "";
+            var trimmed = raw.Trim();
+            var sb = new System.Text.StringBuilder(trimmed.Length);
+            var scalars = 0;
+            for (var i = 0; i < trimmed.Length && scalars < maxScalars; i++)
+            {
+                var c = trimmed[i];
+                if (char.IsSurrogate(c))
+                {
+                    if (!char.IsHighSurrogate(c) || i + 1 >= trimmed.Length || !char.IsLowSurrogate(trimmed[i + 1])) continue;
+                    var cat = CharUnicodeInfo.GetUnicodeCategory(trimmed, i);
+                    if (IsDisallowedPrintable(cat, c)) { i++; continue; }
+                    sb.Append(c);
+                    sb.Append(trimmed[i + 1]);
+                    i++;
+                    scalars++;
+                    continue;
+                }
+                var category = CharUnicodeInfo.GetUnicodeCategory(trimmed, i);
+                if (IsDisallowedPrintable(category, c)) continue;
+                sb.Append(c);
+                scalars++;
+            }
+            return sb.ToString().Trim();
+        }
+        private static bool IsDisallowedPrintable(UnicodeCategory category, char c)
+            => category == UnicodeCategory.Control || category == UnicodeCategory.Format || category == UnicodeCategory.Surrogate
+                || category == UnicodeCategory.OtherNotAssigned || category == UnicodeCategory.PrivateUse
+                || category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator
+                || category == UnicodeCategory.SpaceSeparator && c != ' ';
         public static string ValidateDisplayName(string value)
         {
             var length = ScalarCount(value?.Trim(), true);

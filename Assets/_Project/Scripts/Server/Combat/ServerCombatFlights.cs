@@ -41,14 +41,20 @@ namespace SmallArena.Server.Combat
                 ? (float)(slipper ? SlipperChargeRules.ThrowSpeed(action.ChargeFraction, sprinting) : SprintRules.ThrowSpeed(sprinting))
                 : (float)WeaponProfile.Ranged.ProjectileSpeed;
             if (!action.IsThrow) return direction * speed;
-            if (aimedThrow)
+            var up = (float)(slipper ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed);
+            if (aimedThrow && Ballistics.SolveThrowVelocity(
+                new BallisticPoint(action.OriginX, action.OriginY, action.OriginZ),
+                new BallisticPoint(action.ImpactX, action.ImpactY, action.ImpactZ),
+                speed,
+                Ballistics.ThrowGravity,
+                direction.x,
+                direction.z,
+                up,
+                out var solved))
             {
-                // Keep approved horizontal speed and gravity; solve elevation for the crosshair target.
-                var time = Mathf.Max(.001f, horizontal.magnitude / speed);
-                return direction * speed + Vector3.up * (delta.y / time + 9f * time);
+                return new Vector3((float)solved.X, (float)solved.Y, (float)solved.Z);
             }
             var pitch = Mathf.Clamp(delta.y / 10f, -.45f, .55f);
-            var up = (float)(slipper ? SlipperChargeRules.UpwardSpeed(action.ChargeFraction) : SprintRules.ThrowUpwardSpeed);
             return direction * speed + Vector3.up * (up + pitch * speed * .45f);
         }
         public void Launch(NetworkHealth attacker, AttackExecutedEvent action, CombatWeaponDrop? drop)
@@ -58,7 +64,11 @@ namespace SmallArena.Server.Combat
             var chest = attacker.transform.position + NetworkCombat.ShotMuzzleOffset;
             var arm = origin - chest;
             var muzzleCheck = ServerBallisticsResolver.Trace(attacker, chest, arm.normalized, arm.magnitude, radius);
-            if (muzzleCheck.Contact) origin = new Vector3(muzzleCheck.X, muzzleCheck.Y, muzzleCheck.Z);
+            if (muzzleCheck.Contact)
+            {
+                origin = new Vector3(muzzleCheck.X, muzzleCheck.Y, muzzleCheck.Z);
+                action.OriginX = origin.x; action.OriginY = origin.y; action.OriginZ = origin.z;
+            }
             var item = Object.Instantiate(spawner.LootPrefab, origin, Quaternion.identity).GetComponent<NetworkLootItem>();
             item.ConfigureKind(drop?.Kind ?? CombatPickupKind.RangedWeapon);
             var sprinting = action.IsThrow && attacker != null

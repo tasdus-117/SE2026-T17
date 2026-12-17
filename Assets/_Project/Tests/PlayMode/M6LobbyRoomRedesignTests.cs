@@ -101,6 +101,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator HostRoomCard_ValidatesConfig_ReflectsMode_AndEnforcesSingleSubmission()
         {
             menu.OnMultiplayerClicked();
+            hub.SelectLan();
             yield return null;
             hubView.HostButton.onClick.Invoke();
             Assert.That(hubView.HostRoom.IsOpen, Is.True);

@@ -140,6 +140,7 @@ namespace SmallArena.Client.UI
                 var bevel = openButton.transform.Find("BevelShadow")?.GetComponent<Image>();
                 if (bevel != null) bevel.color = PartyUiTheme.WarmNeutralBevel;
             }
+            if (GetComponent<PerformanceHudView>() == null) gameObject.AddComponent<PerformanceHudView>();
             if (resultPanel != null)
             {
                 var rBg = resultPanel.GetComponent<Image>();

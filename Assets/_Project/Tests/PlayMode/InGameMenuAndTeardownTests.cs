@@ -253,6 +253,7 @@ namespace SmallArena.Tests.PlayMode
             transport = manager.gameObject.AddComponent<M1LoopbackTransport>();
             manager.transport = Transport.active = transport;
             Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+            Object.FindAnyObjectByType<MultiplayerHubController>()?.SelectLan();
             var lobby = Object.FindAnyObjectByType<LobbyRoomView>();
             lobby.HostButton.onClick.Invoke();
             Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();

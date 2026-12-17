@@ -85,23 +85,46 @@ namespace SmallArena.Client.UI
             state = new RoomBrowserState(port); state.Changed += Render;
         }
 
+        public void PrepareDefaultOnlineMode()
+        {
+            if (transportConnecting || port == null) return;
+            if (OnlineSelected && port.DirectoryMode == RoomSessionMode.Online) return;
+            if (!port.SelectDirectoryMode(RoomSessionMode.Online)) return;
+            view?.HostRoom?.Hide();
+            state?.Hide();
+            OnlineSelected = true;
+        }
+
         public void Show() { RenderAccount(); if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
 
         public void SelectOnline()
         {
             if (transportConnecting) return;
+            if (OnlineSelected && port?.DirectoryMode == RoomSessionMode.Online)
+            {
+                if (view != null && !view.Visible) Show();
+                else if (port?.OnlineConfigured != true) view?.ShowOnlineUnavailable();
+                else if (AuthorizeOnline() && state != null && !state.Visible) Show();
+                return;
+            }
+            if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
             OnlineSelected = true; if (AuthorizeOnline()) Show();
         }
 
         public void SelectLan()
         {
             if (transportConnecting) return;
+            if (!OnlineSelected && port?.DirectoryMode == RoomSessionMode.Lan)
+            {
+                if (view != null && !view.Visible) Show();
+                else if (state != null && !state.Visible) Show();
+                return;
+            }
+            if (port?.SelectDirectoryMode(RoomSessionMode.Lan) != true) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            if (port?.SelectDirectoryMode(RoomSessionMode.Lan) != true) return;
             OnlineSelected = false; view.SetMode(false); Show();
         }
 
@@ -120,7 +143,14 @@ namespace SmallArena.Client.UI
         {
             if (!AuthorizeOnline()) return;
             if (!OnlineSelected || port?.OnlineConfigured == true)
-                view.HostRoom.Show(OnlineSelected, state?.Busy ?? transportConnecting, state?.Status ?? "");
+            {
+                var displayName = account?.Store.Current?.DisplayName;
+                if (string.IsNullOrWhiteSpace(displayName) && port is SmallArena.Networking.ArenaNetworkManager net)
+                    displayName = net.ClientDisplayName?.Invoke();
+                if (string.IsNullOrWhiteSpace(displayName)) displayName = "Guest";
+                var defaultRoomName = AuthInputValidator.FormatDefaultRoomName(displayName);
+                view.HostRoom.Show(OnlineSelected, state?.Busy ?? transportConnecting, state?.Status ?? "", defaultRoomName);
+            }
         }
 
         private void CreateHostedRoom(string roomName, bool isPublic)

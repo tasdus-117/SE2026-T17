@@ -113,6 +113,9 @@ namespace SmallArena.Client.UI
         }
         public void ShowConnectionPanel()
         {
+            if (!visible && hub != null && manager != null && !NetworkClient.active && !NetworkServer.active
+                && manager.CurrentRoom.Phase == LobbyPhase.Offline)
+                hub.PrepareDefaultOnlineMode();
             visible = true;
             SceneNavigation.ShowMenuCursor();
             Refresh();

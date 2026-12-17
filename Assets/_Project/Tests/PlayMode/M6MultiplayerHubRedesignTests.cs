@@ -96,7 +96,7 @@ namespace SmallArena.Tests.PlayMode
 
         private TMP_Text Text(string name) => panel.GetComponentsInChildren<TMP_Text>(true).Single(t => t.name == name);
         private Transform Row(string code) => panel.GetComponentsInChildren<Transform>(true).Single(t => t.name == "Room_" + code);
-        private void Open() => menu.OnMultiplayerClicked();
+        private void Open() { menu.OnMultiplayerClicked(); hub.SelectLan(); }
 
         [UnityTest]
         public IEnumerator StaticArtwork_UsesOriginalAssetAndGuardedCoverWithoutScenePreview()
@@ -196,7 +196,7 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator Feedback_DistinguishesLoadingEmptyErrorsUnavailableAndPending()
         {
             authorized = true; browser.SelectDirectoryMode(RoomSessionMode.Online); hub.Bind(browser);
-            browser.DirectoryRefreshing = true; Open();
+            browser.DirectoryRefreshing = true; menu.OnMultiplayerClicked();
             Assert.That(Text("NoRoomsLabel").text, Does.Contain("Loading Online")); Assert.That(Text("RefreshState").text, Is.EqualTo("REFRESHING..."));
             browser.DirectoryRefreshing = false; browser.DirectoryListStatus = "Directory unavailable. Refresh to try again."; browser.RefreshDiscoveredRooms();
             Assert.That(Text("NoRoomsLabel").text, Does.Contain("Unable to load")); Assert.That(view.StatusText, Does.Contain("Directory unavailable"));

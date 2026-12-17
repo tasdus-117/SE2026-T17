@@ -50,7 +50,9 @@ namespace SmallArena.Networking
         {
             if (DirectoryMode == RoomSessionMode.Online) { AllocateOnlineRoom(roomName, isPublic); return; }
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
-            var name = string.IsNullOrWhiteSpace(roomName) ? "Small Arena" : roomName.Trim();
+            var name = string.IsNullOrWhiteSpace(roomName)
+                ? AuthInputValidator.FormatDefaultRoomName(ClientDisplayName?.Invoke())
+                : roomName.Trim();
             _ = new RoomListingInfo("AAAAAA", name, "Host", 0);
             Directory(); // Discovery is optional; direct admission only needs a valid room identity.
             CancelRoomCodeJoin();
