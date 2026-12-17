@@ -130,7 +130,7 @@ Commit mã, asset + `.meta`, `Packages/`, `ProjectSettings/` và tài liệu. Kh
 
 ### Tutorial và Single Player
 
-1. Mở `Assets/_Project/Scenes/MainMenu.unity`, nhấn Play rồi chọn **Tutorial**. Chọn mục bên trái để xem **Controls**, **Five Islands**, **Single Player**, **Multiplayer: LAN**, **Multiplayer: Online** hoặc **Direct Connect**. Bấm **Close** hoặc **Esc** để về menu.
+1. Sau khi vào Main Menu, chọn **Tutorial** để vào đấu trường offline với 3 bot. Khi hết thời gian chuẩn bị, làm theo từng lời nhắc trên HUD: di chuyển, nhảy, rồi thực hiện một đòn tấn công. Sau khi hoàn tất, bạn có thể chơi tiếp hoặc chọn **Esc → Leave Match** để về menu.
 2. Chọn **Single Player** để chơi với 3 bot qua 5 đảo. Mỗi đảo có 10 giây chuẩn bị. Đảo 1 tát tay, đảo 2 ném dép (giữ rồi nhả chuột phải để tụ lực theo phím mặc định), đảo 3 dùng chổi, đảo 4 dùng súng cá, đảo 5 có cả ba vũ khí.
 3. Thứ hạng dựa trên kills trừ deaths, rồi số kills, sát thương và vị trí slot. Khi có kết quả, dùng **Play Again** hoặc **Leave Match**. Đổi phím tại **Settings → Keybind**.
 

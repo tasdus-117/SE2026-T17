@@ -36,6 +36,7 @@ namespace SmallArena.Client
         public bool IsMovementReady => isActiveAndEnabled && characterController != null
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;
         public bool IsSprinting { get; private set; }
+        internal event System.Action OfflineJumped;
 
         public void EndMatch() { IsSprinting = false; enabled = false; }
         public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) { IsSprinting = false; verticalVelocity = 0; impulse.Clear(); } }
@@ -85,14 +86,15 @@ namespace SmallArena.Client
             var grounded = characterController.isGrounded;
             if (grounded && verticalVelocity < 0f) verticalVelocity = groundedGravity;
             var effectiveJumpHeight = sprinting ? jumpHeight * (float)SprintRules.JumpHeightMultiplier : jumpHeight;
-            if (grounded && jumpPressed)
-                verticalVelocity = Mathf.Sqrt(2f * effectiveJumpHeight * Mathf.Abs(gravity));
+            var jumped = grounded && jumpPressed;
+            if (jumped) verticalVelocity = Mathf.Sqrt(2f * effectiveJumpHeight * Mathf.Abs(gravity));
 
             verticalVelocity += gravity * Time.deltaTime;
             var motion = (moveDir + Vector3.up * verticalVelocity) * Time.deltaTime;
             var push = impulse.Step(Time.timeAsDouble, Time.deltaTime);
             motion += new Vector3((float)push.X, 0, (float)push.Z);
             var collisions = characterController.Move(motion);
+            if (jumped) OfflineJumped?.Invoke();
             if ((collisions & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
                 verticalVelocity = 0f;
         }

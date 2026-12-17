@@ -56,7 +56,12 @@ namespace SmallArena.Client.UI
         private void ReturnToLobby()
         {
             var state = lifecycleHud != null ? lifecycleHud.ActiveState : null;
-            if (state != null && state.IsOfflineMatch) { state.RequestReplay(); return; }
+            if (state != null && state.IsOfflineMatch)
+            {
+                if (FindAnyObjectByType<TutorialView>() != null) SceneNavigation.LoadTutorial();
+                else state.RequestReplay();
+                return;
+            }
             if (NetworkManager.singleton is ArenaNetworkManager manager) manager.RequestReturnToLobby();
         }
         private static void Leave() => SceneNavigation.LoadMainMenu();
