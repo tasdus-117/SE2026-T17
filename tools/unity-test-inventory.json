@@ -1234,6 +1234,7 @@
                      "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.BotKeepsApproachingPickupUntilCollectionSucceeds",
                      "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.BotsUsePermittedCombatActionsAcrossEveryIslandThroughTheSharedRuntime",
                      "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.DamagePopupIncludesTheLethalHealthDeductionAndExpires",
+                     "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.OfflineBots_AnimateRigLegsContinuouslyAtHighFramerateWithoutIceSkating",
                      "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.OfflineBulletCannotDamageTheVictimsReplacementLife",
                      "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.OfflineHitZones_AwardFaceButtAndHeadshotBonuses_AndTabScoreboardSortsByKillMinusDeath",
                      "SmallArena.Tests.PlayMode.OfflineFiveIslandBotTests.OfflineMatch_UsesZeroNetworkSockets_SpawnsFourCombatants_AndCyclesAllFiveIslandsWith10sPrep",

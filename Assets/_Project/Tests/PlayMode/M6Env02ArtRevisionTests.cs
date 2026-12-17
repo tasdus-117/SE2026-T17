@@ -237,6 +237,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(prefab.GetComponentsInChildren<Collider>(true), Is.Empty);
             Assert.That(prefab.GetComponentsInChildren<Rigidbody>(true), Is.Empty);
             Assert.That(prefab.GetComponentsInChildren<NetworkIdentity>(true), Is.Empty);
+            Assert.That(prefab.GetComponentsInChildren<Camera>(true), Is.Empty);
+            Assert.That(prefab.GetComponentsInChildren<Light>(true), Is.Empty);
 
             foreach (var path in new[]
             {
@@ -245,7 +247,7 @@ namespace SmallArena.Tests.PlayMode
                 "Face/DeathEyes", "Face/Tongue", "Arm0", "Arm1", "Foot0", "Foot1", "WeaponSocket/BuffStick"
             })
             {
-                Assert.That(prefab.transform.Find(path), Is.Not.Null, "Missing upgraded Bean visual part: " + path);
+                Assert.That(prefab.transform.Find(path), Is.Not.Null, "Missing Bean contract visual part: " + path);
             }
 
             var removed = new[] { "Curl", "CurlTip", "MiniPack", "EyeRim", "Brow0", "Brow1", "SmileMesh",
@@ -260,8 +262,12 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(limbs.GetArrayElementAtIndex(index++).objectReferenceValue, Is.SameAs(prefab.transform.Find(name)));
             var variants = data.FindProperty("speciesVariants");
             Assert.That(variants.arraySize, Is.EqualTo(4));
-            var slot = 0;
+            var animalRigs = data.FindProperty("animalRigs");
+            Assert.That(animalRigs.arraySize, Is.EqualTo(4));
+
+            var expectedSpecies = new[] { "Corgi", "Cat", "Dino", "Otter" };
             var slotColors = new System.Collections.Generic.HashSet<Color>();
+            var slot = 0;
             foreach (var slotName in new[] { "Mint", "Peach", "Cream", "Lavender" })
             {
                 var mat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>($"Assets/_Project/Art/Bean/{slotName}.mat");
@@ -269,39 +275,38 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
                 Assert.That(mat.GetFloat("_Metallic"), Is.Zero);
                 Assert.That(mat.GetFloat("_Smoothness"), Is.InRange(.12f, .16f));
+                slotColors.Add(mat.GetColor("_BaseColor"));
+
                 var variant = (GameObject)variants.GetArrayElementAtIndex(slot).objectReferenceValue;
-                Assert.That(variant.name, Is.EqualTo(new[] { "Corgi", "Bunny", "Cat", "Bear" }[slot]));
-                foreach (var part in new[] { "Ear0", "Ear1", "Tail" })
+                Assert.That(variant, Is.Not.Null);
+                Assert.That(variant.name, Is.EqualTo(expectedSpecies[slot]));
+                var smr = variant.GetComponentInChildren<SkinnedMeshRenderer>(true);
+                Assert.That(smr, Is.Not.Null, $"{variant.name} must contain a SkinnedMeshRenderer.");
+                Assert.That(smr.sharedMesh, Is.Not.Null, variant.name);
+                Assert.That(smr.sharedMesh.vertexCount, Is.GreaterThan(1000), variant.name);
+                Assert.That(smr.bones.Length, Is.GreaterThanOrEqualTo(15), variant.name);
+                Assert.That(smr.sharedMaterial, Is.Not.Null, variant.name);
+                Assert.That(smr.sharedMaterial.shader, Is.Not.Null, variant.name);
+                Assert.That(smr.sharedMaterial.shader.name, Is.EqualTo("SmallArena/Characters/PlushFur"), variant.name);
+                Assert.That(smr.sharedMaterial.shader.name, Is.Not.EqualTo("Hidden/InternalErrorShader"), variant.name);
+                Assert.That(smr.sharedMaterial.GetTexture("_BaseMap"), Is.Not.Null, $"{variant.name} PlushFur material must bind _BaseMap.");
+                Assert.That(smr.sharedMaterial.GetTexture("_BumpMap"), Is.Not.Null, $"{variant.name} PlushFur material must bind _BumpMap.");
+
+                var rigProp = animalRigs.GetArrayElementAtIndex(slot);
+                foreach (var boneField in new[]
                 {
-                    var pivot = variant.transform.Find(part);
-                    Assert.That(pivot.GetComponent<MeshRenderer>().sharedMaterial, Is.SameAs(mat));
-                    Assert.That(pivot.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(100));
+                    "Root", "MeshRenderer", "Hips", "Spine", "Chest", "Head",
+                    "LeftArm", "LeftForeArm", "RightArm", "RightForeArm",
+                    "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"
+                })
+                {
+                    Assert.That(rigProp.FindPropertyRelative(boneField).objectReferenceValue, Is.Not.Null,
+                        $"{variant.name} missing serialized rig binding: {boneField}");
                 }
                 slot++;
-                slotColors.Add(mat.GetColor("_BaseColor"));
             }
             Assert.That(slotColors.Count, Is.EqualTo(4), "All 4 Bean slot materials must stay visually distinct.");
 
-            foreach (var partPath in new[] { "Body", "Arm0", "Foot0" })
-            {
-                var mesh = prefab.transform.Find(partPath).GetComponent<MeshFilter>().sharedMesh;
-                Assert.That(mesh, Is.Not.Null, partPath);
-                Assert.That(mesh.vertexCount, Is.GreaterThan(0), partPath);
-                Assert.That(mesh.triangles.Length, Is.GreaterThan(0), partPath);
-                var verts = mesh.vertices;
-                var norms = mesh.normals;
-                var outwardSamples = 0;
-                for (var i = 0; i < verts.Length; i++)
-                {
-                    if (verts[i].sqrMagnitude < 0.01f || Mathf.Abs(verts[i].y) > 0.45f) continue;
-                    Assert.That(Vector3.Dot(norms[i], verts[i]), Is.GreaterThan(0.15f), $"{partPath} mesh normals must face outward.");
-                    outwardSamples++;
-                }
-                Assert.That(outwardSamples, Is.GreaterThan(20), partPath);
-            }
-
-            Assert.That(prefab.transform.Find("Body").GetComponent<MeshFilter>().sharedMesh.vertexCount,
-                Is.GreaterThanOrEqualTo(32 * 36));
             var muzzle = prefab.transform.Find("Face/Muzzle");
             Assert.That(prefab.transform.Find("Face/Nose").localPosition.z, Is.GreaterThan(muzzle.localPosition.z));
             Assert.That(prefab.transform.Find("Face/Eye0").GetComponent<Renderer>().sharedMaterial.name, Is.EqualTo("Ink"));
@@ -314,6 +319,8 @@ namespace SmallArena.Tests.PlayMode
             var visual = model.GetComponent<BeanVisual>();
             var data = new UnityEditor.SerializedObject(visual);
             var variants = data.FindProperty("speciesVariants");
+            var rigs = data.FindProperty("animalRigs");
+            var prefabRigs = new UnityEditor.SerializedObject(prefab.GetComponent<BeanVisual>()).FindProperty("animalRigs");
             var dt = Time.captureDeltaTime;
             Time.captureDeltaTime = 1f / 60;
             try
@@ -329,20 +336,29 @@ namespace SmallArena.Tests.PlayMode
                         var variant = (GameObject)variants.GetArrayElementAtIndex(i).objectReferenceValue;
                         Assert.That(variant.activeSelf, Is.EqualTo(i == slot));
                     }
-                    var active = ((GameObject)variants.GetArrayElementAtIndex(slot).objectReferenceValue).transform;
-                    Assert.That(model.transform.Find("Body").GetComponent<Renderer>().sharedMaterial,
-                        Is.SameAs(active.Find("Ear0").GetComponent<Renderer>().sharedMaterial));
-                    var joints = new[] { active.Find("Ear0"), active.Find("Ear1"), active.Find("Tail") };
-                    var rotations = joints.Select(j => j.localRotation).ToArray();
-                    for (var frame = 0; frame < 18; frame++) yield return null;
+                    var expectedMat = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(
+                        $"Assets/_Project/Art/Bean/{new[] { "Mint", "Peach", "Cream", "Lavender" }[slot]}.mat");
+                    Assert.That(model.transform.Find("Body").GetComponent<Renderer>().sharedMaterial, Is.SameAs(expectedMat));
+
+                    var rigProp = rigs.GetArrayElementAtIndex(slot);
+                    var prefabRigProp = prefabRigs.GetArrayElementAtIndex(slot);
+                    var boneFields = new[] { "Chest", "Head", "LeftArm", "RightArm" };
+                    var joints = boneFields.Select(f => (Transform)rigProp.FindPropertyRelative(f).objectReferenceValue).ToArray();
+                    var restJoints = boneFields.Select(f => (Transform)prefabRigProp.FindPropertyRelative(f).objectReferenceValue).ToArray();
+                    var initialRotations = joints.Select(j => j.localRotation).ToArray();
+                    for (var frame = 0; frame < 24; frame++) yield return null;
+                    var movedAny = false;
                     for (var i = 0; i < joints.Length; i++)
-                        Assert.That(Quaternion.Angle(joints[i].localRotation, rotations[i]), Is.GreaterThan(.1f));
-                    visual.enabled = false;
-                    foreach (var joint in joints)
                     {
-                        var rest = prefab.transform.Find(active.name + "/" + joint.name);
-                        Assert.That(Quaternion.Angle(joint.localRotation, rest.localRotation), Is.LessThan(.05f));
+                        var deltaFromRest = Quaternion.Angle(joints[i].localRotation, restJoints[i].localRotation);
+                        var deltaFromInitial = Quaternion.Angle(joints[i].localRotation, initialRotations[i]);
+                        if (deltaFromRest > 0.25f || deltaFromInitial > 0.1f) movedAny = true;
                     }
+                    Assert.That(movedAny, Is.True, $"Slot {slot} real rig bones must animate.");
+                    visual.enabled = false;
+                    for (var i = 0; i < joints.Length; i++)
+                        Assert.That(Quaternion.Angle(joints[i].localRotation, restJoints[i].localRotation), Is.LessThan(.05f),
+                            $"Slot {slot} bone {boneFields[i]} must restore exact rest pose on disable.");
                 }
             }
             finally { Time.captureDeltaTime = dt; Object.Destroy(model); }

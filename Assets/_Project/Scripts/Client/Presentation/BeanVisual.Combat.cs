@@ -273,6 +273,7 @@ namespace SmallArena.Client.Presentation
                     RotateArm(limbPoses[0], Quaternion.Euler(-40, 0, -45 * t));
                     RotateArm(limbPoses[1], Quaternion.Euler(-40, 0, 45 * t));
                 }
+                PoseAnimalRigDeath(t);
                 return;
             }
             if(remaining>0)
@@ -299,19 +300,45 @@ namespace SmallArena.Client.Presentation
                 var flinch = Mathf.Sin(progress * Mathf.PI * 2) * (1 - progress) * 1.35f;
                 AddTilt(-12 * flinch, 8 * flinch);
                 transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1 + .06f * flinch, 1 - .08f * flinch, 1));
-                if (!WeaponVisible && !GunVisible && (broom == null || !broom.activeSelf))
+                var holdingWeapon = WeaponVisible || GunVisible || (broom != null && broom.activeSelf);
+                if (!holdingWeapon)
                     for (var i = 0; i < 2; i++)
                         RotateArm(limbPoses[i], Quaternion.Euler(-35 * flinch, 0, (i == 0 ? -1 : 1) * 25 * flinch));
+                PoseAnimalRigHurt(flinch, holdingWeapon);
             }
         }
         private void ApplyProtectionTint(float amount)
         {
-            if(pulseProperties==null || skin==null)return;
-            foreach(var renderer in skin)
+            if (pulseProperties == null) return;
+            if (skin != null)
             {
-                if(renderer==null || renderer.sharedMaterial==null)continue;
-                var color=Color.Lerp(renderer.sharedMaterial.GetColor("_BaseColor"),new Color(1,.96f,.63f),amount);
-                pulseProperties.SetColor("_BaseColor",color);pulseProperties.SetColor("_Color",color);renderer.SetPropertyBlock(pulseProperties);
+                for (var i = 0; i < skin.Length; i++)
+                {
+                    var renderer = skin[i];
+                    if (renderer == null || renderer.sharedMaterial == null) continue;
+                    var color = Color.Lerp(renderer.sharedMaterial.GetColor("_BaseColor"), new Color(1, .96f, .63f), amount);
+                    pulseProperties.SetColor("_BaseColor", color);
+                    pulseProperties.SetColor("_Color", color);
+                    renderer.SetPropertyBlock(pulseProperties);
+                }
+            }
+            if (rigRuntimes != null)
+            {
+                for (var i = 0; i < rigRuntimes.Length; i++)
+                {
+                    var renderer = rigRuntimes[i].MeshRenderer;
+                    if (renderer == null) continue;
+                    if (amount <= 0.0001f)
+                    {
+                        renderer.SetPropertyBlock(null);
+                    }
+                    else
+                    {
+                        var color = Color.Lerp(Color.white, new Color(1f, .96f, .63f), amount);
+                        pulseProperties.SetColor("_BaseColor", color);
+                        renderer.SetPropertyBlock(pulseProperties);
+                    }
+                }
             }
         }
         private void ResetExpressions()

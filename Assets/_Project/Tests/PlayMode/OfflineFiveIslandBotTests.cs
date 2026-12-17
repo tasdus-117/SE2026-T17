@@ -601,6 +601,103 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OfflineBots_AnimateRigLegsContinuouslyAtHighFramerateWithoutIceSkating()
+        {
+            yield return LoadOfflineMatch(freezeBots: false);
+            ClearObstaclesAround(Vector3.zero, 10f);
+            ParkUnusedBots(1);
+            var yPlayer = (float)ArenaTerrain.Height(0, 5.0) + 1.05f;
+            var yBot = (float)ArenaTerrain.Height(0, -2.5) + 1.05f;
+            Teleport(player, new Vector3(0f, yPlayer, 5.0f));
+            var bot1 = coordinator.Combatants[1];
+            Teleport(bot1.Root, new Vector3(0f, yBot, -2.5f));
+            bot1.BotBrain.ResetMotionForTeleport();
+
+            // Verify all 3 bots bind valid BeanVisual animal rigs and slots.
+            for (var slot = 1; slot <= 3; slot++)
+            {
+                var v = coordinator.Combatants[slot].Root.GetComponentInChildren<BeanVisual>();
+                Assert.That(v, Is.Not.Null, $"Bot {slot} must have BeanVisual.");
+                var so = new UnityEditor.SerializedObject(v);
+                Assert.That(so.FindProperty("animalRigs").arraySize, Is.EqualTo(4));
+            }
+
+            coordinator.AdvanceClockForTesting(10.5);
+            yield return null;
+
+            var visual = bot1.Root.GetComponentInChildren<BeanVisual>();
+            var prefabVisual = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab")
+                .GetComponent<BeanVisual>();
+            var slotIdx = bot1.SlotIndex;
+            var rigProp = new UnityEditor.SerializedObject(visual).FindProperty("animalRigs").GetArrayElementAtIndex(slotIdx);
+            var restRigProp = new UnityEditor.SerializedObject(prefabVisual).FindProperty("animalRigs").GetArrayElementAtIndex(slotIdx);
+            var hips = (Transform)rigProp.FindPropertyRelative("Hips").objectReferenceValue;
+            var leftUpLeg = (Transform)rigProp.FindPropertyRelative("LeftUpLeg").objectReferenceValue;
+            var rightUpLeg = (Transform)rigProp.FindPropertyRelative("RightUpLeg").objectReferenceValue;
+            var restHips = (Transform)restRigProp.FindPropertyRelative("Hips").objectReferenceValue;
+            var restLeftUpLeg = (Transform)restRigProp.FindPropertyRelative("LeftUpLeg").objectReferenceValue;
+            var restRightUpLeg = (Transform)restRigProp.FindPropertyRelative("RightUpLeg").objectReferenceValue;
+
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var walkWeightField = typeof(BeanVisual).GetField("walkWeight", flags);
+            var strideField = typeof(BeanVisual).GetField("stride", flags);
+
+            // Simulate 240 FPS (nearly 5 render frames per 50 Hz FixedUpdate) — the exact high-FPS regime that caused ice-skating.
+            Time.captureDeltaTime = 1f / 240f;
+            var startBotPos = bot1.Root.transform.position;
+            var prevBotPos = startBotPos;
+            var prevStride = (float)strideField.GetValue(visual);
+            var highWalkWeightFrames = 0;
+            var zeroDeltaStrideAdvances = 0;
+            var maxLeftLegAngle = 0f;
+            var maxRightLegAngle = 0f;
+            var minHipsY = float.PositiveInfinity;
+            var maxHipsY = float.NegativeInfinity;
+
+            for (var frame = 0; frame < 180; frame++)
+            {
+                yield return null;
+                var curPos = bot1.Root.transform.position;
+                var posDeltaSqr = (curPos - prevBotPos).sqrMagnitude;
+                prevBotPos = curPos;
+
+                var w = (float)walkWeightField.GetValue(visual);
+                var s = (float)strideField.GetValue(visual);
+                var ds = s >= prevStride ? s - prevStride : (s + Mathf.PI * 2f) - prevStride;
+                prevStride = s;
+
+                if (frame >= 40)
+                {
+                    if (w > 0.5f) highWalkWeightFrames++;
+                    if (posDeltaSqr < 1e-8f && ds > 0.005f) zeroDeltaStrideAdvances++;
+                    maxLeftLegAngle = Mathf.Max(maxLeftLegAngle, Quaternion.Angle(leftUpLeg.localRotation, restLeftUpLeg.localRotation));
+                    maxRightLegAngle = Mathf.Max(maxRightLegAngle, Quaternion.Angle(rightUpLeg.localRotation, restRightUpLeg.localRotation));
+                    minHipsY = Mathf.Min(minHipsY, hips.localPosition.y);
+                    maxHipsY = Mathf.Max(maxHipsY, hips.localPosition.y);
+                }
+            }
+
+            Assert.That(Vector3.Distance(bot1.Root.transform.position, startBotPos), Is.GreaterThan(1.5f),
+                "Bot 1 must actively traverse across the island during the test.");
+            Assert.That(highWalkWeightFrames, Is.GreaterThan(100),
+                "Bot BeanVisual must maintain walkWeight > 0.5 continuously across high-FPS frames without dropping to zero.");
+            Assert.That(zeroDeltaStrideAdvances, Is.GreaterThan(40),
+                "Bot stride must keep advancing smoothly on intermediate render frames between 50 Hz FixedUpdate ticks.");
+            Assert.That(maxLeftLegAngle, Is.GreaterThan(20f), "Bot LeftUpLeg bone must swing visibly instead of skating.");
+            Assert.That(maxRightLegAngle, Is.GreaterThan(20f), "Bot RightUpLeg bone must swing visibly instead of skating.");
+            Assert.That(maxHipsY - minHipsY, Is.GreaterThan(0.005f), "Bot Hips must exhibit vertical step bounce.");
+
+            visual.enabled = false;
+            Assert.That(Vector3.Distance(hips.localPosition, restHips.localPosition), Is.LessThan(0.0005f),
+                "Disabling BeanVisual must restore Hips.localPosition cleanly.");
+            Assert.That(Quaternion.Angle(hips.localRotation, restHips.localRotation), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(leftUpLeg.localRotation, restLeftUpLeg.localRotation), Is.LessThan(0.05f));
+            Assert.That(Quaternion.Angle(rightUpLeg.localRotation, restRightUpLeg.localRotation), Is.LessThan(0.05f));
+            Assert.That(visual.transform.localScale, Is.EqualTo(Vector3.one));
+            Assert.That(Vector3.Angle(visual.transform.up, Vector3.up), Is.LessThan(0.01f));
+        }
+
+        [UnityTest]
         public IEnumerator ReviewRegressions_CameraPitchIsUnmodified_AndAllBotsBindSprintAndCachedParticipants()
         {
             yield return LoadOfflineMatch(freezeBots: true);
