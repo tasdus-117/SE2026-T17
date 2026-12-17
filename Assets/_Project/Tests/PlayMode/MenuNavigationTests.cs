@@ -183,111 +183,97 @@ namespace SmallArena.Tests.PlayMode
             AssertFreshMatch();
         }
 
-        // Preserve the historical CI inventory identity while testing the enabled tutorial.
+        // Historical name retained for the exact CI inventory.
         [UnityTest]
         public IEnumerator MultiplayerOpensConnectionPanel_WhileTutorialRemainsComingSoon()
         {
             yield return LoadMainMenu();
             var controller = Object.FindAnyObjectByType<MainMenuController>();
-            var tutorial = ButtonNamed("TutorialButton");
-            var multiplayer = ButtonNamed("MultiplayerButton");
+            ButtonNamed("MultiplayerButton").onClick.Invoke();
+            Assert.That(controller.GetComponent<LobbyRoomView>().ConnectionVisible, Is.True);
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
+
+            yield return LoadMainMenu();
             var keyboard = InputSystem.AddDevice<Keyboard>();
-            ((InputSystemUIInputModule)EventSystem.current.currentInputModule).AssignDefaultActions();
-            Canvas.ForceUpdateCanvases();
-            var point = RectTransformUtility.WorldToScreenPoint(null, tutorial.transform.position);
-            SetMouse(point, false);
-            yield return null;
-            SetMouse(point, true);
-            yield return null;
-            SetMouse(point, false);
-            yield return null;
-            var view = controller.GetComponent<TutorialView>();
-            Assert.That(view.IsOpen, Is.True);
-            Assert.That(multiplayer.IsInteractable(), Is.False);
-            Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("TutorialTopic_Controls"));
-            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
-            Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
-
-            // Clicking the covered Single Player action must neither load the arena nor start networking.
-            var singlePoint = RectTransformUtility.WorldToScreenPoint(null, ButtonNamed("SinglePlayerButton").transform.position);
-            SetMouse(singlePoint, true);
-            yield return null;
-            SetMouse(singlePoint, false);
-            yield return null;
-            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
-            Assert.That(view.IsOpen, Is.True);
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Tab));
-            yield return null;
-            Assert.That(EventSystem.current.currentSelectedGameObject.transform.IsChildOf(view.transform.Find("TutorialOverlay")), Is.True);
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            yield return null;
-
-            // The covered screen coordinate may hit a topic inside the modal.
-            ButtonNamed("TutorialTopic_Controls").onClick.Invoke();
-
-            var labels = view.GetComponentsInChildren<TMP_Text>();
-            var body = labels.Single(label => label.name == "TutorialBody");
-            var heading = labels.Single(label => label.name == "TutorialHeading");
-            Assert.That(heading.text, Is.EqualTo("Controls"));
-            Assert.That(body.text, Does.Contain("Settings > Keybind"));
-
-            var topics = new[]
-            {
-                ("FiveIslands", "Five Islands", "Fish Gun Island"),
-                ("SinglePlayer", "Single Player", "three bots"),
-                ("Lan", "Multiplayer: LAN", "LAN Rooms"),
-                ("Online", "Multiplayer: Online", "six-character room code"),
-                ("DirectConnect", "Direct Connect", "7777")
-            };
-            foreach (var (button, title, copy) in topics)
-            {
-                ButtonNamed("TutorialTopic_" + button).onClick.Invoke();
-                Assert.That(heading.text, Is.EqualTo(title));
-                Assert.That(body.text, Does.Contain(copy));
-            }
-
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
-            yield return null;
-            Assert.That(view.IsOpen, Is.False);
-            Assert.That(multiplayer.IsInteractable(), Is.True);
-            Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(tutorial.gameObject));
-
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            yield return null;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Enter));
-            yield return null;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            yield return null;
-            Assert.That(view.IsOpen, Is.True, "Keyboard submit must reopen the tutorial from restored menu focus.");
-            Assert.That(heading.text, Is.EqualTo("Controls"));
-            ButtonNamed("TutorialClose").onClick.Invoke();
-            Assert.That(view.IsOpen, Is.False);
-            Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(tutorial.gameObject));
-
             var bindings = ClientKeybindService.Shared;
             var jump = ClientKeybindService.Entries.Single(entry => entry.Id == "jump");
             var oldPath = bindings.GetEffectivePath(jump);
-            var hadPreference = PlayerPrefs.HasKey("SmallArena.UI.Keybinds");
-            var savedPreference = PlayerPrefs.GetString("SmallArena.UI.Keybinds");
+            const string prefKey = "SmallArena.UI.Keybinds";
+            var hadPreference = PlayerPrefs.HasKey(prefKey);
+            var savedPreference = PlayerPrefs.GetString(prefKey);
             try
             {
                 Assert.That(bindings.TrySetBinding(jump, "<Keyboard>/k", out var error), Is.True, error);
-                tutorial.onClick.Invoke();
-                Assert.That(body.text, Does.Contain("Jump: K."));
-                ButtonNamed("TutorialClose").onClick.Invoke();
+                ButtonNamed("TutorialButton").onClick.Invoke();
+                yield return WaitForScene("Arena_MVP");
+                AssertFreshMatch();
+                Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
+                var coach = Object.FindAnyObjectByType<TutorialView>();
+                Assert.That(coach, Is.Not.Null);
+                var prompt = coach.GetComponentInChildren<TMP_Text>(true);
+                Assert.That(prompt, Is.Not.Null);
+                Assert.That(prompt.text, Does.Contain("Get ready"));
+                Assert.That(coach.GetComponentInChildren<GraphicRaycaster>(true), Is.Null);
+
+                var match = Object.FindAnyObjectByType<GameManager>().OfflineCoordinator;
+                foreach (var combatant in match.Combatants)
+                    if (combatant.BotBrain != null) combatant.BotBrain.enabled = false;
+                match.AdvanceClockForTesting(10.5);
+                for (var frame = 0; frame < 8; frame++) yield return null;
+                Assert.That(prompt.text, Does.Contain("1/3"));
+
+                var menu = Object.FindAnyObjectByType<InGameMenuController>();
+                menu.OpenMenu();
+                yield return null;
+                Assert.That(prompt.gameObject.activeInHierarchy, Is.False);
+                menu.Resume();
+                yield return null;
+                yield return null;
+                Assert.That(prompt.gameObject.activeInHierarchy, Is.True);
+
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+                for (var frame = 0; frame < 30 && !prompt.text.Contains("2/3"); frame++) yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(prompt.text, Does.Contain("2/3").And.Contain(bindings.GetDisplayString(jump)));
+
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.K));
+                for (var frame = 0; frame < 30 && !prompt.text.Contains("3/3"); frame++) yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(prompt.text, Does.Contain("3/3"));
+
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.J));
+                for (var frame = 0; frame < 30 && !prompt.text.Contains("Tutorial complete"); frame++) yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(prompt.text, Does.Contain("Tutorial complete"));
+
+                FinishAllStages(match);
+                yield return null;
+                Assert.That(prompt.gameObject.activeInHierarchy, Is.False);
+                var scene = SceneManager.GetActiveScene();
+                Object.FindAnyObjectByType<MatchResultHudView>().ReturnButton.onClick.Invoke();
+                yield return WaitForReload(scene);
+                Assert.That(coach == null, Is.True);
+                Assert.That(Object.FindAnyObjectByType<TutorialView>().GetComponentInChildren<TMP_Text>(true).text,
+                    Does.Contain("Get ready"));
+
+                Object.FindAnyObjectByType<InGameMenuController>().LeaveMatch();
+                yield return WaitForScene("MainMenu");
+                ButtonNamed("SinglePlayerButton").onClick.Invoke();
+                yield return WaitForScene("Arena_MVP");
+                AssertFreshMatch();
+                Assert.That(Object.FindAnyObjectByType<TutorialView>(), Is.Null);
             }
             finally
             {
                 Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
-                if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
-                else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
+                if (hadPreference) PlayerPrefs.SetString(prefKey, savedPreference);
+                else PlayerPrefs.DeleteKey(prefKey);
                 PlayerPrefs.Save();
                 bindings.Dispose();
             }
-            yield return null;
-            multiplayer.onClick.Invoke();
-            Assert.That(controller.GetComponent<LobbyRoomView>().ConnectionVisible, Is.True);
-            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
         }
 
         [UnityTest]

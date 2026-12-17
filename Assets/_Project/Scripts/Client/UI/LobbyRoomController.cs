@@ -83,7 +83,6 @@ namespace SmallArena.Client.UI
         }
         private void HandleMenuKeys()
         {
-            if (mainMenu != null && mainMenu.IsTutorialOpen) return;
             if (ClientAccountRuntime.Instance != null && ClientAccountRuntime.Instance.GateVisible) return;
             if (ConfirmDialogView.IsAnyOpen || ConfirmDialogView.WasDismissedThisFrame) return;
             var keyboard = Keyboard.current;

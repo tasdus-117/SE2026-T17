@@ -1,180 +1,197 @@
-using System;
 using System.Linq;
 using SmallArena.Domain;
+using SmallArena.Input;
+using SmallArena.Protocol;
+using SmallArena.Networking;
 using TMPro;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
+    /// <summary>Non-interactive coaching for the local player in a Tutorial-launched offline match.</summary>
     [DisallowMultipleComponent]
     public sealed class TutorialView : MonoBehaviour
     {
-        private enum Topic { Controls, FiveIslands, SinglePlayer, Lan, Online, DirectConnect }
+        private enum Step { Move, Jump, Attack, Complete }
 
-        private static readonly string[] Topics =
+        private IMatchHudState match;
+        private PlayerController player;
+        private PlayerInputHandler input;
+        private CharacterController motor;
+        private ICombatPresentationSource combat;
+        private InGameMenuController menu;
+        private GameObject card;
+        private TMP_Text prompt;
+        private ClientKeybindService bindings;
+        private Step step;
+        private double completionUntil;
+        private bool showingPreparation;
+        private bool showingRespawn;
+        private bool showingSlipper;
+
+        private void OnEnable()
         {
-            "Controls", "Five Islands", "Single Player", "Multiplayer: LAN", "Multiplayer: Online", "Direct Connect"
-        };
-
-        private Image overlay;
-        private TMP_Text heading;
-        private TMP_Text body;
-        private readonly Button[] topicButtons = new Button[Topics.Length];
-        public bool IsOpen => overlay != null && overlay.gameObject.activeInHierarchy;
-
-        public void Show(TMP_FontAsset font)
-        {
-            if (IsOpen) return;
-            if (overlay == null) Build(font);
-            Select(Topic.Controls);
-            overlay.transform.SetAsLastSibling();
-            overlay.gameObject.SetActive(true);
+            MatchHudRegistry.OfflineChanged += BindMatch;
+            BindMatch();
         }
 
-        private void Close()
+        private void BindMatch()
         {
-            if (overlay != null) overlay.gameObject.SetActive(false);
+            UnbindMatch();
+            var state = MatchHudRegistry.OfflineState;
+            if (state == null || !state.IsLocalBound) return;
+
+            // PlayerController is on the local offline actor; the bots use their own movement driver.
+            player = FindAnyObjectByType<PlayerController>();
+            if (player == null || player.gameObject.scene != gameObject.scene) return;
+            motor = player.GetComponent<CharacterController>();
+            combat = player.GetComponent<ICombatPresentationSource>();
+            input = player.GetComponent<PlayerInputHandler>();
+            if (motor == null || combat == null || input == null) return;
+
+            match = state;
+            menu = FindAnyObjectByType<InGameMenuController>();
+            if (card == null) BuildHud();
+            bindings = ClientKeybindService.Shared;
+            bindings.Changed += RefreshPrompt;
+            player.OfflineJumped += OnJumped;
+            combat.AttackExecuted += OnAttack;
+            showingPreparation = match.Phase == MatchLifecyclePhase.Countdown;
+            RefreshPrompt();
         }
 
-        private void Update()
+        private void LateUpdate()
         {
-            if (IsOpen && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
-                Close();
-        }
+            if (card == null || match == null) return;
+            var visible = match.Phase != MatchLifecyclePhase.Ended && (menu == null || !menu.IsPaused)
+                && (step != Step.Complete || Time.unscaledTimeAsDouble < completionUntil);
+            if (card.activeSelf != visible) card.SetActive(visible);
+            if (!visible) return;
 
-        private void OnDisable() => Close();
-
-        private void Build(TMP_FontAsset font)
-        {
-            overlay = Add<Image>(transform, "TutorialOverlay", 0f, 0f, 1f, 1f);
-            overlay.gameObject.SetActive(false);
-            overlay.color = new Color(0.05f, 0.08f, 0.13f, 0.78f);
-
-            var card = Add<Image>(overlay.transform, "TutorialCard", 0.08f, 0.09f, 0.92f, 0.91f);
-            PartyUiTheme.StyleCard(card, PartyUiTheme.WarmCream);
-            Label(card.transform, font, "TutorialTitle", "HOW TO PLAY", 42f, 0.04f, 0.04f, 0.72f, 0.14f, bold: true);
-
-            for (var i = 0; i < Topics.Length; i++)
+            var preparing = match.Phase == MatchLifecyclePhase.Countdown;
+            var respawning = match.LocalLifeState == ParticipantLifeState.Respawning;
+            var slipperEquipped = combat.EquippedKind == WeaponKind.Slipper;
+            if (preparing != showingPreparation || respawning != showingRespawn || slipperEquipped != showingSlipper)
             {
-                var topic = (Topic)i;
-                var top = 0.18f + i * 0.115f;
-                topicButtons[i] = MakeButton(card.transform, font, "TutorialTopic_" + topic, Topics[i],
-                    0.04f, top, 0.30f, top + 0.093f, () => Select(topic));
+                showingPreparation = preparing;
+                showingRespawn = respawning;
+                showingSlipper = slipperEquipped;
+                RefreshPrompt();
             }
-            var page = Add<Image>(card.transform, "TutorialPage", 0.33f, 0.18f, 0.96f, 0.85f);
-            PartyUiTheme.StyleCard(page, PartyUiTheme.SurfaceHighlight);
-            heading = Label(page.transform, font, "TutorialHeading", "", 38f, 0.045f, 0.04f, 0.955f, 0.19f, bold: true);
-            body = Label(page.transform, font, "TutorialBody", "", 29f, 0.045f, 0.23f, 0.955f, 0.95f, bold: false);
-            body.alignment = TextAlignmentOptions.TopLeft;
-            body.textWrappingMode = TextWrappingModes.Normal;
-            body.paragraphSpacing = 9f;
 
-            var close = MakeButton(card.transform, font, "TutorialClose", "Close  /  Esc", 0.76f, 0.875f, 0.96f, 0.965f, Close);
-            PartyUiTheme.StyleNeutralButton(close, "Close  /  Esc", 24f);
-            close.GetComponent<SaRoomCard>().UsePartyTheme();
-            overlay.gameObject.AddComponent<ModalFocus>();
+            if (step != Step.Move || !CanProgress) return;
+            var worldMove = input.WorldMoveInput;
+            var direction = new Vector3(worldMove.x, 0f, worldMove.y);
+            if (Vector3.Dot(motor.velocity, direction) > 0.1f)
+                Advance(Step.Jump);
         }
 
-        private void Select(Topic topic)
+        private bool CanProgress => match != null && match.Phase == MatchLifecyclePhase.InProgress
+            && match.LocalLifeState == ParticipantLifeState.Alive && input.CanCollectGameplayInput;
+
+        private void OnJumped()
         {
-            heading.text = Topics[(int)topic];
-            body.text = Instructions(topic);
-            for (var i = 0; i < topicButtons.Length; i++)
-            {
-                var button = topicButtons[i];
-                if (i == (int)topic) PartyUiTheme.StylePrimaryButton(button, Topics[i], 25f);
-                else PartyUiTheme.StyleNeutralButton(button, Topics[i], 25f);
-                button.GetComponent<SaRoomCard>().UsePartyTheme();
-            }
+            if (step == Step.Jump && CanProgress) Advance(Step.Attack);
         }
 
-        private static string Binding(string id)
+        private void OnAttack(AttackExecutedEvent _)
+        {
+            if (step == Step.Attack && CanProgress)
+                Advance(Step.Complete);
+        }
+
+        private void Advance(Step next)
+        {
+            step = next;
+            if (step == Step.Complete) completionUntil = Time.unscaledTimeAsDouble + 6.0;
+            RefreshPrompt();
+        }
+
+        private void RefreshPrompt()
+        {
+            if (step == Step.Complete)
+            {
+                prompt.text = "Tutorial complete! Keep playing, or press Esc and choose Leave Match.";
+                return;
+            }
+            if (showingPreparation || showingRespawn)
+            {
+                prompt.text = showingPreparation ? "Get ready. You can try the controls when the round begins."
+                    : "Wait to respawn, then try this step again.";
+                return;
+            }
+            prompt.text = step switch
+            {
+                Step.Move => $"1/3  Move with {Key("move_up")} / {Key("move_left")} / {Key("move_down")} / {Key("move_right")}. Hold {Key("sprint")} while moving to sprint.",
+                Step.Jump => $"2/3  Press {Key("jump")} to jump. Try it from solid ground.",
+                _ when showingSlipper => $"3/3  Move the mouse to aim. Hold and release {Key("charge")} to throw your slipper.",
+                _ => $"3/3  Move the mouse to aim, then press {Key("attack")} or J to attack."
+            };
+        }
+
+        private string Key(string id)
         {
             var entry = ClientKeybindService.Entries.First(item => item.Id == id);
-            var path = ClientKeybindService.Shared.GetEffectivePath(entry);
-            if (path == "<Mouse>/leftButton") return "Left mouse";
-            if (path == "<Mouse>/rightButton") return "Right mouse";
-            return ClientKeybindService.Shared.GetDisplayString(entry);
+            return bindings.GetDisplayString(entry);
         }
 
-        private static string Instructions(Topic topic)
+        private void BuildHud()
         {
-            switch (topic)
-            {
-                case Topic.Controls:
-                    return $"Move: {Binding("move_up")} / {Binding("move_left")} / {Binding("move_down")} / {Binding("move_right")} (forward / left / back / right). Move the mouse to orbit the camera and aim.\n\n"
-                        + $"Jump: {Binding("jump")}. Hold {Binding("sprint")} while moving to sprint and jump farther. Watch the gaps between islands.\n\n"
-                        + $"Attack or shoot: {Binding("attack")}. Pick up a nearby weapon: {Binding("pickup")}. Throw the weapon you are holding: {Binding("throw")}. Carry one weapon at a time.\n\n"
-                        + "Hold Tab for scores. Esc opens the match menu. F11 toggles fullscreen. Change bindings under Settings > Keybind.";
-                case Topic.FiveIslands:
-                    return $"1. Slap Island: Fight barehanded. Tap {Binding("charge")} three times in rhythm for a double clap. Face hits deal bonus damage.\n\n"
-                        + $"2. Slipper Island: Pick up a slipper and throw it. Hold {Binding("charge")} to charge and release to throw. Aim for the head.\n\n"
-                        + "3. Broom Island: Swing at close range. Get behind opponents for bonus damage.\n\n"
-                        + "4. Fish Gun Island: Aim and shoot. Headshots hit hardest. Throw an empty gun to free your weapon slot.\n\n"
-                        + $"5. Final Island: All weapons are in play. Stages 1-4 last {MatchStageRules.ForStage(0).DurationSeconds / 60:0} min each and the final lasts {MatchStageRules.ForStage(4).DurationSeconds / 60:0} min. Each starts with {MatchStageRules.PrepDurationSeconds:0} seconds of prep.";
-                case Topic.SinglePlayer:
-                    return "Choose Single Player from the main menu to fight three bots locally. You can play as a Guest.\n\n"
-                        + "Play through all five islands. If you run out of HP or fall, you respawn without your weapon. Look for that island's weapon once preparation ends.\n\n"
-                        + "Your score is kills minus deaths. Ties favor more kills, then more damage dealt, then the earlier player slot.\n\n"
-                        + "At the end, choose Play Again to retry, or Leave Match to return to the main menu.";
-                case Topic.Lan:
-                    return "Choose Multiplayer > LAN on the same local network. Guest works here.\n\n"
-                        + "Host: choose Create Room, enter a room name and confirm. Tell friends which room to select.\n\n"
-                        + "Join: select the host's room from LAN Rooms. If it does not appear, use Direct Connect with the host's IP and port.\n\n"
-                        + "Start with 2 to 4 players. Everyone presses Ready, then the Host presses Start Match.";
-                case Topic.Online:
-                    return "Sign in, then choose Multiplayer > Online. The Online room service must be available.\n\n"
-                        + "Create a Public room to list it in the browser, or create a Private room and share its six-character room code with friends.\n\n"
-                        + "Join a Public room from the list or enter a room code with Join by Code.\n\n"
-                        + "Start with 2 to 4 players. Everyone presses Ready, then the Leader presses Start Match. Return to the lobby after the results.";
-                case Topic.DirectConnect:
-                    return "Choose Multiplayer > LAN > Direct Connect. Enter the host's IP address or hostname and the game's port, then press Connect.\n\n"
-                        + "Ask the host for the port they are using. Leaving the port blank uses 7777. Use this when a LAN room does not appear in the browser.\n\n"
-                        + "In the lobby, press Ready. The Host starts when at least two players are present and everyone is Ready.";
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(topic));
-            }
+            var canvasObject = new GameObject("Tutorial HUD", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+            canvasObject.transform.SetParent(transform, false);
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 21;
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0f;
+
+            card = new GameObject("Tutorial card", typeof(RectTransform), typeof(Image));
+            var rect = (RectTransform)card.transform;
+            rect.SetParent(canvas.transform, false);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1);
+            rect.anchoredPosition = new Vector2(32, -146);
+            rect.sizeDelta = new Vector2(470, 104);
+            var image = card.GetComponent<Image>();
+            PartyUiTheme.StyleCard(image);
+            image.raycastTarget = false;
+
+            var text = new GameObject("Tutorial prompt", typeof(RectTransform), typeof(TextMeshProUGUI));
+            var textRect = (RectTransform)text.transform;
+            textRect.SetParent(rect, false);
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
+            textRect.offsetMin = new Vector2(20, 12);
+            textRect.offsetMax = new Vector2(-20, -12);
+            prompt = text.GetComponent<TextMeshProUGUI>();
+            prompt.color = PartyUiTheme.DeepOcean;
+            prompt.alignment = TextAlignmentOptions.Left;
+            prompt.textWrappingMode = TextWrappingModes.Normal;
+            prompt.enableAutoSizing = true;
+            prompt.fontSizeMin = 20;
+            prompt.fontSizeMax = 28;
+            prompt.richText = false;
+            prompt.raycastTarget = false;
         }
 
-        private static Button MakeButton(Transform parent, TMP_FontAsset font, string name, string text,
-            float left, float top, float right, float bottom, Action clicked)
+        private void OnDisable()
         {
-            var image = Add<Image>(parent, name, left, top, right, bottom);
-            var button = image.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            button.gameObject.AddComponent<SaRoomCard>();
-            Label(button.transform, font, name + "Label", text, 25f, 0f, 0f, 1f, 1f, bold: true);
-            button.onClick.AddListener(() => clicked());
-            return button;
+            MatchHudRegistry.OfflineChanged -= BindMatch;
+            UnbindMatch();
         }
 
-        private static TMP_Text Label(Transform parent, TMP_FontAsset font, string name, string text,
-            float size, float left, float top, float right, float bottom, bool bold)
+        private void UnbindMatch()
         {
-            var label = Add<TextMeshProUGUI>(parent, name, left, top, right, bottom);
-            if (font != null) label.font = font;
-            label.text = text;
-            label.fontSize = size;
-            label.enableAutoSizing = true;
-            label.fontSizeMin = 18f;
-            label.fontSizeMax = size;
-            label.fontStyle = bold ? FontStyles.Bold : FontStyles.Normal;
-            label.color = PartyUiTheme.DeepOcean;
-            label.alignment = TextAlignmentOptions.MidlineLeft;
-            label.richText = false;
-            label.raycastTarget = false;
-            return label;
-        }
-
-        private static T Add<T>(Transform parent, string name, float left, float top, float right, float bottom) where T : Component
-        {
-            var child = new GameObject(name, typeof(RectTransform), typeof(T));
-            child.layer = parent.gameObject.layer;
-            child.transform.SetParent(parent, false);
-            SaMenuLayout.Anchor(child.transform, left, top, right, bottom);
-            return child.GetComponent<T>();
+            if (bindings != null) bindings.Changed -= RefreshPrompt;
+            if (player != null) player.OfflineJumped -= OnJumped;
+            if (combat != null) combat.AttackExecuted -= OnAttack;
+            match = null;
+            player = null;
+            combat = null;
+            bindings = null;
+            if (card != null) card.SetActive(false);
         }
     }
 }
