@@ -95,6 +95,9 @@ namespace SmallArena.Client.Presentation
         private long observedLife;
         private string observedSession;
         private GameObject gun = null, muzzleFlash = null;
+#if !UNITY_SERVER
+        private Transform fishGrip;
+#endif
         private Material propMaterial = null;
         private AttackExecutedEvent action;
         private double actionUntil, actionStarted;
@@ -400,10 +403,11 @@ namespace SmallArena.Client.Presentation
                 return;
             }
 
-            PoseFreeArmBones(rig.LeftShoulder, rig.LeftArm, rig.LeftForeArm, rig.LeftHand, -1f, stride, sprint, breathing, equipped);
+            var isThrowPose = CombatPoseActive && action.IsThrow;
+            PoseFreeArmBones(rig.LeftShoulder, rig.LeftArm, rig.LeftForeArm, rig.LeftHand, -1f, stride, sprint, breathing, equipped || isThrowPose);
             PoseFreeArmBones(rig.RightShoulder, rig.RightArm, rig.RightForeArm, rig.RightHand, 1f, Mathf.Repeat(stride + Mathf.PI, Mathf.PI * 2f), sprint, breathing, ranged);
 
-            if (equipped && !ranged)
+            if (isThrowPose || (equipped && !ranged))
             {
                 PoseMeleeWeaponArmBones(rig, kind);
             }
@@ -584,7 +588,7 @@ namespace SmallArena.Client.Presentation
 
             // Aim LeftArm cleanly toward FishGun WeaponSocket; RightArm braces forward as comedic two-hand grip.
             rig.LeftShoulder.ApplyCharacterDeltaEuler(-10f - recoil * 6f, 0f, -4f);
-            rig.LeftArm.ApplyCharacterDeltaEuler(-78f - recoil * 18f, 10f, -10f);
+            rig.LeftArm.ApplyCharacterDeltaEuler(-60f - recoil * 18f, 10f, -10f);
             rig.LeftForeArm.ApplyCharacterDeltaEuler(-18f + recoil * 10f, 0f, 0f);
             rig.LeftHand.Restore();
 
@@ -806,7 +810,7 @@ namespace SmallArena.Client.Presentation
             }
             if (combatSource != null)
             {
-                EnsureWeaponProps();
+                EnsureWeaponGrip();
                 combatSource.AttackExecuted += ObserveAction;
             }
             if (offlineHealth != null) { observedHp = offlineHealth.CurrentHealth; offlineHealth.OnHealthChanged += ObserveHealth; }
@@ -829,7 +833,7 @@ namespace SmallArena.Client.Presentation
             if (combatSource != null)
             {
                 combatSource.AttackExecuted += ObserveAction;
-                EnsureWeaponProps();
+                EnsureWeaponGrip();
             }
             fixedPosition = actor.position;
             fixedVelocity = Vector3.zero;
@@ -850,6 +854,29 @@ namespace SmallArena.Client.Presentation
             action = value; actionStarted = Time.timeAsDouble - age;
             actionUntil = actionStarted + duration;
         }
+
+        private void EnsureWeaponGrip()
+        {
+#if !UNITY_SERVER
+            EnsureWeaponProps();
+            if (fishGrip == null && gun != null) fishGrip = gun.transform.Find("Grip");
+#endif
+        }
+
+        // Menu clones select a species while inactive, before Awake and behaviour removal.
+        public void ApplyStaticSlotVariant(int slotIndex)
+        {
+#if !UNITY_SERVER
+            if (slotMaterials == null || slotIndex < 0 || slotIndex >= slotMaterials.Length) return;
+            if (skin != null)
+                for (var i = 0; i < skin.Length; i++)
+                    if (skin[i] != null) skin[i].sharedMaterial = slotMaterials[slotIndex];
+            if (speciesVariants != null)
+                for (var i = 0; i < speciesVariants.Length; i++)
+                    if (speciesVariants[i] != null) speciesVariants[i].SetActive(i == slotIndex);
+#endif
+        }
+
         private void LateUpdate()
         {
 #if !UNITY_SERVER
@@ -862,18 +889,12 @@ namespace SmallArena.Client.Presentation
             var slot = networked ? health.SlotIndex : slotSource != null ? slotSource.OfflineSlot : offlineSlot;
             if (slot >= 0 && slotMaterials != null && slot < slotMaterials.Length && appliedSlot != slot)
             {
-                // Reassign asset references on this instance, never mutate the shared material.
-                if (skin != null)
-                    for (var i = 0; i < skin.Length; i++)
-                        if (skin[i] != null) skin[i].sharedMaterial = slotMaterials[slot];
                 if (appliedSlot >= 0)
                 {
                     if (speciesPoses != null && appliedSlot < speciesPoses.Length) speciesPoses[appliedSlot].Restore();
                     if (rigRuntimes != null && appliedSlot < rigRuntimes.Length) rigRuntimes[appliedSlot].Restore();
                 }
-                if (speciesVariants != null)
-                    for (var i = 0; i < speciesVariants.Length; i++)
-                        if (speciesVariants[i] != null) speciesVariants[i].SetActive(i == slot);
+                ApplyStaticSlotVariant(slot);
                 appliedSlot = slot;
                 TintSlapHandsForSlot(slot);
             }
@@ -979,7 +1000,7 @@ namespace SmallArena.Client.Presentation
             var pitch = wobblePitch.Step(-change.z * 54, dt, 10);
             var roll = wobbleRoll.Step(change.x * 54, dt, 10);
             // Balance root roll when a real skeleton drives internal Hips/Spine/Chest waddle.
-            var hasActiveRig = TryGetActiveRig(out _);
+            var hasActiveRig = TryGetActiveRig(out var rig);
             var rootWalkRoll = hasActiveRig ? (walkSway + 5 + sprint * 2) * 0.55f : (walkSway + 5 + sprint * 2);
             roll += Mathf.Lerp(breathing * idleSway + glance * 6, cycle * rootWalkRoll, walkWeight);
             pitch += Mathf.Lerp(walkWeight * 3 + sprint * 11, Mathf.Clamp(-velocity.y * 1.8f, -10, 12), airWeight);
@@ -1016,6 +1037,28 @@ namespace SmallArena.Client.Presentation
             UpdateExpressions(alive);
             UpdateSlapHands(slapHandsActive);
             AnimateWeapon(kind);
+#if !UNITY_SERVER
+            // AnimateWeapon sets world aim and recoil. Correct only the grip after the final pose.
+            if (hasActiveRig && rig.LeftHand.Target != null && socketPose.Target != null)
+            {
+                var hand = rig.LeftHand.Target;
+                var socket = socketPose.Target;
+                var offset = Vector3.zero;
+                if (ranged && fishGrip != null)
+                {
+                    // Bend toward the aimed gun without stretching the forearm.
+                    var elbow = rig.LeftForeArm.Target;
+                    if (elbow != null)
+                        elbow.rotation = Quaternion.FromToRotation(hand.position - elbow.position, fishGrip.position - elbow.position) * elbow.rotation;
+                    offset = fishGrip.position - socket.position;
+                }
+                var gripPosition = transform.InverseTransformPoint(hand.position - offset);
+                // Keep the legacy melee proxy's grip aligned with the visible hand.
+                if (buffed && limbPoses.Length > 0)
+                    limbPoses[LeftArm].Target.localPosition += gripPosition - socket.localPosition;
+                socket.localPosition = gripPosition;
+            }
+#endif
         }
         private void SetEyeOpenness(float openness)
         {

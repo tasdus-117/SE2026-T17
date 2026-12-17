@@ -5,6 +5,7 @@ using Mirror;
 using NUnit.Framework;
 using SmallArena.Client.Presentation;
 using SmallArena.Domain;
+using SmallArena.Protocol;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -230,6 +231,84 @@ namespace SmallArena.Tests.PlayMode
             yield return CheckSlotMotionAndReset(prefab);
             yield return CheckSprintJumpAndLanding(prefab);
             yield return CheckWarmLateUpdateAllocations(prefab);
+        }
+
+        [UnityTest]
+        public IEnumerator PlushWeapons_FollowAnimatedLeftHandAcrossSlotsAndKeepAim()
+        {
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
+            var actor = new GameObject("Plush grip");
+            actor.transform.SetPositionAndRotation(new Vector3(3, 1, -5), Quaternion.Euler(0, 57, 0));
+            var source = actor.AddComponent<PresentationCombatSource>();
+            var model = Object.Instantiate(prefab, actor.transform);
+            var data = new UnityEditor.SerializedObject(model.GetComponent<BeanVisual>());
+            var socket = model.transform.Find("WeaponSocket");
+            var fishGrip = socket.Find("Bean gun/Grip");
+            var dt = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                for (var slot = 0; slot < 4; slot++)
+                {
+                    data.FindProperty("offlineSlot").intValue = slot;
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                    var hand = (Transform)data.FindProperty("animalRigs").GetArrayElementAtIndex(slot)
+                        .FindPropertyRelative("LeftHand").objectReferenceValue;
+                    foreach (var kind in new[] { WeaponKind.FishGun, WeaponKind.Broom, WeaponKind.Slipper })
+                    {
+                        source.EquippedKind = kind;
+                        source.EquippedWeapon = kind == WeaponKind.FishGun ? WeaponMode.Ranged : WeaponMode.Melee;
+                        source.CanPresentCombat = false;
+                        yield return null;
+                        source.CanPresentCombat = true;
+                        var grip = kind == WeaponKind.FishGun ? fishGrip : socket;
+                        Assert.That(hand.gameObject.activeInHierarchy, Is.True);
+                        Assert.That(Vector3.Angle(socket.forward, actor.transform.forward), Is.LessThan(.1f));
+                        Assert.That(Vector3.Distance(grip.position, hand.position), Is.LessThan(.001f), $"{slot} {kind} idle");
+                        var start = hand.position;
+                        var maxTravel = 0f;
+                        source.Attack();
+                        for (var frame = 0; frame < 12; frame++)
+                        {
+                            yield return null;
+                            maxTravel = Mathf.Max(maxTravel, Vector3.Distance(hand.position, start));
+                            Assert.That(Vector3.Distance(grip.position, hand.position), Is.LessThan(.001f), $"{slot} {kind} attack");
+                        }
+                        Assert.That(maxTravel, Is.GreaterThan(.005f), $"{slot} {kind}");
+                    }
+                }
+            }
+            finally { Time.captureDeltaTime = dt; Object.Destroy(actor); }
+        }
+
+        [UnityTest]
+        public IEnumerator PlushThrow_RaisesLeftArmAfterWeaponIsReleased()
+        {
+            var actor = new GameObject("Plush throw");
+            var source = actor.AddComponent<PresentationCombatSource>();
+            source.HasEquippedWeapon = false;
+            source.EquippedKind = WeaponKind.Unarmed;
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
+            var visual = Object.Instantiate(prefab, actor.transform).GetComponent<BeanVisual>();
+            var arm = (Transform)new UnityEditor.SerializedObject(visual).FindProperty("animalRigs")
+                .GetArrayElementAtIndex(0).FindPropertyRelative("LeftArm").objectReferenceValue;
+            var dt = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                yield return null;
+                var idle = arm.localRotation;
+                var observe = typeof(BeanVisual).GetMethod("ObserveAction",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                observe.Invoke(visual, new object[] { new AttackExecutedEvent {
+                    Kind = WeaponKind.Slipper, Weapon = WeaponMode.Melee, IsThrow = true, ServerTime = Time.timeAsDouble - .25
+                } });
+                yield return null;
+                Assert.That(visual.CombatPoseActive, Is.True);
+                Assert.That(visual.WeaponVisible, Is.False);
+                Assert.That(Quaternion.Angle(arm.localRotation, idle), Is.GreaterThan(90f));
+            }
+            finally { Time.captureDeltaTime = dt; Object.Destroy(actor); }
         }
 
         private static void AssertPlushHierarchy(GameObject prefab)
