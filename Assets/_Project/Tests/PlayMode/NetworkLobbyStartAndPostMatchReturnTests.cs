@@ -21,7 +21,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator LanHostAndJoiner_ReplicateConfiguredDisplayNamesWithoutAccountIdentity()
         {
-            OpenPanel(); manager.ClientDisplayName = () => "LAN Hero";
+            OpenLanPanel(); manager.ClientDisplayName = () => "LAN Hero";
             view.HostButton.onClick.Invoke();
             Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);

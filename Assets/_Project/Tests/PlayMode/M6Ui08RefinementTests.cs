@@ -120,7 +120,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(port.Refreshes, Is.EqualTo(1), "Entering Hub must auto-refresh Online rooms exactly once.");
             Assert.That(hubView.RowCount, Is.EqualTo(1));
 
-            // 2. Manual switch to LAN and back to ONLINE works cleanly.
+            // 2. Idempotent SelectOnline() never triggers duplicate refresh; manual LAN <-> ONLINE switch works cleanly.
+            hub.SelectOnline();
+            hubView.OnlineButton.onClick.Invoke();
+            Assert.That(port.Refreshes, Is.EqualTo(1), "Repeated SelectOnline while already Online must not duplicate refreshes.");
             hubView.LanButton.onClick.Invoke();
             yield return null;
             Assert.That(port.DirectoryMode, Is.EqualTo(RoomSessionMode.Lan));
@@ -175,14 +178,30 @@ namespace SmallArena.Tests.PlayMode
             hubView.HostRoom.PrivateButton.onClick.Invoke();
             Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("xuanviet's room"));
 
-            // Custom user edit is never overwritten when reopening.
+            // Custom user edit is never overwritten when reopening for the same identity.
             hubView.HostRoom.RoomName.text = "Friday Night Beans";
             hubView.HostRoom.Cancel.onClick.Invoke();
             hubView.HostButton.onClick.Invoke();
             Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("Friday Night Beans"));
 
-            // Clearing and reopening restores player-based default; Guest falls back cleanly.
-            hubView.HostRoom.RoomName.text = "";
+            // Identity change resets custom edit to the new player's default room name (R01-04).
+            hubView.HostRoom.Cancel.onClick.Invoke();
+            runtime.Store.SetAuthenticatedSession(new AuthenticatedUserSession(
+                new string('v', 43), "alice", "alice", new string('b', 43), new string('s', 43),
+                now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+            yield return null;
+            hubView.HostButton.onClick.Invoke();
+            Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("alice's room"));
+
+            // Submitting a creation resets custom edit for the next fresh creation flow.
+            hubView.HostRoom.RoomName.text = "One-Off Party";
+            hubView.HostRoom.Create.onClick.Invoke();
+            Assert.That(port.CreatedName, Is.EqualTo("One-Off Party"));
+            hubView.HostRoom.Cancel.onClick.Invoke();
+            hubView.HostButton.onClick.Invoke();
+            Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("alice's room"));
+
+            // Guest falls back cleanly to Guest's room.
             hubView.HostRoom.Cancel.onClick.Invoke();
             runtime.Store.EnterGuestMode();
             hub.SelectLan();
@@ -248,33 +267,72 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(perf.PingVisible, Is.False, "Ping must stay hidden in Singleplayer.");
             Assert.That(perf.FpsText, Does.EndWith("FPS"));
 
-            // Verify real Game View layout across all 6 target resolutions on graphical runs.
-            if (ClientAccountRuntime.CanCreateAccountView)
+            // Re-enable resets cached FPS/Ping cleanly (R01-03).
+            perf.enabled = false;
+            yield return null;
+            perf.enabled = true;
+            yield return null;
+            Assert.That(perf.FpsVisible, Is.True);
+            Assert.That(perf.FpsText, Does.EndWith("FPS"));
+
+            // Start an actual Mirror multiplayer host session to verify all 4 visibility combos & 6 resolutions (R01-01).
+            var netObj = new GameObject("M6Ui08NetHost");
+            var loopback = netObj.AddComponent<M1LoopbackTransport>();
+            var netMgr = netObj.AddComponent<NetworkManager>();
+            netMgr.transport = Transport.active = loopback;
+            netMgr.autoCreatePlayer = false;
+            netMgr.StartHost();
+            yield return null;
+            try
             {
-                var canvas = menuView.GetComponentInParent<Canvas>().rootCanvas;
-                var resolutions = new[]
+                Assert.That(NetworkClient.active && NetworkClient.isConnected, Is.True);
+                var combos = new[] { (false, false), (true, false), (false, true), (true, true) };
+                foreach (var (fpsOn, pingOn) in combos)
                 {
-                    new Vector2Int(1920, 1080),
-                    new Vector2Int(1600, 900),
-                    new Vector2Int(1280, 720),
-                    new Vector2Int(1366, 768),
-                    new Vector2Int(2560, 1440),
-                    new Vector2Int(3440, 1440),
-                };
-                foreach (var res in resolutions)
+                    ClientSettingsService.Shared.SetToggle(ClientToggle.ShowFps, fpsOn);
+                    ClientSettingsService.Shared.SetToggle(ClientToggle.ShowPing, pingOn);
+                    yield return null;
+                    Assert.That(perf.FpsVisible, Is.EqualTo(fpsOn), $"FPS combo ({fpsOn},{pingOn})");
+                    Assert.That(perf.PingVisible, Is.EqualTo(pingOn), $"Ping combo ({fpsOn},{pingOn})");
+                    if (pingOn) Assert.That(perf.PingText, Does.EndWith("ms"));
+                }
+
+                // Verify real Game View layout across all 6 target resolutions with BOTH FPS & Ping active on graphical runs.
+                if (ClientAccountRuntime.CanCreateAccountView)
                 {
-                    using (new GameViewResolutionScope(res.x, res.y))
+                    var canvas = menuView.GetComponentInParent<Canvas>().rootCanvas;
+                    var resolutions = new[]
                     {
-                        yield return GameViewResolutionScope.Ready(res.x, res.y);
-                        GameViewResolutionScope.AssertCanvas(canvas, res.x, res.y);
-                        var menuCorners = new Vector3[4];
-                        ((RectTransform)menuView.OpenButton.transform).GetWorldCorners(menuCorners);
-                        var fpsCorners = new Vector3[4];
-                        perf.FpsPillRect.GetWorldCorners(fpsCorners);
-                        Assert.That(fpsCorners[2].x, Is.LessThanOrEqualTo(menuCorners[0].x + 1f), $"FPS pill must stay left of MATCH MENU at {res.x}x{res.y}");
-                        Assert.That(fpsCorners[0].x, Is.GreaterThanOrEqualTo(0f), $"FPS pill must stay on-screen at {res.x}x{res.y}");
+                        new Vector2Int(1920, 1080),
+                        new Vector2Int(1600, 900),
+                        new Vector2Int(1280, 720),
+                        new Vector2Int(1366, 768),
+                        new Vector2Int(2560, 1440),
+                        new Vector2Int(3440, 1440),
+                    };
+                    foreach (var res in resolutions)
+                    {
+                        using (new GameViewResolutionScope(res.x, res.y))
+                        {
+                            yield return GameViewResolutionScope.Ready(res.x, res.y);
+                            GameViewResolutionScope.AssertCanvas(canvas, res.x, res.y);
+                            var menuCorners = new Vector3[4];
+                            ((RectTransform)menuView.OpenButton.transform).GetWorldCorners(menuCorners);
+                            var pingCorners = new Vector3[4];
+                            perf.PingPillRect.GetWorldCorners(pingCorners);
+                            var fpsCorners = new Vector3[4];
+                            perf.FpsPillRect.GetWorldCorners(fpsCorners);
+                            Assert.That(pingCorners[2].x, Is.LessThanOrEqualTo(menuCorners[0].x + 1f), $"Ping pill must stay left of MATCH MENU at {res.x}x{res.y}");
+                            Assert.That(fpsCorners[2].x, Is.LessThanOrEqualTo(pingCorners[0].x + 1f), $"FPS pill must stay left of Ping pill at {res.x}x{res.y}");
+                            Assert.That(fpsCorners[0].x, Is.GreaterThanOrEqualTo(0f), $"FPS pill must stay on-screen at {res.x}x{res.y}");
+                        }
                     }
                 }
+            }
+            finally
+            {
+                if (netMgr != null) netMgr.StopHost();
+                if (netObj != null) Object.Destroy(netObj);
             }
         }
 
@@ -284,8 +342,10 @@ namespace SmallArena.Tests.PlayMode
             var camObj = new GameObject("AimTestCamera", typeof(Camera));
             var cam = camObj.GetComponent<Camera>();
             cam.fieldOfView = 60f;
+            var orbit = camObj.AddComponent<SmallArena.Client.Presentation.ThirdPersonCameraController>();
             cam.transform.position = new Vector3(0.9f, 2.35f, -4f);
             cam.transform.rotation = Quaternion.Euler(10f, 0f, 0f);
+            Assert.That(orbit, Is.Not.Null);
 
             var ownerObj = new GameObject("AimOwner");
             ownerObj.transform.position = new Vector3(0f, 1f, 0f);

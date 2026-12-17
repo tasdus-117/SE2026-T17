@@ -116,7 +116,9 @@ namespace SmallArena.Client.UI
             OnlineMode = online;
             IsPublic = true;
             var resolvedDefault = !string.IsNullOrWhiteSpace(defaultRoomName) ? defaultRoomName.Trim() : currentDefaultName;
+            var identityChanged = !string.Equals(resolvedDefault, currentDefaultName, StringComparison.Ordinal);
             currentDefaultName = resolvedDefault;
+            if (identityChanged) customNameEdited = false;
             if (RoomName != null)
             {
                 if (RoomName.placeholder is TMP_Text ph) ph.text = resolvedDefault;
@@ -211,6 +213,7 @@ namespace SmallArena.Client.UI
                 return;
             }
             if (Status != null) { Status.text = "Creating room..."; Status.color = PartyUiTheme.DeepOcean; }
+            customNameEdited = false;
             CreateRequested?.Invoke(trimmed, OnlineMode ? IsPublic : true);
         }
 

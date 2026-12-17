@@ -65,7 +65,11 @@ namespace SmallArena.Client.UI
             settings.Changed += RefreshVisibilityAndLayout;
             fpsAccumulatedTime = 0f;
             fpsAccumulatedFrames = 0;
+            smoothedFps = 0f;
+            displayedFps = -1;
             pingElapsed = PingUpdateInterval;
+            displayedPingMs = int.MinValue;
+            displayedPingAvailable = false;
             RefreshVisibilityAndLayout();
             UpdateFps(force: true);
             UpdatePing(force: true);
@@ -124,9 +128,9 @@ namespace SmallArena.Client.UI
         private void UpdateFps(bool force)
         {
             var dt = Time.unscaledDeltaTime;
-            if (dt > 0f && dt < 1f)
+            if (dt > 0f)
             {
-                fpsAccumulatedTime += dt;
+                fpsAccumulatedTime += Mathf.Min(dt, 1f);
                 fpsAccumulatedFrames++;
             }
             if (!force && fpsAccumulatedTime < FpsUpdateInterval) return;

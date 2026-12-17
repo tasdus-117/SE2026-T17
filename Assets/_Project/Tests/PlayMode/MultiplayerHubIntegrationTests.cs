@@ -76,7 +76,7 @@ namespace SmallArena.Tests.PlayMode
         {
             var hub=UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
             var screen=hub.GetComponent<MultiplayerHubView>(); var browser=new Browser(); hub.Bind(browser);
-            OpenPanel();
+            OpenLanPanel();
             Assert.That(screen.Visible && view.ConnectionVisible,Is.True);
             Assert.That(NetworkServer.active || NetworkClient.active,Is.False);
             Assert.That(screen.CharacterPreviewSlot.name,Is.EqualTo("CharacterPreviewSlot"));
@@ -144,7 +144,7 @@ namespace SmallArena.Tests.PlayMode
             var screen = hub.GetComponent<MultiplayerHubView>(); var browser = new Browser();
             browser.Rooms.Add(new RoomListingInfo("ABC234", "A", "Host", 1));
             browser.Rooms.Add(new RoomListingInfo("DEF567", "B", "Host", 1));
-            hub.Bind(browser); OpenPanel();
+            hub.Bind(browser); OpenLanPanel();
             Button JoinA() => screen.GetComponentsInChildren<Transform>(true).Single(t => t.name == "Room_ABC234" && t.gameObject.activeInHierarchy).GetComponentInChildren<Button>();
             UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(JoinA().gameObject);
             browser.Rooms[1] = new RoomListingInfo("DEF567", "B", "Host", 2);

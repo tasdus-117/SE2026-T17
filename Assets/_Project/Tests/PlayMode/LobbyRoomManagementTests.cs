@@ -72,14 +72,15 @@ namespace SmallArena.Tests.PlayMode
             while (!condition() && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.That(condition(), Is.True, "Timed out waiting for lobby protocol/scene transition.");
         }
-        protected void OpenPanel()
+        protected void OpenPanel() => Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+        protected void OpenLanPanel()
         {
-            Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+            OpenPanel();
             Object.FindAnyObjectByType<MultiplayerHubController>()?.SelectLan();
         }
         protected IEnumerator Host()
         {
-            OpenPanel();
+            OpenLanPanel();
             view.HostButton.onClick.Invoke();
             Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
@@ -265,7 +266,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator JoinButton_TrimsAddress_AndCancelRestoresMenu()
         {
-            OpenPanel();
+            OpenLanPanel();
             var probe = manager.gameObject.AddComponent<LobbyUnavailableTransport>();
             manager.transport = probe;
             Transport.active = probe;
@@ -281,7 +282,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator FailedJoin_ShowsFriendlyStatus_AndReenablesConnectionButtons()
         {
-            OpenPanel();
+            OpenLanPanel();
             var probe = manager.gameObject.AddComponent<LobbyUnavailableTransport>();
             manager.transport = probe;
             Transport.active = probe;
@@ -316,7 +317,7 @@ namespace SmallArena.Tests.PlayMode
             manager.transport = transport;
             Transport.active = transport;
             view = Object.FindAnyObjectByType<LobbyRoomView>();
-            OpenPanel();
+            OpenLanPanel();
             view.HostButton.onClick.Invoke();
             Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);

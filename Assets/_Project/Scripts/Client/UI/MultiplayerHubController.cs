@@ -88,10 +88,11 @@ namespace SmallArena.Client.UI
         public void PrepareDefaultOnlineMode()
         {
             if (transportConnecting || port == null) return;
+            if (OnlineSelected && port.DirectoryMode == RoomSessionMode.Online) return;
+            if (!port.SelectDirectoryMode(RoomSessionMode.Online)) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            if (port.SelectDirectoryMode(RoomSessionMode.Online))
-                OnlineSelected = true;
+            OnlineSelected = true;
         }
 
         public void Show() { RenderAccount(); if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
@@ -99,18 +100,31 @@ namespace SmallArena.Client.UI
         public void SelectOnline()
         {
             if (transportConnecting) return;
+            if (OnlineSelected && port?.DirectoryMode == RoomSessionMode.Online)
+            {
+                if (view != null && !view.Visible) Show();
+                else if (port?.OnlineConfigured != true) view?.ShowOnlineUnavailable();
+                else if (AuthorizeOnline() && state != null && !state.Visible) Show();
+                return;
+            }
+            if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
             OnlineSelected = true; if (AuthorizeOnline()) Show();
         }
 
         public void SelectLan()
         {
             if (transportConnecting) return;
+            if (!OnlineSelected && port?.DirectoryMode == RoomSessionMode.Lan)
+            {
+                if (view != null && !view.Visible) Show();
+                else if (state != null && !state.Visible) Show();
+                return;
+            }
+            if (port?.SelectDirectoryMode(RoomSessionMode.Lan) != true) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            if (port?.SelectDirectoryMode(RoomSessionMode.Lan) != true) return;
             OnlineSelected = false; view.SetMode(false); Show();
         }
 
