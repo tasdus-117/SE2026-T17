@@ -2,6 +2,7 @@ using System.Threading;
 using SmallArena.Client.Presentation;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace SmallArena.Client.UI
 {
@@ -12,12 +13,18 @@ namespace SmallArena.Client.UI
         private ClientAccountRuntime accountRuntime;
         private MainMenuBackgroundStage backgroundStage;
         private TMP_Text headerIdentity;
+        private Button tutorialButton;
+        private TutorialView tutorial;
+
         private int identityDirty;
         private bool previewAllowed = true;
 
+        internal bool IsTutorialOpen => tutorial != null && tutorial.IsOpen;
+
         private void Awake()
         {
-            SceneNavigation.ShowMenuCursor(); SaMenuLayout.Apply(this);
+            SceneNavigation.ShowMenuCursor();
+            tutorialButton = SaMenuLayout.Apply(this);
             if (GetComponent<CanvasGroup>() == null) gameObject.AddComponent<CanvasGroup>();
             _ = ClientSettingsService.Shared;
             foreach (var label in GetComponentsInChildren<TMP_Text>(true))
@@ -115,7 +122,13 @@ namespace SmallArena.Client.UI
             if (lobbyController != null) lobbyController.ShowConnectionPanel();
         }
 
-        public void OnTutorialClicked() => Debug.Log("Tutorial Coming Soon");
+        public void OnTutorialClicked()
+        {
+            if (!isActiveAndEnabled || tutorialButton == null || !tutorialButton.IsActive() || !tutorialButton.IsInteractable()
+                || GetComponent<SettingsOverlayView>()?.IsVisible == true) return;
+            if (tutorial == null) tutorial = gameObject.AddComponent<TutorialView>();
+            tutorial.Show(tutorialButton.GetComponentInChildren<TMP_Text>()?.font);
+        }
 
         public void OnSettingsClicked()
             => (GetComponent<SettingsOverlayView>() ?? gameObject.AddComponent<SettingsOverlayView>()).Show();

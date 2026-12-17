@@ -15,6 +15,7 @@ namespace SmallArena.Client.UI
         [SerializeField] private ArenaNetworkManager manager = null;
         private LobbyRoomView view;
         private MultiplayerHubController hub;
+        private MainMenuController mainMenu;
         private bool visible;
         private bool wasConnecting;
         private bool openBrowserOnStart;
@@ -23,6 +24,7 @@ namespace SmallArena.Client.UI
         {
             view = GetComponent<LobbyRoomView>();
             hub = GetComponent<MultiplayerHubController>();
+            mainMenu = GetComponent<MainMenuController>();
             if (NetworkManager.singleton is ArenaNetworkManager existing && existing != null
                 && (existing.gameObject.scene.name == "DontDestroyOnLoad" || existing.gameObject.scene == gameObject.scene)) manager = existing;
             ReleaseIdleManager();
@@ -81,6 +83,7 @@ namespace SmallArena.Client.UI
         }
         private void HandleMenuKeys()
         {
+            if (mainMenu != null && mainMenu.IsTutorialOpen) return;
             if (ClientAccountRuntime.Instance != null && ClientAccountRuntime.Instance.GateVisible) return;
             if (ConfirmDialogView.IsAnyOpen || ConfirmDialogView.WasDismissedThisFrame) return;
             var keyboard = Keyboard.current;

@@ -128,11 +128,11 @@ Commit mã, asset + `.meta`, `Packages/`, `ProjectSettings/` và tài liệu. Kh
 - PowerShell cho công cụ kiểm chứng. Domain runner cần .NET SDK/Roslyn: script hiện dùng **SDK 8.0.318, runtime/reference 8.0.21 đi kèm Editor**, qua `-EditorRoot`; không có dự án `dotnet test` riêng để gọi thay script.
 - Scene build order đã đăng ký: **MainMenu 0 → Bootstrap 1 → Arena_MVP 2**. MainMenu là điểm vào thường lệ; Bootstrap trực tiếp là đường debug networking cũ.
 
-### Single Player
+### Tutorial và Single Player
 
-1. Mở `Assets/_Project/Scenes/MainMenu.unity`, nhấn Play → **Single Player**.
-2. Chuột orbit camera; WASD theo camera yaw, Space nhảy grounded; Left/Right Shift + WASD Sprint (speed ×1,6, jump height ×1,35). Giữ LMB attack theo hướng ngang tâm màn hình; E nhặt Slipper/Broom/FishGun, G ném (Sprint throw ×1,5; upward3,5 m/s cho mọi throw). HP 10; profile trong bảng trên. Không có Q/reload/ammo pickup; FishGun rỗng phải ném bỏ trước khi nhặt weapon khác.
-3. Bot chết → Victory; rơi void → Defeat. Dùng Play Again hoặc Main Menu; Escape mở menu/Resume/Leave Match. Tutorial hiện vẫn Coming Soon.
+1. Mở `Assets/_Project/Scenes/MainMenu.unity`, nhấn Play rồi chọn **Tutorial**. Chọn mục bên trái để xem **Controls**, **Five Islands**, **Single Player**, **Multiplayer: LAN**, **Multiplayer: Online** hoặc **Direct Connect**. Bấm **Close** hoặc **Esc** để về menu.
+2. Chọn **Single Player** để chơi với 3 bot qua 5 đảo. Mỗi đảo có 10 giây chuẩn bị. Đảo 1 tát tay, đảo 2 ném dép (giữ rồi nhả chuột phải để tụ lực theo phím mặc định), đảo 3 dùng chổi, đảo 4 dùng súng cá, đảo 5 có cả ba vũ khí.
+3. Thứ hạng dựa trên kills trừ deaths, rồi số kills, sát thương và vị trí slot. Khi có kết quả, dùng **Play Again** hoặc **Leave Match**. Đổi phím tại **Settings → Keybind**.
 
 ### Hai client: Editor + Standalone
 

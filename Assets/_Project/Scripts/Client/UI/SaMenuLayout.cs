@@ -7,11 +7,11 @@ namespace SmallArena.Client.UI
     /// <summary>Authoritative uGUI layout for Concept A (Cinematic Character Showcase) MainMenu using PartyUiTheme.</summary>
     public static class SaMenuLayout
     {
-        public static void Apply(MainMenuController controller)
+        public static Button Apply(MainMenuController controller)
         {
             var root = controller.transform;
             var logout = Find(root, "LogoutButton")?.GetComponent<Button>();
-            if (logout == null) return;
+            if (logout == null) return null;
             var menu = logout.transform.parent;
             var canvas = menu.GetComponent<Image>();
             if (canvas != null) { canvas.color = Color.clear; canvas.raycastTarget = false; }
@@ -113,7 +113,7 @@ namespace SmallArena.Client.UI
                 }
             }
 
-            // 4. Five-button navigation stack: MULTIPLAYER -> SINGLE PLAYER -> TUTORIAL (disabled) -> LOG OUT (+ Settings top-right).
+            // 4. Five-button navigation stack: MULTIPLAYER -> SINGLE PLAYER -> TUTORIAL -> LOG OUT (+ Settings top-right).
             var multi = Find(root, "MultiplayerButton")?.GetComponent<Button>();
             if (multi != null)
             {
@@ -140,7 +140,12 @@ namespace SmallArena.Client.UI
             }
             tutorial.gameObject.SetActive(true);
             Anchor(tutorial.transform, 0.068f, 0.624f, 0.352f, 0.722f);
-            PartyUiTheme.StyleDisabledComingSoonButton(tutorial, "TUTORIAL", "COMING SOON", "Learn how to play", font);
+            tutorial.interactable = true;
+            if (Application.isPlaying && tutorial.onClick.GetPersistentEventCount() == 0)
+                tutorial.onClick.AddListener(controller.OnTutorialClicked);
+            RemoveLegacyChild(tutorial.transform, "ComingSoonBadge");
+            RemoveLegacyChild(tutorial.transform, "TutorialSubtitle");
+            PartyUiTheme.StyleNeutralButton(tutorial, "TUTORIAL", 25f);
 
             logout.gameObject.SetActive(true);
             logout.interactable = true;
@@ -148,10 +153,11 @@ namespace SmallArena.Client.UI
             Anchor(logout.transform, 0.068f, 0.744f, 0.352f, 0.832f);
             PartyUiTheme.StyleNeutralButton(logout, "Log out", 22f);
 
-            // Explicit vertical keyboard/controller navigation skipping disabled TutorialButton.
+            // Keep keyboard/controller navigation in the same order as the menu.
             WireNavigation(multi, up: settings, down: single, right: settings);
-            WireNavigation(single, up: multi, down: logout, right: settings);
-            WireNavigation(logout, up: single, down: settings, right: settings);
+            WireNavigation(single, up: multi, down: tutorial, right: settings);
+            WireNavigation(tutorial, up: single, down: logout, right: settings);
+            WireNavigation(logout, up: tutorial, down: settings, right: settings);
             WireNavigation(settings, up: logout, down: multi, left: multi);
 
             // Ensure card content draws above NavigationCard surface.
@@ -179,6 +185,7 @@ namespace SmallArena.Client.UI
 
             // Ensure top-right Settings button stays above header surface.
             settings.transform.SetAsLastSibling();
+            return tutorial;
         }
 
         private static void WireNavigation(Button button, Selectable up = null, Selectable down = null, Selectable left = null, Selectable right = null)

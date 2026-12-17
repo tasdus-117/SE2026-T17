@@ -48,6 +48,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
         }
 
+        // Preserve the historical CI inventory identity while testing the enabled tutorial.
         [UnityTest]
         public IEnumerator MainMenu_HasFiveNavigationButtons_WithDisabledUnboundTutorialPlaceholder()
         {
@@ -83,28 +84,22 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(settingsRect.anchorMin.x, Is.GreaterThan(0.75f));
             Assert.That(settingsRect.anchorMin.y, Is.GreaterThan(0.85f));
 
-            // Tutorial disabled, excluded from keyboard navigation, unbound, and shows COMING SOON.
-            Assert.That(tutorial.gameObject.activeInHierarchy, Is.True);
-            Assert.That(tutorial.interactable, Is.False);
-            Assert.That(tutorial.navigation.mode, Is.EqualTo(Navigation.Mode.None));
-            Assert.That(tutorial.onClick.GetPersistentEventCount(), Is.Zero);
-            var tutorialTexts = tutorial.GetComponentsInChildren<TMP_Text>(true).Select(t => t.text).ToArray();
-            Assert.That(tutorialTexts.Any(t => t != null && t.IndexOf("TUTORIAL", StringComparison.OrdinalIgnoreCase) >= 0), Is.True);
-            Assert.That(tutorialTexts.Any(t => t != null && t.IndexOf("COMING SOON", StringComparison.OrdinalIgnoreCase) >= 0), Is.True);
-
-            // Clicking Tutorial does not transition scenes or start gameplay.
-            tutorial.onClick.Invoke();
-            yield return null;
-            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
-            Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
+            Assert.That(tutorial.interactable, Is.True);
+            Assert.That(tutorial.navigation.mode, Is.EqualTo(Navigation.Mode.Explicit));
+            Assert.That(tutorial.onClick.GetPersistentEventCount(), Is.EqualTo(1));
+            Assert.That(tutorial.onClick.GetPersistentMethodName(0), Is.EqualTo("OnTutorialClicked"));
+            Assert.That(tutorial.GetComponentsInChildren<TMP_Text>().Select(label => label.text),
+                Is.EquivalentTo(new[] { "TUTORIAL" }));
+            Assert.That(single.navigation.selectOnDown, Is.EqualTo(tutorial));
+            Assert.That(tutorial.navigation.selectOnUp, Is.EqualTo(single));
+            Assert.That(tutorial.navigation.selectOnDown, Is.EqualTo(logout));
+            Assert.That(logout.navigation.selectOnUp, Is.EqualTo(tutorial));
 
             // Existing callbacks remain wired.
             Assert.That(multi.onClick.GetPersistentMethodName(0), Is.EqualTo("OnMultiplayerClicked"));
             Assert.That(single.onClick.GetPersistentMethodName(0), Is.EqualTo("OnSinglePlayerClicked"));
             Assert.That(settings.onClick.GetPersistentMethodName(0), Is.EqualTo("OnSettingsClicked"));
             Assert.That(logout.onClick.GetPersistentMethodName(0), Is.EqualTo("OnLogoutClicked"));
-            Assert.That(single.navigation.selectOnDown, Is.EqualTo(logout), "Keyboard down from SinglePlayer must skip disabled Tutorial.");
-            Assert.That(logout.navigation.selectOnUp, Is.EqualTo(single), "Keyboard up from Logout must skip disabled Tutorial.");
         }
 
         [UnityTest]
@@ -121,7 +116,7 @@ namespace SmallArena.Tests.PlayMode
 
             Assert.That(multi.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
             Assert.That(single.colors.normalColor, Is.EqualTo(PartyUiTheme.MeadowGreen));
-            Assert.That(tutorial.colors.disabledColor, Is.EqualTo(PartyUiTheme.DisabledSurface));
+            Assert.That(tutorial.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
             Assert.That(logout.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
 
             var navCard = controller.transform.Find("MenuCard/NavigationCard")?.GetComponent<UnityEngine.UI.Image>();
@@ -255,6 +250,46 @@ namespace SmallArena.Tests.PlayMode
             var dir = Path.GetFullPath("TestResults/M6MainMenu/screenshots");
             Directory.CreateDirectory(dir);
 
+            // Exercise the actual Settings > Keybind EDIT flow, then restore both runtime and saved preferences.
+            var bindings = ClientKeybindService.Shared;
+            var jump = ClientKeybindService.Entries.Single(entry => entry.Id == "jump");
+            var oldPath = bindings.GetEffectivePath(jump);
+            var hadPreference = PlayerPrefs.HasKey("SmallArena.UI.Keybinds");
+            var savedPreference = PlayerPrefs.GetString("SmallArena.UI.Keybinds");
+            var keyboard = UnityEngine.InputSystem.Keyboard.current;
+            Assert.That(keyboard, Is.Not.Null, "Graphical verification requires a keyboard device.");
+            SettingsOverlayView settingsView = null;
+            try
+            {
+                controller.OnSettingsClicked();
+                settingsView = controller.GetComponent<SettingsOverlayView>();
+                settingsView.SelectTab("Keybind");
+                yield return null;
+                var edit = root.panel != null ? settingsView.Root.Q<UnityEngine.UIElements.Button>("KeybindEdit_jump") : null;
+                Assert.That(edit, Is.Not.Null);
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = edit; edit.SendEvent(submit); }
+                Assert.That(settingsView.IsRebinding, Is.True);
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.K));
+                for (var frame = 0; frame < 30 && settingsView.IsRebinding; frame++) yield return null;
+                Assert.That(bindings.GetEffectivePath(jump), Is.EqualTo("<Keyboard>/k").IgnoreCase);
+                settingsView.Close();
+                controller.OnTutorialClicked();
+                var view = controller.GetComponent<TutorialView>();
+                Assert.That(view.GetComponentsInChildren<TMP_Text>().Single(label => label.name == "TutorialBody").text, Does.Contain("Jump: K."));
+                view.GetComponentsInChildren<UiButton>().Single(button => button.name == "TutorialClose").onClick.Invoke();
+            }
+            finally
+            {
+                if (settingsView != null) settingsView.Close();
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
+                if (hadPreference) PlayerPrefs.SetString("SmallArena.UI.Keybinds", savedPreference);
+                else PlayerPrefs.DeleteKey("SmallArena.UI.Keybinds");
+                PlayerPrefs.Save();
+                bindings.Dispose();
+            }
+            yield return null;
+
             var sizes = new[]
             {
                 (width: 1920, height: 1080, file: "mainmenu_conceptA_1920x1080.png"),
@@ -266,11 +301,23 @@ namespace SmallArena.Tests.PlayMode
             {
                 yield return CaptureMainMenuFrame(stage.StageCamera, canvas, doc.panelSettings, root,
                     entry.width, entry.height, Path.Combine(dir, entry.file));
+
+                controller.OnTutorialClicked();
+                var tutorial = controller.GetComponent<TutorialView>();
+                var topics = tutorial.GetComponentsInChildren<UiButton>().Where(button => button.name.StartsWith("TutorialTopic_")).ToArray();
+                Assert.That(topics.Length, Is.EqualTo(6));
+                foreach (var topic in topics)
+                {
+                    topic.onClick.Invoke();
+                    yield return CaptureMainMenuFrame(stage.StageCamera, canvas, doc.panelSettings, root,
+                        entry.width, entry.height, Path.Combine(dir, topic.name + "_" + entry.width + "x" + entry.height + ".png"), tutorial);
+                }
+                tutorial.GetComponentsInChildren<UiButton>().Single(button => button.name == "TutorialClose").onClick.Invoke();
             }
         }
 
         private static IEnumerator CaptureMainMenuFrame(Camera stageCam, Canvas menuCanvas, PanelSettings profilePanel, VisualElement profileRoot,
-            int width, int height, string outputPath)
+            int width, int height, string outputPath, TutorialView tutorial = null)
         {
             var camRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
             var uiCamRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
@@ -313,10 +360,22 @@ namespace SmallArena.Tests.PlayMode
                 // Assert nameplate remains inside bounds on the right showcase side (never overlapping the left nav card).
                 var plate = profileRoot.Q("CharacterNameplate");
                 Assert.That(plate, Is.Not.Null);
-                Assert.That(plate.worldBound.xMin, Is.GreaterThan(profileRoot.worldBound.center.x * 0.85f),
-                    "Nameplate must stay on the right character showcase side, clear of the left navigation card.");
-                Assert.That(plate.worldBound.xMax, Is.LessThanOrEqualTo(profileRoot.worldBound.xMax + 2f));
-                Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(profileRoot.worldBound.yMax + 2f));
+                if (tutorial == null)
+                {
+                    Assert.That(plate.worldBound.xMin, Is.GreaterThan(profileRoot.worldBound.center.x * 0.85f),
+                        "Nameplate must stay on the right character showcase side, clear of the left navigation card.");
+                    Assert.That(plate.worldBound.xMax, Is.LessThanOrEqualTo(profileRoot.worldBound.xMax + 2f));
+                    Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(profileRoot.worldBound.yMax + 2f));
+                }
+                else
+                {
+                    Assert.That(plate.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                    foreach (var label in tutorial.GetComponentsInChildren<TMP_Text>())
+                    {
+                        label.ForceMeshUpdate();
+                        Assert.That(label.isTextOverflowing, Is.False, label.name + " overflows at " + width + "x" + height);
+                    }
+                }
 
                 stageCam.targetTexture = camRt;
                 stageCam.Render();

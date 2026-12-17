@@ -13,6 +13,7 @@ namespace SmallArena.Client.UI
         private ClientAccountRuntime runtime;
         private RectTransform artwork;
         private CanvasGroup menuGroup;
+        private MainMenuController menuController;
         private GameObject caption;
         private bool captionWasActive;
         private UIDocument document;
@@ -35,6 +36,7 @@ namespace SmallArena.Client.UI
             var captionTransform = artwork.parent != null ? artwork.parent.Find("Caption") : null;
             if (captionTransform != null) { caption = captionTransform.gameObject; captionWasActive = caption.activeSelf; caption.SetActive(false); }
             menuGroup = GetComponent<CanvasGroup>();
+            menuController = GetComponent<MainMenuController>();
             panel = new AccountPanelResources(800, scaleWithScreen: true);
             document = gameObject.AddComponent<UIDocument>(); document.panelSettings = panel.Settings;
             var root = document.rootVisualElement; root.pickingMode = PickingMode.Ignore;
@@ -72,7 +74,7 @@ namespace SmallArena.Client.UI
             if (savedUntil > 0 && Time.realtimeSinceStartupAsDouble >= savedUntil) { savedUntil = 0; feedback.text = ""; feedback.RemoveFromClassList("sa-saved"); }
             if (Interlocked.Exchange(ref changed, 0) != 0) Refresh();
             var visible = artwork != null && artwork.gameObject.activeInHierarchy && !NetworkClient.active && !NetworkServer.active
-                && (menuGroup == null || menuGroup.interactable);
+                && (menuGroup == null || menuGroup.interactable) && (menuController == null || !menuController.IsTutorialOpen);
             plate.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
             if (!visible) { request?.Cancel(); return; }
             var root = document.rootVisualElement;
