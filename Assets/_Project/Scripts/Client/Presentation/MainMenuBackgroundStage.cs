@@ -244,7 +244,9 @@ namespace SmallArena.Client.Presentation
             var bean = Instantiate(prefab, holder.transform);
             bean.name = name;
 
-            if (slots != null && slotIndex < slots.Length && slots[slotIndex] != null)
+            if (bean.TryGetComponent<BeanVisual>(out var visual))
+                visual.ApplyStaticSlotVariant(slotIndex);
+            else if (slots != null && slotIndex < slots.Length && slots[slotIndex] != null)
             {
                 foreach (var r in bean.GetComponentsInChildren<Renderer>(true))
                 {

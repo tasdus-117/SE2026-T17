@@ -178,6 +178,13 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(companion, Is.Not.Null);
             Assert.That(hero.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
             Assert.That(companion.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
+            foreach (var bean in new[] { hero, companion })
+            {
+                var species = bean == hero ? "Corgi" : "Cat";
+                var visible = bean.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.enabled).ToArray();
+                Assert.That(visible, Has.Length.EqualTo(1), bean.name);
+                Assert.That(visible[0].transform.IsChildOf(bean.Find(species)), Is.True, bean.name);
+            }
             Assert.That(hero.GetComponentsInChildren<Renderer>(true).Any(r => r.sharedMaterial == assets.BeanSlotMaterials[0]), Is.True,
                 "Hero Bean must preserve original Mint material.");
             Assert.That(companion.GetComponentsInChildren<Renderer>(true).Any(r => r.sharedMaterial == assets.BeanSlotMaterials[1]), Is.True,

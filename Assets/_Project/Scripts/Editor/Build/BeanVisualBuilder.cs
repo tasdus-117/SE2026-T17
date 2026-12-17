@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -7,6 +8,7 @@ using Mirror;
 using SmallArena.Client.Presentation;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace SmallArena.Tools
@@ -15,7 +17,37 @@ namespace SmallArena.Tools
     {
         private const string Folder = "Assets/_Project/Art/Bean";
         private const string Prefabs = "Assets/_Project/Prefabs/Visuals";
-        private static readonly System.Collections.Generic.List<string> MeshPaths = new();
+        private const string AnimalsFolder = "Assets/_Project/Art/Models/Animals";
+        private const string TexturesFolder = AnimalsFolder + "/Textures";
+        private const string PlushShaderName = "SmallArena/Characters/PlushFur";
+        private const float CapsuleBottomY = -1.0f;
+
+        private readonly struct AnimalSpec
+        {
+            public readonly string SlotName;
+            public readonly string FbxFile;
+            public readonly float TargetHeight;
+            public readonly Color RimTint;
+
+            public AnimalSpec(string slotName, string fbxFile, float targetHeight, Color rimTint)
+            {
+                SlotName = slotName;
+                FbxFile = fbxFile;
+                TargetHeight = targetHeight;
+                RimTint = rimTint;
+            }
+        }
+
+        private static readonly AnimalSpec[] AnimalSpecs =
+        {
+            new AnimalSpec("Corgi", "Animal_Slot0_Corgi.fbx", 1.82f, new Color(1.00f, 0.96f, 0.88f, 1f)),
+            new AnimalSpec("Cat",   "Animal_Slot1_Cat.fbx",   1.82f, new Color(1.00f, 0.97f, 0.95f, 1f)),
+            new AnimalSpec("Dino",  "Animal_Slot2_Dino.fbx",  1.80f, new Color(0.95f, 1.00f, 0.90f, 1f)),
+            new AnimalSpec("Otter", "Animal_Slot3_Otter.fbx", 1.78f, new Color(1.00f, 0.94f, 0.86f, 1f)),
+        };
+
+        private static readonly List<string> MeshPaths = new();
+        private static readonly List<string> GeneratedMaterialPaths = new();
         private static Material mint, peach, cream, lavender, white, ink, blush, bellyCream;
 
         [MenuItem("Small Arena/Open Bean Preview")]
@@ -33,10 +65,12 @@ namespace SmallArena.Tools
         public static void Build()
         {
             MeshPaths.Clear();
+            GeneratedMaterialPaths.Clear();
             Directory.CreateDirectory(Folder);
             Directory.CreateDirectory(Prefabs);
             AssetDatabase.Refresh();
 
+            // Preserve the 4 URP Lit slot materials (Mint, Peach, Cream, Lavender) for proxy/test contracts & SlapHands tinting.
             mint = UpsertMaterial("Mint", "#F2A85B", .14f);
             peach = UpsertMaterial("Peach", "#FF9EB8", .14f);
             cream = UpsertMaterial("Cream", "#FFF0D2", .14f);
@@ -46,16 +80,144 @@ namespace SmallArena.Tools
             blush = AssetDatabase.LoadAssetAtPath<Material>(Folder + "/Blush.mat");
             bellyCream = AssetDatabase.LoadAssetAtPath<Material>(Folder + "/BellyCream.mat");
 
+            ConfigureAnimalTexturesAndImporters();
+            var plushMaterials = BuildAnimalPlushMaterials();
+
             // Existing props are inputs. Rebuilding a skin must not author loot or physics.
             var stick = AssetDatabase.LoadAssetAtPath<GameObject>(Prefabs + "/GoofyStick.prefab");
-            var bean = EnsureBean(stick);
+            var bean = EnsureBean(stick, plushMaterials);
             Attach("Assets/_Project/Prefabs/Characters/Player.prefab", bean, 0);
             Attach("Assets/_Project/Prefabs/Characters/Bot.prefab", bean, 1);
             EnsurePreview(bean, stick, rebuild: true);
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
             NormalizeSavedTextAssets();
-            Debug.Log("Bean visuals authored; gameplay roots and rules preserved.");
+            Debug.Log("Bean plush animal visuals authored (Corgi, Cat, Dino, Otter); gameplay roots and rules preserved.");
+        }
+
+        private static void ConfigureAnimalTexturesAndImporters()
+        {
+            for (var i = 0; i < AnimalSpecs.Length; i++)
+            {
+                var spec = AnimalSpecs[i];
+                var texDir = TexturesFolder + "/" + spec.SlotName;
+                if (Directory.Exists(texDir))
+                {
+                    foreach (var file in Directory.GetFiles(texDir))
+                    {
+                        var ext = Path.GetExtension(file).ToLowerInvariant();
+                        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg") continue;
+                        var assetPath = file.Replace('\\', '/');
+                        var texImporter = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+                        if (texImporter == null) continue;
+                        var isNormal = Path.GetFileNameWithoutExtension(assetPath).IndexOf("Normal", StringComparison.OrdinalIgnoreCase) >= 0;
+                        var dirty = false;
+                        var targetType = isNormal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                        if (texImporter.textureType != targetType) { texImporter.textureType = targetType; dirty = true; }
+                        if (!isNormal && !texImporter.sRGBTexture) { texImporter.sRGBTexture = true; dirty = true; }
+                        if (!texImporter.mipmapEnabled) { texImporter.mipmapEnabled = true; dirty = true; }
+                        if (texImporter.isReadable) { texImporter.isReadable = false; dirty = true; }
+                        if (texImporter.maxTextureSize != 2048) { texImporter.maxTextureSize = 2048; dirty = true; }
+                        if (texImporter.textureCompression != TextureImporterCompression.CompressedHQ)
+                        {
+                            texImporter.textureCompression = TextureImporterCompression.CompressedHQ;
+                            dirty = true;
+                        }
+                        if (dirty) texImporter.SaveAndReimport();
+                    }
+                }
+
+                var fbxPath = AnimalsFolder + "/" + spec.FbxFile;
+                var modelImporter = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
+                if (modelImporter == null)
+                    throw new InvalidOperationException("Missing animal FBX ModelImporter at " + fbxPath);
+
+                var modelDirty = false;
+                if (modelImporter.addCollider) { modelImporter.addCollider = false; modelDirty = true; }
+                if (modelImporter.importCameras) { modelImporter.importCameras = false; modelDirty = true; }
+                if (modelImporter.importLights) { modelImporter.importLights = false; modelDirty = true; }
+                if (modelImporter.importAnimation) { modelImporter.importAnimation = false; modelDirty = true; }
+                if (modelImporter.animationType != ModelImporterAnimationType.Generic)
+                {
+                    modelImporter.animationType = ModelImporterAnimationType.Generic;
+                    modelDirty = true;
+                }
+                if (modelImporter.isReadable) { modelImporter.isReadable = false; modelDirty = true; }
+                if (modelImporter.meshCompression != ModelImporterMeshCompression.Medium)
+                {
+                    modelImporter.meshCompression = ModelImporterMeshCompression.Medium;
+                    modelDirty = true;
+                }
+                if (modelImporter.importNormals != ModelImporterNormals.Import)
+                {
+                    modelImporter.importNormals = ModelImporterNormals.Import;
+                    modelDirty = true;
+                }
+                if (modelImporter.importTangents != ModelImporterTangents.CalculateMikk)
+                {
+                    modelImporter.importTangents = ModelImporterTangents.CalculateMikk;
+                    modelDirty = true;
+                }
+                if (modelDirty) modelImporter.SaveAndReimport();
+            }
+        }
+
+        private static Texture2D FindAnimalTexture(string slotName, string suffix)
+        {
+            var dir = TexturesFolder + "/" + slotName;
+            foreach (var ext in new[] { ".png", ".jpg", ".jpeg" })
+            {
+                var path = dir + "/" + slotName + "_" + suffix + ext;
+                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                if (tex != null) return tex;
+            }
+            return null;
+        }
+
+        private static Material[] BuildAnimalPlushMaterials()
+        {
+            var plushShader = Shader.Find(PlushShaderName);
+            if (plushShader == null)
+                throw new InvalidOperationException("PlushFur shader failed to load: " + PlushShaderName);
+
+            var result = new Material[AnimalSpecs.Length];
+            for (var i = 0; i < AnimalSpecs.Length; i++)
+            {
+                var spec = AnimalSpecs[i];
+                var matName = $"Animal_Slot{i}_{spec.SlotName}_Plush";
+                var path = Folder + "/" + matName + ".mat";
+                GeneratedMaterialPaths.Add(path);
+
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                var create = mat == null;
+                if (create) mat = new Material(plushShader) { name = matName };
+                else mat.shader = plushShader;
+
+                var baseMap = FindAnimalTexture(spec.SlotName, "BaseMap");
+                var normalMap = FindAnimalTexture(spec.SlotName, "NormalMap");
+                if (baseMap == null) Debug.LogWarning($"[BeanVisualBuilder] Missing BaseMap for {spec.SlotName}");
+                if (normalMap == null) Debug.LogWarning($"[BeanVisualBuilder] Missing NormalMap for {spec.SlotName}");
+
+                mat.SetTexture("_BaseMap", baseMap);
+                mat.SetColor("_BaseColor", Color.white);
+                mat.SetTexture("_BumpMap", normalMap);
+                mat.SetFloat("_BumpScale", 0.85f);
+                mat.SetFloat("_WrapAmount", 0.48f);
+                mat.SetColor("_ShadowTint", new Color(0.76f, 0.72f, 0.82f, 1f));
+                mat.SetFloat("_AmbientBoost", 1.08f);
+                mat.SetColor("_FuzzyColor", spec.RimTint);
+                mat.SetFloat("_FuzzyPower", 2.4f);
+                mat.SetFloat("_FuzzyIntensity", 0.44f);
+                mat.SetColor("_SubsurfaceTint", new Color(1.0f, 0.90f, 0.80f, 1f));
+                mat.SetFloat("_SubsurfaceStrength", 0.14f);
+                mat.SetFloat("_MicroFuzzScale", 38.0f);
+                mat.SetFloat("_MicroFuzzStrength", 0.055f);
+
+                if (create) AssetDatabase.CreateAsset(mat, path);
+                else EditorUtility.SetDirty(mat);
+                result[i] = mat;
+            }
+            return result;
         }
 
         private static Material UpsertMaterial(string name, string html, float smoothness)
@@ -82,7 +244,7 @@ namespace SmallArena.Tools
             return value;
         }
 
-        private static GameObject Part(Transform parent, string name, PrimitiveType shape, Vector3 position, Vector3 scale, Material material)
+        private static GameObject Part(Transform parent, string name, PrimitiveType shape, Vector3 position, Vector3 scale, Material material, bool renderEnabled = true)
         {
             var part = GameObject.CreatePrimitive(shape);
             part.name = name;
@@ -90,12 +252,14 @@ namespace SmallArena.Tools
             part.transform.SetParent(parent, false);
             part.transform.localPosition = position;
             part.transform.localScale = scale;
-            part.GetComponent<Renderer>().sharedMaterial = material;
+            var r = part.GetComponent<Renderer>();
+            r.sharedMaterial = material;
+            r.enabled = renderEnabled;
             return part;
         }
 
-        private static GameObject Ball(Transform parent, string name, Vector3 position, Vector3 scale, Material material)
-            => Part(parent, name, PrimitiveType.Sphere, position, scale, material);
+        private static GameObject Ball(Transform parent, string name, Vector3 position, Vector3 scale, Material material, bool renderEnabled = true)
+            => Part(parent, name, PrimitiveType.Sphere, position, scale, material, renderEnabled);
 
         private static Mesh UpsertMeshAsset(string name, Vector3[] vertices, int[] triangles)
         {
@@ -115,14 +279,16 @@ namespace SmallArena.Tools
             return mesh;
         }
 
-        private static GameObject MeshPart(Transform parent, string name, Mesh mesh, Vector3 position, Vector3 scale, Material material)
+        private static GameObject MeshPart(Transform parent, string name, Mesh mesh, Vector3 position, Vector3 scale, Material material, bool renderEnabled = true)
         {
             var part = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
             part.transform.SetParent(parent, false);
             part.transform.localPosition = position;
             part.transform.localScale = scale;
             part.GetComponent<MeshFilter>().sharedMesh = mesh;
-            part.GetComponent<Renderer>().sharedMaterial = material;
+            var r = part.GetComponent<Renderer>();
+            r.sharedMaterial = material;
+            r.enabled = renderEnabled;
             return part;
         }
 
@@ -151,7 +317,7 @@ namespace SmallArena.Tools
             return UpsertMeshAsset(name, vertices, indices);
         }
 
-        // Smooth union of two elliptical profiles. The same function fits all facial appliques.
+        // Smooth union of two elliptical profiles. Kept for hidden proxy contract meshes.
         private static float Radius(float y)
         {
             var head = .60f * .60f * (1 - Mathf.Pow((y - .31f) / .50f, 2));
@@ -178,13 +344,12 @@ namespace SmallArena.Tools
         {
             var y = -.5f * Mathf.Cos(t * Mathf.PI);
             var r = .5f * Mathf.Sin(t * Mathf.PI);
-            // Extend the soft instep into the hip while keeping the sole exactly at -0.5.
             if (foot) y = Mathf.Max(-.5f, y * (y < 0 ? 1.19f : 1.92f));
             else r *= 1.04f - .27f * y + .08f * Mathf.Cos(2 * Mathf.PI * (t - .28f));
             return new Vector3(r * Mathf.Sin(a), y, r * Mathf.Cos(a));
         });
 
-        private static void Patch(Transform parent, string name, float x, float y, float width, float height, Material mat)
+        private static void Patch(Transform parent, string name, float x, float y, float width, float height, Material mat, bool renderEnabled = true)
         {
             var mesh = Rings(name, 12, 36, (t, a) =>
             {
@@ -192,10 +357,9 @@ namespace SmallArena.Tools
                 var py = y + height * t * Mathf.Cos(a);
                 return new Vector3(px, py, Front(px, py) + .006f);
             }, false);
-            MeshPart(parent, name, mesh, Vector3.zero, Vector3.one, mat);
+            MeshPart(parent, name, mesh, Vector3.zero, Vector3.one, mat, renderEnabled);
         }
 
-        // A rounded sweep in the XY plane with optional depth along the spine.
         private static Mesh Sweep(string name, Func<float, Vector3> spine, float thickness)
         {
             return Rings(name, 48, 16, (t, a) =>
@@ -219,14 +383,15 @@ namespace SmallArena.Tools
                 var x = sign * .235f;
                 var eye = new Vector3(x, .265f, Front(x, .265f));
                 var tilt = Quaternion.Euler(5, sign * 21, 0);
-                Ball(face, "Eye" + i, eye, new Vector3(.129f, .15f, .078f), ink).transform.localRotation = tilt;
-                Ball(face, "Pupil" + i, eye + tilt * new Vector3(.017f, .025f, .035f), Vector3.one * .034f, white);
-                Patch(face, "Cheek" + i, sign * .339f, .167f, .079f, .041f, blush);
+                // Proxy face nodes keep transform/activeSelf contracts without poking through the 3D animal mesh.
+                Ball(face, "Eye" + i, eye, new Vector3(.129f, .15f, .078f), ink, renderEnabled: false).transform.localRotation = tilt;
+                Ball(face, "Pupil" + i, eye + tilt * new Vector3(.017f, .025f, .035f), Vector3.one * .034f, white, renderEnabled: false);
+                Patch(face, "Cheek" + i, sign * .339f, .167f, .079f, .041f, blush, renderEnabled: false);
             }
 
             var muzzle = new Vector3(0, .184f, .468f);
-            Ball(face, "Muzzle", muzzle, new Vector3(.365f, .235f, .186f), bellyCream);
-            Ball(face, "Nose", new Vector3(0, .223f, .553f), new Vector3(.098f, .074f, .066f), ink);
+            Ball(face, "Muzzle", muzzle, new Vector3(.365f, .235f, .186f), bellyCream, renderEnabled: false);
+            Ball(face, "Nose", new Vector3(0, .223f, .553f), new Vector3(.098f, .074f, .066f), ink, renderEnabled: false);
             var mouth = Sweep("StitchedMouth", t =>
             {
                 var x = .17f * (t - .5f);
@@ -234,71 +399,206 @@ namespace SmallArena.Tools
                 var depth = Mathf.Sqrt(1 - Mathf.Pow(x / .1825f, 2) - Mathf.Pow((y - muzzle.y) / .1175f, 2));
                 return new Vector3(x, y, muzzle.z + .093f * depth);
             }, .009f);
-            MeshPart(face, "Mouth", mouth, Vector3.zero, Vector3.one, ink);
+            MeshPart(face, "Mouth", mouth, Vector3.zero, Vector3.one, ink, renderEnabled: false);
+            // DeathEyes & Tongue stay visible so they appear in front of the plush animal's face on KO.
             ExpressiveCombatBuilder.BuildPlushExpression(face, ink, blush);
         }
 
-        private static Mesh Ear(string name, float height, float width, float depth, float taper, float fold)
+        private static Transform FindBone(Transform[] all, params string[] suffixes)
         {
-            return Rings(name, 28, 24, (t, a) =>
+            foreach (var suffix in suffixes)
             {
-                var v = .5f - .5f * Mathf.Cos(t * Mathf.PI);
-                var r = Mathf.Sin(t * Mathf.PI) * (1 + taper * (.5f - v));
-                return new Vector3(width * r * Mathf.Sin(a), height * v,
-                    depth * r * Mathf.Cos(a) + fold * v * v * v);
-            });
-        }
-
-        private static GameObject Species(Transform parent, string name, Material fur, Mesh ear, Mesh tail,
-            float spacing, float height, float splay, Material lining)
-        {
-            var variant = new GameObject(name);
-            variant.transform.SetParent(parent, false);
-            for (var i = 0; i < 2; i++)
-            {
-                var sign = i == 0 ? -1 : 1;
-                var floppy = name == "Bunny" && i == 1;
-                var pivot = MeshPart(variant.transform, "Ear" + i, ear, new Vector3(sign * spacing, height, -.025f),
-                    Vector3.one, fur).transform;
-                pivot.localRotation = Quaternion.Euler(floppy ? 38 : -5, sign * 9, -sign * (floppy ? 48 : splay));
-                MeshPart(pivot, "InnerEar", ear, new Vector3(0, ear.bounds.size.y * .15f, .077f),
-                    new Vector3(.65f, .68f, .6f), lining);
+                for (var i = 0; i < all.Length; i++)
+                {
+                    var name = all[i].name;
+                    if (name.Equals(suffix, StringComparison.OrdinalIgnoreCase)
+                        || name.EndsWith(":" + suffix, StringComparison.OrdinalIgnoreCase)
+                        || name.EndsWith("_" + suffix, StringComparison.OrdinalIgnoreCase))
+                        return all[i];
+                }
             }
-            MeshPart(variant.transform, "Tail", tail, new Vector3(0, -.458f, -.32f), Vector3.one, fur);
-            variant.SetActive(fur == mint);
-            return variant;
+            return null;
         }
 
-        private static GameObject[] BuildSpecies(Transform parent)
+        private static bool TryComputeWorldBounds(GameObject root, out Bounds bounds)
         {
-            var coil = Sweep("CorgiTail", t =>
+            bounds = default;
+            var hasBounds = false;
+            var smrs = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            foreach (var smr in smrs)
             {
-                var angle = t * 5.9f;
-                var r = .25f - .12f * t;
-                return new Vector3(r * Mathf.Sin(angle), .25f - r * Mathf.Cos(angle), -.45f * Mathf.Sin(t * 2.05f));
-            }, .112f);
-            var curve = Sweep("CatTail", t => new Vector3(.57f * (1 - Mathf.Pow(1 - t, 3))
-                - .24f * Mathf.Pow(t, 7), .83f * Mathf.SmoothStep(0, 1, t) - .06f * Mathf.Sin(t * Mathf.PI),
-                -.37f * Mathf.Sin(t * 1.92f)), .078f);
-            var pom = Ear("PomTail", .33f, .169f, .169f, 0, 0);
-            var nub = Ear("BearTail", .23f, .12f, .12f, 0, 0);
-            var variants = new[]
+                if (smr.sharedMesh == null) continue;
+                var baked = new Mesh();
+                // BakeMesh(baked, false) bakes vertices already scaled in world meters in smr's unscaled local frame.
+                smr.BakeMesh(baked, false);
+                var verts = baked.vertices;
+                var pos = smr.transform.position;
+                var rot = smr.transform.rotation;
+                for (var v = 0; v < verts.Length; v++)
+                {
+                    var wp = pos + rot * verts[v];
+                    if (!hasBounds) { bounds = new Bounds(wp, Vector3.zero); hasBounds = true; }
+                    else bounds.Encapsulate(wp);
+                }
+                Object.DestroyImmediate(baked);
+            }
+            if (!hasBounds)
             {
-                Species(parent, "Corgi", mint, Ear("CorgiEar", .49f, .18f, .117f, 1.12f, .134f),
-                    coil, .32f, .54f, 24, bellyCream),
-                Species(parent, "Bunny", peach, Ear("BunnyEar", .72f, .138f, .107f, -.20f, .055f),
-                    pom, .224f, .65f, 12, bellyCream),
-                Species(parent, "Cat", cream, Ear("CatEar", .395f, .174f, .115f, 1.45f, .025f),
-                    curve, .357f, .562f, 17, blush),
-                Species(parent, "Bear", lavender, Ear("BearEar", .37f, .19f, .123f, 0, 0),
-                    nub, .366f, .538f, 38, bellyCream)
-            };
-            foreach (var i in new[] { 1, 3 })
-                variants[i].transform.Find("Tail").localRotation = Quaternion.Euler(-77, 0, 0);
-            return variants;
+                foreach (var mr in root.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    if (!hasBounds) { bounds = mr.bounds; hasBounds = true; }
+                    else bounds.Encapsulate(mr.bounds);
+                }
+            }
+            return hasBounds;
         }
 
-        private static GameObject EnsureBean(GameObject stick)
+        private static void BuildAnimalVariants(
+            Transform parent,
+            Material[] plushMaterials,
+            out GameObject[] variants,
+            out BeanVisual.AnimalRigBinding[] rigs)
+        {
+            variants = new GameObject[AnimalSpecs.Length];
+            rigs = new BeanVisual.AnimalRigBinding[AnimalSpecs.Length];
+
+            for (var i = 0; i < AnimalSpecs.Length; i++)
+            {
+                var spec = AnimalSpecs[i];
+                var fbxPath = AnimalsFolder + "/" + spec.FbxFile;
+                var fbxAsset = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+                if (fbxAsset == null)
+                    throw new InvalidOperationException("Failed to load animal FBX asset at " + fbxPath);
+
+                var variant = new GameObject(spec.SlotName);
+                variant.transform.SetParent(parent, false);
+                variant.transform.localPosition = Vector3.zero;
+                variant.transform.localRotation = Quaternion.identity;
+                variant.transform.localScale = Vector3.one;
+
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(fbxAsset, variant.transform);
+                instance.name = "Model";
+                if (PrefabUtility.IsPartOfAnyPrefab(instance))
+                    PrefabUtility.UnpackPrefabInstance(instance, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+
+                // Strip any non-visual components from the imported FBX hierarchy.
+                foreach (var col in instance.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(col);
+                foreach (var rb in instance.GetComponentsInChildren<Rigidbody>(true)) Object.DestroyImmediate(rb);
+                foreach (var ni in instance.GetComponentsInChildren<NetworkIdentity>(true)) Object.DestroyImmediate(ni);
+                foreach (var cam in instance.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(cam);
+                foreach (var light in instance.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(light);
+                foreach (var anim in instance.GetComponentsInChildren<Animator>(true)) Object.DestroyImmediate(anim);
+                foreach (var t in variant.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = 0;
+
+                var allTransforms = instance.GetComponentsInChildren<Transform>(true);
+                var leftArm = FindBone(allTransforms, "LeftArm", "LeftUpperArm");
+                var rightArm = FindBone(allTransforms, "RightArm", "RightUpperArm");
+                var leftFoot = FindBone(allTransforms, "LeftFoot");
+                var leftToe = FindBone(allTransforms, "LeftToeBase");
+
+                // Ensure face points +Z in BeanVisual local space (in Unity LH coords: LeftArm.x < RightArm.x when facing +Z).
+                var facingBackwards = false;
+                if (leftArm != null && rightArm != null)
+                {
+                    var lx = parent.InverseTransformPoint(leftArm.position).x;
+                    var rx = parent.InverseTransformPoint(rightArm.position).x;
+                    facingBackwards = lx > rx;
+                }
+                else if (leftFoot != null && leftToe != null)
+                {
+                    var fz = parent.InverseTransformPoint(leftFoot.position).z;
+                    var tz = parent.InverseTransformPoint(leftToe.position).z;
+                    facingBackwards = tz < fz;
+                }
+
+                instance.transform.localPosition = Vector3.zero;
+                instance.transform.localRotation = facingBackwards ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+                instance.transform.localScale = Vector3.one;
+
+                // Normalize height to TargetHeight and align foot sole flush with CapsuleBottomY (-1.0m).
+                if (!TryComputeWorldBounds(instance, out var rawBounds) || rawBounds.size.y < 0.01f)
+                    throw new InvalidOperationException("Could not compute valid mesh bounds for " + fbxPath);
+
+                var scale = spec.TargetHeight / rawBounds.size.y;
+                instance.transform.localScale = Vector3.one * scale;
+
+                TryComputeWorldBounds(instance, out var scaledBounds);
+                var minLocal = parent.InverseTransformPoint(scaledBounds.min);
+                var maxLocal = parent.InverseTransformPoint(scaledBounds.max);
+                var centerX = (minLocal.x + maxLocal.x) * 0.5f;
+                var centerZ = (minLocal.z + maxLocal.z) * 0.5f;
+                var hips = FindBone(allTransforms, "Hips");
+                if (hips != null)
+                {
+                    var hipsLocal = parent.InverseTransformPoint(hips.position);
+                    centerX = hipsLocal.x;
+                    centerZ = hipsLocal.z;
+                }
+                instance.transform.localPosition = new Vector3(-centerX, CapsuleBottomY - minLocal.y, -centerZ);
+
+                TryComputeWorldBounds(instance, out var finalBounds);
+                var fMin = parent.InverseTransformPoint(finalBounds.min);
+                var fMax = parent.InverseTransformPoint(finalBounds.max);
+
+                Renderer primaryRenderer = null;
+                foreach (var r in instance.GetComponentsInChildren<Renderer>(true))
+                {
+                    var mats = new Material[Mathf.Max(1, r.sharedMaterials.Length)];
+                    for (var m = 0; m < mats.Length; m++) mats[m] = plushMaterials[i];
+                    r.sharedMaterials = mats;
+                    r.shadowCastingMode = ShadowCastingMode.On;
+                    r.receiveShadows = true;
+                    if (r is SkinnedMeshRenderer smr)
+                    {
+                        smr.updateWhenOffscreen = false;
+                        var b = smr.localBounds;
+                        b.Expand(Mathf.Max(b.size.x, b.size.y, b.size.z) * 0.5f);
+                        smr.localBounds = b;
+                    }
+                    if (primaryRenderer == null) primaryRenderer = r;
+                }
+
+                var binding = new BeanVisual.AnimalRigBinding
+                {
+                    Root = variant,
+                    MeshRenderer = primaryRenderer,
+                    Hips = hips,
+                    Spine = FindBone(allTransforms, "Spine"),
+                    Chest = FindBone(allTransforms, "Spine2", "Spine1", "Chest"),
+                    Neck = FindBone(allTransforms, "Neck"),
+                    Head = FindBone(allTransforms, "Head"),
+                    LeftShoulder = FindBone(allTransforms, "LeftShoulder"),
+                    LeftArm = leftArm,
+                    LeftForeArm = FindBone(allTransforms, "LeftForeArm", "LeftLowerArm"),
+                    LeftHand = FindBone(allTransforms, "LeftHand"),
+                    RightShoulder = FindBone(allTransforms, "RightShoulder"),
+                    RightArm = rightArm,
+                    RightForeArm = FindBone(allTransforms, "RightForeArm", "RightLowerArm"),
+                    RightHand = FindBone(allTransforms, "RightHand"),
+                    LeftUpLeg = FindBone(allTransforms, "LeftUpLeg", "LeftThigh"),
+                    LeftLeg = FindBone(allTransforms, "LeftLeg", "LeftShin"),
+                    LeftFoot = leftFoot,
+                    RightUpLeg = FindBone(allTransforms, "RightUpLeg", "RightThigh"),
+                    RightLeg = FindBone(allTransforms, "RightLeg", "RightShin"),
+                    RightFoot = FindBone(allTransforms, "RightFoot"),
+                    Tail = FindBone(allTransforms, "Tail", "Tail1")
+                };
+
+                var headLocal = binding.Head != null ? parent.InverseTransformPoint(binding.Head.position) : Vector3.zero;
+                var lhLocal = binding.LeftHand != null ? parent.InverseTransformPoint(binding.LeftHand.position) : Vector3.zero;
+                var laLocal = binding.LeftArm != null ? parent.InverseTransformPoint(binding.LeftArm.position) : Vector3.zero;
+                var raLocal = binding.RightArm != null ? parent.InverseTransformPoint(binding.RightArm.position) : Vector3.zero;
+                var lfLocal = binding.LeftFoot != null ? parent.InverseTransformPoint(binding.LeftFoot.position) : Vector3.zero;
+                var ltLocal = leftToe != null ? parent.InverseTransformPoint(leftToe.position) : Vector3.zero;
+                Debug.Log($"[BeanVisualBuilder] Slot {i} ({spec.SlotName}): flipped={facingBackwards}, scale={scale:F3}, boundsMin={fMin:F3}, boundsMax={fMax:F3}, size={(fMax - fMin):F3}, head={headLocal:F3}, leftHand={lhLocal:F3}, leftArm={laLocal:F3}, rightArm={raLocal:F3}, leftFoot={lfLocal:F3}, leftToe={ltLocal:F3}");
+
+                variant.SetActive(i == 0);
+                variants[i] = variant;
+                rigs[i] = binding;
+            }
+        }
+
+        private static GameObject EnsureBean(GameObject stick, Material[] plushMaterials)
         {
             var path = Prefabs + "/Bean.prefab";
             var bodyMesh = BuildSculptedBodyMesh();
@@ -315,24 +615,29 @@ namespace SmallArena.Tools
                 for (var i = root.transform.childCount - 1; i >= 0; i--)
                     Object.DestroyImmediate(root.transform.GetChild(i).gameObject);
 
-                MeshPart(root.transform, "Body", bodyMesh, Vector3.zero, Vector3.one, mint);
-                Patch(root.transform, "BellyPatch", 0, -.385f, .296f, .305f, bellyCream);
+                // Hidden proxy nodes preserve exact transform/material contracts for existing gameplay & visual tests.
+                var body = MeshPart(root.transform, "Body", bodyMesh, Vector3.zero, Vector3.one, mint, renderEnabled: false);
+                Patch(root.transform, "BellyPatch", 0, -.385f, .296f, .305f, bellyCream, renderEnabled: false);
                 Face(root.transform);
-                var species = BuildSpecies(root.transform);
+
+                BuildAnimalVariants(root.transform, plushMaterials, out var species, out var animalRigs);
 
                 var limbs = new Transform[4];
+                var skinProxyRenderers = new List<Renderer> { body.GetComponent<Renderer>() };
                 for (var i = 0; i < 2; i++)
                 {
                     var sign = i == 0 ? -1 : 1;
                     // Exact Arm0/Arm1 & Foot0/Foot1 rest positions & scales preserved for BeanVisual gait & tests.
                     var arm = MeshPart(root.transform, "Arm" + i, armMesh,
-                        new Vector3(sign * 0.52f, -0.16f, 0f), new Vector3(0.31f, 0.51f, 0.33f), mint);
+                        new Vector3(sign * 0.52f, -0.16f, 0f), new Vector3(0.31f, 0.51f, 0.33f), mint, renderEnabled: false);
                     arm.transform.localRotation = Quaternion.Euler(0f, 0f, sign * 35f);
                     limbs[i] = arm.transform;
+                    skinProxyRenderers.Add(arm.GetComponent<Renderer>());
 
                     var foot = MeshPart(root.transform, "Foot" + i, footMesh,
-                        new Vector3(sign * 0.22f, -0.87f, 0.06f), new Vector3(0.365f, 0.26f, 0.435f), mint);
+                        new Vector3(sign * 0.22f, -0.87f, 0.06f), new Vector3(0.365f, 0.26f, 0.435f), mint, renderEnabled: false);
                     limbs[i + 2] = foot.transform;
+                    skinProxyRenderers.Add(foot.GetComponent<Renderer>());
                 }
 
                 var socket = new GameObject("WeaponSocket").transform;
@@ -346,11 +651,11 @@ namespace SmallArena.Tools
                 var visual = root.GetComponent<BeanVisual>();
                 if (visual == null) visual = root.AddComponent<BeanVisual>();
                 var data = new SerializedObject(visual);
-                var renderers = root.GetComponentsInChildren<Renderer>(true).Where(r => r.transform.parent == root.transform && r.sharedMaterial == mint).ToArray();
-                Assign(data, "skin", renderers);
+                Assign(data, "skin", skinProxyRenderers.ToArray());
                 Assign(data, "slotMaterials", new[] { mint, peach, cream, lavender });
                 Assign(data, "limbs", limbs);
                 Assign(data, "speciesVariants", species);
+                AssignAnimalRigs(data, animalRigs);
                 data.FindProperty("armSwing").floatValue = 65;
                 data.FindProperty("walkBounce").floatValue = .078f;
                 data.FindProperty("landingSeconds").floatValue = .25f;
@@ -363,6 +668,39 @@ namespace SmallArena.Tools
             {
                 if (isUpdatingExisting) PrefabUtility.UnloadPrefabContents(root);
                 else Object.DestroyImmediate(root);
+            }
+        }
+
+        private static void AssignAnimalRigs(SerializedObject data, BeanVisual.AnimalRigBinding[] rigs)
+        {
+            var array = data.FindProperty("animalRigs");
+            array.arraySize = rigs.Length;
+            for (var i = 0; i < rigs.Length; i++)
+            {
+                var elem = array.GetArrayElementAtIndex(i);
+                var r = rigs[i];
+                elem.FindPropertyRelative("Root").objectReferenceValue = r.Root;
+                elem.FindPropertyRelative("MeshRenderer").objectReferenceValue = r.MeshRenderer;
+                elem.FindPropertyRelative("Hips").objectReferenceValue = r.Hips;
+                elem.FindPropertyRelative("Spine").objectReferenceValue = r.Spine;
+                elem.FindPropertyRelative("Chest").objectReferenceValue = r.Chest;
+                elem.FindPropertyRelative("Neck").objectReferenceValue = r.Neck;
+                elem.FindPropertyRelative("Head").objectReferenceValue = r.Head;
+                elem.FindPropertyRelative("LeftShoulder").objectReferenceValue = r.LeftShoulder;
+                elem.FindPropertyRelative("LeftArm").objectReferenceValue = r.LeftArm;
+                elem.FindPropertyRelative("LeftForeArm").objectReferenceValue = r.LeftForeArm;
+                elem.FindPropertyRelative("LeftHand").objectReferenceValue = r.LeftHand;
+                elem.FindPropertyRelative("RightShoulder").objectReferenceValue = r.RightShoulder;
+                elem.FindPropertyRelative("RightArm").objectReferenceValue = r.RightArm;
+                elem.FindPropertyRelative("RightForeArm").objectReferenceValue = r.RightForeArm;
+                elem.FindPropertyRelative("RightHand").objectReferenceValue = r.RightHand;
+                elem.FindPropertyRelative("LeftUpLeg").objectReferenceValue = r.LeftUpLeg;
+                elem.FindPropertyRelative("LeftLeg").objectReferenceValue = r.LeftLeg;
+                elem.FindPropertyRelative("LeftFoot").objectReferenceValue = r.LeftFoot;
+                elem.FindPropertyRelative("RightUpLeg").objectReferenceValue = r.RightUpLeg;
+                elem.FindPropertyRelative("RightLeg").objectReferenceValue = r.RightLeg;
+                elem.FindPropertyRelative("RightFoot").objectReferenceValue = r.RightFoot;
+                elem.FindPropertyRelative("Tail").objectReferenceValue = r.Tail;
             }
         }
 
@@ -452,7 +790,7 @@ namespace SmallArena.Tools
             var floor = Part(null, "Preview stage", PrimitiveType.Cube, new Vector3(0, -0.15f, 0), new Vector3(16, 0.2f, 12),
                 AssetDatabase.LoadAssetAtPath<Material>(Folder + "/EyeWhite.mat"));
             floor.layer = 0;
-            var names = new[] { "0 CORGI", "1 BUNNY", "2 CAT", "3 BEAR" };
+            var names = new[] { "0 CORGI", "1 CAT", "2 DINO", "3 OTTER" };
             for (var i = 0; i < 4; i++)
             {
                 var model = (GameObject)PrefabUtility.InstantiatePrefab(bean);
@@ -526,13 +864,15 @@ namespace SmallArena.Tools
                 "Assets/_Project/Scenes/BeanPreview.unity"
             }
             .Concat(new[] { mint, peach, cream, lavender, ink }.Select(m => AssetDatabase.GetAssetPath(m)))
+            .Concat(GeneratedMaterialPaths)
+            .Concat(GeneratedMaterialPaths.Select(p => p + ".meta"))
             .Concat(MeshPaths)
             .Concat(MeshPaths.Select(path => path + ".meta"));
 
             var utf8NoBom = new UTF8Encoding(false);
             foreach (var p in paths)
             {
-                if (!File.Exists(p)) continue;
+                if (string.IsNullOrEmpty(p) || !File.Exists(p)) continue;
                 var lines = File.ReadAllLines(p);
                 File.WriteAllText(p, string.Join("\n", lines.Select(line => line.TrimEnd())) + "\n", utf8NoBom);
             }

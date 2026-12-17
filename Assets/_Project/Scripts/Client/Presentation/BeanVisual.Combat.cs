@@ -9,6 +9,7 @@ namespace SmallArena.Client.Presentation
         private GameObject broom, deathEyes, tongue, angel;
 #if !UNITY_SERVER
         private GameObject leftSlapHand, rightSlapHand;
+        private Vector3 slapCuffOffset;
         private MaterialPropertyBlock slapHandProperties;
         private Renderer[] handRenderers;
         private Color[,] handColors;
@@ -67,6 +68,7 @@ namespace SmallArena.Client.Presentation
             if (rightSlapHand == null) { rightSlapHand = CombatModels.BuildSlapHand(transform, propMaterial, false, baseColor); rightSlapHand.SetActive(false); }
 
             // Resolve the model-specific palette and renderer layout once, before LateUpdate.
+            slapCuffOffset = leftSlapHand.transform.Find("WristCuff").localPosition;
             var left = leftSlapHand.GetComponentsInChildren<Renderer>(true);
             var right = rightSlapHand.GetComponentsInChildren<Renderer>(true);
             handRenderers = new Renderer[left.Length + right.Length];
@@ -115,22 +117,29 @@ namespace SmallArena.Client.Presentation
         private void UpdateSlapHands(bool active)
         {
 #if !UNITY_SERVER
-            if (!active || leftSlapHand == null || rightSlapHand == null || limbPoses == null || limbPoses.Length <= RightArm) return;
-
-            // Anchor each giant hand cleanly to the distal tip of LeftArm/RightArm on the 1,1,1 Bean root (zero non-uniform arm scale shear).
-            PositionHandAtArmTip(leftSlapHand.transform, limbPoses[LeftArm], true);
-            PositionHandAtArmTip(rightSlapHand.transform, limbPoses[RightArm], false);
+            if (!active || leftSlapHand == null || rightSlapHand == null) return;
+            var left = leftSlapHand.transform;
+            var right = rightSlapHand.transform;
+            var useWrists = TryGetActiveRig(out var rig) && rig.LeftHand.Target != null && rig.RightHand.Target != null;
+            if (useWrists)
+            {
+                left.localScale = right.localScale = Vector3.one;
+            }
+            else
+            {
+                if (limbPoses == null || limbPoses.Length <= RightArm) return;
+                PositionHandAtArmTip(left, limbPoses[LeftArm], true);
+                PositionHandAtArmTip(right, limbPoses[RightArm], false);
+            }
 
             var step = CombatPoseActive && !action.IsThrow && action.Kind == WeaponKind.Unarmed ? action.ComboStep : SlapComboStep.None;
-            if (step == SlapComboStep.None) return;
-
-            var age = Mathf.Max(0f, (float)(Time.timeAsDouble - actionStarted));
+            var clap = 0f;
+            var age = step == SlapComboStep.None ? 0f : Mathf.Max(0f, (float)(Time.timeAsDouble - actionStarted));
             if (step == SlapComboStep.LeftSlap || step == SlapComboStep.RightSlap)
             {
                 var isLeft = step == SlapComboStep.LeftSlap;
                 var sign = isLeft ? -1f : 1f;
-                var hand = isLeft ? leftSlapHand.transform : rightSlapHand.transform;
-                var offHand = isLeft ? rightSlapHand.transform : leftSlapHand.transform;
+                var hand = isLeft ? left : right;
                 var duration = (float)SlapComboRules.SingleSlapPoseSeconds;
 
                 // Wide backswing -> snappy cross-body slap -> follow-through return.
@@ -153,10 +162,16 @@ namespace SmallArena.Client.Presentation
 
                 var arcRad = sweep * Mathf.Deg2Rad;
                 var reach = 0.62f;
-                hand.localPosition = new Vector3(sign * (0.58f - Mathf.Sin(arcRad) * 0.56f), 0.02f + lift, 0.18f + Mathf.Cos(arcRad) * reach);
-                hand.localRotation = Quaternion.Euler(-82f, -sign * (sweep * 0.85f), sign * (22f + sweep * 0.35f));
+                var target = new Vector3(sign * (0.58f - Mathf.Sin(arcRad) * 0.56f), 0.02f + lift, 0.18f + Mathf.Cos(arcRad) * reach);
+                if (useWrists) PoseSlapArmBones(rig, isLeft, target, sweep, clap: false);
+                else
+                {
+                    hand.localPosition = target;
+                    hand.localRotation = Quaternion.Euler(-82f, -sign * (sweep * 0.85f), sign * (22f + sweep * 0.35f));
+                    var offHand = isLeft ? right : left;
+                    offHand.localPosition += new Vector3(-sign * 0.08f, -0.04f, -0.10f);
+                }
                 hand.localScale = Vector3.one * pop;
-                offHand.localPosition += new Vector3(-sign * 0.08f, -0.04f, -0.10f);
                 AddTilt(0, sign * twist * .36f);
             }
             else if (step == SlapComboStep.DoubleClap)
@@ -196,18 +211,48 @@ namespace SmallArena.Client.Presentation
                     lean = Mathf.Lerp(15f, 0f, u);
                 }
 
-                leftSlapHand.transform.localPosition = new Vector3(-spread, 0.12f, forward);
-                rightSlapHand.transform.localPosition = new Vector3(spread, 0.12f, forward);
-                var yaw = Mathf.Lerp(82f, 8f, Mathf.InverseLerp(1.08f, 0.12f, spread));
-                leftSlapHand.transform.localRotation = Quaternion.Euler(-85f, yaw, 90f);
-                rightSlapHand.transform.localRotation = Quaternion.Euler(-85f, -yaw, -90f);
-                leftSlapHand.transform.localScale = Vector3.one * scalePop;
-                rightSlapHand.transform.localScale = Vector3.one * scalePop;
+                var leftTarget = new Vector3(-spread, 0.12f, forward);
+                var rightTarget = new Vector3(spread, 0.12f, forward);
+                clap = Mathf.InverseLerp(1.08f, 0.12f, spread);
+                if (useWrists)
+                {
+                    PoseSlapArmBones(rig, true, leftTarget, 0f, clap: true);
+                    PoseSlapArmBones(rig, false, rightTarget, 0f, clap: true);
+                }
+                else
+                {
+                    left.localPosition = leftTarget;
+                    right.localPosition = rightTarget;
+                    var yaw = Mathf.Lerp(82f, 8f, clap);
+                    left.localRotation = Quaternion.Euler(-85f, yaw, 90f);
+                    right.localRotation = Quaternion.Euler(-85f, -yaw, -90f);
+                }
+                left.localScale = right.localScale = Vector3.one * scalePop;
                 AddTilt(lean, 0);
                 transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1f + squash * 0.75f, 1f - squash, 1f + squash * 0.75f));
             }
+            if (useWrists)
+            {
+                PositionGloveAtWrist(left, rig.LeftForeArm.Target, rig.LeftHand.Target, -1f, clap);
+                PositionGloveAtWrist(right, rig.RightForeArm.Target, rig.RightHand.Target, 1f, clap);
+            }
 #endif
         }
+
+#if !UNITY_SERVER
+        private void PositionGloveAtWrist(Transform glove, Transform forearm, Transform wrist, float side, float clap)
+        {
+            var point = transform.InverseTransformPoint(wrist.position);
+            var axis = forearm != null ? (point - transform.InverseTransformPoint(forearm.position)).normalized : Vector3.down;
+            // Fingers extend along local -Y. Turn the palms inward as the clap closes.
+            var rotation = Quaternion.FromToRotation(Vector3.down, axis);
+            if (clap > 0f)
+                rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(-side * Vector3.right, Vector3.back), clap);
+            glove.localRotation = rotation;
+            // Keep the cuff center on the bone even when the glove pops in size.
+            glove.localPosition = point - rotation * (slapCuffOffset * glove.localScale.x);
+        }
+#endif
 
         private static void PositionHandAtArmTip(Transform hand, RestPose armPose, bool isLeft)
         {
@@ -273,6 +318,7 @@ namespace SmallArena.Client.Presentation
                     RotateArm(limbPoses[0], Quaternion.Euler(-40, 0, -45 * t));
                     RotateArm(limbPoses[1], Quaternion.Euler(-40, 0, 45 * t));
                 }
+                PoseAnimalRigDeath(t);
                 return;
             }
             if(remaining>0)
@@ -299,19 +345,45 @@ namespace SmallArena.Client.Presentation
                 var flinch = Mathf.Sin(progress * Mathf.PI * 2) * (1 - progress) * 1.35f;
                 AddTilt(-12 * flinch, 8 * flinch);
                 transform.localScale = Vector3.Scale(transform.localScale, new Vector3(1 + .06f * flinch, 1 - .08f * flinch, 1));
-                if (!WeaponVisible && !GunVisible && (broom == null || !broom.activeSelf))
+                var holdingWeapon = WeaponVisible || GunVisible || (broom != null && broom.activeSelf);
+                if (!holdingWeapon)
                     for (var i = 0; i < 2; i++)
                         RotateArm(limbPoses[i], Quaternion.Euler(-35 * flinch, 0, (i == 0 ? -1 : 1) * 25 * flinch));
+                PoseAnimalRigHurt(flinch, holdingWeapon);
             }
         }
         private void ApplyProtectionTint(float amount)
         {
-            if(pulseProperties==null || skin==null)return;
-            foreach(var renderer in skin)
+            if (pulseProperties == null) return;
+            if (skin != null)
             {
-                if(renderer==null || renderer.sharedMaterial==null)continue;
-                var color=Color.Lerp(renderer.sharedMaterial.GetColor("_BaseColor"),new Color(1,.96f,.63f),amount);
-                pulseProperties.SetColor("_BaseColor",color);pulseProperties.SetColor("_Color",color);renderer.SetPropertyBlock(pulseProperties);
+                for (var i = 0; i < skin.Length; i++)
+                {
+                    var renderer = skin[i];
+                    if (renderer == null || renderer.sharedMaterial == null) continue;
+                    var color = Color.Lerp(renderer.sharedMaterial.GetColor("_BaseColor"), new Color(1, .96f, .63f), amount);
+                    pulseProperties.SetColor("_BaseColor", color);
+                    pulseProperties.SetColor("_Color", color);
+                    renderer.SetPropertyBlock(pulseProperties);
+                }
+            }
+            if (rigRuntimes != null)
+            {
+                for (var i = 0; i < rigRuntimes.Length; i++)
+                {
+                    var renderer = rigRuntimes[i].MeshRenderer;
+                    if (renderer == null) continue;
+                    if (amount <= 0.0001f)
+                    {
+                        renderer.SetPropertyBlock(null);
+                    }
+                    else
+                    {
+                        var color = Color.Lerp(Color.white, new Color(1f, .96f, .63f), amount);
+                        pulseProperties.SetColor("_BaseColor", color);
+                        renderer.SetPropertyBlock(pulseProperties);
+                    }
+                }
             }
         }
         private void ResetExpressions()
