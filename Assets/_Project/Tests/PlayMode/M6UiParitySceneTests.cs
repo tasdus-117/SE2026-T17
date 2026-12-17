@@ -34,7 +34,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator Singleplayer_RealStartupBindsLocalHpBotBarsScoreboardAndFinalResult()
         {
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
-            ClientAccountRuntime.EnsureForMenu().Store.EnterGuestMode();
+            TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             Object.FindAnyObjectByType<MainMenuController>().OnSinglePlayerClicked();
             yield return null; yield return null; yield return null;
             var state=Object.FindAnyObjectByType<OfflineMatchCoordinator>();
@@ -141,9 +141,9 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(panel.worldBound.center.x,Is.LessThan(root.worldBound.center.x));
                 Assert.That(panel.worldBound.xMin,Is.GreaterThanOrEqualTo(root.worldBound.xMin));
                 Assert.That(panel.worldBound.yMax,Is.LessThanOrEqualTo(root.worldBound.yMax));
-                var guest=root.Q<UnityEngine.UIElements.Button>("AuthGuest");
-                Assert.That(guest.worldBound.height,Is.GreaterThan(45f));
-                if(size.y>=1000f) Assert.That(guest.worldBound.yMax,Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
+                var primary=root.Q<UnityEngine.UIElements.Button>("AuthSubmit");
+                Assert.That(primary.worldBound.height,Is.GreaterThan(45f));
+                if(size.y>=1000f) Assert.That(primary.worldBound.yMax,Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
                 var field=root.Q<TextField>("AuthUsername"); field.value="valid_user"; field.Focus(); yield return null; yield return null;
                 var input=field.Q(className:"unity-text-field__input");
                 Assert.That(input.resolvedStyle.borderTopColor,Is.EqualTo(expectedAmberFocus));
@@ -157,7 +157,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator MainMenu_LogoutClearsSessionAndNavigatesToAuthMenu()
         {
             var runtime=ClientAccountRuntime.EnsureForMenu();
-            runtime.Store.EnterGuestMode();
+            TestAccount.Login(runtime);
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null; yield return null;
             var logout=Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include).Single(b=>b.name=="LogoutButton");
             Assert.That(logout.GetComponentInChildren<TMP_Text>(true).text,Is.EqualTo("Log out"));
@@ -167,9 +167,8 @@ namespace SmallArena.Tests.PlayMode
             {
                 Assert.That(logout.onClick.GetPersistentMethodName(0),Is.EqualTo("OnLogoutClicked"));
                 runtime.Store.Clear();
-                Assert.That(runtime.Store.IsGuestMode,Is.False);
-                Assert.That(runtime.Store.IsAuthenticated,Is.False);
                 Assert.That(runtime.Store.Current,Is.Null);
+                Assert.That(runtime.Store.IsAuthenticated,Is.False);
                 if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
                 yield return null;
                 yield break;
@@ -178,9 +177,8 @@ namespace SmallArena.Tests.PlayMode
             ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
             var deadline=Time.realtimeSinceStartup+5f;
             while(SceneManager.GetActiveScene().name!="AuthMenu" && Time.realtimeSinceStartup<deadline) yield return null;
-            Assert.That(runtime.Store.IsGuestMode,Is.False);
-            Assert.That(runtime.Store.IsAuthenticated,Is.False);
             Assert.That(runtime.Store.Current,Is.Null);
+            Assert.That(runtime.Store.IsAuthenticated,Is.False);
             Assert.That(SceneManager.GetActiveScene().name,Is.EqualTo("AuthMenu"));
             if(ClientAccountRuntime.Instance!=null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
             yield return null;

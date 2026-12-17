@@ -49,6 +49,7 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             server = manager.GetComponent<ServerLobbyController>();
             manager.DiscoveryPort = FreePort();
             ((PortTransport)manager.transport).Port = FreePort();
@@ -95,7 +96,7 @@ namespace SmallArena.Tests.PlayMode
             using (var occupied = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ExclusiveAddressUse = true })
             {
                 occupied.Bind(new IPEndPoint(IPAddress.Any, manager.DiscoveryPort));
-                manager.StartDedicatedServer(SmallArena.Domain.DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest", "--port", "7778" }));
+                manager.StartDedicatedServer(SmallArena.Domain.DedicatedServerOptions.Read(new[] { "--dedicated-server", "--port", "7778" }));
                 yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene);
                 Assert.That(SmallArena.Domain.RoomCodeGenerator.IsValid(manager.CurrentRoomCode), Is.True);
                 Assert.That(manager.RoomInstanceId, Is.Not.Empty);

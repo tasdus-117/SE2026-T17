@@ -106,7 +106,7 @@ namespace SmallArena.Server.Sessions
             if (!manager.RoomEnabled) return;
             if (manager.IsDedicatedDraining) { manager.RejectRoomConnection(connection, "Server is shutting down."); return; }
             var identity = manager.GetVerifiedAdmission(connection);
-            if (!manager.AllowGuest && !identity.HasValue)
+            if (!identity.HasValue)
             { manager.RejectRoomConnection(connection, "Authenticated admission required."); return; }
             if (room.HasUser(identity?.UserId))
             { manager.RejectRoomConnection(connection, "DuplicateUser"); return; }
@@ -115,7 +115,7 @@ namespace SmallArena.Server.Sessions
             if (manager.IsDedicatedServer && (OwnerClaimPending && (!claim.HasValue || !ownerKey.Verify(claim.Value.RoomInstanceId, claim.Value.RoomOwnerKey, now))
                 || claim.HasValue && (ownerKey == null || ownerKey.IsClaimed)))
             { manager.RejectRoomConnection(connection, "Room owner claim rejected."); return; }
-            if (!room.TryJoin(connection.connectionId, connection == NetworkServer.localConnection, identity, manager.GuestDisplayName(connection)))
+            if (!room.TryJoin(connection.connectionId, connection == NetworkServer.localConnection, identity))
             {
                 manager.RejectRoomConnection(connection, room.Count >= LobbyRoom.Capacity
                     ? LobbyLimits.FullReason : "The match has already started.");

@@ -59,7 +59,7 @@ namespace SmallArena.Client.UI
             var identityPill = EnsurePanel(header, "IdentityPill", PartyUiTheme.WarmCreamPanel);
             Anchor(identityPill, 0.67f, 0.24f, 0.85f, 0.78f);
             PartyUiTheme.StylePillSurface(identityPill.GetComponent<Image>());
-            var identity = EnsureLabel(header, "HeaderIdentity", "GUEST", font, 19f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
+            var identity = EnsureLabel(header, "HeaderIdentity", "SIGN IN", font, 19f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
             Anchor(identity.transform, 0.675f, 0.24f, 0.845f, 0.78f);
             identity.transform.SetAsLastSibling();
 

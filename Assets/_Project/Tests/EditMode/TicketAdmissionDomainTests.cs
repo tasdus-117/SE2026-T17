@@ -9,10 +9,10 @@ namespace SmallArena.Tests.EditMode
         [Test]
         public void DedicatedGuestPolicy_IsDeniedByDefault_AndExplicitlyConfigured()
         {
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }).AllowGuest, Is.False);
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }).AllowGuest, Is.True);
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }, name => name == "SMALLARENA_ALLOW_GUEST" ? "1" : null).AllowGuest, Is.True);
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest", "false" }, name => name == "SMALLARENA_ALLOW_GUEST" ? "true" : null).AllowGuest, Is.False);
+            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }).Enabled, Is.True);
+            Assert.Throws<System.ArgumentException>(() => DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }));
+            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }, name => name == "SMALLARENA_ALLOW_GUEST" ? "1" : null).Enabled, Is.True);
+            Assert.Throws<System.ArgumentException>(() => DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest", "false" }, name => name == "SMALLARENA_ALLOW_GUEST" ? "true" : null));
             Assert.Throws<ArgumentException>(() => DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest", "invalid" }));
         }
         [Test]

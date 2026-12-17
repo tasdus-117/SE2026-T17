@@ -269,10 +269,8 @@ namespace SmallArena.Tests.PlayMode
             finally
             {
                 Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
-                if (hadPreference) PlayerPrefs.SetString(prefKey, savedPreference);
-                else PlayerPrefs.DeleteKey(prefKey);
-                PlayerPrefs.Save();
-                bindings.Dispose();
+                Assert.That(PlayerPrefs.HasKey(prefKey), Is.EqualTo(hadPreference));
+                Assert.That(PlayerPrefs.GetString(prefKey), Is.EqualTo(savedPreference));
             }
         }
 

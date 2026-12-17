@@ -68,7 +68,7 @@ namespace SmallArena.Tests.PlayMode
             board.Render(state);
             var card = board.transform.Find("StandingsCard");
             Assert.That(card.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmCream));
-            Assert.That(card.Find("StandingRow0/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Guest"));
+            Assert.That(card.Find("StandingRow0/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Player"));
             Assert.That(card.Find("StandingRow0/Cell2").GetComponent<TMP_Text>().text, Is.EqualTo("3"));
             Assert.That(card.Find("StandingRow1/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Bot 1"));
             Assert.That(card.Find("StandingRow0").GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmNeutral));
@@ -99,7 +99,7 @@ namespace SmallArena.Tests.PlayMode
             state.Entries.Add(new MatchKillFeedEntry{AttackerId="one",VictimId="two",AttackerSlot=0,VictimSlot=1,ServerTime=0});
             yield return new WaitForSecondsRealtime(.12f);
             var feed=hud.GetComponent<KillFeedHudView>();
-            Assert.That(feed.FeedText, Does.Contain("<color=#FACC15><b>Guest</b></color> eliminated <color=#FACC15><b>Bot 1</b></color>"));
+            Assert.That(feed.FeedText, Does.Contain("<color=#FACC15><b>Player</b></color> eliminated <color=#FACC15><b>Bot 1</b></color>"));
             var container=hud.transform.Find("KillFeedRows");
             var containerImg=container.GetComponent<Image>();
             Assert.That(containerImg==null || containerImg.color.a==0f, Is.True);
@@ -110,7 +110,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(row.GetComponents<Outline>().Any(o => o.enabled), Is.False);
             var entry=row.Find("Entry").GetComponent<TMP_Text>();
             Assert.That(entry.text, Does.StartWith("KO |"));
-            Assert.That(entry.text, Does.Contain("<color=#FACC15><b>Guest</b></color>"));
+            Assert.That(entry.text, Does.Contain("<color=#FACC15><b>Player</b></color>"));
             Assert.That(entry.GetComponent<Shadow>(), Is.Not.Null);
             Assert.That(KillFeedHudView.HighlightName("</noparse><color=red>bad"), Does.Not.Contain("</noparse><color=red>"));
         }
@@ -182,7 +182,7 @@ namespace SmallArena.Tests.PlayMode
             public List<MatchKillFeedEntry> Entries{get;}=new List<MatchKillFeedEntry>(); public IReadOnlyList<MatchKillFeedEntry> Feed=>Entries;
             public double FeedClockNow=>1; public bool IsOfflineMatch=>true; public bool IsLocalBound=>true; public string LocalParticipantId=>"one";
             public ParticipantLifeState LocalLifeState=>ParticipantLifeState.Alive; public double LocalRespawnRemainingSeconds=>0;
-            public string DisplayNameFor(int slot)=>slot==0?"Guest":"Bot "+slot;
+            public string DisplayNameFor(int slot)=>slot==0?"Player":"Bot "+slot;
             public void RequestReplay(){Replayed=true;}
         }
     }

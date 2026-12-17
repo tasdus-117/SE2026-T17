@@ -63,12 +63,12 @@ namespace SmallArena.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator LoadMenu()
         {
-            authorized = false;
+            authorized = true;
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             var manager = (ArenaNetworkManager)NetworkManager.singleton;
             manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
-            ClientAccountRuntime.Ensure(manager).Store.EnterGuestMode();
+            ClientAccountRuntime.Ensure(manager).Store.Clear();
             hubView = Object.FindAnyObjectByType<MultiplayerHubView>();
             hub = hubView.GetComponent<MultiplayerHubController>();
             menu = hubView.GetComponent<MainMenuController>();
@@ -320,7 +320,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hubView.StatusText, Does.Contain("Sign in"));
             Assert.That(hubView.HostButton.interactable, Is.False);
             Assert.That(hubView.JoinCodeButton.interactable, Is.False);
-            Assert.That(hubView.DirectConnect.Open.interactable, Is.True);
+            Assert.That(hubView.DirectConnect.Open.interactable, Is.False);
 
             // DedicatedRoomDirectoryReporter propagates private visibility & custom name from heartbeat assignment.
             var options = DirectoryConnectionOptions.Read(new[] { "--directory-url", "http://127.0.0.1:8080", "--directory-token", "secret" });

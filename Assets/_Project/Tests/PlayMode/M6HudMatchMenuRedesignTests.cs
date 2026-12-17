@@ -42,7 +42,7 @@ namespace SmallArena.Tests.PlayMode
         public override void TearDown() { Time.captureDeltaTime = captureDelta; base.TearDown(); }
         private IEnumerator Offline()
         {
-            ClientAccountRuntime.EnsureForMenu().Store.EnterGuestMode();
+            TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             Object.FindAnyObjectByType<MainMenuController>().OnSinglePlayerClicked();
             yield return Until(() => Object.FindAnyObjectByType<OfflineMatchCoordinator>() != null);
             offline = Object.FindAnyObjectByType<OfflineMatchCoordinator>();
@@ -75,7 +75,7 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Offline(); Enter(4); yield return null;
             var player = offline.Combatants[0]; var presenter = hud.GetComponent<CombatFeedbackPresenter>();
-            Assert.That(hud.PlayerName, Is.EqualTo("Guest"));
+            Assert.That(hud.PlayerName, Is.EqualTo("Player"));
             player.Health.ApplyRuntimeHealth(3, 10, false);
             Assert.That(hud.HealthView.HealthText, Is.EqualTo("HP: 3/10"));
             Assert.That(hud.HealthView.HealthBar.fillRect.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.SoftCoral));

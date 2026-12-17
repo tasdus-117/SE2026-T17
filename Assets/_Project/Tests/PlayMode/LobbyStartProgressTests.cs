@@ -125,6 +125,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => !NetworkServer.active && !MatchSessionNavigation.IsReturning);
             Assert.That(NetworkManager.singleton != null, Is.True, "Failure teardown in MainMenu must recreate a usable manager for a new session.");
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             server = manager.GetComponent<SmallArena.Server.Sessions.ServerLobbyController>();
             view = Object.FindAnyObjectByType<LobbyRoomView>();
             manager.transport.enabled = false;

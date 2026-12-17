@@ -1,6 +1,10 @@
 # Khung tài liệu giao thức
 
-## Five-island parity extension — protocol 10 (active)
+## M6-UI-09 — gameplay protocol 12
+
+Protocol 12 replaces client-asserted LAN names with a server-issued `LanChallenge` (32 hex nonce) and single-use proof in `LobbyAdmissionRequest.AdmissionTicket`. Both ends use the same Auth backend over HTTPS (HTTP only on loopback). The host verifies before admitting a member. Legacy peers must rebuild. Dedicated allocation and join tickets, RoomOwnerClaim v2, Directory REST v5 and retained reconnect credentials keep their existing checks. Settings use authenticated HTTP only.
+
+## Five-island parity extension — protocol 10 (historical wire version)
 
 This branch implements the approved five-island match for online multiplayer and
 socket-free offline play (one player and three bots). Both use `MatchSessionRuntime`,

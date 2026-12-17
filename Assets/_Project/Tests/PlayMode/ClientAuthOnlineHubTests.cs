@@ -59,15 +59,16 @@ namespace SmallArena.Tests.PlayMode
             var screen = hub.GetComponent<MultiplayerHubView>();
             Assert.That(screen.SignInButton, Is.Not.Null);
             Assert.That(screen.SignInButton.gameObject.activeInHierarchy, Is.True);
-            Assert.That(screen.SwitchToLanButton, Is.Not.Null);
+            Assert.That(screen.SwitchToLanButton.gameObject.activeSelf, Is.False);
             Assert.That(screen.HostButton.interactable || screen.JoinCodeButton.interactable, Is.False);
             Assert.That(screen.StatusText, Does.Contain("Sign in"));
             Assert.That(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, Is.EqualTo("MainMenu"));
             screen.HostButton.onClick.Invoke(); screen.JoinCodeButton.onClick.Invoke();
             Assert.That(paths.Contains("/v1/rooms/allocate"), Is.False);
+            manager.FixtureAdmission = null;
             hub.SelectLan();
-            Assert.That(screen.HostButton.interactable, Is.True);
-            Assert.That(screen.DirectConnect, Is.Not.Null);
+            Assert.That(screen.HostButton.interactable, Is.False);
+            Assert.That(screen.DirectConnect.Open.interactable, Is.False);
             Assert.That(NetworkClient.active || NetworkServer.active, Is.False);
             if (!ClientAccountRuntime.CanCreateAccountView) { AssertNoAccountVisuals(); yield break; }
             hub.SelectOnline();
@@ -167,10 +168,10 @@ namespace SmallArena.Tests.PlayMode
                 var second = manager.gameObject.AddComponent<ClientAccountView>(); second.Bind(runtime);
                 Assert.That(manager.GetComponent<UIDocument>().panelSettings, Is.Not.Null);
             }
-            var change = Task.Run(() => runtime.Store.EnterGuestMode());
+            var change = Task.Run(() => runtime.Store.Clear());
             yield return Until(() => change.IsCompleted); change.GetAwaiter().GetResult(); yield return null;
             Assert.That(runtime.OnlineAuthorized, Is.False);
-            Assert.That(runtime.Store.IsGuestMode, Is.True);
+            Assert.That(runtime.Store.Current, Is.Null);
             if (!ClientAccountRuntime.CanCreateAccountView) AssertNoAccountVisuals();
         }
         [UnityTest]
@@ -329,6 +330,7 @@ namespace SmallArena.Tests.PlayMode
                             else if (path == "/v1/auth/register") { status = 201; json = Profile; }
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
                                 json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900,\"user\":" + Profile + "}";
+                            else if (path == "/me/settings") json = M6AccountSettingsTests.DirectoryStub.Snapshot(0).Body;
                             else if (path == "/v1/auth/logout")
                             {
                                 if (bearer != "Bearer " + new string('a', 43) && bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
@@ -404,8 +406,8 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator Startup_BootstrapRequiresExplicitSelection_AndUnsignedEditorMenuRedirects()
         {
             var runtime = ClientAccountRuntime.Ensure(manager);
-            Assert.That(runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode, Is.False);
-            runtime.Store.EnterGuestMode(); // Even a stale selection must not skip the interactive startup gate.
+            Assert.That(runtime.Store.IsAuthenticated, Is.False);
+            TestAccount.Login(runtime); // Even a stale selection must not skip the interactive startup gate.
             yield return UnityEngine.SceneManagement.SceneManager.LoadSceneAsync("Bootstrap"); yield return null;
             typeof(AuthMenuController).GetMethod("RouteBootstrap", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
             var destination = ClientAccountRuntime.CanCreateAccountView ? "AuthMenu" : "MainMenu";
@@ -416,10 +418,11 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
                 yield break;
             }
-            Assert.That(runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode, Is.False);
-            Object.FindAnyObjectByType<ClientAccountView>().EnterGuest();
+            Assert.That(runtime.Store.IsAuthenticated, Is.False);
+            Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
+            TestAccount.Login(runtime); runtime.CompleteAccountSelection();
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
-            Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.False, "Explicit Guest selection is valid for this session.");
+            Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.False, "Authenticated selection is valid for this session.");
             runtime.Store.Clear();
             Assert.That(AuthMenuController.RedirectUnsignedMainMenu(true), Is.False, "Automated tests retain caller-owned scene routing.");
             Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.True, "Interactive editor Play from unsigned MainMenu must enter AuthMenu.");
@@ -509,9 +512,10 @@ namespace SmallArena.Tests.PlayMode
             runtime.ShowLogin();
             yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
             Assert.That(NetworkManager.singleton == null, Is.True);
-            Object.FindAnyObjectByType<ClientAccountView>().EnterGuest();
+            Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
+            TestAccount.Login(runtime); runtime.CompleteAccountSelection();
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
-            Assert.That(runtime.Store.IsGuestMode, Is.True);
+            Assert.That(runtime.Store.IsAuthenticated, Is.True);
             Assert.That(Object.FindAnyObjectByType<ClientAccountView>(), Is.Null);
             Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
             AssertNoHubAuthButtons(Object.FindAnyObjectByType<MultiplayerHubView>());
@@ -535,7 +539,7 @@ namespace SmallArena.Tests.PlayMode
                 {
                     manager.ConfigureOnlineDirectory(backend.Url);
                     manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
-                    var runtime = ClientAccountRuntime.Ensure(manager); runtime.Store.EnterGuestMode();
+                    var runtime = ClientAccountRuntime.Ensure(manager); runtime.Store.Clear();
                     var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
                     var hubView = hub.GetComponent<MultiplayerHubView>();
                     Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
@@ -559,17 +563,18 @@ namespace SmallArena.Tests.PlayMode
                     if (!ClientAccountRuntime.CanCreateAccountView)
                     {
                         Assert.That(Object.FindAnyObjectByType<UIDocument>(), Is.Null);
-                        Assert.That(runtime.Store.IsGuestMode, Is.True);
+                        Assert.That(runtime.Store.Current, Is.Null);
                         yield break;
                     }
                     Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke(); yield return null;
                     GameObject.Find("LogoutButton").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                     ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
-                    Assert.That(runtime.Store.IsGuestMode || runtime.Store.IsAuthenticated, Is.False);
+                    Assert.That(runtime.Store.IsAuthenticated, Is.False);
                     yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                     for (var attempt = 0; attempt < 2; attempt++)
                     {
-                        Object.FindAnyObjectByType<ClientAccountView>().EnterGuest();
+                        Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
+                        TestAccount.Login(runtime); runtime.CompleteAccountSelection();
                         yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
                         manager = (ArenaNetworkManager)NetworkManager.singleton;
                         manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
@@ -589,9 +594,9 @@ namespace SmallArena.Tests.PlayMode
                             ConfirmDialogView.Active.ConfirmButton.onClick.Invoke();
                             yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                             Assert.That(runtime.Auth.IsEndingSession, Is.False);
-                            Assert.That(runtime.Store.Current, Is.Null); Assert.That(runtime.Store.IsGuestMode, Is.False);
+                            Assert.That(runtime.Store.Current, Is.Null); Assert.That(runtime.Store.IsAuthenticated, Is.False);
                             if (attempt == 1) { Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null); }
-                            Assert.That(backend.LogoutRequests, Is.EqualTo(attempt));
+                            Assert.That(backend.LogoutRequests, Is.EqualTo(attempt + 1));
                             Assert.That(quitRequested, Is.False); Assert.That(Application.isPlaying, Is.True);
                         }
                         finally { Application.quitting -= quitting; }
@@ -664,8 +669,8 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(plate.layout.y, Is.EqualTo(expectedTop).Within(1f), "Nameplate follows the stage anchor, not hidden legacy artwork.");
                 field.value = "Unsaved draft";
                 Assert.That(feedback.text, Is.Empty, "A real edit must still clear the saved confirmation.");
-                runtime.Store.EnterGuestMode(); yield return null;
-                Assert.That(field.value, Is.EqualTo("Guest")); Assert.That(field.isReadOnly, Is.True);
+                runtime.Store.Clear(); yield return null;
+                Assert.That(field.value, Is.EqualTo("Player")); Assert.That(field.isReadOnly, Is.True);
                 view.Save(); Assert.That(backend.ProfileUpdates, Is.EqualTo(1));
             }
         }
@@ -697,7 +702,7 @@ namespace SmallArena.Tests.PlayMode
                         root.Q<TextField>("AuthUsername").value = "player";
                         Assert.That(root.Q<TextField>("AuthDisplayName"), Is.Null);
                         Assert.That(root.Q<TextField>("AuthPassword").label, Is.EqualTo("Password"));
-                        foreach (var size in new[] { new Vector2(1280,720), new Vector2(1920,1080), new Vector2(1024,576), new Vector2(1280,420) })
+                        foreach (var size in new[] { new Vector2(1280,720), new Vector2(1920,1080), new Vector2(1024,576), new Vector2(1280,320) })
                         {
                             var settings = accountView.GetComponent<UIDocument>().panelSettings;
                             var previousTarget = settings.targetTexture;
@@ -720,9 +725,9 @@ namespace SmallArena.Tests.PlayMode
                                 if (size.y >= 720)
                                 {
                                     Assert.That(left.verticalScroller.highValue, Is.LessThanOrEqualTo(1), "All form controls fit at 720p/1080p.");
-                                    Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthGuest").worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax));
+                                    Assert.That(root.Q<UnityEngine.UIElements.Button>("AuthSubmit").worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax));
                                 }
-                                if (size.y == 420)
+                                if (size.y == 320)
                                 {
                                     var scroller = left.verticalScroller;
                                     Assert.That(scroller.highValue, Is.GreaterThan(0));
@@ -734,8 +739,8 @@ namespace SmallArena.Tests.PlayMode
                                     var dragger = scroller.Q<VisualElement>("unity-dragger");
                                     Assert.That(dragger.resolvedStyle.backgroundColor.a, Is.EqualTo(.35f).Within(.01f));
                                     Assert.That(dragger.resolvedStyle.borderTopLeftRadius, Is.EqualTo(8).Within(.1f));
-                                    var guest = root.Q<UnityEngine.UIElements.Button>("AuthGuest"); left.ScrollTo(guest); yield return null;
-                                    Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
+                                    var primary = root.Q<UnityEngine.UIElements.Button>("AuthSubmit"); left.ScrollTo(primary); yield return null;
+                                    Assert.That(primary.worldBound.yMax, Is.LessThanOrEqualTo(left.contentViewport.worldBound.yMax + 1));
                                     left.scrollOffset = Vector2.zero;
                                 }
                             }

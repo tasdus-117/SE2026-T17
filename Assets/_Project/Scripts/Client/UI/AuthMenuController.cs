@@ -22,7 +22,7 @@ namespace SmallArena.Client.UI
             // The debug Bootstrap root must not survive and replace MainMenu's production room root.
             if (NetworkManager.singleton != null)
             { NetworkManager.singleton.enabled = false; Destroy(NetworkManager.singleton.gameObject); }
-            if (!ClientAccountRuntime.CanCreateAccountView) { SceneManager.LoadSceneAsync("MainMenu"); return; }
+            if (!ClientAccountRuntime.CanCreateAccountView && ArenaNetworkManager.EditorFixture) { SceneManager.LoadSceneAsync("MainMenu"); return; }
             var runtime = ClientAccountRuntime.EnsureForMenu();
             runtime.Store.Clear();
             SceneManager.LoadSceneAsync("AuthMenu");
@@ -30,10 +30,10 @@ namespace SmallArena.Client.UI
 
         public static bool RedirectUnsignedMainMenu(bool automatedTestRun)
         {
-            if (automatedTestRun || NetworkClient.active || NetworkServer.active
+            if (automatedTestRun && ArenaNetworkManager.EditorFixture || NetworkClient.active || NetworkServer.active
                 || !ShouldRouteToAuth(ClientAccountRuntime.CanCreateAccountView, ArenaLaunchOptions.ReadProcessOptions())) return false;
             var runtime = ClientAccountRuntime.EnsureForMenu();
-            if (runtime.Store.IsAuthenticated || runtime.Store.IsGuestMode) return false;
+            if (runtime.OnlineAuthorized) return false;
             runtime.ShowLogin(); return true;
         }
 

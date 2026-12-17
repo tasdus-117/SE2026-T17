@@ -25,6 +25,7 @@ var (
 
 type User = identity.User
 type Tokens struct {
+	SettingsRevision int64  `json:"settingsRevision"`
 	AccessToken      string `json:"accessToken"`
 	RefreshToken     string `json:"refreshToken"`
 	ExpiresInSeconds int    `json:"expiresInSeconds"`
@@ -129,6 +130,9 @@ func (s *Service) Login(ctx context.Context, username, password, fingerprint str
 	if err != nil {
 		return Tokens{}, err
 	}
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM user_settings WHERE user_id=?),0)`, u.ID).Scan(&tokens.SettingsRevision); err != nil {
+		return Tokens{}, err
+	}
 	if err = insertTokens(ctx, tx, tokens, accessHash, refreshHash, session, family, now, now+3600); err != nil {
 		return Tokens{}, err
 	}
@@ -151,7 +155,7 @@ func newTokens(user User) (Tokens, string, string, error) {
 	if err != nil {
 		return Tokens{}, "", "", err
 	}
-	return Tokens{a, r, 900, user}, tokenHash(a), tokenHash(r), nil
+	return Tokens{0, a, r, 900, user}, tokenHash(a), tokenHash(r), nil
 }
 func insertTokens(ctx context.Context, tx *sql.Tx, t Tokens, ah, rh, session, family string, now, refreshExpiry int64) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO access_tokens(token_hash,session_id,user_id,issued_at,expires_at) VALUES (?,?,?,?,?)`, ah, session, t.User.ID, now, now+900); err != nil {
@@ -211,6 +215,9 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 		return Tokens{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE auth_sessions SET last_active_at = ? WHERE id = ?`, now, session); err != nil {
+		return Tokens{}, err
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM user_settings WHERE user_id=?),0)`, u.ID).Scan(&tokens.SettingsRevision); err != nil {
 		return Tokens{}, err
 	}
 	if err = insertTokens(ctx, tx, tokens, ah, rh, session, family, now, min(now+3600, absolute)); err != nil {

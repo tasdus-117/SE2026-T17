@@ -66,12 +66,12 @@ namespace SmallArena.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator LoadMenu()
         {
-            authorized = false;
+            authorized = true;
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             var manager = (ArenaNetworkManager)NetworkManager.singleton;
             manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
-            ClientAccountRuntime.Ensure(manager).Store.EnterGuestMode();
+            ClientAccountRuntime.Ensure(manager).Store.Clear();
             hubView = Object.FindAnyObjectByType<MultiplayerHubView>();
             hub = hubView.GetComponent<MultiplayerHubController>();
             menu = hubView.GetComponent<MainMenuController>();

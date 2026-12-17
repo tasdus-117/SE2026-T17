@@ -28,7 +28,6 @@ namespace SmallArena.Networking
             ConfigureDedicatedDirectory(options.Directory);
             ConfigureRoom();
             IsDedicatedServer = true;
-            dedicatedAllowGuest = options.AllowGuest;
             ConfigureTicketAdmission(options.Directory);
             dedicatedDraining = false;
             dedicatedClosingNotified = false;

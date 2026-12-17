@@ -109,7 +109,7 @@ Benchmark dùng profile production mặc định; functional tests dùng profile
 
 Errors vẫn là Directory `{"code":"..."}`: 401 `unauthorized`/`invalid_ticket`; 409 `active_room_quota`, `owner_pending`, `room_full`, `allocation_expired`, `ticket_binding_mismatch`, `already_admitted`; 400 `invalid_idempotency_key`/`invalid_request`; 503 giữ các mã availability cũ. JSON strict/max8192 và no-store giữ nguyên.
 
-Unity client cũ không gửi user Bearer/ticket; không dùng management token để lách. Guest Offline/LAN và Direct Dedicated dev có sẵn; production Guest fail-closed cần C/D/E. Identity ticket là snapshot lúc issue, logout sau issue không tự thu hồi ticket trong cửa sổ 30s.
+Client cũ thiếu Bearer hoặc ticket không thể tham gia. Không dùng management token thay thế.
 
 Xem [README gốc](../../README.md) và [Security ADR](../../docs/architecture/m5-4-security-auth-adr.md). Không thay kết quả test lịch sử bằng mô tả contract này.
 
@@ -135,3 +135,12 @@ Xem [README gốc](../../README.md) và [Security ADR](../../docs/architecture/m
 A Private allocation succeeds on the client only when the returned allocation explicitly confirms `visibility: "private"`. Missing or Public visibility is rejected, owner credentials are cleared, and Mirror transport never starts. An older service may reject unsupported fields outright; the client never silently downgrades a Private request to Public. Any unclaimed backend reservation follows the existing bounded 30-second cleanup.
 
 Custom room names use 1-32 printable Unicode scalars after trimming on both C# and Go boundaries, including Vietnamese diacritics and supplementary characters. Combining marks count separately; controls and malformed text are rejected. Default server room listings retain their 64-scalar limit. These are REST validation/optional-field corrections; gameplay protocol v11, RoomOwnerClaim v2 and REST v5 remain unchanged.
+
+## M6-UI-09
+
+Migration SQLite 002 thêm `user_settings` theo khóa chính `user_id` tham chiếu `users.id`, các cột `settings_json`, `revision`, `schema_version`, `updated_at` và bảng `lan_proofs` cho proof tạm. Sao lưu nhất quán DB trước nâng cấp. Khi rollback, dừng ghi, triển khai bộ client/server tương thích và giữ bản sao dữ liệu mới. Không reset DB để hạ phiên bản.
+
+- Login và refresh trả `settingsRevision`. GET và PUT `/me/settings` yêu cầu Bearer. Chủ sở hữu luôn do session xác định. GET trả `{schemaVersion, revision, settings}`, mặc định schema 1 revision 0. PUT gửi cùng cấu trúc đầy đủ (tối đa 8 KiB), CAS trên revision hiện tại, trả snapshot revision +1 hoặc 409 nếu có ghi cạnh tranh. Trường lạ, User ID và cấu hình máy bị từ chối.
+- Schema 1 gồm `fov` (60–100), `sensitivity` (0.2–3), `master/sfx/ui` (0–1), boolean `sprintFx/nameplates/invertY/showFps/showPing` và `keys` theo thứ tự tiến, lùi, trái, phải, nhảy, đánh, nhặt, ném, chạy nhanh, tích lực. Phím phải hợp lệ và duy nhất, tránh Escape, Tab, F11, J và Right Shift.
+- Unity lưu `Settings/device.json` (width theo preset 16:9, fullscreen, vsync) và `Settings/users/<hex UTF-8 User ID>.json` dưới persistentDataPath. Chỉ chuyển tùy chọn máy từ PlayerPrefs. Hồ sơ giữ snapshot xác nhận, giá trị hiện tại và bitmask pending theo từng trường/phím. Khớp revision và sạch thì không GET khi đăng nhập. Sau 500 ms hoặc khi đóng, lưu file nguyên tử trước PUT. Xung đột thì GET, phủ phần pending lên snapshot mới và thử lại có giới hạn. Tổ hợp phím xung đột giữ pending để sửa. Không dùng đồng hồ client để phân xử.
+- LAN và Direct Connect tới listen host dùng POST `/v1/auth/lan-proof` với `challenge` và POST `/v1/auth/lan-consume` với `challenge, ticket`. Hai bên xác thực HTTP riêng. Proof chỉ dùng một lần trong 10 giây. Host nhận danh tính đã xác minh. Triển khai reverse proxy cho cả `/me/settings` và `/v1/*`.

@@ -41,6 +41,7 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return SceneManager.LoadSceneAsync("MainMenu"); yield return null;
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             Assert.That(manager.transport.GetType().FullName, Is.EqualTo("kcp2k.KcpTransport"));
             manager.DiscoveryPort = FreePort();
             ((PortTransport)manager.transport).Port = 7777;

@@ -88,6 +88,10 @@ func (s *Service) limited(w http.ResponseWriter, r *http.Request, username strin
 	return true
 }
 func (s *Service) Mount(m *http.ServeMux) {
+	m.HandleFunc("GET /me/settings", s.settings)
+	m.HandleFunc("PUT /me/settings", s.settings)
+	m.HandleFunc("POST /v1/auth/lan-proof", s.lanProof)
+	m.HandleFunc("POST /v1/auth/lan-consume", s.lanProof)
 	m.HandleFunc("PATCH /v1/auth/display-name", func(w http.ResponseWriter, r *http.Request) {
 		u, err := s.AuthenticateAccessToken(r.Context(), bearer(r))
 		if err != nil {

@@ -148,7 +148,7 @@ namespace SmallArena.Tests.PlayMode
         {
             var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
             var screen = hub.GetComponent<MultiplayerHubView>(); var port = new Browser();
-            hub.Bind(port); OpenLanPanel(); Assert.That(port.Browsing, Is.True);
+            hub.Bind(port); hub.OnlineAuthorized = () => true; OpenLanPanel(); Assert.That(port.Browsing, Is.True);
             SelectMode(hub, "SelectOnline");
             hub.ReportConnectionState(false, "");
             Assert.That(screen.Visible, Is.True);
@@ -168,7 +168,7 @@ namespace SmallArena.Tests.PlayMode
             var hub = Object.FindAnyObjectByType<MultiplayerHubController>();
             var screen = hub.GetComponent<MultiplayerHubView>(); var port = new Browser();
             port.Rooms.Add(new RoomListingInfo("ABC234", "Local Party", "Host", 1));
-            hub.Bind(port); OpenLanPanel();
+            hub.Bind(port); hub.OnlineAuthorized = () => true; OpenLanPanel();
             var rowJoin = screen.GetComponentsInChildren<Transform>(true).Single(t => t.name == "Room_ABC234").GetComponentInChildren<UnityEngine.UI.Button>();
             rowJoin.onClick.Invoke(); rowJoin.onClick.Invoke();
             Assert.That(port.Joins, Is.EqualTo(1)); var callback = port.Pending;
@@ -296,7 +296,7 @@ namespace SmallArena.Tests.PlayMode
         {
             var hub = Object.FindAnyObjectByType<MultiplayerHubController>(); var port = new Browser();
             foreach (var code in new[] { "ABC234", "DEF567", "GHJ789", "KLM234" }) port.Rooms.Add(new RoomListingInfo(code, "Room", "Host", 1));
-            hub.Bind(port); OpenLanPanel(); yield return null;
+            hub.Bind(port); hub.OnlineAuthorized = () => true; OpenLanPanel(); yield return null;
             var scroll = hub.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
             Canvas.ForceUpdateCanvases();
             var layout = scroll.content.GetComponent<UnityEngine.UI.VerticalLayoutGroup>();

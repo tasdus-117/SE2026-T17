@@ -98,7 +98,7 @@ namespace SmallArena.Tests.PlayMode
                 transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
                 transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest {
                     Version = ReconnectProtocol.Version, RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId,
-                    PlayerSessionId = credential.PlayerSessionId, ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
+                    PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId, ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
                 transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
                 transport.SendFromVirtual(5, new ReconnectAckMessage { Value = new MatchBaselineAckMessage {
                     PlayerSessionId = baseline.PlayerSessionId, SnapshotId = baseline.SnapshotId, MatchSessionId = baseline.MatchSessionId,
@@ -196,7 +196,7 @@ namespace SmallArena.Tests.PlayMode
                 transport.ConnectResumeVirtual(5);yield return Until(()=>NetworkServer.connections.ContainsKey(5));
                 transport.SendFromVirtual(5,new ReconnectAttemptMessage { Value=new ReconnectAttemptRequest {
                     Version=ReconnectProtocol.Version,RoomCode=credential.RoomCode,RoomInstanceId=credential.RoomInstanceId,
-                    PlayerSessionId=credential.PlayerSessionId,ReconnectToken=credential.ReconnectToken,RequestId=Guid.NewGuid().ToString("N") }});
+                    PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId,ReconnectToken=credential.ReconnectToken,RequestId=Guid.NewGuid().ToString("N") }});
                 transport.SendFromVirtual(5,new ReadyMessage());yield return Until(()=>baseline!=null);
                 var victim=baseline.Participants.Single(p=>p.PlayerSessionId==credential.PlayerSessionId);
                 var attacker=baseline.Participants.Single(p=>p.NetId==shooter.netId);
@@ -1077,7 +1077,7 @@ namespace SmallArena.Tests.PlayMode
             transport.DisconnectVirtual(2); yield return Until(() => !NetworkServer.connections.ContainsKey(2));
             transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
             transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest { Version = ReconnectProtocol.Version,
-                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId,
+                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId,
                 ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
             Assert.That(baseline.Version, Is.EqualTo(ReconnectProtocol.Version));
@@ -1201,7 +1201,7 @@ namespace SmallArena.Tests.PlayMode
             yield return new WaitForSeconds(1.05f);
             transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
             transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest { Version = ReconnectProtocol.Version,
-                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId,
+                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId,
                 ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
             var row = baseline.Participants.Single(p => p.PlayerSessionId == credential.PlayerSessionId);

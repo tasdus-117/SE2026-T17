@@ -67,12 +67,12 @@ namespace SmallArena.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator LoadMenu()
         {
-            authorized = false;
+            authorized = true;
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             var manager = (ArenaNetworkManager)NetworkManager.singleton;
             manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
-            ClientAccountRuntime.Ensure(manager).Store.EnterGuestMode();
+            ClientAccountRuntime.Ensure(manager).Store.Clear();
             view = Object.FindAnyObjectByType<MultiplayerHubView>();
             hub = view.GetComponent<MultiplayerHubController>();
             menu = view.GetComponent<MainMenuController>(); lobby = view.GetComponent<LobbyRoomView>();
@@ -129,11 +129,12 @@ namespace SmallArena.Tests.PlayMode
             Open(); Assert.That(browser.DirectoryMode, Is.EqualTo(RoomSessionMode.Lan)); Assert.That(browser.Browsing, Is.True);
             Assert.That(view.LanButton.GetComponentInChildren<TMP_Text>().text, Is.EqualTo("LAN"));
             Assert.That(view.OnlineButton.GetComponentInChildren<TMP_Text>().text, Is.EqualTo("Online"));
-            view.OnlineButton.onClick.Invoke();
+            authorized = false; view.OnlineButton.onClick.Invoke();
             Assert.That(view.StatusText, Does.Contain("Sign in"));
             Assert.That(view.HostButton.interactable || view.JoinCodeButton.interactable || view.RefreshButton.interactable, Is.False);
             Assert.That(view.SignInButton.gameObject.activeInHierarchy, Is.True);
-            Assert.That(view.DirectConnect.Open.interactable, Is.True);
+            Assert.That(view.DirectConnect.Open.interactable, Is.False);
+            authorized = true;
             view.LanButton.onClick.Invoke();
             Assert.That(view.RoomCodeInput.gameObject.activeInHierarchy || view.JoinCodeButton.gameObject.activeInHierarchy, Is.False);
             view.HostButton.onClick.Invoke();
@@ -221,7 +222,11 @@ namespace SmallArena.Tests.PlayMode
             var texture = background.texture;
             for (var i = 0; i < 3; i++)
             {
-                var refreshes = browser.Refreshes; Open(); yield return null;
+                var refreshes = browser.Refreshes;
+                menu.OnMultiplayerClicked();
+                Assert.That(browser.Refreshes, Is.EqualTo(refreshes + 1), "Default Online discovery");
+                refreshes = browser.Refreshes;
+                hub.SelectLan(); yield return null;
                 Assert.That(browser.Refreshes, Is.EqualTo(refreshes + 1)); Assert.That(browser.Subscriptions, Is.EqualTo(1));
                 if (stage != null)
                 {
@@ -318,7 +323,7 @@ namespace SmallArena.Tests.PlayMode
             browser.DirectoryListStatus = ""; browser.DirectoryRefreshing = true; browser.RefreshDiscoveredRooms();
             yield return Capture(1920, 1080, "multiplayer_hub_loading_state.png");
             browser.DirectoryRefreshing = false; authorized = false; hub.SelectOnline();
-            yield return Capture(1920, 1080, "multiplayer_hub_guest_state.png");
+            yield return Capture(1920, 1080, "multiplayer_hub_sign_in_required.png");
         }
 
         private void Populate()

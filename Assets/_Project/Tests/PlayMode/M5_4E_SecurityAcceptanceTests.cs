@@ -45,9 +45,10 @@ namespace SmallArena.Tests.PlayMode
                 else done(200,path.EndsWith("/heartbeat",StringComparison.Ordinal) ? "{\"allocated\":false,\"allocationGeneration\":7}" : "{}");
                 return () => { };
             });
+            manager.FixtureAdmission = null;
             manager.StartDedicatedServer(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--directory-url", "https://api.smallarena.example.com", "--directory-token", "fixture-management-only" }));
             yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu" && !NetworkServer.isLoadingScene && manager.ServerAllocationGeneration == 7);
-            Assert.That(manager.AllowGuest, Is.False);
+            Assert.That(manager.FixtureAdmission, Is.Null);
             for (var i=0;i<4;i++)
             {
                 var id=20+i; transport.ConnectResumeVirtual(id); yield return Until(() => NetworkServer.connections.ContainsKey(id));

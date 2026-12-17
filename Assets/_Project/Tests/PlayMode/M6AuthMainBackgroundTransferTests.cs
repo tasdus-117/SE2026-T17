@@ -75,11 +75,11 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(root.IndexOf(backdrop), Is.Zero, "Static backdrop must render behind all interactive AuthMenu controls.");
             Assert.That(backdrop.resolvedStyle.backgroundImage.texture, Is.EqualTo(keyArt));
 
-            // Existing Login/Register/Guest controls remain intact.
+            // The only account entry points are Login and Register.
             Assert.That(root.Q<TextField>("AuthUsername"), Is.Not.Null);
             Assert.That(root.Q<TextField>("AuthPassword"), Is.Not.Null);
             Assert.That(root.Q<ToolkitButton>("AuthSubmit"), Is.Not.Null);
-            Assert.That(root.Q<ToolkitButton>("AuthGuest"), Is.Not.Null);
+            Assert.That(root.Q<ToolkitButton>("AuthGuest"), Is.Null);
 
             // Capture exact-resolution AuthMenu static key art screenshots.
             var dir = Path.GetFullPath("TestResults/M6BackgroundTransfer/screenshots");
@@ -98,7 +98,7 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator MainMenu_InitializesTransferredAuthStageConfig_AndPreservesFiveButtonContract()
         {
-            ClientAccountRuntime.EnsureForMenu().Store.EnterGuestMode();
+            TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             yield return null;
@@ -170,7 +170,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Object.FindObjectsByType<ArenaWorldEnvironment>(FindObjectsInactive.Include), Is.Empty);
 
             // 2. AuthMenu -> MainMenu: initializes transferred 3D stage (graphical) or skips (headless).
-            ClientAccountRuntime.EnsureForMenu().Store.EnterGuestMode();
+            TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             yield return null;
@@ -208,7 +208,7 @@ namespace SmallArena.Tests.PlayMode
             if (ownedMesh != null) Assert.That(ownedMesh == null, Is.True, "MainMenu owned terrain mesh must be destroyed on scene unload.");
 
             // 4. Repeat MainMenu -> AuthMenu to confirm zero duplicates or leaks.
-            ClientAccountRuntime.EnsureForMenu().Store.EnterGuestMode();
+            TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             yield return SceneManager.LoadSceneAsync("MainMenu", LoadSceneMode.Single);
             yield return null;
             if (ClientAccountRuntime.CanCreateAccountView)

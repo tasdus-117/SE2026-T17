@@ -22,21 +22,71 @@ namespace SmallArena.Networking
         private readonly Dictionary<NetworkConnectionToClient, DirectoryAdmissionReleaseDto> committingReceipts = new Dictionary<NetworkConnectionToClient, DirectoryAdmissionReleaseDto>();
         private readonly Dictionary<string, DirectoryAdmissionReleaseDto> userReceipts = new Dictionary<string, DirectoryAdmissionReleaseDto>();
         private ITicketConsumptionClient ticketClient;
-        private bool dedicatedAllowGuest;
         private string clientAdmissionTicket;
         private ulong clientAllocationGeneration;
         public Func<string> ClientDisplayName;
-        private readonly Dictionary<NetworkConnectionToClient, string> guestNames = new Dictionary<NetworkConnectionToClient, string>();
-        public string GuestDisplayName(NetworkConnectionToClient connection)
-            => guestNames.TryGetValue(connection, out var name) ? name : "Guest";
-        private void ReceiveGuestName(NetworkConnectionToClient connection, LobbyGuestNameRequest request)
+        public Func<string> ClientUserId;
+        public Func<bool> ClientSignedIn;
+        public Func<string, string, System.Threading.Tasks.Task<string>> IssueLanProof;
+        public Func<string,string,System.Threading.Tasks.Task<VerifiedPlayerIdentity?>> ConsumeLanProof;
+        private readonly Dictionary<NetworkConnectionToClient,string> challenges = new Dictionary<NetworkConnectionToClient,string>();
+        private bool proofRequested;
+        public static bool EditorFixture
         {
-            if (!AllowGuest || !connection.isAuthenticated || !pendingRoomAdmissions.Contains(connection)
-                || rejectedConnections.Contains(connection) || guestNames.ContainsKey(connection)) return;
-            var name = request.DisplayName?.Trim();
-            guestNames[connection] = AuthInputValidator.ValidateDisplayName(name).Length == 0 ? name : "Guest";
+            get
+            {
+#if UNITY_EDITOR
+                return Array.IndexOf(Environment.GetCommandLineArgs(), "-runTests") >= 0;
+#else
+                return false;
+#endif
+            }
         }
-        public bool AllowGuest => !IsDedicatedServer || dedicatedAllowGuest;
+#if UNITY_EDITOR
+        public Func<int, VerifiedPlayerIdentity> FixtureAdmission;
+#endif
+        private bool RequiresTicket => IsDedicatedServer && !UsesFixture;
+        private bool UsesFixture
+        {
+            get
+            {
+#if UNITY_EDITOR
+                return EditorFixture && FixtureAdmission != null;
+#else
+                return false;
+#endif
+            }
+        }
+        private bool CanEnterRoom()
+        {
+            if (EditorFixture || ClientSignedIn?.Invoke() == true) return true;
+            ConnectionStatus = "Sign in again to enter a room.";
+            RoomChanged?.Invoke();
+            return false;
+        }
+        private async void AnswerChallenge(LanChallenge challenge)
+        {
+            if (proofRequested || IsReconnecting || ActiveSessionMode != RoomSessionMode.Lan ||
+                !Guid.TryParseExact(challenge.Nonce, "N", out _) || string.IsNullOrEmpty(challenge.HostUserId) ||
+                challenge.HostUserId.Length > 64 || IssueLanProof == null) return;
+            proofRequested = true;
+            var connection = NetworkClient.connection;
+            var proof = await IssueLanProof(challenge.Nonce, challenge.HostUserId);
+            if (this == null || !NetworkClient.isConnected || NetworkClient.connection != connection || IsReconnecting) return;
+            if (string.IsNullOrEmpty(proof)) { rejectionReason = "Sign in again or check the account service."; StopClient(); return; }
+            NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, RoomCode = expectedDirectoryCode,
+                RoomInstanceId = expectedDirectoryRoom, AdmissionTicket = proof });
+        }
+        private async void VerifyLan(NetworkConnectionToClient connection, string ticket)
+        {
+            if (!challenges.TryGetValue(connection, out var nonce) || ticket?.Length != 43 || ConsumeLanProof == null)
+            { RejectRoomConnection(connection, "Account proof required."); return; }
+            challenges.Remove(connection);
+            var verified = await ConsumeLanProof(nonce, ticket);
+            if (this == null || !CanCommitAdmission(connection)) return;
+            if (!verified.HasValue) { RejectRoomConnection(connection, "Account verification failed. Sign in and retry."); return; }
+            CommitTicketAdmission(connection, verified.Value, null);
+        }
         public ulong ServerAllocationGeneration { get; private set; }
         public VerifiedPlayerIdentity? GetVerifiedAdmission(NetworkConnectionToClient connection)
             => verifiedAdmissions.TryGetValue(connection, out var identity) ? identity : (VerifiedPlayerIdentity?)null;
@@ -57,13 +107,16 @@ namespace SmallArena.Networking
         private void ConfigureTicketAdmission(DirectoryConnectionOptions options)
         {
             ResetTicketAdmissions(); ServerAllocationGeneration = 0;
-            if (!AllowGuest && !string.IsNullOrEmpty(options?.Url) && !string.IsNullOrEmpty(options.Token))
+            if (RequiresTicket && !string.IsNullOrEmpty(options?.Url) && !string.IsNullOrEmpty(options.Token))
                 ticketClient = new HttpTicketConsumptionClient(options, directoryExchange);
         }
         private void VerifyAdmission(NetworkConnectionToClient connection, string ticket, ulong generation, RoomOwnerClaim? claim)
         {
             if (ticketAdmissions.ContainsKey(connection)) return;
-            if (AllowGuest) { CommitTicketAdmission(connection, null, claim); return; }
+#if UNITY_EDITOR
+            if (UsesFixture) { CommitTicketAdmission(connection, FixtureAdmission(connection.connectionId), claim); return; }
+#endif
+            if (!IsDedicatedServer) { VerifyLan(connection, ticket); return; }
             if (ticket == null || ticket.Length != 43 || generation == 0 || generation != ServerAllocationGeneration || ticketClient == null || IsDedicatedDraining
                 || roomDirectory is HttpRoomDirectoryService directory && directory.PendingReleaseCount + ticketAdmissions.Count >= 256)
             { RejectRoomConnection(connection, "Authenticated admission required or ticket unavailable."); return; }
@@ -98,7 +151,7 @@ namespace SmallArena.Networking
             finally
             {
                 if (committingReceipts.TryGetValue(connection, out var uncommitted)) ReleaseReceipt(uncommitted);
-                committingReceipts.Remove(connection); verifiedAdmissions.Remove(connection); ownerClaims.Remove(connection); guestNames.Remove(connection);
+                committingReceipts.Remove(connection); verifiedAdmissions.Remove(connection); ownerClaims.Remove(connection); challenges.Remove(connection);
             }
         }
         public void AcceptVerifiedAdmission(NetworkConnectionToClient connection)

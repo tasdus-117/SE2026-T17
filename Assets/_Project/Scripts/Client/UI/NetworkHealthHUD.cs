@@ -83,7 +83,7 @@ namespace SmallArena.Client.UI
         private void RefreshName()
         {
             if (playerName == null) return;
-            var name = ClientAccountRuntime.Instance?.Store.Current?.DisplayName ?? "Guest";
+            var name = ClientAccountRuntime.Instance?.Store.Current?.DisplayName ?? "Player";
             if (source != null && observedManager != null && observedManager.CurrentRoom.Members != null)
                 foreach (var member in observedManager.CurrentRoom.Members)
                     if (member.ConnectionId == observedManager.CurrentRoom.LocalConnectionId && !string.IsNullOrWhiteSpace(member.DisplayName))
@@ -106,7 +106,7 @@ namespace SmallArena.Client.UI
             playerName = name.GetComponent<TMP_Text>(); playerName.font = healthView.HealthLabel.font;
             playerName.fontSize = 22; playerName.fontStyle = FontStyles.Bold; playerName.color = PartyUiTheme.DeepOcean;
             playerName.richText = false; playerName.raycastTarget = false; playerName.textWrappingMode = TextWrappingModes.NoWrap;
-            playerName.overflowMode = TextOverflowModes.Truncate; playerName.text = "Guest";
+            playerName.overflowMode = TextOverflowModes.Truncate; playerName.text = "";
             SaMenuLayout.Anchor(name, .05f, .06f, .95f, .28f);
             var hp = healthView.HealthLabel; hp.fontSize = 26; hp.fontStyle = FontStyles.Bold;
             SaMenuLayout.Anchor(hp.transform, .05f, .30f, .95f, .58f);
