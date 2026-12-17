@@ -111,16 +111,19 @@ namespace SmallArena.Client
             manager.IssueLanProof = IssueProof;
             manager.ConsumeLanProof = ConsumeProof;
             manager.ClientDisplayName = () => Store.Current?.DisplayName ?? "";
+            manager.ClientUserId = () => Store.Current?.UserId ?? "";
             Configure(target.ClientDirectoryUrl);
         }
-        [Serializable] private sealed class LanProof { public string challenge, ticket; }
-        private async Task<string> IssueProof(string challenge)
+        [Serializable] private sealed class LanProofIssue { public string challenge, hostUserId; }
+        [Serializable] private sealed class LanProofConsume { public string challenge, ticket; }
+        [Serializable] private sealed class LanProofReply { public string ticket = ""; }
+        private async Task<string> IssueProof(string challenge, string hostUserId)
         {
             if (!OnlineAuthorized || Auth == null) return null;
             try
             {
-                var response = await Auth.SendAuthenticatedAsync("POST", "/v1/auth/lan-proof", new LanProof { challenge = challenge });
-                return JsonUtility.FromJson<LanProof>(response.Body)?.ticket;
+                var response = await Auth.SendAuthenticatedAsync("POST", "/v1/auth/lan-proof", new LanProofIssue { challenge = challenge, hostUserId = hostUserId });
+                return JsonUtility.FromJson<LanProofReply>(response.Body)?.ticket;
             }
             catch (Exception ex) when (ProofFailed(ex)) { return null; }
         }
@@ -129,7 +132,7 @@ namespace SmallArena.Client
             if (!OnlineAuthorized || Auth == null) return null;
             try
             {
-                var response = await Auth.SendAuthenticatedAsync("POST", "/v1/auth/lan-consume", new LanProof { challenge = challenge, ticket = ticket });
+                var response = await Auth.SendAuthenticatedAsync("POST", "/v1/auth/lan-consume", new LanProofConsume { challenge = challenge, ticket = ticket });
                 return JsonUtility.FromJson<TicketConsumptionResponse>(response.Body)?.Verified();
             }
             catch (Exception ex) when (ProofFailed(ex)) { return null; }
@@ -247,12 +250,13 @@ namespace SmallArena.Client
         {
             if (manager == null) return;
             manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientAllocateRoomWithOptions = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null; manager.ClientDisplayName = null;
-            manager.ClientSignedIn = null; manager.IssueLanProof = null; manager.ConsumeLanProof = null;
+            manager.ClientSignedIn = null; manager.ClientUserId = null; manager.IssueLanProof = null; manager.ConsumeLanProof = null;
             manager = null;
         }
         private void OnApplicationFocus(bool focused)
         {
-            if (focused && settingsActive && !signingOut) ClientSettingsService.Shared.Retry();
+            if (focused && settingsActive && !signingOut && !ClientSettingsService.Shared.HasKeybindConflict)
+                ClientSettingsService.Shared.Retry();
         }
         private void OnDestroy()
         {

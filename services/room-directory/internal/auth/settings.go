@@ -106,8 +106,9 @@ func (s *Service) lanProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Challenge string `json:"challenge"`
-		Ticket    string `json:"ticket"`
+		Challenge  string `json:"challenge"`
+		HostUserID string `json:"hostUserId"`
+		Ticket     string `json:"ticket"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -119,6 +120,19 @@ func (s *Service) lanProof(w http.ResponseWriter, r *http.Request) {
 	now := s.now().Unix()
 	db := s.store.db
 	if r.URL.Path == "/v1/auth/lan-proof" {
+		if req.Ticket != "" || len(req.HostUserID) == 0 || len(req.HostUserID) > 64 {
+			fail(w, ErrInvalidInput)
+			return
+		}
+		var activeHost int
+		if err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=? AND status='active'`, req.HostUserID).Scan(&activeHost); err != nil {
+			fail(w, err)
+			return
+		}
+		if activeHost == 0 {
+			fail(w, ErrInvalidInput)
+			return
+		}
 		ticket, err := opaqueToken()
 		if err != nil {
 			fail(w, err)
@@ -128,7 +142,7 @@ func (s *Service) lanProof(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		result, err := db.ExecContext(ctx, `INSERT INTO lan_proofs SELECT ?,?,?,? WHERE (SELECT count(*) FROM lan_proofs WHERE session_id=?)<8`, tokenHash(ticket), u.AuthSessionID, req.Challenge, now+10, u.AuthSessionID)
+		result, err := db.ExecContext(ctx, `INSERT INTO lan_proofs SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM lan_proofs WHERE session_id=?)<8`, tokenHash(ticket), u.AuthSessionID, req.HostUserID, req.Challenge, now+10, u.AuthSessionID)
 		if err != nil {
 			fail(w, err)
 			return
@@ -140,8 +154,12 @@ func (s *Service) lanProof(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"ticket": ticket})
 		return
 	}
+	if req.HostUserID != "" || len(req.Ticket) != 43 {
+		fail(w, ErrInvalidInput)
+		return
+	}
 	var player User
-	err = db.QueryRowContext(ctx, `DELETE FROM lan_proofs WHERE digest=? AND challenge=? AND expires_at>? RETURNING session_id`, tokenHash(req.Ticket), req.Challenge, now).Scan(&player.AuthSessionID)
+	err = db.QueryRowContext(ctx, `DELETE FROM lan_proofs WHERE digest=? AND challenge=? AND host_user_id=? AND expires_at>? RETURNING session_id`, tokenHash(req.Ticket), req.Challenge, u.ID, now).Scan(&player.AuthSessionID)
 	if err != nil {
 		reply(w, 403, map[string]string{"error": "invalid_proof"})
 		return

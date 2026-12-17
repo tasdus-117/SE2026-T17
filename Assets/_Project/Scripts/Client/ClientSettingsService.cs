@@ -115,7 +115,12 @@ namespace SmallArena.Client
         public void ResetScope(bool device)
         {
             if (device) { VSync = true; SetDisplay(true, new Vector2Int(1280, 720)); }
-            else { ApplyAccount(new AccountValues()); SaveAndApply(); }
+            else
+            {
+                if (profile != null && !string.IsNullOrEmpty(profile.conflict)) { profile.conflict = ""; localDirty = true; }
+                ApplyAccount(new AccountValues());
+                SaveAndApply();
+            }
             Flush();
         }
         private void SaveAndApply(bool device = false)
@@ -168,8 +173,10 @@ namespace SmallArena.Client
             {
                 keys.Changed -= KeysChanged;
                 Detach();
+                ReleaseCacheOwnership();
             }
-            Flush(); if (ReferenceEquals(shared, this)) shared = null;
+            else Flush();
+            if (ReferenceEquals(shared, this)) shared = null;
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatic() { shared?.Dispose(); shared = null; }

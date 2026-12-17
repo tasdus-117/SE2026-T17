@@ -403,7 +403,7 @@ namespace SmallArena.Networking
                     {
                         var nonce = Guid.NewGuid().ToString("N");
                         challenges.Add(conn, nonce);
-                        conn.Send(new LanChallenge { Nonce = nonce });
+                        conn.Send(new LanChallenge { Nonce = nonce, HostUserId = ClientUserId?.Invoke() ?? "" });
                     }
                 }
                 return;

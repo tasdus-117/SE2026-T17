@@ -57,32 +57,91 @@ func TestLanAdmissionBoundToChallengeAndVerifiedSession(t *testing.T) {
 	f := newFixture(t)
 	u := f.user(t)
 	a := f.login(t)
-	const req = `{"challenge":"01234567890123456789012345678901"}`
-	issue := func() string {
-		w := f.request("POST", "/v1/auth/lan-proof", req, a.AccessToken, "127.0.0.1")
+	host, err := f.s.Register(context.Background(), "LanHost", "Host", testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostTok, err := f.s.Login(context.Background(), "LanHost", testPassword, "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.s.Register(context.Background(), "OtherHost", "Other", testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTok, err := f.s.Login(context.Background(), "OtherHost", testPassword, "other")
+	if err != nil || other.ID == host.ID {
+		t.Fatal(err)
+	}
+	const challenge = "01234567890123456789012345678901"
+	issueReq := `{"challenge":"` + challenge + `","hostUserId":"` + host.ID + `"}`
+	issue := func(token string) string {
+		w := f.request("POST", "/v1/auth/lan-proof", issueReq, token, "127.0.0.1")
 		var ticket struct{ Ticket string }
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ticket) != nil || len(ticket.Ticket) != 43 {
-			t.Fatal("issue")
+			t.Fatalf("issue failed: code=%d body=%s", w.Code, w.Body.String())
 		}
-		return strings.Replace(req, "}", `,"ticket":"`+ticket.Ticket+`"}`, 1)
+		return `{"challenge":"` + challenge + `","ticket":"` + ticket.Ticket + `"}`
 	}
-	if f.request("POST", "/v1/auth/lan-proof", req, "", "127.0.0.1").Code != 401 {
-		t.Fatal("unsigned")
+	if f.request("POST", "/v1/auth/lan-proof", issueReq, "", "127.0.0.1").Code != 401 {
+		t.Fatal("unsigned issue")
 	}
-	consume := func(body string) int {
-		w := f.request("POST", "/v1/auth/lan-consume", body, a.AccessToken, "127.0.0.1")
+	if f.request("POST", "/v1/auth/lan-proof", `{"challenge":"`+challenge+`","hostUserId":"missing-host"}`, a.AccessToken, "127.0.0.1").Code != 400 {
+		t.Fatal("unknown host accepted")
+	}
+	consume := func(body, token string) int {
+		w := f.request("POST", "/v1/auth/lan-consume", body, token, "127.0.0.1")
 		if w.Code == 200 && !strings.Contains(w.Body.String(), u.ID) {
 			t.Fatal("wrong identity")
 		}
 		return w.Code
 	}
-	proof := issue()
-	if consume(strings.Replace(proof, "0123", "5123", 1)) != 403 || consume(strings.Replace(proof, "{", `{"userId":"fake",`, 1)) != 400 || consume(proof) != 200 || consume(proof) != 403 {
+	proof := issue(a.AccessToken)
+	// Unauthenticated consumer, wrong-host consumer, challenge mismatch, extra fields, valid consume, replay.
+	if consume(proof, "") != 401 {
+		t.Fatal("unauthenticated consumer")
+	}
+	if consume(proof, otherTok.AccessToken) != 403 {
+		t.Fatal("wrong host consumer accepted")
+	}
+	if consume(strings.Replace(proof, "0123", "5123", 1), hostTok.AccessToken) != 403 ||
+		consume(strings.Replace(proof, "{", `{"userId":"fake",`, 1), hostTok.AccessToken) != 400 ||
+		consume(proof, hostTok.AccessToken) != 200 ||
+		consume(proof, hostTok.AccessToken) != 403 {
 		t.Fatal("binding/replay")
 	}
-	proof = issue()
+	// Concurrent redemption: exactly one 200 and one 403.
+	proof = issue(a.AccessToken)
+	race := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		go func() { race <- consume(proof, hostTok.AccessToken) }()
+	}
+	r1, r2 := <-race, <-race
+	if !(r1 == 200 && r2 == 403 || r1 == 403 && r2 == 200) {
+		t.Fatalf("concurrent redemption: %d %d", r1, r2)
+	}
+	// Expiry (+11s > 10s TTL).
+	proof = issue(a.AccessToken)
 	f.clock.Add(11)
-	if consume(proof) != 403 {
+	if consume(proof, hostTok.AccessToken) != 403 {
 		t.Fatal("expiry")
+	}
+	// Revoked client session rejected on consume.
+	a2 := f.login(t)
+	proof = issue(a2.AccessToken)
+	if err := f.s.Logout(context.Background(), a2.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	if consume(proof, hostTok.AccessToken) != 403 {
+		t.Fatal("revoked session accepted")
+	}
+	// Disabled client account rejected on consume.
+	a3 := f.login(t)
+	proof = issue(a3.AccessToken)
+	if _, err := f.store.db.ExecContext(context.Background(), `UPDATE users SET status='disabled' WHERE id=?`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if consume(proof, hostTok.AccessToken) != 403 {
+		t.Fatal("disabled account accepted")
 	}
 }

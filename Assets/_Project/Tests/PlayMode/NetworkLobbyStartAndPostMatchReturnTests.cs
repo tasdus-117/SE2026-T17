@@ -23,18 +23,33 @@ namespace SmallArena.Tests.PlayMode
         {
             OpenLanPanel();
             manager.FixtureAdmission = null;
-            string expected = null;
+            string expected = null, seenHost = null;
+            var hostId = TestAccount.Identity(0).UserId;
             var proof = new string('t', 43);
-            manager.IssueLanProof = challenge => { expected = challenge; return System.Threading.Tasks.Task.FromResult(proof); };
-            manager.ConsumeLanProof = (challenge,ticket) => System.Threading.Tasks.Task.FromResult<SmallArena.Domain.VerifiedPlayerIdentity?>(
-                challenge == expected && ticket == proof ? TestAccount.Identity(0) : (SmallArena.Domain.VerifiedPlayerIdentity?)null);
+            manager.ClientUserId = () => hostId;
+            manager.IssueLanProof = (challenge, hostUserId) => { expected = challenge; seenHost = hostUserId; return System.Threading.Tasks.Task.FromResult(proof); };
+            var held = new System.Threading.Tasks.TaskCompletionSource<SmallArena.Domain.VerifiedPlayerIdentity?>();
+            manager.ConsumeLanProof = (challenge, ticket) =>
+            {
+                if (ticket == new string('d', 43)) return held.Task;
+                return System.Threading.Tasks.Task.FromResult<SmallArena.Domain.VerifiedPlayerIdentity?>(
+                    challenge == expected && seenHost == hostId && ticket == proof ? TestAccount.Identity(0) : (SmallArena.Domain.VerifiedPlayerIdentity?)null);
+            };
             manager.StartHostedRoom();
             yield return Until(() => server.Room.Count == 1);
             Assert.That(expected, Has.Length.EqualTo(32));
-            Assert.That(server.Room.Members.Single().UserId, Is.EqualTo(TestAccount.Identity(0).UserId));
+            Assert.That(seenHost, Is.EqualTo(hostId));
+            Assert.That(server.Room.Members.Single().UserId, Is.EqualTo(hostId));
             transport.ConnectResumeVirtual(2); transport.Pump();
             transport.SendFromVirtual(2, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, AdmissionTicket = proof });
             yield return Until(() => transport.RejectionTo(2) != null);
+            Assert.That(server.Room.Count, Is.EqualTo(1));
+            // Disconnect before async verify completes must not admit the peer.
+            transport.ConnectResumeVirtual(3); transport.Pump();
+            transport.SendFromVirtual(3, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, AdmissionTicket = new string('d', 43) });
+            transport.DisconnectVirtual(3); transport.Pump();
+            held.SetResult(TestAccount.Identity(3));
+            yield return null;
             Assert.That(server.Room.Count, Is.EqualTo(1));
         }
 

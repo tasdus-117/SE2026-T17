@@ -8,6 +8,7 @@ CREATE TABLE user_settings (
 CREATE TABLE lan_proofs (
     digest TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     challenge TEXT NOT NULL,
     expires_at INTEGER NOT NULL
 );

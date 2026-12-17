@@ -144,7 +144,7 @@ namespace SmallArena.Client.UI
 
         private void BuildKeybindRows()
         {
-            keybindStatus = new Label("") { name = "KeybindStatus" };
+            keybindStatus = new Label(settings.HasKeybindConflict ? settings.SyncDetail : "") { name = "KeybindStatus" };
             keybindStatus.AddToClassList("sa-keybind-status");
             list.Add(keybindStatus);
             foreach (var entry in ClientKeybindService.Entries)
@@ -270,9 +270,17 @@ namespace SmallArena.Client.UI
         private void ReloadProfile() => SelectTab(ActiveTab);
         private void RefreshSync()
         {
-            bool failed = settings.SyncStatus == "Sync failed";
-            sync.text = failed ? "Sync failed · Retry" : settings.SyncStatus;
-            sync.SetEnabled(failed);
+            bool actionable = settings.SyncStatus == "Sync failed" || settings.SyncStatus == "Keybind conflict" || settings.SyncStatus == "Cache locked";
+            sync.text = settings.SyncStatus == "Sync failed" ? "Sync failed · Retry"
+                : settings.SyncStatus == "Keybind conflict" ? "Keybind conflict · Retry"
+                : settings.SyncStatus == "Cache locked" ? "Cache locked · Retry"
+                : settings.SyncStatus;
+            sync.SetEnabled(actionable);
+            if (!string.IsNullOrEmpty(settings.SyncDetail))
+            {
+                if (keybindStatus != null && settings.HasKeybindConflict) keybindStatus.text = settings.SyncDetail;
+                if (IsVisible && actionable) NotificationBannerView.Show(NotificationSeverity.Warning, settings.SyncDetail);
+            }
         }
 
         private void RefreshDisplay()

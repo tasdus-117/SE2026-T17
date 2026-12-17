@@ -228,7 +228,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void ValidAdmissionSerializers_RoundTripAndStopAtExactMessageBoundary()
         {
-            var guest = new LanChallenge { Nonce = Guid.NewGuid().ToString("N") };
+            var guest = new LanChallenge { Nonce = Guid.NewGuid().ToString("N"), HostUserId = new string('h', 43) };
             var joiner = new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, RoomCode = "ABC234",
                 RoomInstanceId = "room-id", AdmissionTicket = Ticket, AllocationGeneration = 7 };
             var owner = new DedicatedRoomAdmissionRequest { ProtocolVersion = LobbyAdmissionRequest.CurrentVersion,
@@ -240,7 +240,9 @@ namespace SmallArena.Tests.PlayMode
             writer.Write(owner); var ownerEnd = writer.Position;
             writer.WriteInt(123456);
             var reader = new NetworkReader(writer.ToArraySegment());
-            Assert.That(reader.Read<LanChallenge>().Nonce, Is.EqualTo(guest.Nonce));
+            var actualChallenge = reader.Read<LanChallenge>();
+            Assert.That(actualChallenge.Nonce, Is.EqualTo(guest.Nonce));
+            Assert.That(actualChallenge.HostUserId, Is.EqualTo(guest.HostUserId));
             Assert.That(reader.Position, Is.EqualTo(guestEnd));
             var actualJoiner = reader.Read<LobbyAdmissionRequest>();
             Assert.That(actualJoiner.Version, Is.EqualTo(joiner.Version));

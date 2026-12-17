@@ -25,8 +25,9 @@ namespace SmallArena.Networking
         private string clientAdmissionTicket;
         private ulong clientAllocationGeneration;
         public Func<string> ClientDisplayName;
+        public Func<string> ClientUserId;
         public Func<bool> ClientSignedIn;
-        public Func<string, System.Threading.Tasks.Task<string>> IssueLanProof;
+        public Func<string, string, System.Threading.Tasks.Task<string>> IssueLanProof;
         public Func<string,string,System.Threading.Tasks.Task<VerifiedPlayerIdentity?>> ConsumeLanProof;
         private readonly Dictionary<NetworkConnectionToClient,string> challenges = new Dictionary<NetworkConnectionToClient,string>();
         private bool proofRequested;
@@ -66,10 +67,11 @@ namespace SmallArena.Networking
         private async void AnswerChallenge(LanChallenge challenge)
         {
             if (proofRequested || IsReconnecting || ActiveSessionMode != RoomSessionMode.Lan ||
-                !Guid.TryParseExact(challenge.Nonce, "N", out _) || IssueLanProof == null) return;
+                !Guid.TryParseExact(challenge.Nonce, "N", out _) || string.IsNullOrEmpty(challenge.HostUserId) ||
+                challenge.HostUserId.Length > 64 || IssueLanProof == null) return;
             proofRequested = true;
             var connection = NetworkClient.connection;
-            var proof = await IssueLanProof(challenge.Nonce);
+            var proof = await IssueLanProof(challenge.Nonce, challenge.HostUserId);
             if (this == null || !NetworkClient.isConnected || NetworkClient.connection != connection || IsReconnecting) return;
             if (string.IsNullOrEmpty(proof)) { rejectionReason = "Sign in again or check the account service."; StopClient(); return; }
             NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, RoomCode = expectedDirectoryCode,
