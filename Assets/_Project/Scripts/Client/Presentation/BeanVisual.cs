@@ -397,11 +397,8 @@ namespace SmallArena.Client.Presentation
 
             // 3) Smooth follow-through arms; combat weapons & slap combos take strict priority over locomotion swing.
             var slapStep = CombatPoseActive && !action.IsThrow && action.Kind == WeaponKind.Unarmed ? action.ComboStep : SlapComboStep.None;
-            if (slapStep != SlapComboStep.None)
-            {
-                PoseSlapArmBones(rig, slapStep);
-                return;
-            }
+            // UpdateSlapHands poses the bones and gloves together from the same attack curve.
+            if (slapStep != SlapComboStep.None && SlapHandsVisible) return;
 
             var isThrowPose = CombatPoseActive && action.IsThrow;
             PoseFreeArmBones(rig.LeftShoulder, rig.LeftArm, rig.LeftForeArm, rig.LeftHand, -1f, stride, sprint, breathing, equipped || isThrowPose);
@@ -598,56 +595,33 @@ namespace SmallArena.Client.Presentation
             rig.RightHand.Restore();
         }
 
-        private void PoseSlapArmBones(AnimalRigRuntime rig, SlapComboStep step)
+#if !UNITY_SERVER
+        private void PoseSlapArmBones(in AnimalRigRuntime rig, bool isLeft, Vector3 target, float sweep, bool clap)
         {
-            var age = Mathf.Max(0f, (float)(Time.timeAsDouble - actionStarted));
-            if (step == SlapComboStep.LeftSlap || step == SlapComboStep.RightSlap)
+            var side = isLeft ? -1f : 1f;
+            var shoulder = isLeft ? rig.LeftShoulder : rig.RightShoulder;
+            var arm = isLeft ? rig.LeftArm : rig.RightArm;
+            var forearm = isLeft ? rig.LeftForeArm : rig.RightForeArm;
+            var hand = isLeft ? rig.LeftHand : rig.RightHand;
+            shoulder.Restore();
+            arm.ApplyCharacterDeltaEuler(clap ? -78f : -68f, -side * sweep * .85f, side * (24f - sweep * .25f));
+            forearm.ApplyCharacterDeltaEuler(-18f, 0f, 0f);
+            hand.Restore();
+
+            // Aim the whole chain without stretching short arms or moving the wrist off its bone.
+            var pivot = shoulder.Target != null ? shoulder.Target : arm.Target;
+            if (pivot != null)
             {
-                var isLeft = step == SlapComboStep.LeftSlap;
-                var sign = isLeft ? -1f : 1f;
-                var duration = (float)SlapComboRules.SingleSlapPoseSeconds;
-                float sweep;
-                if (age < 0.07f) sweep = Mathf.Lerp(0f, -68f, Mathf.SmoothStep(0f, 1f, age / 0.07f));
-                else if (age < 0.17f) sweep = Mathf.Lerp(-68f, 58f, Mathf.SmoothStep(0f, 1f, (age - 0.07f) / 0.10f));
-                else sweep = Mathf.Lerp(58f, 0f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((age - 0.17f) / Mathf.Max(0.01f, duration - 0.17f))));
-
-                var slapShoulder = isLeft ? rig.LeftShoulder : rig.RightShoulder;
-                var slapArm = isLeft ? rig.LeftArm : rig.RightArm;
-                var slapFore = isLeft ? rig.LeftForeArm : rig.RightForeArm;
-                var offShoulder = isLeft ? rig.RightShoulder : rig.LeftShoulder;
-                var offArm = isLeft ? rig.RightArm : rig.LeftArm;
-                var offFore = isLeft ? rig.RightForeArm : rig.LeftForeArm;
-
-                slapShoulder.ApplyCharacterDeltaEuler(-8f, 0f, sign * 12f);
-                slapArm.ApplyCharacterDeltaEuler(-68f, -sign * sweep * 0.85f, sign * (24f - sweep * 0.25f));
-                slapFore.ApplyCharacterDeltaEuler(-18f, 0f, 0f);
-
-                offShoulder.Restore();
-                offArm.ApplyCharacterDeltaEuler(18f, 0f, -sign * 20f);
-                offFore.ApplyCharacterDeltaEuler(-24f, 0f, 0f);
+                var origin = pivot.position;
+                pivot.rotation = Quaternion.FromToRotation(hand.Target.position - origin, transform.TransformPoint(target) - origin) * pivot.rotation;
             }
-            else if (step == SlapComboStep.DoubleClap)
-            {
-                var windup = (float)SlapComboRules.DoubleClapWindupSeconds;
-                var anticipation = windup * 0.55f;
-                var duration = (float)SlapComboRules.DoubleClapPoseSeconds;
-                float clapOpen;
-                if (age < anticipation)
-                    clapOpen = Mathf.Lerp(0.25f, 1f, Mathf.SmoothStep(0f, 1f, age / Mathf.Max(0.01f, anticipation)));
-                else if (age < windup)
-                    clapOpen = Mathf.Lerp(1f, -0.35f, Mathf.SmoothStep(0f, 1f, (age - anticipation) / Mathf.Max(0.01f, windup - anticipation)));
-                else
-                    clapOpen = Mathf.Lerp(-0.35f, 0.25f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((age - windup) / Mathf.Max(0.01f, duration - windup))));
-
-                var yawMag = clapOpen * 65f;
-                rig.LeftShoulder.ApplyCharacterDeltaEuler(-10f, 0f, -12f * clapOpen);
-                rig.RightShoulder.ApplyCharacterDeltaEuler(-10f, 0f, 12f * clapOpen);
-                rig.LeftArm.ApplyCharacterDeltaEuler(-78f, -yawMag, -24f * Mathf.Max(0f, clapOpen));
-                rig.RightArm.ApplyCharacterDeltaEuler(-78f, yawMag, 24f * Mathf.Max(0f, clapOpen));
-                rig.LeftForeArm.ApplyCharacterDeltaEuler(-16f, 0f, 0f);
-                rig.RightForeArm.ApplyCharacterDeltaEuler(-16f, 0f, 0f);
-            }
+            if (clap) return;
+            (isLeft ? rig.RightShoulder : rig.LeftShoulder).Restore();
+            (isLeft ? rig.RightArm : rig.LeftArm).ApplyCharacterDeltaEuler(18f, 0f, -side * 20f);
+            (isLeft ? rig.RightForeArm : rig.LeftForeArm).ApplyCharacterDeltaEuler(-24f, 0f, 0f);
+            (isLeft ? rig.RightHand : rig.LeftHand).Restore();
         }
+#endif
 
         private void PoseAnimalRigDeath(float t)
         {
@@ -920,7 +894,7 @@ namespace SmallArena.Client.Presentation
             if (!alive || terminal || newLife || dt <= 0 || dt > .25f || delta.sqrMagnitude > 6.25f)
             {
                 if (newLife) { hurtUntil = 0; deathStarted = 0; }
-                ResetMotion(); UpdateSlapHands(slapHandsActive); UpdateExpressions(alive); return;
+                ResetMotion(); UpdateExpressions(alive); UpdateSlapHands(slapHandsActive); return;
             }
             var observedVelocity = delta / dt;
             var useFixedSampling = observedController != null && observedController.enabled

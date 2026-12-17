@@ -282,6 +282,89 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator PlushSlapGloves_FollowBothWristsThroughMotionAndComboOnEverySlot()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = new Vector3(100, -.5f, 100);
+            floor.transform.localScale = new Vector3(80, 1, 80);
+            var actor = new GameObject("Plush slap sample");
+            actor.transform.SetPositionAndRotation(new Vector3(100, 1, 100), Quaternion.Euler(0, 35, 0));
+            var source = actor.AddComponent<PresentationCombatSource>();
+            source.EquippedKind = WeaponKind.Unarmed;
+            source.EquippedWeapon = WeaponMode.Melee;
+            source.HasEquippedWeapon = false;
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Visuals/Bean.prefab");
+            var visual = Object.Instantiate(prefab, actor.transform).GetComponent<BeanVisual>();
+            var data = new UnityEditor.SerializedObject(visual);
+            var left = visual.transform.Find("LeftSlapHand");
+            var right = visual.transform.Find("RightSlapHand");
+            var leftCuff = left.Find("WristCuff");
+            var rightCuff = right.Find("WristCuff");
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var observe = typeof(BeanVisual).GetMethod("ObserveAction", flags);
+            var dt = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60;
+            try
+            {
+                Physics.SyncTransforms();
+                foreach (var stage in new[] { 0, 4 })
+                for (var slot = 0; slot < 4; slot++)
+                {
+                    source.StageIndex = stage;
+                    data.FindProperty("offlineSlot").intValue = slot;
+                    data.ApplyModifiedPropertiesWithoutUndo();
+                    var rig = data.FindProperty("animalRigs").GetArrayElementAtIndex(slot);
+                    var leftWrist = (Transform)rig.FindPropertyRelative("LeftHand").objectReferenceValue;
+                    var rightWrist = (Transform)rig.FindPropertyRelative("RightHand").objectReferenceValue;
+                    void CheckGloves()
+                    {
+                        Assert.That(visual.SlapHandsVisible && leftWrist.gameObject.activeInHierarchy, Is.True);
+                        Assert.That(Vector3.Distance(left.position, leftWrist.position), Is.LessThan(.05f), $"Left slot {slot}");
+                        Assert.That(Vector3.Distance(right.position, rightWrist.position), Is.LessThan(.05f), $"Right slot {slot}");
+                        Assert.That(Vector3.Distance(leftCuff.position, leftWrist.position), Is.LessThan(.001f));
+                        Assert.That(Vector3.Distance(rightCuff.position, rightWrist.position), Is.LessThan(.001f));
+                    }
+
+                    for (var frame = 0; frame < 72; frame++)
+                    {
+                        if (frame >= 6 && frame < 48)
+                            actor.transform.position += actor.transform.forward * ((frame < 24 ? 3f : 8f) / 60f);
+                        if (frame == 48) actor.transform.position += Vector3.up;
+                        if (frame == 62) actor.transform.position -= Vector3.up;
+                        yield return null;
+                        CheckGloves();
+                    }
+
+                    foreach (var step in new[] { SlapComboStep.LeftSlap, SlapComboStep.RightSlap, SlapComboStep.DoubleClap })
+                    {
+                        observe.Invoke(visual, new object[] { new AttackExecutedEvent {
+                            Kind = WeaponKind.Unarmed, Weapon = WeaponMode.Melee, ComboStep = step, ServerTime = Time.timeAsDouble
+                        } });
+                        var wrist = step == SlapComboStep.RightSlap ? rightWrist : leftWrist;
+                        var start = wrist.position;
+                        var travel = 0f;
+                        for (var frame = 0; frame < SlapComboRules.PoseSeconds(step) * 60; frame++)
+                        {
+                            yield return null;
+                            CheckGloves();
+                            travel = Mathf.Max(travel, Vector3.Distance(start, wrist.position));
+                            if (step == SlapComboStep.DoubleClap && frame == Mathf.RoundToInt((float)SlapComboRules.DoubleClapWindupSeconds * 60))
+                            {
+                                Assert.That(Vector3.Distance(left.localPosition, right.localPosition), Is.LessThan(.3f), $"Clap slot {slot}");
+                                Assert.That(left.localScale.x, Is.GreaterThan(1f));
+                                Assert.That(Vector3.Dot(left.forward, right.forward), Is.LessThan(-.99f));
+                                AssertWarmLateUpdateAllocations(visual);
+                            }
+                        }
+                        Assert.That(travel, Is.GreaterThan(.1f), $"{step} slot {slot}");
+                    }
+                }
+            }
+            finally { Time.captureDeltaTime = dt; Object.Destroy(actor); Object.Destroy(floor); }
+        }
+
+        [UnityTest]
         public IEnumerator PlushThrow_RaisesLeftArmAfterWeaponIsReleased()
         {
             var actor = new GameObject("Plush throw");
@@ -512,15 +595,19 @@ namespace SmallArena.Tests.PlayMode
             try
             {
                 yield return null;
-                var visual = model.GetComponent<BeanVisual>();
-                var tick = (System.Action)System.Delegate.CreateDelegate(typeof(System.Action), visual, "LateUpdate");
-                tick();
-                var before = System.GC.GetAllocatedBytesForCurrentThread();
-                for (var i = 0; i < 60; i++) tick();
-                var bytes = System.GC.GetAllocatedBytesForCurrentThread() - before;
-                Assert.That(bytes, Is.Zero, "60 cached presentation updates");
+                AssertWarmLateUpdateAllocations(model.GetComponent<BeanVisual>());
             }
             finally { Object.Destroy(actor); }
+        }
+
+        private static void AssertWarmLateUpdateAllocations(BeanVisual visual)
+        {
+            var tick = (System.Action)System.Delegate.CreateDelegate(typeof(System.Action), visual, "LateUpdate");
+            tick();
+            var before = System.GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 60; i++) tick();
+            var bytes = System.GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(bytes, Is.Zero, "60 cached presentation updates");
         }
 
         [UnityTest]
