@@ -2,6 +2,27 @@
 
 Mandatory for M6/M7 map, character, lobby, Settings, HUD and scoreboard work. Party Animals informs the unobstructed character stage and toybox surfaces; Boomerang Fu informs the dark canvas, clear cards and four-player accents. Preserve existing authority, auth and input contracts when applying this visual system.
 
+## M6-UI-07 integration acceptance
+
+Baseline: `main@1f86f0f`, including UI-06 (#113) and non-finite numeric validation (#115). Party Casual tokens and existing screen compositions remain authoritative; final polish does not require another palette or animation system.
+
+| Area | Durable contract | Verification |
+|---|---|---|
+| POL-01 shared design | Reuse PartyUiTheme and scoped Party USS; retain accepted typography, icons and button semantics | M6 screen/theme fixtures and source audit |
+| POL-02 responsive | 1280×720, 1366×768, 1600×900, 1920×1080, 2560×1440, 3440×1440 ultrawide; scroll intentional lists rather than clipping actions | Headless Hub anchor bounds; graphical Settings bounds and screen captures |
+| POL-03 navigation | Auth/Guest, Hub, host/code/direct join, lobby, match, result and Settings keep their existing callbacks | Existing navigation, lobby, auth and menu integration fixtures |
+| POL-04 interaction | Preserve pending-operation locks, focus restoration, owner-specific confirmation cleanup and safe notification text | Settings/dialog, allocation and room visibility fixtures |
+| POL-05 motion | Retain existing short unscaled button/Hub/toast transitions; no new gameplay delay | Existing lifecycle and repeated-activation fixtures |
+| POL-06 consistency | Singleplayer and multiplayer consume actual health, loadout, clock and result state | HUD/offline lifecycle plus local Mirror/HTTP integration fixtures |
+| POL-07 lifecycle | No additional presentation roots, network subscriptions, render targets or off-screen stages in production | Existing teardown and stage suspend/resume fixtures |
+| POL-08 acceptance | Numeric NaN/Infinity rejection, Guest gating, Private masking, readiness and reconnect remain required | Targeted local regression XML; live WAN acceptance is separate |
+
+When an authoritative match result arrives, close Settings and cancel only the Match Menu's own confirmation before presenting the result. This must not confirm a leave operation, navigate away, or unblock gameplay input. Apply the same rule to competitive results, the existing result hook, and offline terminal-state notifications. Ordinary Settings close continues to return to Match Menu.
+
+Runtime screenshots use the existing graphical fixtures at 1920×1080 and 1280×720. Deterministic service/roster screenshots demonstrate presentation, not a live WAN session. Source inspection, layout bounds, graphical rendering and live multiplayer acceptance are distinct evidence; do not report one as another. No full build or scene regeneration is needed for this presentation-only correction.
+
+Local graphical acceptance must retain failures from combined runs: Unity Input System's `InputForUI` provider can retain invalid state across `InputTestFixture` resets. Confirm suspected ordering failures in fresh Editor processes without suppressing logs or changing CI filters. A successful isolated fixture does not turn the combined run into a PASS. Also inspect numeric input in the live Game View: RenderTexture captures in this Editor can omit its text despite a non-empty, correctly sized and colored TextElement. Keep value/content-box assertions and report this capture limitation explicitly.
+
 ## Tokens
 
 Source: [SaDesignTokens.uss](../../Assets/_Project/UI/Styles/SaDesignTokens.uss). Use the variables rather than independent screen palettes.
@@ -107,3 +128,11 @@ Run strict seven-assembly compilation and only the test fixtures authorized by t
 - **Notifications (`NotificationBannerView.cs`):** Non-blocking top-center Party Casual toast stack (sorting order `1025`, `blocksRaycasts = false`, max 3 visible) supporting `Success` (Meadow), `Info` (Deep Ocean), `Warning` (Golden Amber), and `Error` (Soft Coral) with deduplication, restrained `CanvasGroup` fade animation, and secret/stack-trace sanitization. Wired to room code copy, leader change, session expiry, and settings reset.
 - **Loading & Connection Overlays (`ArenaLoadingOverlay.cs`, `ReconnectOverlay.cs`, `LobbyRoomView.StyleErrorModal`):** Warm Cream cards with lightweight indeterminate loading progress (`ArenaLoadingOverlay`, `1000`), real determinate reconnect countdown bar + Soft Coral danger leave button (`ReconnectOverlay`, `1100`), and Soft Coral top accent bar on error modals.
 - **Verification:** Scoped PlayMode suite `M6SettingsDialogsNotificationsTests` (6 tests, PlayMode inventory `874 -> 880`, 0 removed/duplicate) + 6 directly affected fixtures (`71/71` headless PASS, `6/6` graphical PASS), 5 runtime screenshots under `TestResults/M6SettingsDialogsNotifications/screenshots/`. No scene/prefab assets required regeneration.
+
+## M6-UI-07 — Acceptance fixture boundaries
+
+- Keep geometric layout checks separate from runtime resolution acceptance. `GameViewResolutionScope` selects a fixed Editor player resolution, verifies `Screen.width/height` and the production overlay CanvasScaler, and captures the actual Game View target without retargeting UIDocuments or UI canvases. Restore the previous view size and remove the temporary preset. Hub LAN/Online and Lobby LAN/Public/Private must be active when checking their controls at 1280x720, 1366x768, 1600x900, 1920x1080, 2560x1440 and 3440x1440.
+- Graphical UI integration fixtures retain the real input manager and InputForUI provider. Isolate synthetic devices and cloned InputSettings, then restore native devices, settings and surviving EventSystem selection. Swapping InputTestFixture managers underneath live/shared UI action assets can leave stale control-state pointers; headless input fixtures retain their normal isolated runtime.
+- Numeric Settings acceptance types into the live TextField and checks slider/preferences before capturing Gameplay, Controls and Audio at 1920x1080 and 1280x720. A secondary camera RenderTexture is not proof of missing Game View glyphs. Preserve finite-value clamping and NaN/Infinity/overflow rejection.
+- Camera framing samples control target poses independently of random obstacle collision response. Keep all viewport and occlusion assertions: forcing a colliding CharacterController back onto a prescribed Y curve can create discontinuities outside that curve's speed/jump contract. Gameplay collision tests remain separate.
+- Orbit/input fixtures save and restore the player's sensitivity while using reference gain 1 for their fixed-angle assertions and aim feedback loop. Valid persisted gain 3 must not turn an eight-revolution test back to its initial heading or destabilize a feedback loop calibrated for gain 1.

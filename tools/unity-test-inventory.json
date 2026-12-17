@@ -879,6 +879,7 @@
                      "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.ConfirmationOwnership_UnrelatedControllerDisableCannotDismissMenuConfirmation",
                      "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.ConnectionAndLoadingOverlays_RenderPartyStyleAndDeterminateReconnectProgress",
                      "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.GraphicalFixtures_CaptureFiveRepresentativeScreenshots",
+                     "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.MatchResults_CloseSettingsAndOwnedConfirmation_WithoutLeavingMatch",
                      "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.Notifications_DeduplicateSanitizeSecretsAndNeverBlockInput",
                      "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.RepeatedActivationAndSceneTeardown_LeakZeroOverlaysOrStaleSelection",
                      "SmallArena.Tests.PlayMode.M6SettingsDialogsNotificationsTests.SettingsNumericInput_UpdatesSliderClampsValidatesAndPersists",

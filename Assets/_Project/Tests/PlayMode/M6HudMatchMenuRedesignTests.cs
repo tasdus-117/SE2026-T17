@@ -122,9 +122,16 @@ namespace SmallArena.Tests.PlayMode
                 offline.AdvanceClockForTesting(6.1); yield return null;
                 Assert.That(offline.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
                 Assert.That(lifecycle.StageBannerVisible, Is.False);
+                if (stage == 4)
+                {
+                    var menu = Object.FindAnyObjectByType<InGameMenuController>();
+                    menu.OpenMenu(); menu.OpenSettings();
+                    Assert.That(menu.IsSettingsOpen, Is.EqualTo(ClientAccountRuntime.CanCreateAccountView));
+                }
                 offline.AdvanceClockForTesting(offline.CurrentStage.DurationSeconds + .1); yield return null;
             }
             var result = hud.GetComponent<MatchResultHudView>(); Assert.That(result.IsVisible, Is.True);
+            Assert.That(Object.FindAnyObjectByType<InGameMenuController>().IsSettingsOpen, Is.False);
             var table = hud.transform.Find("MatchResultPanel/StandingsCard");
             Assert.That(table.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmCream));
             for (var i = 0; i < offline.Scores.Count; i++)

@@ -305,6 +305,7 @@ namespace SmallArena.Tests.PlayMode
                 if (actor.BotBrain != null) actor.BotBrain.enabled = false;
             player.GetComponent<PlayerController>().enabled = false;
             var character = player.GetComponent<CharacterController>();
+            TestContext.WriteLine($"Camera framing: fov={sceneCamera.fieldOfView}, aspect={sceneCamera.aspect}, seed={roots.SelectMany(r => r.GetComponentsInChildren<SmallArena.Networking.ArenaObstacles>()).First().ObstacleSeed}, settingsFov={ClientSettingsService.Shared.FieldOfView}");
             for (var frame = 0; frame < 60; frame++) yield return null;
             Assert.That(Vector3.Distance(sceneCamera.transform.position, player.transform.position + Offset), Is.LessThan(.01f));
 
@@ -321,12 +322,19 @@ namespace SmallArena.Tests.PlayMode
             }
 
             // Exercise a moving target at 5 m/s with a jump-height vertical arc.
+            // Use the static-sample pose path: random cover must not depenetrate this scripted jump arc.
             for (var frame = 0; frame < 180; frame++)
             {
                 Assert.That(character.enabled, Is.True, "Camera framing requires a live target.");
                 var height = 1f + 1.2f * Mathf.Max(0f, Mathf.Sin(frame * Mathf.PI / 60f));
-                character.Move(new Vector3(0f, height - player.transform.position.y, -5f / 60f));
+                var previousPosition = player.transform.position;
+                character.enabled = false;
+                player.transform.position += new Vector3(0f, height - player.transform.position.y, -5f / 60f);
+                character.enabled = true;
+                Physics.SyncTransforms();
                 yield return null;
+                Assert.That(player.transform.position.y, Is.EqualTo(height).Within(.0001f), "The fixture must follow its scripted jump arc.");
+                Assert.That(player.transform.position.z, Is.EqualTo(previousPosition.z - 5f / 60f).Within(.0001f));
                 AssertCapsuleVisible(sceneCamera, character.bounds);
             }
 
@@ -355,6 +363,8 @@ namespace SmallArena.Tests.PlayMode
                 bounds.center - Vector3.right * bounds.extents.x * 0.95f })
             {
                 var viewport = camera.WorldToViewportPoint(sample);
+                if (viewport.z <= camera.nearClipPlane || viewport.x < 0 || viewport.x > 1 || viewport.y < 0 || viewport.y > 1)
+                    TestContext.WriteLine($"Framing failure: viewport={viewport:F6}, sample={sample:F6}, bounds={bounds}, camera={camera.transform.position:F6}, rotation={camera.transform.eulerAngles:F6}, fov={camera.fieldOfView}, aspect={camera.aspect}");
                 Assert.That(viewport.z, Is.GreaterThan(camera.nearClipPlane));
                 Assert.That(viewport.x, Is.InRange(0f, 1f));
                 Assert.That(viewport.y, Is.InRange(0f, 1f));
@@ -379,10 +389,14 @@ namespace SmallArena.Tests.PlayMode
         private UnityEngine.InputSystem.Keyboard keyboard;
         private UnityEngine.InputSystem.Mouse mouse;
         private float previousCaptureDelta;
+        private float savedLookSensitivity;
 
         public override void Setup()
         {
             base.Setup();
+            savedLookSensitivity = ClientSettingsService.Shared.LookSensitivity;
+            // The aim feedback loop is calibrated for the reference gain, not the user's saved setting.
+            ClientSettingsService.Shared.SetFloat(ClientSetting.LookSensitivity, 1f);
             previousCaptureDelta = Time.captureDeltaTime;
             Time.captureDeltaTime = 1f / 60f;
             UnityEngine.InputSystem.InputSystem.settings.updateMode = UnityEngine.InputSystem.InputSettings.UpdateMode.ProcessEventsInDynamicUpdate;
@@ -403,7 +417,13 @@ namespace SmallArena.Tests.PlayMode
                 if (cameraObject != null) Object.DestroyImmediate(cameraObject);
                 if (floor != null) Object.DestroyImmediate(floor);
             }
-            finally { Time.captureDeltaTime = previousCaptureDelta; base.TearDown(); }
+            finally
+            {
+                Time.captureDeltaTime = previousCaptureDelta;
+                ClientSettingsService.Shared.SetFloat(ClientSetting.LookSensitivity, savedLookSensitivity);
+                ClientSettingsService.Shared.Flush();
+                base.TearDown();
+            }
         }
 
         [UnityTest]

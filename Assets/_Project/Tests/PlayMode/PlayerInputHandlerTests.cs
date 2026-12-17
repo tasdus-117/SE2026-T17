@@ -20,10 +20,14 @@ namespace SmallArena.Tests.PlayMode
         private GameObject owner;
         private PlayerInputHandler handler;
         private string assetJson;
+        private float savedLookSensitivity;
 
         public override void Setup()
         {
             base.Setup();
+            savedLookSensitivity = SmallArena.Client.ClientSettingsService.Shared.LookSensitivity;
+            // Orbit assertions use a reference gain, independent of persisted player preferences.
+            SmallArena.Client.ClientSettingsService.Shared.SetFloat(SmallArena.Client.ClientSetting.LookSensitivity, 1f);
             InputSystem.settings.updateMode = InputSettings.UpdateMode.ProcessEventsInDynamicUpdate;
             keyboard = InputSystem.AddDevice<Keyboard>();
             assetJson = File.ReadAllText(Path.Combine(Application.dataPath, "_Project/Input/SmallArena.inputactions"));
@@ -37,7 +41,12 @@ namespace SmallArena.Tests.PlayMode
                 if (owner != null) Object.DestroyImmediate(owner);
                 if (source != null) Object.DestroyImmediate(source);
             }
-            finally { base.TearDown(); }
+            finally
+            {
+                SmallArena.Client.ClientSettingsService.Shared.SetFloat(SmallArena.Client.ClientSetting.LookSensitivity, savedLookSensitivity);
+                SmallArena.Client.ClientSettingsService.Shared.Flush();
+                base.TearDown();
+            }
         }
 
         [TestCase(Key.W, 0, 1)]
