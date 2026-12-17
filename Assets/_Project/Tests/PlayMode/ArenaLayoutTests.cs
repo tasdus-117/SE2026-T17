@@ -195,8 +195,14 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(decor, Is.Not.Null);
             Assert.That(decor.GetComponentsInChildren<Collider>(true), Is.Empty);
             Assert.That(decor.Find("MeadowWaterfall").GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(10));
-            Assert.That(decor.Find("MeadowCascade").GetComponent<MeshRenderer>().sharedMaterial,
-                Is.SameAs(decor.Find("MeadowWaterfall").GetComponent<MeshRenderer>().sharedMaterial));
+            var waterfall = decor.Find("MeadowWaterfall").GetComponent<MeshRenderer>();
+            Assert.That(decor.Find("MeadowCascade").GetComponent<MeshRenderer>().sharedMaterial, Is.SameAs(waterfall.sharedMaterial));
+            var capturedMaterial = Resources.Load<Material>("Environment/StarterMeadowWater");
+            Assert.That(capturedMaterial, Is.Not.Null);
+            Assert.That(waterfall.sharedMaterial.shader, Is.SameAs(capturedMaterial.shader));
+            Assert.That(decor.GetComponent<LODGroup>().GetLODs().Length, Is.EqualTo(3));
+            Assert.That(decor.Find("MeadowWaterfall_Far").GetComponent<MeshFilter>().sharedMesh.vertexCount,
+                Is.LessThan(decor.Find("MeadowWaterfall").GetComponent<MeshFilter>().sharedMesh.vertexCount));
             var duplicate = new GameObject("Meadow Rebuild", typeof(MeshRenderer), typeof(MeshFilter), typeof(ArenaTerrainSurface));
             var regenerated = duplicate.transform.Find("StarterMeadowDecor");
             Assert.That(regenerated, Is.Not.Null);
@@ -216,6 +222,65 @@ namespace SmallArena.Tests.PlayMode
             finally { UnityEngine.Object.Destroy(duplicate); }
             yield return null;
             Assert.That(regeneratedWater == null && regeneratedMesh == null, Is.True, "Removing terrain releases waterfall resources.");
+        }
+
+        [Test]
+        public void StarterMeadow_MaxSprintJumpFallsShortInBothDirections()
+        {
+            var probe = new GameObject("Sprint jump clearance probe");
+            var controller = probe.AddComponent<CharacterController>();
+            controller.radius = .5f;
+            controller.height = 2f;
+            controller.skinWidth = .08f;
+            controller.stepOffset = .3f;
+            const float dt = .02f;
+            const float gravity = SmallArena.Server.Simulation.ServerPlayerMovement.Gravity;
+            var speed = SmallArena.Server.Simulation.ServerPlayerMovement.MoveSpeed * (float)SprintRules.SpeedMultiplier;
+            var jumpHeight = SmallArena.Server.Simulation.ServerPlayerMovement.JumpHeight * (float)SprintRules.JumpHeightMultiplier;
+            var takeoffVelocity = Mathf.Sqrt(2 * jumpHeight * -gravity);
+
+            try
+            {
+                var meadow = ArenaTerrain.Islands[0];
+                for (int i = 1; i < ArenaTerrain.Islands.Count; i++)
+                {
+                    var other = ArenaTerrain.Islands[i];
+                    var gap = ArenaTerrain.MinimumMeshBoundaryDistance(meadow, other);
+                    ArenaTerrain.MinimumBoundaryDistance(meadow, other, out var from, out var to);
+                    Jump(meadow, other, from, to, gap);
+                    Jump(other, meadow, to, from, gap);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(probe); }
+
+            void Jump(ArenaTerrain.IslandShape source, ArenaTerrain.IslandShape target,
+                ArenaTerrain.Point2D from, ArenaTerrain.Point2D to, double gap)
+            {
+                float edge = controller.radius + controller.skinWidth;
+                double drop = Math.Max(0, source.MaxHeight - target.MinHeight);
+                double allowed = speed * (takeoffVelocity + Math.Sqrt(takeoffVelocity*takeoffVelocity - 2*gravity*drop)) / -gravity + 2*edge;
+                Assert.That(gap, Is.GreaterThan(allowed), $"{source.Relief} to {target.Relief}");
+                var direction = new Vector3((float)(to.X - from.X), 0, (float)(to.Z - from.Z)).normalized;
+                // Start as far out and as high as the hull can legally reach at this lip.
+                var start = new Vector3((float)from.X, (float)source.HeightAt(from.X, from.Z) + 1 + .03f, (float)from.Z);
+                controller.enabled = false;
+                probe.transform.position = start + direction * edge;
+                controller.enabled = true;
+                Physics.SyncTransforms();
+                float vertical = takeoffVelocity;
+                bool hitDestination = false;
+                for (int tick = 0; tick < 160 && probe.transform.position.y >= ArenaObstacles.FallHeight; tick++)
+                {
+                    vertical += gravity * dt;
+                    controller.Move((direction * speed + Vector3.up * vertical) * dt);
+                    var position = probe.transform.position;
+                    hitDestination |= (controller.collisionFlags & CollisionFlags.Below) != 0 &&
+                        target.Contains(position.x, position.z, -edge);
+                }
+                Assert.That(hitDestination, Is.False);
+                Assert.That(probe.transform.position.y, Is.LessThan(ArenaObstacles.FallHeight));
+                Debug.Log($"ENV01 jump {source.Relief} -> {target.Relief} gap={gap:F4} reach={allowed:F4} margin={gap-allowed:F4}");
+            }
         }
 
         [Test]
@@ -277,7 +342,7 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(canopy.GetComponentsInChildren<Collider>(), Is.Empty, "Tree canopy must not add colliders.");
                     Assert.That(Vector3.Distance(canopy.lossyScale, Vector3.one), Is.LessThan(0.02f),
                         "TreeCanopy must compensate parent non-uniform scale so foliage is not squashed.");
-                    var canopyRenderers = canopy.GetComponentsInChildren<MeshRenderer>();
+                    var canopyRenderers = canopy.GetComponentsInChildren<MeshRenderer>().Where(puff => puff.name.StartsWith("Crown", StringComparison.Ordinal)).ToArray();
                     Assert.That(canopyRenderers.Length, Is.GreaterThanOrEqualTo(3));
                     var canopyMaxY = canopyRenderers.Max(r => r.bounds.max.y);
                     var canopyMinY = canopyRenderers.Min(r => r.bounds.min.y);

@@ -253,8 +253,9 @@ namespace SmallArena.Networking
             for (var i = 0; i < islandThemes.Length; i++)
             {
                 var theme = islandThemes[i];
-                islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
-                var mat = CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
+                if (i != 0) islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
+                var albedo = i == 0 ? Resources.Load<Texture2D>("Environment/StarterMeadowPaving") : islandTextures[i];
+                var mat = CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, albedo);
                 ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
                 islandMaterials[i] = mat;
                 allMaterials[i] = mat;
@@ -360,13 +361,12 @@ namespace SmallArena.Networking
         /// <summary>Generates a world-aligned 128x128 stylized biome map per island with height/slope shading and crisp edge-gap border.</summary>
         private static Texture2D CreateIslandSurfaceTexture(int islandIndex, ArenaTerrain.IslandShape island)
         {
-            var size = islandIndex == 0 ? 1024 : IslandTexSize;
+            const int size = IslandTexSize;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
             {
                 name = "ArenaIslandTex_" + islandIndex,
                 wrapMode = TextureWrapMode.Clamp,
-                filterMode = islandIndex == 0 ? FilterMode.Trilinear : FilterMode.Bilinear,
-                anisoLevel = islandIndex == 0 ? 4 : 1
+                filterMode = FilterMode.Bilinear
             };
 
             if (cachedIslandPixels == null)
@@ -375,7 +375,7 @@ namespace SmallArena.Networking
             var pixels = cachedIslandPixels[islandIndex];
             if (pixels == null)
             {
-                pixels = islandIndex == 0 ? MeadowPaving(island, size) : GenerateIslandPixels(islandIndex, island, size);
+                pixels = GenerateIslandPixels(islandIndex, island, size);
                 cachedIslandPixels[islandIndex] = pixels;
             }
 

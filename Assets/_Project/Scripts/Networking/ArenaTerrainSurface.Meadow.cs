@@ -10,53 +10,6 @@ namespace SmallArena.Networking
     {
         private readonly List<Object> meadowAssets = new List<Object>();
 
-        private static Color32[] MeadowPaving(ArenaTerrain.IslandShape island, int size)
-        {
-            var pixels = new Color32[size * size];
-            Color grass = new Color32(155, 202, 96, 255);
-            Color stone = new Color32(221, 201, 160, 255);
-            Color grout = new Color32(183, 166, 123, 255);
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                var p = new Vector2((float)island.MinX + x * (float)island.SizeX / (size - 1),
-                    (float)island.MinZ + y * (float)island.SizeZ / (size - 1));
-                float r = p.magnitude;
-                float angle = Mathf.Atan2(p.y, p.x);
-                float row = Mathf.Floor(r / 1.08f);
-                float arc = (angle + Mathf.PI) / (2f * Mathf.PI) * 24 + row * .5f;
-                bool joint = Mathf.Abs(r / 1.08f - Mathf.Round(r / 1.08f)) < .023f ||
-                    r > 1.1f && Mathf.Abs(arc - Mathf.Round(arc)) * r < .11f;
-                float star = .45f + .63f * Mathf.Pow(Mathf.Abs(Mathf.Cos(angle * 2f)), 6f);
-                var paving = joint || r < star ? grout : stone;
-                float noise = Mathf.PerlinNoise(p.x * 2f + 71f, p.y * 2f + 92f);
-                pixels[y * size + x] = Color.Lerp(paving, grass, Mathf.SmoothStep(0, 1, (r - 5.65f) / .65f))
-                    * Mathf.Lerp(.92f, 1.05f, noise);
-                pixels[y * size + x].a = 255;
-            }
-            return pixels;
-        }
-
-        private static Color32[] meadowNormalPixels;
-
-        private static Texture2D CreateMeadowNormal()
-        {
-            const int size = 512;
-            if (meadowNormalPixels == null)
-            {
-                var heights = new float[size * size];
-                for (int y = 0; y < size; y++)
-                    for (int x = 0; x < size; x++)
-                        heights[y * size + x] = TileableValueNoise(x / (float)size, y / (float)size, 28, 739)
-                            + .35f * TileableValueNoise(x / (float)size, y / (float)size, 56, 743);
-                meadowNormalPixels = EncodeNormalPixels(heights, size, 2.4f, tileV: true);
-            }
-            var normal = CreateNormalTextureFromPixels("MeadowNormal", meadowNormalPixels, size);
-            normal.anisoLevel = 4;
-            normal.filterMode = FilterMode.Trilinear;
-            return normal;
-        }
-
         private void BuildMeadowCliffs(Material template)
         {
             var meadow = new GameObject("StarterMeadowDecor");
@@ -66,28 +19,27 @@ namespace SmallArena.Networking
             var soil = CloneUrpMaterial(template, "MeadowSoil", new Color32(182, 154, 121, 255), .08f, cliffTexture);
             var stone = CloneUrpMaterial(template, "MeadowStone", new Color32(139, 133, 128, 255), .08f, cliffTexture);
             var palette = new[] { moss, soil, stone };
-            var normal = CreateMeadowNormal();
-            meadowAssets.Add(normal);
+            var normal = Resources.Load<Texture2D>("Environment/StarterMeadowNormal");
             foreach (var material in palette)
             {
                 ConfigureNormalMap(material, normal, .6f);
                 meadowAssets.Add(material);
             }
+            var water = new Material(Resources.Load<Material>("Environment/StarterMeadowWater")) { name = "MeadowWater" };
+            water.SetTexture("_NoiseTex", cliffTexture);
+            meadowAssets.Add(water);
+            var drop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, true), water);
+            var cascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, true), water);
+            var distantDrop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, false), water);
+            var distantCascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, false), water);
             var lod = meadow.AddComponent<LODGroup>();
             lod.SetLODs(new[]
             {
-                new LOD(.42f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 128), palette) }),
-                new LOD(.18f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 64), palette) }),
-                new LOD(.01f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 28), palette) })
+                new LOD(.48f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 96), palette), drop, cascade }),
+                new LOD(.20f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 48), palette), distantDrop, distantCascade }),
+                new LOD(.01f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 24), palette), distantDrop, distantCascade })
             });
             lod.RecalculateBounds();
-            var shader = Shader.Find("SmallArena/Environment/WaterfallRibbon");
-            if (shader == null) return;
-            var water = new Material(shader) { name = "MeadowWater" };
-            water.SetTexture("_NoiseTex", cliffTexture);
-            meadowAssets.Add(water);
-            AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false), water);
-            AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true), water);
         }
 
         private MeshRenderer AddMeadowMesh(Transform parent, Mesh mesh, params Material[] materials)
@@ -134,7 +86,7 @@ namespace SmallArena.Networking
             {
                 triangles[2].Add(last); triangles[2].Add(last + i); triangles[2].Add(last + i + 1);
             }
-            int chips = segments >= 64 ? 9 : 4;
+            int chips = segments >= 48 ? 9 : 4;
             for (int i = 0; i < chips; i++)
             {
                 float angle = .43f + i * 2.399963f;
@@ -145,6 +97,47 @@ namespace SmallArena.Networking
                 AppendStylizedPebble(position, new Vector3(size, size * 1.55f, size * .8f), angle, vertices, triangles[2]);
                 for (int j = start; j < vertices.Count; j++)
                     uv.Add(new Vector2(vertices[j].x, vertices[j].y));
+            }
+            if (segments >= 48)
+            {
+                for (int cluster = 0; cluster < 6; cluster++)
+                {
+                    float angle = cluster * 2.399963f + .98f;
+                    float radius = (float)island.RadiusAt(angle) * .88f;
+                    var point = new Vector3(Mathf.Cos(angle) * radius, 0, Mathf.Sin(angle) * radius);
+                    point.y = (float)island.HeightAt(point.x, point.z) - .035f;
+                    for (int lobe = -1; lobe <= 1; lobe++)
+                    {
+                        int start = vertices.Count;
+                        AppendStylizedPebble(point + new Vector3(lobe * .16f, 0, lobe * .08f),
+                            new Vector3(.23f, lobe == 0 ? .32f : .22f, .22f), angle, vertices, triangles[0]);
+                        for (int i = start; i < vertices.Count; i++)
+                            uv.Add(new Vector2(vertices[i].x, vertices[i].z));
+                    }
+                }
+                for (int i = 0; i < 13; i++)
+                {
+                    float a = .16f + i * 2.399963f;
+                    var direction = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                    float r = (float)island.RadiusAt(a);
+                    var basePoint = direction * (r * 1.018f);
+                    float top = (float)island.HeightAt(direction.x * r, direction.z * r);
+                    var sway = Vector3.Cross(Vector3.up, direction) * (.08f + .024f * (i % 3));
+                    int first = vertices.Count;
+                    for (int j = 0; j < 5; j++)
+                    {
+                        float t = j / 4f;
+                        var center = basePoint - Vector3.up * (t * (1.1f + i % 4 * .28f) - top)
+                            + sway * Mathf.Sin(t * Mathf.PI) - direction * (.11f * t);
+                        var width = sway * (1 - .85f * t);
+                        vertices.Add(center - width); vertices.Add(center + width);
+                        uv.Add(new Vector2(0, t)); uv.Add(new Vector2(.2f, t));
+                        if (j == 0) continue;
+                        int k = first + (j - 1) * 2;
+                        triangles[0].Add(k); triangles[0].Add(k + 2); triangles[0].Add(k + 3);
+                        triangles[0].Add(k); triangles[0].Add(k + 3); triangles[0].Add(k + 1);
+                    }
+                }
             }
             // The upper ribbon lands on this moss ledge before spilling over the lip.
             const float terraceAngle = 1.36f;
@@ -158,7 +151,7 @@ namespace SmallArena.Networking
             return FinishMeadowMesh("MeadowCliff_" + segments, vertices, uv, triangles);
         }
 
-        private static Mesh FallsMesh(ArenaTerrain.IslandShape island, float angle, bool cascade)
+        private static Mesh FallsMesh(ArenaTerrain.IslandShape island, float angle, bool cascade, bool detailed)
         {
             var outward = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
             var across = Vector3.Cross(Vector3.up, outward);
@@ -173,19 +166,41 @@ namespace SmallArena.Networking
                     new Vector2(.22f,-3.1f), new Vector2(.9f,-3.38f), new Vector2(1.15f,-4.2f), new Vector2(1.5f,-13f) }
                 : new[] { new Vector2(-.4f,.05f), new Vector2(.28f,-.12f), new Vector2(.62f,-.85f),
                     new Vector2(.76f,-3.4f), new Vector2(.94f,-8f), new Vector2(1.6f,-14f) };
+            int columns = detailed ? 5 : 3;
+            float width = cascade ? 1.28f : 1.65f;
             for (int i = 0; i < route.Length; i++)
-            for (int j = 0; j <= 4; j++)
+            for (int j = 0; j < columns; j++)
             {
-                float u = j / 4f;
+                float u = j / (float)(columns - 1);
                 var point = lip + outward * (route[i].x + .17f * Mathf.Sin(u * Mathf.PI)) + Vector3.up * route[i].y;
-                vertices.Add(point + across * ((u - .5f) * (cascade ? 1.28f : 1.65f)));
-                uv.Add(new Vector2(u, -route[i].y / 14f));
-                if (i == 0 || j == 4) continue;
-                int a = (i - 1) * 5 + j, b = i * 5 + j;
+                vertices.Add(point + across * ((u - .5f) * width));
+                uv.Add(new Vector2(u, 1 + route[i].y / 14f));
+                if (i == 0 || j == columns - 1) continue;
+                int a = (i - 1) * columns + j, b = i * columns + j;
                 triangles.Add(a); triangles.Add(a + 1); triangles.Add(b);
                 triangles.Add(a + 1); triangles.Add(b + 1); triangles.Add(b);
             }
-            return FinishMeadowMesh(cascade ? "MeadowCascade" : "MeadowWaterfall", vertices, uv, new[] { triangles });
+            if (detailed)
+            {
+                // Source pool and a low splash ribbon reuse the scrolling foam near the shader's upper UV band.
+                AppendFoam(lip - outward * .55f + Vector3.up * .075f, outward, across, width, .95f);
+                if (cascade)
+                    AppendFoam(lip + outward * .45f - Vector3.up * 3.05f, outward, across, width * 1.35f, .52f);
+            }
+            return FinishMeadowMesh((cascade ? "MeadowCascade" : "MeadowWaterfall") + (detailed ? "" : "_Far"),
+                vertices, uv, new[] { triangles });
+
+            void AppendFoam(Vector3 center, Vector3 along, Vector3 cross, float span, float depth)
+            {
+                int start = vertices.Count;
+                for (int j = 0; j < 8; j++)
+                {
+                    float a = j * Mathf.PI * .25f;
+                    vertices.Add(center + along * (Mathf.Cos(a) * depth) + cross * (Mathf.Sin(a) * span * .5f));
+                    uv.Add(new Vector2(.5f + .5f * Mathf.Sin(a), .78f + .18f * Mathf.Cos(a)));
+                    if (j >= 2) { triangles.Add(start); triangles.Add(start + j - 1); triangles.Add(start + j); }
+                }
+            }
         }
 
         private static Mesh FinishMeadowMesh(string name, List<Vector3> vertices, List<Vector2> uv, List<int>[] triangles)

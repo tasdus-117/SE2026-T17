@@ -13,6 +13,8 @@ $binary = Join-Path $output 'ArenaLayoutVerifier.dll'
 $arguments = @($csc, '/nologo', '/noconfig', '/nostdlib+', '/langversion:9.0', '/warnaserror+', '/nowarn:1701', '/target:exe', ('/out:' + $binary))
 $arguments += @((@($framework) + @($yaml)) | ForEach-Object { '/reference:' + $_ })
 $arguments += Join-Path $PSScriptRoot 'ArenaLayoutVerifier.cs'
+$arguments += Join-Path $taskRoot 'Assets/_Project/Scripts/Shared/Domain/ArenaTerrain.cs'
+$arguments += Join-Path $taskRoot 'Assets/_Project/Scripts/Shared/Domain/SprintRules.cs'
 $diagnostics = @(& $dotnet @arguments 2>&1)
 if ($LASTEXITCODE -ne 0) { throw ("Layout verifier compilation failed.`n" + ($diagnostics -join "`n")) }
 Copy-Item -LiteralPath $yaml -Destination (Join-Path $output 'YamlDotNet.dll') -Force

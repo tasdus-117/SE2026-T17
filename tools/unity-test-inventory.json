@@ -620,6 +620,7 @@
                      "SmallArena.Tests.PlayMode.ArenaLayoutTests.Spawn_IsInsideActiveIsland_AndSupportedByFloor(\"Player\")",
                      "SmallArena.Tests.PlayMode.ArenaLayoutTests.Spawns_DoNotOverlapEachOtherOrArenaGeometry",
                      "SmallArena.Tests.PlayMode.ArenaLayoutTests.StarterMeadow_ExpandedFootprintMatchesDeterministicCollider",
+                     "SmallArena.Tests.PlayMode.ArenaLayoutTests.StarterMeadow_MaxSprintJumpFallsShortInBothDirections",
                      "SmallArena.Tests.PlayMode.ArenaSpawnClearanceTests.CapsuleQueryCanMissReservedBoxCorners_ButClearanceRejectsThem(Capsule)",
                      "SmallArena.Tests.PlayMode.ArenaSpawnClearanceTests.CapsuleQueryCanMissReservedBoxCorners_ButClearanceRejectsThem(Sphere)",
                      "SmallArena.Tests.PlayMode.ArenaSpawnClearanceTests.ClearanceUsesRealWorldBounds_AfterRotationAndNonUniformScale(Capsule)",

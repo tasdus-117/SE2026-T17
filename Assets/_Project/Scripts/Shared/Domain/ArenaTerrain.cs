@@ -36,6 +36,8 @@ namespace SmallArena.Domain
             public int AngularSegments { get; }
             private readonly double horizontalScale;
             public IslandReliefKind Relief { get; }
+            public double MinHeight { get; private set; }
+            public double MaxHeight { get; private set; }
 
             internal IslandShape(double centerX, double centerZ, int radialRings, int angularSegments, IslandReliefKind relief,
                 double baseR, double a1, double p1, double a2, double p2, double a3, double p3, double a4, double p4, double a5, double p5, double horizontalScale = 1.0)
@@ -69,6 +71,20 @@ namespace SmallArena.Domain
                     if (z > maxZ) maxZ = z;
                 }
                 MinX = minX; MaxX = maxX; MinZ = minZ; MaxZ = maxZ;
+            }
+
+            internal void MeasureMeshHeights()
+            {
+                MinHeight = MaxHeight = HeightAt(CenterX, CenterZ);
+                for (int ring = 1; ring <= RadialRings; ring++)
+                    for (int s = 0; s < AngularSegments; s++)
+                    {
+                        var theta = s * Math.PI * 2 / AngularSegments;
+                        var r = RadiusAt(theta) * ring / RadialRings;
+                        var height = HeightAt(CenterX + r * Math.Cos(theta), CenterZ + r * Math.Sin(theta));
+                        MinHeight = Math.Min(MinHeight, height);
+                        MaxHeight = Math.Max(MaxHeight, height);
+                    }
             }
 
             public double RadiusAt(double angle)
@@ -253,21 +269,9 @@ namespace SmallArena.Domain
                 if (island.MinZ < minZ) minZ = island.MinZ;
                 if (island.MaxZ > maxZ) maxZ = island.MaxZ;
 
-                var cY = island.HeightAt(island.CenterX, island.CenterZ);
-                if (cY < minY) minY = cY;
-                if (cY > maxY) maxY = cY;
-                for (var ring = 1; ring <= island.RadialRings; ring++)
-                {
-                    var frac = ring / (double)island.RadialRings;
-                    for (var s = 0; s < island.AngularSegments; s++)
-                    {
-                        var theta = s * 2.0 * Math.PI / island.AngularSegments;
-                        var r = island.RadiusAt(theta) * frac;
-                        var h = island.HeightAt(island.CenterX + r * Math.Cos(theta), island.CenterZ + r * Math.Sin(theta));
-                        if (h < minY) minY = h;
-                        if (h > maxY) maxY = h;
-                    }
-                }
+                island.MeasureMeshHeights();
+                minY = Math.Min(minY, island.MinHeight);
+                maxY = Math.Max(maxY, island.MaxHeight);
             }
 
             BoundsMinX = minX; BoundsMaxX = maxX;
@@ -342,6 +346,51 @@ namespace SmallArena.Domain
                 }
             }
             return Math.Sqrt(minDistSq);
+        }
+
+        // Minimum distance between the actual polygonal edges that the mesh builder emits.
+        public static double MinimumMeshBoundaryDistance(IslandShape a, IslandShape b)
+        {
+            Point2D[] Loop(IslandShape island)
+            {
+                var points = new Point2D[island.AngularSegments];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    var angle = i * 2 * Math.PI / points.Length;
+                    var r = island.RadiusAt(angle);
+                    points[i] = new Point2D(island.CenterX + r * Math.Cos(angle), island.CenterZ + r * Math.Sin(angle));
+                }
+                return points;
+            }
+            double ToSegment(Point2D p, Point2D start, Point2D end)
+            {
+                double x = end.X - start.X, z = end.Z - start.Z;
+                double dot = ((p.X - start.X) * x + (p.Z - start.Z) * z) / (x * x + z * z);
+                double t = Math.Max(0, Math.Min(1, dot));
+                double dx = p.X - start.X - x * t, dz = p.Z - start.Z - z * t;
+                return dx * dx + dz * dz;
+            }
+            double Side(Point2D from, Point2D to, Point2D point)
+                => (to.X - from.X) * (point.Z - from.Z) - (to.Z - from.Z) * (point.X - from.X);
+
+            var first = Loop(a);
+            var second = Loop(b);
+            foreach (var p in first) if (b.Contains(p.X, p.Z)) return 0;
+            foreach (var q in second) if (a.Contains(q.X, q.Z)) return 0;
+            double distance = double.PositiveInfinity;
+            for (int i = 0; i < first.Length; i++)
+            for (int j = 0; j < second.Length; j++)
+            {
+                var p = first[i];
+                var q = second[j];
+                var pNext = first[(i + 1) % first.Length];
+                var qNext = second[(j + 1) % second.Length];
+                if (Side(p, pNext, q) * Side(p, pNext, qNext) < 0 &&
+                    Side(q, qNext, p) * Side(q, qNext, pNext) < 0) return 0;
+                distance = Math.Min(distance, ToSegment(p, q, qNext));
+                distance = Math.Min(distance, ToSegment(q, p, pNext));
+            }
+            return Math.Sqrt(distance);
         }
 
         public static bool ContainsHorizontal(double x, double z)
