@@ -18,6 +18,7 @@ using SmallArena.Server.Simulation;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -40,10 +41,12 @@ namespace SmallArena.Tests.PlayMode
             keyboard = InputSystem.AddDevice<Keyboard>(); InputSystem.AddDevice<Mouse>();
         }
         public override void TearDown() { Time.captureDeltaTime = captureDelta; base.TearDown(); }
-        private IEnumerator Offline()
+        private IEnumerator Offline(bool tutorial = false)
         {
             TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
-            Object.FindAnyObjectByType<MainMenuController>().OnSinglePlayerClicked();
+            var menu = Object.FindAnyObjectByType<MainMenuController>();
+            if (tutorial) menu.OnTutorialClicked();
+            else menu.OnSinglePlayerClicked();
             yield return Until(() => Object.FindAnyObjectByType<OfflineMatchCoordinator>() != null);
             offline = Object.FindAnyObjectByType<OfflineMatchCoordinator>();
             foreach (var actor in offline.Combatants) if (actor.BotBrain != null) actor.BotBrain.enabled = false;
@@ -96,6 +99,56 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.transform.Find("Combat feedback/Cooldown").GetComponent<TMP_Text>().enabled, Is.False);
             player.Health.ResetForStage(); Assert.That(hud.HealthView.HealthText, Is.EqualTo("HP: 10/10"));
         }
+        [UnityTest] public IEnumerator Stamina_LocalGameplayOnly_DrainsRecoversAndRebinds()
+        {
+            yield return Offline(tutorial: true);
+            var panel = (RectTransform)hud.transform.Find("LocalHealthPanel");
+            var coach = (RectTransform)Object.FindAnyObjectByType<TutorialView>().GetComponentInChildren<Image>().transform;
+            Assert.That(coach.TransformPoint(coach.rect.max).y, Is.LessThan(panel.TransformPoint(panel.rect.min).y));
+            var row = panel.Find("Stamina");
+            Assert.That(row, Is.Not.Null);
+            Assert.That(row.gameObject.activeInHierarchy, Is.False, "No sprint during preparation.");
+            Enter(0); yield return null; yield return null;
+            Assert.That(row.gameObject.activeInHierarchy, Is.True);
+            var hp = (RectTransform)hud.HealthView.HealthBar.transform;
+            var track = (RectTransform)row.Find("Track");
+            var fill = track.Find("Fill").GetComponent<Image>();
+            var label = row.Find("Value").GetComponent<TMP_Text>();
+            Assert.That(track.rect.width, Is.EqualTo(hp.rect.width).Within(.1f));
+            Assert.That(track.rect.height / hp.rect.height, Is.InRange(.55f, .65f));
+            Assert.That(track.TransformPoint(track.rect.max).y, Is.LessThan(hp.TransformPoint(hp.rect.min).y));
+            Assert.That(row.GetComponentsInChildren<Graphic>().Any(g => g.raycastTarget), Is.False);
+            Assert.That(label.text, Is.EqualTo("100/100"));
+            Assert.That(fill.color, Is.EqualTo((Color)new Color32(56, 189, 248, 255)));
+            Assert.That(row.Find("Lightning").GetComponent<Image>().sprite, Is.Not.Null);
+
+            // Reverse direction on the spawn island so a fall cannot reset the sprint budget.
+            Time.captureDeltaTime = .05f;
+            var sawAmber = false;
+            for (var frame = 0; frame < 180 && !label.text.StartsWith("LOCKED"); frame++)
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftShift, frame % 6 < 3 ? Key.W : Key.S));
+                yield return null;
+                if (fill.color == PartyUiTheme.GoldenAmber && fill.rectTransform.anchorMax.x < .35f) sawAmber = true;
+            }
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(sawAmber, Is.True);
+            Assert.That(label.text, Is.EqualTo("LOCKED 0/100"));
+            Assert.That(fill.color, Is.EqualTo(PartyUiTheme.SoftCoral));
+            yield return Until(() => fill.rectTransform.anchorMax.x > .05f && fill.rectTransform.anchorMax.x < .2f);
+            Assert.That(label.text, Does.StartWith("LOCKED"));
+            yield return Until(() => label.text == "100/100");
+            var menu = Object.FindAnyObjectByType<InGameMenuController>();
+            menu.OpenMenu(); yield return null;
+            Assert.That(row.gameObject.activeInHierarchy, Is.False);
+            menu.Resume();
+            hud.enabled = false;
+            Assert.That(row.gameObject.activeInHierarchy, Is.False);
+            hud.enabled = true; yield return null;
+            Assert.That(panel.Cast<Transform>().Count(t => t.name == "Stamina"), Is.EqualTo(1));
+            Assert.That(row.gameObject.activeInHierarchy, Is.True);
+            Assert.That(fill.rectTransform.anchorMax.x, Is.EqualTo(1f));
+        }
         [UnityTest] public IEnumerator SlipperCharge_UsesActualSourceAndClearsOnMenuAndStageChange()
         {
             yield return Offline(); Enter(1); yield return null;
@@ -131,6 +184,7 @@ namespace SmallArena.Tests.PlayMode
                 offline.AdvanceClockForTesting(offline.CurrentStage.DurationSeconds + .1); yield return null;
             }
             var result = hud.GetComponent<MatchResultHudView>(); Assert.That(result.IsVisible, Is.True);
+            Assert.That(hud.transform.Find("LocalHealthPanel/Stamina").gameObject.activeInHierarchy, Is.False);
             Assert.That(Object.FindAnyObjectByType<InGameMenuController>().IsSettingsOpen, Is.False);
             var table = hud.transform.Find("MatchResultPanel/StandingsCard");
             Assert.That(table.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmCream));

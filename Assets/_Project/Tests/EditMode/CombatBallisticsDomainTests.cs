@@ -294,6 +294,42 @@ namespace SmallArena.Tests.EditMode
             tracker.DropOnMap("B"); Assert.That(tracker.MapItemLost(), Is.True);
             Assert.That(tracker.MapItemLost(), Is.False); Assert.That(tracker.RemainingSeconds, Is.EqualTo(30));
         }
+        [TestCase(20)]
+        [TestCase(50)]
+        [TestCase(60)]
+        [TestCase(144)]
+        public void SprintBudgetIsPerPlayerAndRequiresRecovery(int hz)
+        {
+            var stamina = new SprintStamina();
+            var other = new SprintStamina();
+            for (int i = 0; i < hz * 5; i++)
+            {
+                stamina.Step(true, 1, 0, hz == 50 ? .0199999921f : 1f / hz);
+                other.Step(true, 0, 0, 1f / hz);
+            }
+            Assert.That(other.Current, Is.EqualTo(100));
+            Assert.That(stamina.Current, Is.Zero);
+            Assert.That(stamina.Exhausted, Is.True);
+            Assert.That(stamina.Step(true, 1, 0, 1), Is.False);
+            Assert.That(stamina.Current, Is.Zero);
+            Assert.That(stamina.Step(true, 1, 0, 1.45), Is.False);
+            Assert.That(stamina.Current, Is.EqualTo(29).Within(1e-5));
+            Assert.That(stamina.Step(false, 1, 0, .025), Is.False);
+            Assert.That(stamina.Exhausted, Is.True);
+            Assert.That(stamina.Step(true, 1, 0, .025), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-5));
+            Assert.That(stamina.Step(true, 1, 0, .5), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(20).Within(1e-5));
+            stamina.Step(false, 1, 0, 1.25);
+            Assert.That(stamina.Current, Is.EqualTo(25).Within(1e-5));
+            stamina.Step(false, 1, 0, 10);
+            Assert.That(stamina.Current, Is.EqualTo(100));
+            stamina.Step(true, 1, 0, 5);
+            stamina.Reset();
+            Assert.That(stamina.Current, Is.EqualTo(100));
+            Assert.That(stamina.Exhausted, Is.False);
+        }
+
         [Test] public void SprintRulesRequireMovementAndScaleSpeedJumpAndThrow()
         {
             Assert.That(SprintRules.IsActive(false, 1, 0), Is.False);

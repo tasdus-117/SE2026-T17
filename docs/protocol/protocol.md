@@ -1,6 +1,10 @@
 # Khung tài liệu giao thức
 
-## M6-UI-09 — gameplay protocol 12
+## Gameplay sprint stamina — gameplay protocol 13
+
+Protocol 13 bumps `ReconnectProtocol.Version` (`12 -> 13`) because `NetworkMovement` adds owner-only (`SyncMode.Owner`, `syncInterval >= 0.1s`) serialized sprint budget state (`stamina` byte `0..100`, `exhausted`, `sprinting`) published exclusively by `ServerPlayerMovement`. Server authority and offline play share `SprintStamina` (`100` max, `20/s` drain while actively sprinting, `1s` regen delay, `20/s` recovery, `30` recovery lockout threshold after exhaustion). Respawn and stage transitions (`LifeId` change / offline teleport) reset stamina to `100`, while reconnect/rebinding retains the active budget and rejects stale input sequences. Clients display only authoritative sprint feedback and stamina; legacy v12 and older peers must rebuild together.
+
+## M6-UI-09 — gameplay protocol 12 (historical wire version)
 
 Protocol 12 replaces client-asserted LAN names with a server-issued `LanChallenge` (32 hex nonce) and single-use proof in `LobbyAdmissionRequest.AdmissionTicket`. Both ends use the same Auth backend over HTTPS (HTTP only on loopback). The host verifies before admitting a member. Legacy peers must rebuild. Dedicated allocation and join tickets, RoomOwnerClaim v2, Directory REST v5 and retained reconnect credentials keep their existing checks. Settings use authenticated HTTP only.
 

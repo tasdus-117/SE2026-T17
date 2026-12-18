@@ -372,7 +372,7 @@ namespace SmallArena.Server.Simulation
         private static void TeleportCombatant(Combatant c, Vector3 position, bool enableController)
         {
             if (c.Controller != null) c.Controller.enabled = false;
-            c.BotBrain?.ResetMotionForTeleport();
+            c.Root.GetComponent<IOfflineMovement>()?.ResetMotionForTeleport();
             c.Root.transform.SetPositionAndRotation(position, Quaternion.identity);
             if (c.Controller != null) c.Controller.enabled = enableController;
             Physics.SyncTransforms();
