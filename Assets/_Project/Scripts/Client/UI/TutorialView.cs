@@ -1,6 +1,7 @@
 using System.Linq;
 using SmallArena.Domain;
 using SmallArena.Input;
+using SmallArena.Client.Presentation;
 using SmallArena.Networking;
 using SmallArena.Protocol;
 using TMPro;
@@ -16,6 +17,7 @@ namespace SmallArena.Client.UI
         private enum Step { Ready, Look, Move, Jump, Pickup, Approach, Hit, Transition, Timeout, Complete }
         private ITutorialArena arena;
         private PlayerController player;
+        private BeanVisual playerVisual;
         private PlayerInputHandler input;
         private InGameMenuController menu;
         private Transform view;
@@ -51,6 +53,8 @@ namespace SmallArena.Client.UI
         private void Start()
         {
             player = arena.Player.GetComponent<PlayerController>();
+            playerVisual = player.GetComponentInChildren<BeanVisual>();
+            playerVisual.UseStandaloneLifecycle();
             input = arena.Player.GetComponent<PlayerInputHandler>();
             menu = FindAnyObjectByType<InGameMenuController>();
             view = Camera.main.transform;
@@ -93,6 +97,8 @@ namespace SmallArena.Client.UI
             if (paused) return;
             if (step == Step.Transition)
             {
+                // Keep gameplay locked while the winning swing finishes on the current island.
+                if (playerVisual.CombatPoseActive) return;
                 if (++island == MatchStageRules.TotalStages) EndAttempt(Step.Complete);
                 else BeginIsland();
                 return;
