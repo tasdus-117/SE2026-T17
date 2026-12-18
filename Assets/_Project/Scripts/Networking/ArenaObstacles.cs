@@ -54,11 +54,13 @@ namespace SmallArena.Networking
             return false;
         }
         public IReadOnlyList<ArenaObstacle> Layout => NetworkServer.active || NetworkClient.active ? networkLayout : offlineLayout;
-        public IReadOnlyList<Bounds> ReservedBounds => GetReservations();
+        public IReadOnlyList<Bounds> ReservedBounds { get; private set; } = Array.Empty<Bounds>();
         public Collider FloorCollider => floor;
 
         private void Awake()
         {
+            // Some authored spawn anchors are actor roots. Offline initialization moves those roots after Awake.
+            ReservedBounds = GetReservations().AsReadOnly();
             if (!NetworkServer.active && !NetworkClient.active) Generate(false);
         }
 
@@ -74,7 +76,7 @@ namespace SmallArena.Networking
         {
             if (floor != null && floor.TryGetComponent<ArenaTerrainSurface>(out var terrain)) terrain.EnsureBuilt();
             obstacleSeed = Guid.NewGuid().GetHashCode(); hasObstacleSeed = true;
-            var generated = CreateLayout(obstacleSeed, ColliderBounds(floor, floor.transform.position), GetReservations());
+            var generated = CreateLayout(obstacleSeed, ColliderBounds(floor, floor.transform.position), ReservedBounds);
             if (networked) foreach (var obstacle in generated) networkLayout.Add(obstacle);
             else offlineLayout = generated;
             RenderLayout();

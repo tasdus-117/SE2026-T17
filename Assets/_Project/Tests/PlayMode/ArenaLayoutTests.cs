@@ -178,11 +178,29 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(meadow.CenterX, Is.EqualTo(baseline.CenterX));
             Assert.That(meadow.CenterZ, Is.EqualTo(baseline.CenterZ));
             Assert.That(meadow.HeightAt(0, 0), Is.EqualTo(baseline.HeightAt(0, 0)));
-            var authored = ArenaObstacles.CreateLayout(42, floor.bounds, Entity("ArenaObstacles").GetComponent<ArenaObstacles>().ReservedBounds)
-                .Where(x => meadow.Contains(x.Position.x, x.Position.z)).ToArray();
+            var generator = Entity("ArenaObstacles").GetComponent<ArenaObstacles>();
+            var layout = ArenaObstacles.CreateLayout(42, floor.bounds, generator.ReservedBounds);
+            var authored = layout.Where(x => meadow.Contains(x.Position.x, x.Position.z)).ToArray();
             Assert.That(authored.Length, Is.EqualTo(4));
             foreach (var obstacle in authored)
+            {
                 Assert.That(new Vector2(obstacle.Position.x, obstacle.Position.z).magnitude - obstacle.Bounds.extents.magnitude, Is.GreaterThan(8));
+                Assert.That(generator.ReservedBounds.Any(spawn => spawn.Intersects(obstacle.Bounds)), Is.False);
+            }
+
+            var bot = Entity("Bot").transform;
+            var previousPosition = bot.position;
+            try
+            {
+                bot.position = authored[0].Position;
+                var repeated = ArenaObstacles.CreateLayout(42, floor.bounds, generator.ReservedBounds);
+                CollectionAssert.AreEqual(layout, repeated, "Moving an actor must not move its authored spawn reservation or change any island layout.");
+            }
+            finally
+            {
+                bot.position = previousPosition;
+                Physics.SyncTransforms();
+            }
             var rebuilt = ArenaTerrainSurface.BuildMesh();
             try
             {
