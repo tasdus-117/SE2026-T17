@@ -8,6 +8,7 @@ Shader "SmallArena/Environment/DistantMountain"
         _HazeColor ("Horizon Haze Color", Color) = (0.796, 0.906, 0.973, 1)
         _SunDirection ("Sun Direction", Vector) = (0.321, 0.766, -0.557, 0)
         _AerialBlend ("Aerial Perspective Blend", Range(0, 1)) = 0.46
+        _UseVertexTint ("Tinted distant scenery", Float) = 0
     }
 
     SubShader
@@ -37,6 +38,7 @@ Shader "SmallArena/Environment/DistantMountain"
                 half4 _HazeColor;
                 float4 _SunDirection;
                 half _AerialBlend;
+                half _UseVertexTint;
             CBUFFER_END
 
             struct Attributes
@@ -52,6 +54,7 @@ Shader "SmallArena/Environment/DistantMountain"
                 float3 normalWS : TEXCOORD0;
                 half4 color : COLOR;
                 float fogCoord : TEXCOORD1;
+                half haze : TEXCOORD2;
             };
 
             Varyings vert(Attributes input)
@@ -62,6 +65,7 @@ Shader "SmallArena/Environment/DistantMountain"
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.color = input.color;
                 output.fogCoord = ComputeFogFactor(pos.positionCS.z);
+                output.haze = smoothstep(95.0, 340.0, distance(pos.positionWS, _WorldSpaceCameraPos));
                 return output;
             }
 
@@ -70,6 +74,11 @@ Shader "SmallArena/Environment/DistantMountain"
                 float3 n = normalize(input.normalWS);
                 float3 sunDir = normalize(_SunDirection.xyz);
                 float ndl = saturate(dot(n, sunDir) * 0.5 + 0.5);
+                if (_UseVertexTint > 0.5)
+                {
+                    half3 garden = input.color.rgb * lerp(0.47, 1.70, ndl);
+                    return half4(lerp(garden, _HazeColor.rgb, _AerialBlend + input.haze * 0.64), 1);
+                }
                 float heightMask = input.color.r; // 0 at base, 1 at peak
                 float peakFactor = input.color.g; // normalized tall-peak indicator
 

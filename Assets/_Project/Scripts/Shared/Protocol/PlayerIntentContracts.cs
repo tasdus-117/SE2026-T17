@@ -31,6 +31,11 @@ namespace SmallArena.Protocol
         bool IsMovementReady { get; }
     }
 
+    public interface IOfflineMovement
+    {
+        void ResetMotionForTeleport();
+    }
+
     public interface ISprintStateSource
     {
         bool IsSprinting { get; }

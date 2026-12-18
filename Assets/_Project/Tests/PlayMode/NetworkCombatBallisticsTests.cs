@@ -804,7 +804,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(config.FindProperty("respawnSeconds").floatValue, Is.EqualTo(4f));
             Assert.That(config.FindProperty("targetKills").intValue, Is.EqualTo(0));
             Assert.That(config.FindProperty("stageCount").intValue, Is.EqualTo(MatchStageRules.TotalStages));
-            Assert.That(config.FindProperty("matchDurationSeconds").floatValue, Is.EqualTo(180f));
+            Assert.That(config.FindProperty("matchDurationSeconds").floatValue, Is.EqualTo(60f));
             yield break;
         }
         private static NetworkLootItem Dropped() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.IsDroppedWeapon);
@@ -1307,6 +1307,7 @@ namespace SmallArena.Tests.PlayMode
             // Stage 5 (Đảo Tổng Lực): teleports to Islands[4] and ends match after Stage 5 finishes.
             yield return Until(() => lifecycle.Session.StageIndex == 4 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(ArenaTerrain.Islands[4].Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
+            Assert.That(lifecycle.Session.CurrentStageDurationSeconds, Is.EqualTo(5.4).Within(1e-9));
             yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.Ended);
             Assert.That(lifecycle.ReplicatedState.StageIndex, Is.EqualTo(4));
         }

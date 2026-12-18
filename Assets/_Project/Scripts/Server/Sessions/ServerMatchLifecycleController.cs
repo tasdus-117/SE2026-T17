@@ -16,7 +16,7 @@ namespace SmallArena.Server.Sessions
     {
         [SerializeField] private bool enableRangedWeapons = true;
         [SerializeField] private GameObject matchStatePrefab = null;
-        [SerializeField, Min(1)] private float matchDurationSeconds = 180;
+        [SerializeField, Min(1)] private float matchDurationSeconds = MatchStageRules.BaseDurationSeconds;
         [SerializeField, Min(0)] private float countdownSeconds = 10;
         [SerializeField, Min(.01f)] private float respawnSeconds = 4;
         [SerializeField, Min(0)] private int maximumLives = 0;

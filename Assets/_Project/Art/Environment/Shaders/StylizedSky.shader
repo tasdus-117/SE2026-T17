@@ -17,6 +17,7 @@ Shader "SmallArena/Environment/StylizedSky"
         _SunIntensity ("Sun Intensity", Range(0.5, 1.05)) = 1.03
         _CloudWispOpacity ("Sky Cloud Wisp Opacity", Range(0, 0.4)) = 0.22
         _CloudWispSpeed ("Sky Cloud Wisp Speed", Float) = 0.014
+        _MidHeight ("Height of blue sky", Float) = 0.26
     }
 
     SubShader
@@ -55,6 +56,7 @@ Shader "SmallArena/Environment/StylizedSky"
                 half _SunIntensity;
                 half _CloudWispOpacity;
                 float _CloudWispSpeed;
+                float _MidHeight;
             CBUFFER_END
 
             struct Attributes
@@ -115,7 +117,7 @@ Shader "SmallArena/Environment/StylizedSky"
                 if (y >= 0.0)
                 {
                     // Vibrant 3-stop stylized daylight sky gradient
-                    float tMid = smoothstep(0.0, 0.26, y);
+                    float tMid = smoothstep(0.0, _MidHeight, y);
                     float tZenith = smoothstep(0.16, 0.84, y);
                     col = lerp(_HorizonColor.rgb, _MidSkyColor.rgb, tMid);
                     col = lerp(col, _ZenithColor.rgb, tZenith);

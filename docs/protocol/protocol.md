@@ -1,6 +1,10 @@
 # Khung tài liệu giao thức
 
-## M6-UI-09 — gameplay protocol 12
+## Gameplay sprint stamina — gameplay protocol 13
+
+Protocol 13 bumps `ReconnectProtocol.Version` (`12 -> 13`) because `NetworkMovement` adds owner-only (`SyncMode.Owner`, `syncInterval >= 0.1s`) serialized sprint budget state (`stamina` byte `0..100`, `exhausted`, `sprinting`) published exclusively by `ServerPlayerMovement`. Server authority and offline play share `SprintStamina` (`100` max, `20/s` drain while actively sprinting, `1s` regen delay, `20/s` recovery, `30` recovery lockout threshold after exhaustion). Respawn and stage transitions (`LifeId` change / offline teleport) reset stamina to `100`, while reconnect/rebinding retains the active budget and rejects stale input sequences. Clients display only authoritative sprint feedback and stamina; legacy v12 and older peers must rebuild together.
+
+## M6-UI-09 — gameplay protocol 12 (historical wire version)
 
 Protocol 12 replaces client-asserted LAN names with a server-issued `LanChallenge` (32 hex nonce) and single-use proof in `LobbyAdmissionRequest.AdmissionTicket`. Both ends use the same Auth backend over HTTPS (HTTP only on loopback). The host verifies before admitting a member. Legacy peers must rebuild. Dedicated allocation and join tickets, RoomOwnerClaim v2, Directory REST v5 and retained reconnect credentials keep their existing checks. Settings use authenticated HTTP only.
 
@@ -13,11 +17,11 @@ The older milestone contracts below are historical where this section supersedes
 
 | Island | Duration | Authorized damage | Pickup interval |
 | --- | --- | --- | --- |
-| Đảo Tát | 180s | Unarmed melee only | None |
-| Đảo Dép | 180s | Slipper throws only | Slipper 1s |
-| Đảo Chổi | 180s | Broom | Broom 12s |
-| Đảo Súng | 180s | FishGun | FishGun 12s |
-| Đảo Tổng Lực | 300s | All weapon kinds | Slipper 1s; Broom/FishGun 12s each |
+| Đảo Tát | 60s | Unarmed melee only | None |
+| Đảo Dép | 60s | Slipper throws only | Slipper 3s |
+| Đảo Chổi | 60s | Broom | Broom 8s |
+| Đảo Súng | 60s | FishGun | FishGun 8s |
+| Đảo Tổng Lực | 90s | All weapon kinds | One wave every 4s |
 
 Every stage begins with 10s prep: clear prior pickups/flights/charge, reset HP and
 loadouts, place combatants randomly on the active island, then unlock gameplay.

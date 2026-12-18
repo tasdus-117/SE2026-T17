@@ -10,7 +10,7 @@ namespace SmallArena.Client
     /// <summary>Local character locomotion from input intent; no combat or match rules.</summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(CharacterController), typeof(PlayerInputHandler))]
-    public sealed class PlayerController : MonoBehaviour, IMovementReadiness, IMatchEndParticipant, IMatchGameplayParticipant, ISprintStateSource
+    public sealed class PlayerController : MonoBehaviour, IMovementReadiness, IMatchEndParticipant, IMatchGameplayParticipant, ISprintStateSource, IOfflineMovement
     {
         [SerializeField] private CharacterController characterController;
         [SerializeField] private PlayerInputHandler inputHandler;
@@ -35,11 +35,28 @@ namespace SmallArena.Client
 
         public bool IsMovementReady => isActiveAndEnabled && characterController != null
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;
+        private readonly SprintStamina stamina = new SprintStamina();
         public bool IsSprinting { get; private set; }
+        public float Stamina => netIdentity != null ? (networkMovement != null ? networkMovement.Stamina : 0f) : (float)stamina.Current;
+        public bool IsExhausted => netIdentity != null ? (networkMovement != null && networkMovement.IsExhausted) : stamina.Exhausted;
+        public bool StaminaVisible => isActiveAndEnabled && (netIdentity != null
+            ? networkMovement != null && networkMovement.CanAct : gameplayAllowed);
         internal event System.Action OfflineJumped;
 
         public void EndMatch() { IsSprinting = false; enabled = false; }
-        public void SetGameplayAllowed(bool allowed) { gameplayAllowed = allowed; if (!allowed) { IsSprinting = false; verticalVelocity = 0; impulse.Clear(); } }
+        public void SetGameplayAllowed(bool allowed)
+        {
+            gameplayAllowed = allowed;
+            if (!allowed) { IsSprinting = false; verticalVelocity = 0; impulse.Clear(); }
+        }
+
+        public void ResetMotionForTeleport()
+        {
+            stamina.Reset();
+            IsSprinting = false;
+            verticalVelocity = 0;
+            impulse.Clear();
+        }
 
         private void Reset() => BindComponents();
 
@@ -62,15 +79,15 @@ namespace SmallArena.Client
         {
             if (netIdentity != null)
             {
-                IsSprinting = false;
+                IsSprinting = netIdentity.isLocalPlayer && networkMovement != null && networkMovement.IsSprinting;
                 if (netIdentity.isLocalPlayer && networkMovement != null)
                     networkMovement.SubmitInput(inputHandler.WorldMoveInput, inputHandler.ConsumeJumpPressed(), inputHandler.SprintHeld);
                 return;
             }
             // Keep input/readiness initialized, but discard jump intent while startup is blocked.
-            if (!gameplayAllowed) { IsSprinting = false; inputHandler.ConsumeJumpPressed(); return; }
+            if (!gameplayAllowed || !characterController.enabled) { IsSprinting = false; inputHandler.ConsumeJumpPressed(); return; }
             var moveInput = inputHandler.WorldMoveInput;
-            var sprinting = SprintRules.IsActive(inputHandler.SprintHeld, moveInput.x, moveInput.y);
+            var sprinting = stamina.Step(inputHandler.SprintHeld, moveInput.x, moveInput.y, Time.deltaTime);
             IsSprinting = sprinting;
             var speed = sprinting ? moveSpeed * (float)SprintRules.SpeedMultiplier : moveSpeed;
             var moveDir = new Vector3(moveInput.x, 0f, moveInput.y) * speed;
@@ -81,7 +98,6 @@ namespace SmallArena.Client
 
             // Consume even in the air: an ignored press must not jump on landing.
             var jumpPressed = inputHandler.ConsumeJumpPressed();
-            if (!characterController.enabled) { IsSprinting = false; return; }
 
             var grounded = characterController.isGrounded;
             if (grounded && verticalVelocity < 0f) verticalVelocity = groundedGravity;

@@ -657,6 +657,11 @@ namespace SmallArena.Tests.PlayMode
             SetKeys();
             yield return null;
             SetKeys(UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.LeftShift);
+            yield return null;
+            Assert.That(fx.IsVisible, Is.False, "Intent alone cannot activate online sprint.");
+            var movement = player.GetComponent<SmallArena.Networking.NetworkMovement>();
+            typeof(SmallArena.Networking.NetworkMovement).GetField("sprinting", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(movement, true);
             for (var i = 0; i < 25; i++) yield return null;
             Assert.That(fx.IsVisible, Is.True);
             Assert.That(cam.fieldOfView, Is.GreaterThan(63f));

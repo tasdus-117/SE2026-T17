@@ -10,7 +10,7 @@ namespace SmallArena.Server.Combat
 {
     /// <summary>Fair-physics AI bot brain sharing identical speed, sprint, jump, cooldown, charge and hit-zone rules.</summary>
     [DisallowMultipleComponent, RequireComponent(typeof(CharacterController), typeof(Health))]
-    public sealed class OfflineBotBrain : MonoBehaviour, IOfflineSlotSource, ISprintStateSource, IMatchGameplayParticipant
+    public sealed class OfflineBotBrain : MonoBehaviour, IOfflineSlotSource, ISprintStateSource, IMatchGameplayParticipant, IOfflineMovement
     {
         private const float MoveSpeed = ServerPlayerMovement.MoveSpeed;
         private const float JumpHeight = ServerPlayerMovement.JumpHeight;
@@ -40,6 +40,8 @@ namespace SmallArena.Server.Combat
 
         public int OfflineSlot => slotIndex;
         public bool IsRuntimeSpawned => runtimeSpawned;
+        private readonly SprintStamina stamina = new SprintStamina();
+        public float Stamina => (float)stamina.Current;
         public bool IsSprinting { get; private set; }
 
         public void Configure(OfflineMatchCoordinator owner, int slot, bool isRuntimeSpawned, Health botHealth, CombatController botCombat)
@@ -60,7 +62,11 @@ namespace SmallArena.Server.Combat
             if (!allowed) ClearMotion();
         }
 
-        public void ResetMotionForTeleport() => ClearMotion();
+        public void ResetMotionForTeleport()
+        {
+            ClearMotion();
+            stamina.Reset();
+        }
 
         private void Awake()
         {
@@ -129,7 +135,7 @@ namespace SmallArena.Server.Combat
                 if (jumpObstacle) wantsJump = true;
             }
 
-            var sprinting = gameplayAllowed && SprintRules.IsActive(wantsSprint, moveDir.x, moveDir.z);
+            var sprinting = gameplayAllowed && stamina.Step(wantsSprint, moveDir.x, moveDir.z, dt);
             IsSprinting = sprinting;
             var speed = sprinting ? MoveSpeed * (float)SprintRules.SpeedMultiplier : MoveSpeed;
 

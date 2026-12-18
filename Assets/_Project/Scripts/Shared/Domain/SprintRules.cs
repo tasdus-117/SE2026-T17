@@ -2,7 +2,53 @@ using System;
 
 namespace SmallArena.Domain
 {
-    /// <summary>Shared server-authoritative and offline sprint multipliers without stamina.</summary>
+    /// <summary>One budget per actor. Only advance on active gameplay ticks.</summary>
+    public sealed class SprintStamina
+    {
+        public const double Maximum = 100;
+        public const double RecoveryThreshold = 30;
+        private const double CostPerSecond = 20;
+        private const double RegenPerSecond = 20;
+        private const double RegenDelay = 1;
+        // Fixed delta is a float: 250 ticks of .02f fall just short of five seconds.
+        private const double Epsilon = .0001;
+        private double delay;
+        public double Current { get; private set; } = Maximum;
+        public bool Exhausted { get; private set; }
+
+        public void Reset()
+        {
+            Current = Maximum;
+            delay = 0;
+            Exhausted = false;
+        }
+
+        public bool Step(bool held, double x, double z, double seconds)
+        {
+            var requested = SprintRules.IsActive(held, x, z);
+            if (!(seconds > 0) || double.IsInfinity(seconds)) return false;
+            if (requested && !Exhausted)
+            {
+                Current -= CostPerSecond * seconds;
+                delay = RegenDelay;
+                if (Current > Epsilon) return true;
+                Current = 0;
+                Exhausted = true;
+                return false;
+            }
+
+            var waiting = Math.Min(delay, seconds);
+            delay -= waiting;
+            Current = Math.Min(Maximum, Current + RegenPerSecond * (seconds - waiting));
+            if (Exhausted && Current >= RecoveryThreshold - Epsilon)
+            {
+                Current = Math.Max(Current, RecoveryThreshold);
+                Exhausted = false;
+            }
+            return requested && !Exhausted;
+        }
+    }
+
     public static class SprintRules
     {
         public const double SpeedMultiplier = 1.6;

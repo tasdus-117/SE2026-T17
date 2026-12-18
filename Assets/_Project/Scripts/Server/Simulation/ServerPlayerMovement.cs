@@ -25,6 +25,8 @@ namespace SmallArena.Server.Simulation
         private float verticalVelocity;
         private bool pendingJump;
         private bool sprintIntent;
+        private readonly SmallArena.Domain.SprintStamina stamina = new SmallArena.Domain.SprintStamina();
+        private long staminaLife;
         private bool hasInput;
         private bool hasSequence;
         private uint lastSequence;
@@ -61,7 +63,10 @@ namespace SmallArena.Server.Simulation
             character.enabled = true;
             bridge.ServerInputReceived += ReceiveInput;
             health.ImpulseAccepted += AcceptImpulse;
-            health.OnLifecycleChanged += impulse.Clear;
+            health.OnLifecycleChanged += LifecycleChanged;
+            staminaLife = health.LifeId;
+            stamina.Reset();
+            bridge.PublishSprint(stamina, false);
         }
 
         public override void OnStartClient()
@@ -74,8 +79,22 @@ namespace SmallArena.Server.Simulation
         {
             bridge.ServerInputReceived -= ReceiveInput;
             health.ImpulseAccepted -= AcceptImpulse;
-            health.OnLifecycleChanged -= impulse.Clear;
+            health.OnLifecycleChanged -= LifecycleChanged;
             ClearIntent();
+        }
+
+        private void LifecycleChanged()
+        {
+            impulse.Clear();
+            // Respawn and stage transitions advance LifeId. Binding changes retain the budget.
+            if (staminaLife != health.LifeId)
+            {
+                staminaLife = health.LifeId;
+                stamina.Reset();
+                ClearIntent();
+            }
+            if (!health.CanAct) IsSprinting = false;
+            bridge.PublishSprint(stamina, IsSprinting);
         }
 
         private void OnDisable() => ClearIntent();
@@ -94,7 +113,7 @@ namespace SmallArena.Server.Simulation
         {
             if (!isServer) return;
             ClearIntent();
-            verticalVelocity = 0;
+            bridge.PublishSprint(stamina, false);
         }
         public void ResetForBinding()
         {
@@ -145,7 +164,8 @@ namespace SmallArena.Server.Simulation
             }
             var fresh = hasInput && serverTime - lastInputTime <= (health?.InputTimeoutSeconds ?? InputTimeout);
             var direction = fresh ? move : Vector2.zero;
-            var sprinting = fresh && SmallArena.Domain.SprintRules.IsActive(sprintIntent, direction.x, direction.y);
+            var sprinting = health.CanAct && stamina.Step(fresh && sprintIntent, direction.x, direction.y, Time.fixedDeltaTime);
+            bridge.PublishSprint(stamina, sprinting);
             IsSprinting = sprinting;
             var jump = fresh && pendingJump;
             pendingJump = false;

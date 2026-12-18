@@ -42,6 +42,8 @@ namespace SmallArena.Domain
     public static class MatchStageRules
     {
         public const int TotalStages = 5;
+        public const int BaseDurationSeconds = 60;
+        private const int FinalDurationSeconds = 90;
         public const double PrepDurationSeconds = 10.0;
         public const double BannerDurationSeconds = 4.0;
         // Legacy standalone throw limit; staged matches use per-stage MaxActiveWeapons caps.
@@ -123,11 +125,11 @@ namespace SmallArena.Domain
 
         public static readonly MatchStageDefinition[] Stages =
         {
-            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", 180, StageWeaponPolicy.None, 0, 0),
-            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", 180, StageWeaponPolicy.SlipperOnly, 3.0, 8),
-            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", 180, StageWeaponPolicy.BroomOnly, 8.0, 6),
-            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", 180, StageWeaponPolicy.FishGunOnly, 8.0, 6),
-            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", "Tất cả vũ khí cùng xuất hiện • Trận quyết định 5 phút", 300, StageWeaponPolicy.AllWeapons, 4.0, 10)
+            new MatchStageDefinition(0, 0, "Đảo 1 — Đảo Tát", "Tay không tát nhau • Tát trúng MẶT thưởng sát thương", BaseDurationSeconds, StageWeaponPolicy.None, 0, 0),
+            new MatchStageDefinition(1, 1, "Đảo 2 — Đảo Dép", "Ném dép • Giữ chuột phải tụ lực • Trúng ĐẦU thưởng sát thương", BaseDurationSeconds, StageWeaponPolicy.SlipperOnly, 3.0, 8),
+            new MatchStageDefinition(2, 2, "Đảo 3 — Đảo Chổi", "Rượt đập chổi • Đập trúng MÔNG thưởng sát thương", BaseDurationSeconds, StageWeaponPolicy.BroomOnly, 8.0, 6),
+            new MatchStageDefinition(3, 3, "Đảo 4 — Đảo Súng", "Bắn súng cá • HEADSHOT sát thương cao nhất", BaseDurationSeconds, StageWeaponPolicy.FishGunOnly, 8.0, 6),
+            new MatchStageDefinition(4, 4, "Đảo 5 — Đảo Tổng Lực", $"Tất cả vũ khí cùng xuất hiện • Trận quyết định {FinalDurationSeconds} giây", FinalDurationSeconds, StageWeaponPolicy.AllWeapons, 4.0, 10)
         };
 
         public static MatchStageDefinition ForStage(int index)
@@ -528,13 +530,13 @@ namespace SmallArena.Domain
         }
         private double StageDurationFor(int index)
         {
+            var configured = Configuration.MatchDurationSeconds;
+            if (StageCount <= 1) return configured;
             var official = MatchStageRules.ForStage(index).DurationSeconds;
-            if (StageCount <= 1) return Configuration.MatchDurationSeconds;
-            var baseDuration = MatchStageRules.ForStage(0).DurationSeconds;
-            // Authored 60s/180s defaults migrate to the official stage durations.
-            if (Math.Abs(Configuration.MatchDurationSeconds - 60.0) < 1e-9
-                || Math.Abs(Configuration.MatchDurationSeconds - baseDuration) < 1e-9) return official;
-            return Configuration.MatchDurationSeconds * (official / baseDuration);
+            // Legacy prefabs authored at 180s use the same schedule as the current 60s default.
+            if (Math.Abs(configured - 180.0) < 1e-9
+                || Math.Abs(configured - MatchStageRules.BaseDurationSeconds) < 1e-9) return official;
+            return configured * (official / MatchStageRules.BaseDurationSeconds);
         }
         private void AdvanceOrEndStage(double now)
         {

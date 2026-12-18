@@ -383,7 +383,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.CurrentStage.Name, Does.Contain("Đảo Tát"));
             Assert.That(s.CurrentStage.WeaponPolicy, Is.EqualTo(StageWeaponPolicy.None));
 
-            var expectedDurations = new[] { 180d, 180d, 180d, 180d, 300d };
+            var expectedDurations = new[] { 60d, 60d, 60d, 60d, 90d };
             var expectedPolicies = new[]
             {
                 StageWeaponPolicy.None, StageWeaponPolicy.SlipperOnly, StageWeaponPolicy.BroomOnly,
@@ -397,6 +397,8 @@ namespace SmallArena.Tests.EditMode
                 Assert.That(s.StageIndex, Is.EqualTo(stage));
                 Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
                 Assert.That(s.CurrentStage.IslandIndex, Is.EqualTo(stage));
+                Assert.That(s.CurrentStage.DurationSeconds, Is.EqualTo(expectedDurations[stage]));
+                Assert.That(s.PhaseDeadline, Is.EqualTo(now + 10));
                 Assert.That(s.CurrentStage.WeaponPolicy, Is.EqualTo(expectedPolicies[stage]));
                 Assert.That(s.CurrentStage.WeaponSpawnIntervalSeconds, Is.EqualTo(expectedIntervals[stage]));
                 Assert.That(s.CurrentStage.MaxActiveWeapons, Is.EqualTo(expectedCaps[stage]));
@@ -422,6 +424,8 @@ namespace SmallArena.Tests.EditMode
                 }
 
                 now += expectedDurations[stage];
+                s.Tick(now - .001);
+                Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
                 s.Tick(now);
                 if (stage < 4)
                 {
@@ -431,6 +435,7 @@ namespace SmallArena.Tests.EditMode
                     Assert.That(s.ByParticipant("B").Character.Health, Is.EqualTo(10));
                 }
             }
+            Assert.That(s.Match.DeadlineSeconds, Is.EqualTo(380), "330s of gameplay plus five 10s preparations.");
             Assert.That(transitions, Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
             Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
             Assert.That(s.WinnerParticipantId, Is.EqualTo("A"));

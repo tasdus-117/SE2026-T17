@@ -13,6 +13,7 @@ namespace SmallArena.Client.UI
         public static readonly Color DeepOcean = new Color32(37, 61, 96, 255);             // #253D60
         public static readonly Color OceanMuted = new Color32(86, 109, 138, 255);          // #566D8A
         public static readonly Color GoldenAmber = new Color32(246, 196, 83, 255);         // #F6C453
+        public static readonly Color SkyCyan = new Color32(56, 189, 248, 255);            // #38BDF8
         public static readonly Color AmberHover = new Color32(249, 209, 111, 255);         // #F9D16F
         public static readonly Color AmberPressed = new Color32(232, 178, 59, 255);        // #E8B23B
         public static readonly Color AmberBevel = new Color32(201, 142, 32, 255);          // #C98E20
@@ -38,12 +39,27 @@ namespace SmallArena.Client.UI
         private static Sprite pillSprite;
         private static Sprite eyeOpenSprite;
         private static Sprite eyeOffSprite;
+        private static Sprite lightningSprite;
 
         public static Sprite CardSprite => cardSprite != null ? cardSprite : (cardSprite = CreateRoundedSprite("PartyCardSprite", 64, 22));
         public static Sprite ButtonSprite => buttonSprite != null ? buttonSprite : (buttonSprite = CreateRoundedSprite("PartyButtonSprite", 48, 14));
         public static Sprite PillSprite => pillSprite != null ? pillSprite : (pillSprite = CreateRoundedSprite("PartyPillSprite", 48, 20));
         public static Sprite EyeOpenSprite => eyeOpenSprite != null ? eyeOpenSprite : (eyeOpenSprite = CreateEyeSprite("PartyEyeOpenSprite", false));
         public static Sprite EyeOffSprite => eyeOffSprite != null ? eyeOffSprite : (eyeOffSprite = CreateEyeSprite("PartyEyeOffSprite", true));
+        public static Sprite LightningSprite => lightningSprite != null ? lightningSprite : (lightningSprite = CreateLightningSprite());
+
+        private static Sprite CreateLightningSprite()
+        {
+            var sprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(.5f, .5f));
+            sprite.name = "PartyLightning";
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            sprite.OverrideGeometry(new[]
+            {
+                new Vector2(.50f, 1), new Vector2(1, 1), new Vector2(.60f, .60f), new Vector2(1, .60f),
+                new Vector2(.15f, 0), new Vector2(.38f, .42f), new Vector2(0, .42f)
+            }, new ushort[] { 0, 1, 2, 0, 2, 6, 2, 5, 6, 2, 3, 5, 5, 3, 4 });
+            return sprite;
+        }
 
         private static Sprite CreateRoundedSprite(string name, int size, int radius)
         {

@@ -18,7 +18,7 @@ namespace SmallArena.Domain
         public GameplayConfiguration(string revision = SupportedRevision, int maxHealth = 10,
             int shotDamage = 1, double shotCooldownSeconds = 1, double shotRangeMetres = 1.8,
             double maxHorizontalSpeedMetresPerSecond = 5, double validInputTimeoutSeconds = 0.25,
-            double matchDurationSeconds = 180, double respawnDelaySeconds = 4,
+            double matchDurationSeconds = MatchStageRules.BaseDurationSeconds, double respawnDelaySeconds = 4,
             double minimumSafeSpawnDistanceMetres = 5, double spawnRetryIntervalSeconds = 0.5,
             double spawnProtectionSeconds = 1, double reconnectGraceSeconds = 15,
             double countdownDurationSeconds = 10, int maximumLives = 0, double spawnGraceSeconds = 10,

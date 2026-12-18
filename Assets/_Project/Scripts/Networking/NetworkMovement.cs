@@ -19,7 +19,28 @@ namespace SmallArena.Networking
 
         public event Action<MovementInput> ServerInputReceived;
 
-        private void Awake() => health = GetComponent<NetworkHealth>();
+        [SyncVar] private byte stamina = 100;
+        [SyncVar] private bool exhausted;
+        [SyncVar] private bool sprinting;
+        public byte Stamina => stamina;
+        public bool IsExhausted => exhausted;
+        public bool IsSprinting => sprinting;
+        public bool CanAct => isLocalPlayer && NetworkClient.ready && health != null && health.CanAct;
+
+        private void Awake()
+        {
+            health = GetComponent<NetworkHealth>();
+            syncMode = SyncMode.Owner;
+            syncInterval = .1f;
+        }
+
+        [Server]
+        public void PublishSprint(SmallArena.Domain.SprintStamina budget, bool active)
+        {
+            stamina = (byte)(budget.Current > 0 ? System.Math.Max(1, (int)budget.Current) : 0);
+            exhausted = budget.Exhausted;
+            sprinting = active;
+        }
 
         public override void OnStartLocalPlayer()
         {
