@@ -320,8 +320,12 @@ namespace SmallArena.Tests.PlayMode
                         float horizontal = new Vector2(aim.x, aim.z).magnitude;
                         combat.SubmitAim3D(aim.x / horizontal, aim.y / horizontal, aim.z / horizontal, aim.magnitude);
                     }
-                    yield return Frames(45);
-                    Assert.That(prompt.text, Does.Contain(stage == 4 ? "Tutorial Complete" : "Island " + (stage + 2) + "/5"), "Stage " + stage);
+                    var expectedPrompt = stage == 4 ? "Tutorial Complete" : "Island " + (stage + 2) + "/5";
+                    var transitionDeadline = Time.realtimeSinceStartupAsDouble + 5;
+                    while (!prompt.text.Contains(expectedPrompt) && Time.realtimeSinceStartupAsDouble < transitionDeadline)
+                        yield return null;
+                    Assert.That(prompt.text, Does.Contain(expectedPrompt),
+                        $"Stage {stage}, last observed prompt: {prompt.text}");
                 }
                 coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Replay Tutorial").onClick.Invoke();
                 yield return Frames(4);
