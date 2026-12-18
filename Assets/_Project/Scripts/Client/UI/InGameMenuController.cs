@@ -166,7 +166,12 @@ namespace SmallArena.Client.UI
             ApplyInputGate();
             RefreshGameplayCursor();
         }
-        private void ApplyInputGate() { if (localInput != null) localInput.SetMenuInputBlocked(Blocked); }
+        internal event System.Action PauseChanged;
+        private void ApplyInputGate()
+        {
+            if (localInput != null) localInput.SetMenuInputBlocked(Blocked);
+            PauseChanged?.Invoke();
+        }
         private void MatchChanged(MatchState state)
         {
             if ((state != MatchState.Victory && state != MatchState.Defeat) || NetworkClient.active || NetworkServer.active) return;

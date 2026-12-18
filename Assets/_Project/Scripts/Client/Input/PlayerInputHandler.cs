@@ -38,6 +38,16 @@ namespace SmallArena.Input
         private Camera aimCamera;
         private bool interactPressed;
         private NetworkIdentity netIdentity;
+        [Flags]
+        internal enum LessonInput { Look = 1, Move = 2, Jump = 4, Pickup = 8, Attack = 16, Charge = 32, All = 127 }
+        internal Func<bool> LessonOpen { get; set; }
+        private LessonInput lesson = LessonInput.All;
+        private bool Allows(LessonInput action) => (lesson & action) != 0;
+        internal void SetLessonInput(LessonInput next)
+        {
+            lesson = next;
+            InvalidateContext();
+        }
         private bool menuInputBlocked;
         private bool focused = true;
         private bool paused;
@@ -53,11 +63,11 @@ namespace SmallArena.Input
         private NetworkHealth lifecycle;
         private bool GameplayContextAllowsInput => gameplayAllowed && (sessionManager == null || sessionManager.ClientBaselineReady)
             && (lifecycle == null || !lifecycle.IsLifecycleBound || lifecycle.CanAct);
-        private bool LifecycleAllowsInput => !requireNeutral && GameplayContextAllowsInput;
-        public Vector2 MoveInput { get => LifecycleAllowsInput ? moveInput : Vector2.zero; private set => moveInput = value; }
+        private bool LifecycleAllowsInput => !requireNeutral && GameplayContextAllowsInput && (LessonOpen == null || LessonOpen());
+        public Vector2 MoveInput { get => LifecycleAllowsInput && Allows(LessonInput.Move) ? moveInput : Vector2.zero; private set => moveInput = value; }
         public Vector2 WorldMoveInput => CameraAim.Move(MoveInput, AimCamera);
-        public bool SprintHeld => CanCollectGameplayInput && sprint != null && sprint.IsPressed();
-        public bool CanLookCamera => isActiveAndEnabled && CanReadInput && focused && !paused && !menuInputBlocked && !PointerOverUI();
+        public bool SprintHeld => lesson == LessonInput.All && CanCollectGameplayInput && sprint != null && sprint.IsPressed();
+        public bool CanLookCamera => Allows(LessonInput.Look) && (lesson == LessonInput.All || LifecycleAllowsInput) && isActiveAndEnabled && CanReadInput && focused && !paused && !menuInputBlocked && !PointerOverUI();
         public Vector2 LookInput => CanLookCamera && Mouse.current != null
             ? Mouse.current.delta.ReadValue() : Vector2.zero;
         private Camera AimCamera { get { if (aimCamera == null) aimCamera = Camera.main; return aimCamera; } }
@@ -89,7 +99,7 @@ namespace SmallArena.Input
             return true;
         }
         public bool IsInputReady => isActiveAndEnabled && CanReadInput && ownedActions != null;
-        public bool CanCaptureCursor => IsInputReady && focused && !paused && !menuInputBlocked
+        public bool CanCaptureCursor => lesson != 0 && IsInputReady && focused && !paused && !menuInputBlocked
             && gameplay != null && gameplay.enabled;
         public bool CanCollectGameplayInput => CanCaptureCursor && LifecycleAllowsInput;
         private bool CanReadInput => netIdentity == null || netIdentity.isLocalPlayer;
@@ -115,7 +125,7 @@ namespace SmallArena.Input
         {
             held = false;
             if (!CanCollectGameplayInput || PointerOverUI()) return false;
-            held = punch != null && punch.IsPressed();
+            held = Allows(LessonInput.Attack) && punch != null && punch.IsPressed();
             return true;
         }
 
@@ -123,7 +133,7 @@ namespace SmallArena.Input
         {
             held = false;
             if (!CanCollectGameplayInput || PointerOverUI()) return false;
-            held = chargeThrow != null && chargeThrow.IsPressed();
+            held = Allows(LessonInput.Charge) && chargeThrow != null && chargeThrow.IsPressed();
             return true;
         }
 
@@ -143,16 +153,16 @@ namespace SmallArena.Input
             if (isActiveAndEnabled && CanEnableGameplay && !menuInputBlocked) EnableGameplay();
         }
 
-        public bool ConsumeJumpPressed() => Consume(ref jumpPressed) && LifecycleAllowsInput;
+        public bool ConsumeJumpPressed() => Consume(ref jumpPressed) && Allows(LessonInput.Jump) && LifecycleAllowsInput;
         public bool ConsumePunchPressed() => ConsumePunchPressed(true);
         public bool ConsumeKeyboardAttackPressed() => ConsumePunchPressed(false);
-        public bool ConsumeMousePunchPressed() => Consume(ref mousePunchPressed) && LifecycleAllowsInput && !PointerOverUI();
-        public bool ConsumeSecondaryPressed() => Consume(ref secondaryPressed) && LifecycleAllowsInput && !PointerOverUI();
+        public bool ConsumeMousePunchPressed() => Consume(ref mousePunchPressed) && Allows(LessonInput.Attack) && LifecycleAllowsInput && !PointerOverUI();
+        public bool ConsumeSecondaryPressed() => Consume(ref secondaryPressed) && Allows(LessonInput.Charge) && LifecycleAllowsInput && !PointerOverUI();
         public bool ConsumePunchPressed(bool includeMouse)
         {
             var keyboard = Consume(ref punchPressed);
             var mouse = Consume(ref mousePunchPressed);
-            return LifecycleAllowsInput && (keyboard || includeMouse && mouse && !PointerOverUI());
+            return Allows(LessonInput.Attack) && LifecycleAllowsInput && (keyboard || includeMouse && mouse && !PointerOverUI());
         }
         private bool PointerOverUI()
         {
@@ -173,8 +183,8 @@ namespace SmallArena.Input
             system.RaycastAll(pointerEventData, uiHits);
             return uiHits.Count != 0;
         }
-        public bool ConsumeInteractPressed() => Consume(ref interactPressed) && LifecycleAllowsInput;
-        public bool ConsumeThrowPressed() => Consume(ref throwPressed) && CanCollectGameplayInput;
+        public bool ConsumeInteractPressed() => Consume(ref interactPressed) && Allows(LessonInput.Pickup) && LifecycleAllowsInput;
+        public bool ConsumeThrowPressed() => Consume(ref throwPressed) && lesson == LessonInput.All && CanCollectGameplayInput;
 
         /// <summary>Optional composition seam; call while inactive, before the first enable.</summary>
         public void Configure(InputActionAsset actions)
