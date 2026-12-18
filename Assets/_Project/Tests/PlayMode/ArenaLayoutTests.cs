@@ -182,6 +182,13 @@ namespace SmallArena.Tests.PlayMode
             var layout = ArenaObstacles.CreateLayout(42, floor.bounds, generator.ReservedBounds);
             var authored = layout.Where(x => meadow.Contains(x.Position.x, x.Position.z)).ToArray();
             Assert.That(authored.Length, Is.EqualTo(4));
+            Assert.That(authored.Count(item => item.Shape == PrimitiveType.Capsule), Is.EqualTo(2));
+            Assert.That(authored.Count(item => item.Shape == PrimitiveType.Cube), Is.EqualTo(1));
+            Assert.That(authored.Count(item => item.Shape == PrimitiveType.Sphere), Is.EqualTo(1));
+            double net = area - authored.Sum(item => item.Shape == PrimitiveType.Cube
+                ? item.Size.x * item.Size.z : Math.PI * item.Size.x * item.Size.z * .25);
+            Assert.That(net / 390.929, Is.InRange(1.25, 1.30));
+            Debug.Log($"ENV04 net area={net:F3}");
             foreach (var obstacle in authored)
             {
                 Assert.That(new Vector2(obstacle.Position.x, obstacle.Position.z).magnitude - obstacle.Bounds.extents.magnitude, Is.GreaterThan(8));
@@ -367,6 +374,44 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(colliders.Length, Is.EqualTo(generator.Layout.Count), "Visual obstacle details must not add extra colliders.");
             foreach (var collider in colliders)
             {
+                if (ArenaTerrain.Islands[0].Contains(collider.bounds.center.x, collider.bounds.center.z))
+                {
+                    var visual = collider.transform.Find("MeadowPropV2");
+                    Assert.That(visual, Is.Not.Null);
+                    Assert.That(visual.GetComponentsInChildren<Collider>(), Is.Empty);
+                    Assert.That(collider.GetComponent<MeshRenderer>().enabled, Is.False);
+                    float uniform = collider is CapsuleCollider ? .60f : 1f;
+                    Assert.That(Vector3.Distance(visual.lossyScale, Vector3.one * uniform), Is.LessThan(.001f));
+                    var lods = visual.GetComponent<LODGroup>().GetLODs();
+                    Assert.That(lods.Length, Is.EqualTo(3));
+                    Assert.That(lods[2].screenRelativeTransitionHeight, Is.Zero);
+                    int previousCount = int.MaxValue;
+                    foreach (var lod in lods)
+                    {
+                        Assert.That(lod.renderers.Length, Is.EqualTo(1));
+                        var part = lod.renderers[0];
+                        Assert.That(part.enabled, Is.True);
+                        Assert.That(part.sharedMaterials.Length, Is.EqualTo(collider is CapsuleCollider ? 3 : 1));
+                        Assert.That(part.sharedMaterials.All(m => m.shader.name == "Universal Render Pipeline/Lit"), Is.True);
+                        if (!(collider is CapsuleCollider))
+                        {
+                            var texture = part.sharedMaterial.GetTexture("_BaseMap") as Texture2D;
+                            Assert.That(texture, Is.Not.Null);
+                            Assert.That(texture.width, Is.EqualTo(256));
+                            Assert.That(texture.mipmapCount, Is.GreaterThan(1));
+                            Assert.That(texture.anisoLevel, Is.EqualTo(4));
+                            Assert.That(part.sharedMaterial.GetTexture("_BumpMap"), Is.Not.Null);
+                        }
+                        var mesh = part.GetComponent<MeshFilter>().sharedMesh;
+                        Assert.That(mesh.normals.Length, Is.EqualTo(mesh.vertexCount));
+                        Assert.That(mesh.uv.Length, Is.EqualTo(mesh.vertexCount));
+                        Assert.That(mesh.triangles.Length, Is.LessThan(previousCount));
+                        previousCount = mesh.triangles.Length;
+                        Assert.That(part.bounds.min.y, Is.EqualTo(collider.bounds.min.y).Within(.08f));
+                        Assert.That(part.bounds.max.y, Is.GreaterThanOrEqualTo(collider.bounds.max.y - .03f));
+                    }
+                    continue;
+                }
                 Assert.That(collider.GetComponent<MeshRenderer>().sharedMaterial.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
                 if (collider is CapsuleCollider)
                 {
@@ -424,7 +469,10 @@ namespace SmallArena.Tests.PlayMode
                 var bounds = obstacle.bounds;
                 Assert.That(obstacle.enabled && !obstacle.isTrigger, Is.True);
                 Assert.That(obstacle.gameObject.layer, Is.EqualTo(Layer("Environment")));
-                Assert.That(obstacle.GetComponent<MeshRenderer>().enabled, Is.True);
+                if (ArenaTerrain.Islands[0].Contains(bounds.center.x, bounds.center.z))
+                    Assert.That(obstacle.GetComponentsInChildren<MeshRenderer>().Any(r => r.enabled && r.GetComponent<MeshFilter>().sharedMesh != null), Is.True);
+                else
+                    Assert.That(obstacle.GetComponent<MeshRenderer>().enabled, Is.True);
                 var expectedBaseY = (float)ArenaTerrain.MinHeight(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z);
                 Assert.That(bounds.min.y, Is.EqualTo(expectedBaseY).Within(Tolerance),
                     obstacle.name + " position=" + obstacle.transform.position + " size=" + bounds.size + " scale=" + obstacle.transform.localScale);
@@ -530,7 +578,14 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator OfflineReplay_RegeneratesLayout_AndRestoresHealthAndPlaying()
         {
-            var previous = Entity("ArenaObstacles").GetComponent<ArenaObstacles>().Layout.Select(item => item.Position).ToArray();
+            var obstacleRoot = Entity("ArenaObstacles");
+            var previous = obstacleRoot.GetComponent<ArenaObstacles>().Layout.Select(item => item.Position).ToArray();
+            var previousModels = obstacleRoot.GetComponentsInChildren<MeshFilter>()
+                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropV2")
+                .Select(f => f.sharedMesh).ToArray();
+            Assert.That(previousModels.Length, Is.EqualTo(12));
+            var referenceVertices = previousModels.ToDictionary(mesh => mesh.name, mesh => mesh.vertices);
+            var referenceIndices = previousModels.ToDictionary(mesh => mesh.name, mesh => mesh.triangles);
             var coordinator = Entity("_GameManager").GetComponent<GameManager>().OfflineCoordinator;
             // Advance through all 5 stages (10s prep + stage duration each) to reach End screen.
             for (var stage = 0; stage < MatchStageRules.TotalStages; stage++)
@@ -552,6 +607,15 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Entity("_GameManager").GetComponent<GameManager>().CurrentState, Is.EqualTo(MatchState.Playing));
             Assert.That(Entity("Player").GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.EqualTo(10));
             Assert.That(Entity("ArenaObstacles").GetComponent<ArenaObstacles>().Layout.Select(item => item.Position), Is.Not.EqualTo(previous));
+            Assert.That(previousModels.All(mesh => mesh == null), Is.True, "Scene teardown releases the V2 meshes.");
+            var replayModels = Entity("ArenaObstacles").GetComponentsInChildren<MeshFilter>()
+                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropV2").ToArray();
+            Assert.That(replayModels.Length, Is.EqualTo(12));
+            foreach (var filter in replayModels)
+            {
+                CollectionAssert.AreEqual(referenceVertices[filter.sharedMesh.name], filter.sharedMesh.vertices);
+                CollectionAssert.AreEqual(referenceIndices[filter.sharedMesh.name], filter.sharedMesh.triangles);
+            }
         }
 
         private IEnumerator MoveBelowFloorAndWaitForFallDeath(GameObject player)

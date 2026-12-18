@@ -90,48 +90,88 @@ Thác Starter Meadow giữ nguyên tuyến ribbon từ R01. Material `StarterMea
 
 ### Benchmark Standalone R03 (uncapped)
 
-Hai b?n Windows x64 Mono strict build th?nh c?ng, 0 l?i/c?nh b?o. B?n baseline d?ng source ENV tr??c thay ??i t?i `9589dd1`; b?n cu?i d?ng source R03. C?ng b?n sao validation, RTX 3050 Laptop D3D11, seed 42, ba process ??c l?p m?i ?? ph?n gi?i cho m?i b?n, 60 frame warm-up v? 180 frame ?o m?i g?c. Harness ri?ng ch? ph?c v? ?o, d?ng profile t?m, VSync = 0, targetFrameRate = -1 v? `--burst-disable-compilation` cho c? hai b?n v? kh?a cache Burst ?? g?p ? l?n build tr??c. FPS l? trung b?nh theo ba l?n, c?c ch? s? kh?c l? median c?a k?t qu? m?i l?n. C?c bot v?n ch?y trong scene th?c, n?n t?i combat c? dao ??ng.
+Hai bản Windows x64 Mono strict build thành công, 0 lỗi/cảnh báo. Bản baseline dùng source ENV trước thay đổi tại `9589dd1`; bản cuối dùng source R03. Cùng bản sao validation, RTX 3050 Laptop D3D11, seed 42, ba process độc lập mỗi độ phân giải cho mỗi bản, 60 frame warm-up và 180 frame đo mỗi góc. Harness riêng chỉ phục vụ đo, dùng profile tạm, VSync = 0, targetFrameRate = -1 và `--burst-disable-compilation` cho cả hai bản vì khóa cache Burst. FPS là trung bình của ba lần, chỉ số còn lại dùng median theo lần chạy.
 
-| ?? ph?n gi?i / g?c | FPS | Median / P95 (ms) | CPU / GPU (ms) | Draw / SetPass | Tam gi?c (ngh?n) | Unity native (MiB) | Kho?ng median 3 l?n (ms) | Delta median |
+| Độ phân giải / góc | FPS | Median / P95 (ms) | CPU / GPU (ms) | Draw / SetPass | Tam giác (nghìn) | Unity native (MiB) | Khoảng median 3 lần (ms) | Delta median |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1280 combat | 273.3 ? 234.6 | 3.54/4.43 ? 3.87/5.16 | 3.60/1.16 ? 3.98/1.14 | 612.4/257.5 ? 553.2/254.1 | 1554.5 ? 1486.9 | 382.2 ? 371.1 | 3.46?3.85 ? 3.68?4.55 | +9.32% |
-| 1280 neighbor | 262.5 ? 261.9 | 3.57/4.41 ? 3.73/4.65 | 3.66/0.86 ? 3.73/0.90 | 578.9/198.0 ? 507.9/187.2 | 1307.2 ? 1231.3 | 387.7 ? 375.8 | 3.42?4.11 ? 3.46?3.94 | +4.48% |
-| 1280 overview | 303.7 ? 302.6 | 3.31/4.34 ? 3.14/4.13 | 3.35/0.66 ? 3.19/0.66 | 384.3/94.8 ? 378.9/96.8 | 610.6 ? 601.9 | 385.6 ? 375.0 | 3.07?3.4 ? 2.98?3.67 | -5.14% |
-| 1920 combat | 213.0 ? 248.8 | 4.88/6.73 ? 4.11/5.90 | 4.51/2.00 ? 4.08/2.08 | 582.0/252.6 ? 485.6/214.4 | 1525.9 ? 1356.4 | 381.2 ? 379.2 | 4.54?5.52 ? 3.96?4.77 | -15.78% |
-| 1920 neighbor | 218.7 ? 226.9 | 4.69/6.41 ? 4.20/7.18 | 4.53/1.47 ? 4.43/1.70 | 513.3/185.1 ? 541.6/218.5 | 1178.2 ? 1223.0 | 383.4 ? 382.8 | 4.48?5.13 ? 3.95?4.56 | -10.45% |
-| 1920 overview | 238.4 ? 277.5 | 4.20/5.96 ? 3.68/5.21 | 4.22/1.28 ? 3.57/1.41 | 372.8/95.5 ? 373.1/94.6 | 600.9 ? 596.8 | 383.0 ? 381.9 | 4.03?4.5 ? 3.62?3.78 | -12.38% |
+| 1280 combat | 273.3 → 234.6 | 3.54/4.43 → 3.87/5.16 | 3.60/1.16 → 3.98/1.14 | 612.4/257.5 → 553.2/254.1 | 1554.5 → 1486.9 | 382.2 → 371.1 | 3.46-3.85 → 3.68-4.55 | +9.32% |
+| 1280 neighbor | 262.5 → 261.9 | 3.57/4.41 → 3.73/4.65 | 3.66/0.86 → 3.73/0.90 | 578.9/198.0 → 507.9/187.2 | 1307.2 → 1231.3 | 387.7 → 375.8 | 3.42-4.11 → 3.46-3.94 | +4.48% |
+| 1280 overview | 303.7 → 302.6 | 3.31/4.34 → 3.14/4.13 | 3.35/0.66 → 3.19/0.66 | 384.3/94.8 → 378.9/96.8 | 610.6 → 601.9 | 385.6 → 375.0 | 3.07-3.4 → 2.98-3.67 | -5.14% |
+| 1920 combat | 213.0 → 248.8 | 4.88/6.73 → 4.11/5.90 | 4.51/2.00 → 4.08/2.08 | 582.0/252.6 → 485.6/214.4 | 1525.9 → 1356.4 | 381.2 → 379.2 | 4.54-5.52 → 3.96-4.77 | -15.78% |
+| 1920 neighbor | 218.7 → 226.9 | 4.69/6.41 → 4.20/7.18 | 4.53/1.47 → 4.43/1.70 | 513.3/185.1 → 541.6/218.5 | 1178.2 → 1223.0 | 383.4 → 382.8 | 4.48-5.13 → 3.95-4.56 | -10.45% |
+| 1920 overview | 238.4 → 277.5 | 4.20/5.96 → 3.68/5.21 | 4.22/1.28 → 3.57/1.41 | 372.8/95.5 → 373.1/94.6 | 600.9 → 596.8 | 383.0 → 381.9 | 4.03-4.5 → 3.62-3.78 | -12.38% |
 
+Cả sáu kịch bản đạt ngân sách median +10%. Combat 720p sát ngưỡng (+9,32%); GPU time 1080p tăng nhẹ và P95 neighbor tăng. Counter GC/frame, texture memory và mesh memory riêng không khả dụng ở release player.
 
-C? s?u k?ch b?n ??t ng?n s?ch median +10% theo ph??ng ph?p tr?n. Combat 720p s?t ng??ng (+9,32%); GPU time ? 1080p t?ng nh? v? P95 neighbor t?ng. Kh?ng k?t lu?n ??y l? b?o ??m tr?n m?i c?u h?nh. Counter GC/frame, texture memory v? mesh memory ri?ng kh?ng kh? d?ng ? release player. T?ng native memory ?? ?o ???c.
+### Khởi tạo và teardown
 
-### Kh?i t?o v? teardown
+Thời gian marker (ms), cold / reload, baseline → R03. SharedTextureInit gồm tạo texture và gửi upload phía CPU; chưa tách thời gian upload GPU. MeadowDecorInit nằm trong VisualInit.
 
-Th?i gian marker (ms), cold / reload, baseline ? R03. SharedTextureInit g?m vi?c t?o texture d?ng chung v? g?i upload ph?a CPU; kh?ng ?o ri?ng upload GPU. MeadowDecorInit n?m trong VisualInit. Scene load g?m c?c h? th?ng c?n l?i.
-
-| ?? ph?n gi?i | Scene load cold | TerrainInit | ColliderMesh | SharedTextureInit | VisualInit | MeadowDecorInit R03 |
+| Độ phân giải | Scene load cold | TerrainInit | ColliderMesh | SharedTextureInit | VisualInit | MeadowDecorInit R03 |
 |---|---:|---:|---:|---:|---:|---:|
-| 1280 | 5235.1 ? 3789.4 | 234.29/25.43 ? 221.74/25.03 | 38.02/4.71 ? 31.99/4.21 | 59.59/0.62 ? 57.17/0.91 | 169.16/6.38 ? 165.69/12.39 | 17.55/5.15 |
-| 1920 | 3032.2 ? 3160.1 | 232.53/20.13 ? 232.97/19.29 | 33.47/4.73 ? 26.56/3.31 | 55.19/0.81 ? 52.20/0.53 | 175.87/5.90 ? 184.79/9.08 | 22.86/4.91 |
+| 1280 | 5235.1 → 3789.4 | 234.29/25.43 → 221.74/25.03 | 38.02/4.71 → 31.99/4.21 | 59.59/0.62 → 57.17/0.91 | 169.16/6.38 → 165.69/12.39 | 17.55/5.15 |
+| 1920 | 3032.2 → 3160.1 | 232.53/20.13 → 232.97/19.29 | 33.47/4.73 → 26.56/3.31 | 55.19/0.81 → 52.20/0.53 | 175.87/5.90 → 184.79/9.08 | 22.86/4.91 |
 
+Ảnh và CSV ở `TestResults/ENV01/R03/{baseline,final}/{1280,1920}/run1..3/`, tổng hợp `summary.json`. Cặp `continuous.png` / `continuous_motion.png` và `cascade.png` / `cascade_motion.png` ghi hình riêng hai thác. Player ghi shader supported=True, effects=True. Góc thác đứng bị che một phần; sương nhẹ nên bằng chứng cận cảnh còn hạn chế. Hướng cuộn UV xuống được xác định qua tọa độ UV và shader.
 
-?nh th?c t? v? CSV t?i `TestResults/ENV01/R03/{baseline,final}/{1280,1920}/run1..3/`, b?ng t?ng h?p `summary.json`. Hai c?p `continuous.png` / `continuous_motion.png` v? `cascade.png` / `cascade_motion.png` ghi h?nh ri?ng th?c ??ng v? th?c b?c. Player ghi shader supported=True v? effects=True. G?c th?c ??ng b? ??o l?n c?n che m?t ph?n, HUD respawn c? th? xu?t hi?n trong ?nh v? scene v?n ch?y combat; hi?u ?ng s??ng r?t nh?, kh?ng ?? ?? x?c nh?n r? to?n b? s??ng ? t?t c? kho?ng c?ch ch? b?ng ?nh. GPU shader bi?n th?, UV2 v? LOD ???c ki?m tra t? ??ng ri?ng. T?ng h?p ?nh `contact-1280.jpg` v? `contact-1920.jpg`. C?n l?u ? s? kh?c bi?t pixel gi?a hai ?nh kh?ng t? n? ch?ng minh h??ng cu?n UV; h??ng xu?ng ???c x?c ??nh t? t?a ?? UV v? c?ng th?c shader.
+| ENV-01 | Trạng thái R03 |
+|---|---|
+| 01.1 | PASS: Gross +27,69%, net +28,65%. |
+| 01.2 | PASS: Bốn vật cản, không cầu, khe 8,6042 m; giữ kiểm chứng spawn và nhảy R01/R02. |
+| 01.3 | PASS: Motif đá phẳng, trung tâm mở. |
+| 01.4 | PASS: Cây/đá/thảm thực vật ngoại vi R01. |
+| 01.5 | PASS: Thân đảo nhiều lớp, ba LOD, không collider trang trí. |
+| 01.6 | PARTIAL: Hai thác và shader animation có trong Standalone, ảnh cận sương còn hạn chế. |
+| 01.7 | PARTIAL: Baked paving/normal giữ nguyên, thiếu counter upload GPU và memory riêng. |
+| 01.8 | PARTIAL: Median đạt 6/6; Linux Dedicated runtime chưa thực hiện, GC/frame thiếu. |
 
-### Tr?ng th?i ENV-01
+### Kiểm thử R03
 
-| M?c | Tr?ng th?i | B?ng ch?ng / gi?i h?n |
-|---|---|---|
-| 01.1 | PASS | Gross +27,69%, net +28,65%; R03 gi? geometry R02. |
-| 01.2 | PASS | B?n v?t c?n, kh?ng c?u, khe 8,6042 m; gi? ki?m ch?ng spawn v? nh?y R01/R02. |
-| 01.3 | PASS | Motif ?? ph?ng, trung t?m m? v? chuy?n m?u c?. |
-| 01.4 | PASS | C?y/??/th?m th?c v?t ngo?i vi ?? ho?n thi?n R01; ?nh R03. |
-| 01.5 | PASS | Th?n ??o nhi?u l?p, ba LOD, t?i nguy?n trang tr? kh?ng collider. |
-| 01.6 | PARTIAL | Hai th?c v? shader animation c? trong Standalone; b?ng ch?ng c?n s??ng c?n h?n ch?. |
-| 01.7 | PARTIAL | Paving/normal baked gi? nguy?n; thi?u counter upload GPU v? memory t?ng lo?i. |
-| 01.8 | PARTIAL | Median ??t 6/6; Linux Dedicated runtime ch?a th?c hi?n ???c, GC/frame thi?u. |
+- Strict compile 7 assembly và Mirror, dedicated compile 5 production assembly PASS.
+- PlayMode `StarterMeadow_ExpandedFootprintMatchesDeterministicCollider`, seed 80731, repeat 2: XML 1/1 PASS, 0 fail/skip, 4,92 s; log ghi 3 lần dựng footprint 395,596 → 505,137 m². Giữ test identity, kiểm tra mesh dựng lại giống vertices/triangles, LOD, keyword và giải phóng mesh.
+- Cả 6 process R03 ghi previousTerrainDestroyed=True khi reload. Native memory sau reload 379,88–401,44 MiB, chưa có đủ counter để xác nhận leak từng loại.
+- BuildReport của bản sao validation có GitCommit theo repo cha; source baseline được khôi phục từ `9589dd1`. Harness và bypass đăng nhập chỉ nằm trong bản sao dùng đo.
 
-### Ki?m th? R03
+## R04 — Thay cây/đá V2 và polish
 
-- Strict compile 7 assembly v? Mirror, dedicated compile 5 production assembly: PASS (compile.log, server-compile.log).
-- PlayMode filter `StarterMeadow_ExpandedFootprintMatchesDeterministicCollider`, seed 80731, repeat 2: XML 1/1 PASS, 0 fail/skip, 4,92 s; log ghi 3 l?n d?ng footprint 395,596 ? 505,137 m?. Gi? nguy?n test identity; ki?m tra mesh d?ng l?i gi?ng vertices/triangles, ba LOD, material keyword, gi?i ph?ng mesh khi destroy. Kh?ng c? asset builder c?n ch?y l?i v? kh?ng ??i input bake.
-- C? s?u process R03 ??u ghi previousTerrainDestroyed=True khi reload. Counter native t?ng sau reload t? 379,88 ??n 401,44 MiB; ch?a c? ?? counter ?? x?c nh?n leak theo t?ng lo?i t?i nguy?n.
-- File build report n?m trong th? m?c validation v? GitCommit ph?n ?nh repo cha, baseline source ???c kh?i ph?c ri?ng t? 9589dd1. Build strict Mono ch?y v?i harness ?o c?c b?, kh?ng ??a harness ho?c bypass ??ng nh?p c?a m?i tr??ng ?o v?o source s?n ph?m.
+Starter Meadow dùng bốn mesh family procedural gốc do dự án tự tạo trong `MeadowPropModels.cs`. Không dùng asset bên ngoài. Do đề bài không cung cấp kích thước/file mesh V2 gốc, các kích thước reference dưới đây là kích thước V2 được author mới, đo từ Mesh.bounds tại LOD0. Placement áp dụng 0,60 đồng nhất đúng một lần cho cây; đá giữ đơn vị mét gốc. Các mesh đã được kiểm tra bằng ảnh runtime Unity Windows Standalone.
+
+| Model | Reference X × Y × Z (m) | World X × Y × Z (m) | Tris LOD0/1/2 | Vertices LOD0/1/2 |
+|---|---|---|---|---|
+| Tree A — Broad Canopy | 4,070 × 4,478 × 2,348 | 2,442 × 2,687 × 1,409 | 912/608/384 | 508/356/236 |
+| Tree B — Leaning Tree | 3,645 × 4,478 × 2,395 | 2,187 × 2,687 × 1,437 | 912/608/384 | 508/356/236 |
+| Rock A — Mossy Boulder | 0,986 × 1,035 × 1,002 | 0,986 × 1,035 × 1,002 | 120/96/72 | 68/56/44 |
+| Rock B — Low Rock Formation | 1,223 × 0,625 × 0,920 | 1,223 × 0,625 × 0,920 | 360/288/216 | 204/168/132 |
+
+- Cây thay toàn bộ RoundedProp và thân thẳng bằng ring mesh thân cong, root flare, nhánh giao vào thân và các tán bán dẹt nhiều lớp. Đá thay mesh tròn bằng boulder bất đối xứng và nhóm đá thấp chồng nhau. Texture `MeadowRockV2.png` 256×256 có vân khoáng, rêu chuyển mượt và vết nứt nhỏ; mipmap, compression, aniso 4×. Dùng lại normal 512×512 của R01, UV seam có normals khớp nhau.
+- Bốn material URP Lit opaque dùng chung (3 cây, 1 đá), tối đa bốn renderer LOD đang hiển thị, 12 renderer LOD tổng cộng cộng bốn renderer gốc vô hiệu. LOD thresholds 0,16 / 0,065 / 0, bóng chỉ LOD0. Các mesh cache theo obstacle generator và hủy lúc teardown; không có Update hay cấp phát mỗi frame. Mesh ước tính 164 KiB cho dữ liệu vertex/index GPU (48 byte/vertex và index 16-bit, chưa kể CPU copy và overhead Unity). Albedo 256 BC1 có mipmap khoảng 43 KiB nếu import dùng BC1; normal 512 đã dùng chung với địa hình. Counter memory từng loại không khả dụng trong harness release.
+- Giữ nguyên bốn tọa độ X/Z và seed stream. Hai capsule cây 0,70 × 1,85 × 0,70 m và sphere Rock A đường kính 0,95 m giữ nguyên. Rock B dùng BoxCollider 0,76 × 0,52 × 0,72 m thay SphereCollider 0,95 m để phần blocking phù hợp với đá trung tâm thấp. Hai viên đá phụ thấp là phần trang trí của cùng mesh, không thêm collider. Collider được tạo từ ArenaObstacle Shape/Size chung trên client và server, kiểm tra spawn dựa trên footprint mới nhỏ hơn.
+- Gross area 505,137 m² (+27,69%), net area tính theo collider 503,111 m² (+28,70%) theo cách trừ hình chiếu collider seed 42. Vị trí, terrain, khe 8,6042 m, không cầu, Islands 02–05 và code/material thác R03 không đổi.
+
+### Bằng chứng hình ảnh
+
+Ảnh `TestResults/ENV01/R04/accepted/{1280,1920}/run1/`: từng mẫu `{TreeA,TreeB,RockA,RockB}_{front,side,quarter,surface,LOD0,LOD1,LOD2,wireframe}.png`, ảnh `TreeA_scale.png` / `TreeB_scale.png` với Bean thật trong scene (pose combat/respawn có thể thấp hơn pose đứng). Wireframe là overlay đường cạnh từ mesh thực trong player diagnostic; không chỉnh ảnh gốc. Tổng hợp `models-final-720.jpg`, `models-final-1080.jpg`, `lod-final-1080.jpg`, `comparison-1080.jpg` và `detail-final-720.jpg`. Ảnh combat/neighbor/overview/tree/rock/side dùng cùng góc R03, trong trận offline với bot đang chạy.
+
+Ảnh `MeadowWaterfall_mist.png` và `MeadowCascade_mist.png` dùng camera hướng vào vị trí source/impact UV2 thực, force LOD0 riêng cho close-up sau benchmark. Ảnh cascade thể hiện lớp bọt sáng ở bậc nhưng mist vẫn rất nhẹ. Thác đứng kết thúc vào void và R03 không có mist tại đầu mút dưới cùng; R04 giữ nguyên thác theo scope. Không có PO artistic acceptance tại thời điểm bàn giao.
+
+### Hiệu năng R04 (uncapped)
+
+Cùng harness R03, cùng seed 42, D3D11, Windows x64 Mono, VSync 0, cap -1, 60 frame warm-up và 180 frame lấy mẫu mỗi góc. Ba process độc lập mỗi độ phân giải. Dữ liệu R03 và pre-ENV lấy từ lần đo đã lưu ở R03; R04 đo lại sau thay model (thời điểm chạy khác nhau). Harness, camera diagnostic, profile tạm và bypass auth riêng trong bản sao validation không được commit. Hai bản dùng cùng cờ Burst local. Strict build R04 0 error/0 warning; các warning stripping URP depth-of-field/Panini đã tồn tại trong player R03, material prop mới hiện rõ trong player.
+
+| Góc/độ phân giải | FPS R03 → R04 | Median / P95 (ms) | CPU / GPU (ms) | Draw / SetPass | Tris (nghìn) | Unity native (MiB) | Median so R03 / pre-ENV |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1280 combat | 234.6 → 270.1 | 3.87/5.16 → 3.20/4.98 | 3.98/1.14 → 3.42/1.12 | 553.2/254.1 → 543.5/261.6 | 1486.9 → 1483.9 | 371.1 → 368.2 | -17.31% / -9.60% |
+| 1280 neighbor | 261.9 → 293.9 | 3.73/4.65 → 3.35/4.61 | 3.73/0.90 → 3.43/0.91 | 507.9/187.2 → 536.8/224.5 | 1231.3 → 1337.4 | 375.8 → 372.7 | -10.19% / -6.16% |
+| 1280 overview | 302.6 → 340.4 | 3.14/4.13 → 2.78/4.45 | 3.19/0.66 → 2.96/0.66 | 378.9/96.8 → 391.8/115.4 | 601.9 → 621.7 | 375.0 → 374.7 | -11.46% / -16.01% |
+| 1920 combat | 248.8 → 253.4 | 4.11/5.90 → 3.92/6.08 | 4.08/2.08 → 4.01/2.02 | 485.6/214.4 → 581.9/274.9 | 1356.4 → 1506.1 | 379.2 → 372.7 | -4.62% / -19.67% |
+| 1920 neighbor | 226.9 → 245.3 | 4.20/7.18 → 3.88/6.61 | 4.43/1.70 → 4.11/1.57 | 541.6/218.5 → 499.6/194.4 | 1223.0 → 1155.6 | 382.8 → 375.3 | -7.62% / -17.27% |
+| 1920 overview | 277.5 → 278.1 | 3.68/5.21 → 3.66/5.45 | 3.57/1.41 → 3.55/1.27 | 373.1/94.6 → 387.8/111.4 | 596.8 → 621.6 | 381.9 → 375.4 | -0.54% / -12.86% |
+
+Ngân sách median +10% so pre-ENV đạt 6/6 kịch bản; cả sáu median cũng giảm so với R03. P95 tại một số góc tăng nhẹ. CSV và từng run-to-run range ở `TestResults/ENV01/R04/summary.json`. Linux Dedicated Server runtime tiếp tục BLOCKED vì thiếu module Mono Linux Dedicated Server.
+
+### Kiểm chứng R04
+
+- Strict compile 7 assemblies + Mirror PASS (`compile-final.log`). `Verify-ArenaLayout.ps1 -SkipCompilation` PASS 13.200 assertions (`arena-layout.log`). Dedicated compile 5 production assemblies PASS (`server-compile.log`); Linux runtime chưa có module.
+- Headless PlayMode seed 80731, 6/6 PASS, 0 failed/skip, 7,895 s theo `targeted.xml`. Các test footprint (net 503,111), mesh/LOD/material, collider/spawn, sprint-jump, scene replay và teardown. Log ghi hai iteration (repeat 1). Replay so sánh 12 mesh theo vertices và indices, xác nhận mesh cũ được hủy. Không đổi inventory, không có builder asset cần regenerate vì mesh dựng xác định tại runtime và PNG được nhập sẵn.
+- Artifacts ở `TestResults/ENV01/R04/`. Source texture duy nhất mới là PNG procedural do dự án tạo; không có tài sản ngoại bộ hay package mới.
+- Graphical PlayMode `FloorAndObstacles_HaveGrassCliffAndTreeVisuals_WithoutExtraColliders` 1/1 PASS, 0 fail/skip, 7,28 s (`editor-visual.xml`); bốn ảnh render camera Unity Editor 1280×720 ở `editor/` và `editor-models.jpg`, LOD0. Capture bổ sung chỉ trong bản sao validation. Lần compile capture đầu bị trùng tên biến local, đã sửa trong harness rồi chạy thành công; source/test tracked không bị lỗi đó.

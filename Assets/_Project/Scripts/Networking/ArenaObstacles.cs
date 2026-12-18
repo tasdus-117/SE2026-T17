@@ -29,8 +29,8 @@ namespace SmallArena.Networking
         private Material barkMaterial;
         private Material foliageMaterial;
         private Material foliageLightMaterial;
-        private Mesh meadowCrown, meadowBoulder;
-        private Material meadowLeaf, meadowBark, meadowStone;
+        private readonly Mesh[,] meadowModels = new Mesh[4, 3];
+        private Material[] meadowTreeMaterials, meadowRockMaterials;
         private Mesh trunkMesh;
         private Mesh boulderMesh;
         private Mesh cliffRockMesh;
@@ -165,11 +165,12 @@ namespace SmallArena.Networking
             {
                 var angle = (i + .5f) * Mathf.PI * .5f;
                 var radial = (float)meadow.RadiusAt(angle) - 1.35f;
-                var size = i % 2 == 0 ? new Vector3(.7f, 1.85f, .7f) : Vector3.one * .95f;
+                var size = i % 2 == 0 ? new Vector3(.7f, 1.85f, .7f) :
+                    i == 1 ? new Vector3(.76f, .52f, .72f) : Vector3.one * .95f;
                 var x = radial * Mathf.Cos(angle);
                 var z = radial * Mathf.Sin(angle);
                 var y = (float)SmallArena.Domain.ArenaTerrain.MinHeight(x-size.x*.5f, z-size.z*.5f, x+size.x*.5f, z+size.z*.5f);
-                var obstacle = new ArenaObstacle { Shape = i % 2 == 0 ? PrimitiveType.Capsule : PrimitiveType.Sphere,
+                var obstacle = new ArenaObstacle { Shape = i % 2 == 0 ? PrimitiveType.Capsule : i == 1 ? PrimitiveType.Cube : PrimitiveType.Sphere,
                     Position = new Vector3(x, y + size.y*.5f, z), Size = size };
                 var clearance = obstacle.Bounds;
                 clearance.Expand(Clearance * 2f);
@@ -404,42 +405,56 @@ namespace SmallArena.Networking
             return mesh;
         }
 
-        private static Mesh RoundedProp(float irregularity)
+        private void ApplyMeadowVisual(GameObject root, ArenaObstacle obstacle)
         {
-            const int segments = 12, bands = 8;
-            var vertices = new List<Vector3>();
-            var triangles = new List<int>();
-            vertices.Add(Vector3.down * .5f);
-            for (int row = 1; row < bands; row++)
+            if (meadowTreeMaterials == null)
             {
-                float latitude = Mathf.PI * row / bands;
-                for (int i = 0; i < segments; i++)
+                meadowTreeMaterials = new[] {
+                    MakeObstacleMaterial("MeadowV2Bark", new Color32(157, 112, 70, 255), .05f),
+                    MakeObstacleMaterial("MeadowV2Leaf", new Color32(87, 139, 63, 255), .06f),
+                    MakeObstacleMaterial("MeadowV2LeafLight", new Color32(120, 166, 75, 255), .06f)
+                };
+                meadowRockMaterials = new[] {
+                    MakeObstacleMaterial("MeadowV2StoneMoss", Color.white, .03f)
+                };
+                var normal = Resources.Load<Texture2D>("Environment/StarterMeadowNormal");
+                var albedo = Resources.Load<Texture2D>("Environment/MeadowRockV2");
+                foreach (var mat in meadowRockMaterials)
                 {
-                    float angle = i * Mathf.PI * 2 / segments;
-                    float radius = .5f * Mathf.Sin(latitude) * (1 + irregularity * Mathf.Cos(angle * 3 + row * .7f));
-                    vertices.Add(new Vector3(Mathf.Cos(angle) * radius, -.5f * Mathf.Cos(latitude), Mathf.Sin(angle) * radius));
+                    mat.SetTexture("_BaseMap", albedo);
+                    mat.SetTexture("_BumpMap", normal);
+                    mat.SetFloat("_BumpScale", .23f);
+                    mat.EnableKeyword("_NORMALMAP");
                 }
             }
-            int top = vertices.Count;
-            vertices.Add(Vector3.up * .5f);
-            for (int i = 0; i < segments; i++)
+
+            bool tree = obstacle.Shape == PrimitiveType.Capsule;
+            int variant = (tree ? 0 : 2) + (obstacle.Position.x < 0 ? 1 : 0);
+            var visual = new GameObject("MeadowPropV2", typeof(LODGroup));
+            visual.transform.SetParent(root.transform, false);
+            var scale = root.transform.localScale;
+            float uniform = tree ? MeadowPropModels.TreeScale : 1f;
+            visual.transform.localScale = new Vector3(uniform/scale.x, uniform/scale.y, uniform/scale.z);
+            visual.transform.localPosition = Vector3.down * (obstacle.Size.y * .5f / scale.y);
+            root.GetComponent<MeshFilter>().sharedMesh = null;
+            root.GetComponent<MeshRenderer>().enabled = false;
+
+            var lods = new LOD[3];
+            for (int lod = 0; lod < lods.Length; lod++)
             {
-                int next = (i + 1) % segments;
-                triangles.Add(0); triangles.Add(1 + i); triangles.Add(1 + next);
-                for (int row = 0; row < bands - 2; row++)
-                {
-                    int low = 1 + row * segments;
-                    int high = low + segments;
-                    triangles.Add(low + i); triangles.Add(high + i); triangles.Add(low + next);
-                    triangles.Add(low + next); triangles.Add(high + i); triangles.Add(high + next);
-                }
-                triangles.Add(top); triangles.Add(top - segments + next); triangles.Add(top - segments + i);
+                var mesh = meadowModels[variant,lod];
+                if (mesh == null) meadowModels[variant,lod] = mesh = MeadowPropModels.Build(variant,lod);
+                var part = AddVisualPart(visual.transform, mesh.name, mesh,
+                    (tree ? meadowTreeMaterials : meadowRockMaterials)[0], Vector3.zero, Vector3.one);
+                var renderer = part.GetComponent<MeshRenderer>();
+                renderer.sharedMaterials = tree ? meadowTreeMaterials : meadowRockMaterials;
+                renderer.shadowCastingMode = lod == 0 ? UnityEngine.Rendering.ShadowCastingMode.On :
+                    UnityEngine.Rendering.ShadowCastingMode.Off;
+                lods[lod] = new LOD(lod == 0 ? .16f : lod == 1 ? .065f : 0f, new Renderer[] { renderer });
             }
-            var mesh = new Mesh { name = "MeadowRoundedProp" };
-            mesh.SetVertices(vertices);
-            mesh.SetTriangles(triangles, 0);
-            mesh.RecalculateNormals();
-            return mesh;
+            var group = visual.GetComponent<LODGroup>();
+            group.SetLODs(lods);
+            group.RecalculateBounds();
         }
 
         private void ApplyObstacleVisual(GameObject root, ArenaObstacle obstacle)
@@ -448,13 +463,10 @@ namespace SmallArena.Networking
             var filter = root.GetComponent<MeshFilter>();
             var renderer = root.GetComponent<MeshRenderer>();
             bool meadow = SmallArena.Domain.ArenaTerrain.Islands[0].Contains(obstacle.Position.x, obstacle.Position.z);
-            if (meadow && meadowCrown == null)
+            if (meadow)
             {
-                meadowCrown = RoundedProp(.065f);
-                meadowBoulder = RoundedProp(.025f);
-                meadowLeaf = MakeObstacleMaterial("MeadowFoliage", new Color32(95, 147, 69, 255), .13f);
-                meadowBark = MakeObstacleMaterial("MeadowBark", new Color32(180, 138, 87, 255), .10f);
-                meadowStone = MakeObstacleMaterial("MeadowBoulder", new Color32(139, 133, 128, 255), .12f);
+                ApplyMeadowVisual(root, obstacle);
+                return;
             }
             var s = root.transform.localScale;
             var invScale = new Vector3(1f / Mathf.Max(0.01f, s.x), 1f / Mathf.Max(0.01f, s.y), 1f / Mathf.Max(0.01f, s.z));
@@ -462,32 +474,15 @@ namespace SmallArena.Networking
             if (obstacle.Shape == PrimitiveType.Capsule)
             {
                 filter.sharedMesh = trunkMesh;
-                renderer.sharedMaterial = meadow ? meadowBark : barkMaterial;
+                renderer.sharedMaterial = barkMaterial;
                 // Decorative tree canopy: compensated to world meters so foliage puffs stay round and proportional.
                 var canopy = new GameObject("TreeCanopy");
                 canopy.layer = 0;
                 canopy.transform.SetParent(root.transform, false);
                 canopy.transform.localScale = invScale;
-                var sphereMesh = meadow ? meadowCrown : SharedPrimitiveMesh(PrimitiveType.Sphere, ref cachedSphereMesh);
+                var sphereMesh = SharedPrimitiveMesh(PrimitiveType.Sphere, ref cachedSphereMesh);
                 var crownY = obstacle.Size.y * 0.44f;
                 var r = Mathf.Clamp(obstacle.Size.x * 0.72f, 0.85f, 1.35f);
-                if (meadow)
-                {
-                    float side = obstacle.Position.x < 0 ? 1 : -1;
-                    AddVisualPart(canopy.transform, "CrownMain", sphereMesh, meadowLeaf,
-                        new Vector3(0, crownY + .25f, 0), new Vector3(1.24f, 1.02f, 1.18f));
-                    AddVisualPart(canopy.transform, "CrownSide", sphereMesh, meadowLeaf,
-                        new Vector3(side * .4f, crownY + .13f, .06f), new Vector3(.91f, .79f, .87f));
-                    AddVisualPart(canopy.transform, "CrownTop", sphereMesh, foliageLightMaterial,
-                        new Vector3(-side * .19f, crownY + .58f, -.18f), new Vector3(.78f, .67f, .74f));
-                    var branch = AddVisualPart(canopy.transform, "Branch", trunkMesh, meadowBark,
-                        new Vector3(side * .2f, crownY - .2f, 0), new Vector3(.15f, .64f, .15f));
-                    branch.transform.localRotation = Quaternion.Euler(0, 0, -side * 35f);
-                    // Only the trunk contributes a shadow. Canopies along the rim are small decorative silhouettes.
-                    foreach (var part in canopy.GetComponentsInChildren<MeshRenderer>())
-                        part.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    return;
-                }
                 AddVisualPart(canopy.transform, "CrownMain", sphereMesh, foliageMaterial,
                     new Vector3(0f, crownY + r * 0.28f, 0f), new Vector3(r * 1.25f, r * 1.05f, r * 1.25f));
                 for (var b = 0; b < 3; b++)
@@ -502,21 +497,14 @@ namespace SmallArena.Networking
                 return;
             }
 
-            filter.sharedMesh = meadow ? meadowBoulder : obstacle.Shape == PrimitiveType.Sphere ? boulderMesh : cliffRockMesh;
-            renderer.sharedMaterial = meadow ? meadowStone : rockMaterial;
+            filter.sharedMesh = obstacle.Shape == PrimitiveType.Sphere ? boulderMesh : cliffRockMesh;
+            renderer.sharedMaterial = rockMaterial;
             var detail = new GameObject("RockDetail");
             detail.layer = 0;
             detail.transform.SetParent(root.transform, false);
             detail.transform.localScale = invScale;
             var baseY = -obstacle.Size.y * 0.5f;
             var sideScale = Mathf.Min(obstacle.Size.x, obstacle.Size.z) * 0.55f;
-            if (meadow)
-            {
-                var moss = AddVisualPart(detail.transform, "Moss", meadowCrown, meadowLeaf,
-                    new Vector3(.11f,.39f,-.09f), new Vector3(.48f,.095f,.39f));
-                moss.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                return;
-            }
             AddVisualPart(detail.transform, "RockButtress", boulderMesh, rockAccentMaterial,
                 new Vector3(obstacle.Size.x * 0.30f, baseY + sideScale * 0.42f, -obstacle.Size.z * 0.22f),
                 new Vector3(sideScale, sideScale * 0.85f, sideScale * 0.9f));
@@ -536,11 +524,9 @@ namespace SmallArena.Networking
 
         private void OnDestroy()
         {
-            if (meadowCrown != null) Destroy(meadowCrown);
-            if (meadowBoulder != null) Destroy(meadowBoulder);
-            if (meadowLeaf != null) Destroy(meadowLeaf);
-            if (meadowBark != null) Destroy(meadowBark);
-            if (meadowStone != null) Destroy(meadowStone);
+            foreach (var mesh in meadowModels) if (mesh != null) Destroy(mesh);
+            if (meadowTreeMaterials != null) foreach (var mat in meadowTreeMaterials) Destroy(mat);
+            if (meadowRockMaterials != null) foreach (var mat in meadowRockMaterials) Destroy(mat);
             if (rockMaterial != null) { Destroy(rockMaterial); rockMaterial = null; }
             if (rockAccentMaterial != null) { Destroy(rockAccentMaterial); rockAccentMaterial = null; }
             if (barkMaterial != null) { Destroy(barkMaterial); barkMaterial = null; }
