@@ -218,7 +218,25 @@ namespace SmallArena.Tests.PlayMode
             var capturedMaterial = Resources.Load<Material>("Environment/StarterMeadowWater");
             Assert.That(capturedMaterial, Is.Not.Null);
             Assert.That(waterfall.sharedMaterial.shader, Is.SameAs(capturedMaterial.shader));
-            Assert.That(decor.GetComponent<LODGroup>().GetLODs().Length, Is.EqualTo(3));
+            Assert.That(capturedMaterial.IsKeywordEnabled("_MEADOW_EFFECTS"), Is.True);
+            var lods = decor.GetComponent<LODGroup>().GetLODs();
+            Assert.That(lods.Length, Is.EqualTo(3));
+            Assert.That(lods[2].screenRelativeTransitionHeight, Is.Zero, "Far silhouettes remain visible.");
+            foreach (var name in new[] { "MeadowWaterfall", "MeadowCascade" })
+            {
+                var near = decor.Find(name).GetComponent<MeshFilter>();
+                var mid = decor.Find(name + "_Medium").GetComponent<MeshFilter>();
+                var far = decor.Find(name + "_Far").GetComponent<MeshFilter>();
+                Assert.That(lods[0].renderers, Does.Contain(near.GetComponent<MeshRenderer>()));
+                Assert.That(lods[1].renderers, Does.Contain(mid.GetComponent<MeshRenderer>()));
+                Assert.That(lods[2].renderers, Does.Contain(far.GetComponent<MeshRenderer>()));
+                Assert.That(near.sharedMesh.uv2.Any(uv => uv.x == 2), Is.True, "Near mist");
+                Assert.That(mid.sharedMesh.uv2.Any(uv => uv.x == 1), Is.True, "Medium foam");
+                Assert.That(mid.sharedMesh.uv2.All(uv => uv.x < 2), Is.True, "No mist in medium LOD");
+                Assert.That(far.sharedMesh.uv2.All(uv => uv.x == 0), Is.True, "Far ribbon only");
+                Assert.That(mid.sharedMesh.vertexCount, Is.LessThan(near.sharedMesh.vertexCount));
+                Assert.That(far.sharedMesh.vertexCount, Is.LessThan(mid.sharedMesh.vertexCount));
+            }
             Assert.That(decor.Find("MeadowWaterfall_Far").GetComponent<MeshFilter>().sharedMesh.vertexCount,
                 Is.LessThan(decor.Find("MeadowWaterfall").GetComponent<MeshFilter>().sharedMesh.vertexCount));
             var duplicate = new GameObject("Meadow Rebuild", typeof(MeshRenderer), typeof(MeshFilter), typeof(ArenaTerrainSurface));
@@ -226,6 +244,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(regenerated, Is.Not.Null);
             var regeneratedWater = regenerated.Find("MeadowWaterfall").GetComponent<MeshRenderer>().sharedMaterial;
             var regeneratedMesh = regenerated.Find("MeadowWaterfall").GetComponent<MeshFilter>().sharedMesh;
+            var ownedMeshes = regenerated.GetComponentsInChildren<MeshFilter>().Select(m => m.sharedMesh).ToArray();
             try
             {
                 foreach (var filter in decor.GetComponentsInChildren<MeshFilter>())
@@ -240,6 +259,7 @@ namespace SmallArena.Tests.PlayMode
             finally { UnityEngine.Object.Destroy(duplicate); }
             yield return null;
             Assert.That(regeneratedWater == null && regeneratedMesh == null, Is.True, "Removing terrain releases waterfall resources.");
+            Assert.That(ownedMeshes.All(meshPart => meshPart == null), Is.True, "All decorative LOD meshes are released.");
         }
 
         [Test]

@@ -76,3 +76,62 @@ Thời gian từ yêu cầu tải scene đến hết frame đầu giảm 4.025,0
 | Meadow / Stepped Plateau | 8,6843 | 7,9574 / 8,4246 | 0,2597 |
 
 Bảng khe mesh dùng phép đo cạnh-đoạn trên polygon 64 cạnh của MeshCollider. Số 8,600 m ở báo cáo Concept V3 đến từ lấy mẫu contour liên tục.
+
+## R03 — Hoàn thiện thác nước và nghiệm thu
+
+PR #121 tại commit `6d668a4` đã có CI run `50262851625` thành công trước khi sửa R03. R02 giữ snapshot spawn từ Awake và fixture camera căn trục ném. R03 chỉ thay shader, material, mesh trang trí và kiểm thử tương ứng.
+
+Thác Starter Meadow giữ nguyên tuyến ribbon từ R01. Material `StarterMeadowWater` bật biến thể `_MEADOW_EFFECTS` của shader WaterfallRibbon bằng tham chiếu asset hiện có. UV2 phân biệt ribbon, bọt mặt nước và billboard sương. Vertex shader xoay billboard theo camera; fragment shader làm mờ biên và cuộn noise theo thời gian. Hiệu ứng dùng chung material và cùng mesh, không có component Update riêng.
+
+- LOD gần có ribbon 5 cột đỉnh, bọt ở nguồn và bậc, sương nhẹ. LOD trung có ribbon 3 cột và bọt ít đỉnh hơn. LOD xa chỉ giữ ribbon chuyển động, ngưỡng cuối bằng 0 để silhouette còn hiện ở xa.
+- Không đổi `ArenaTerrain.cs`, collider, bố trí vật cản, tọa độ đảo vệ tinh hay texture đã bake. Diện tích gross +27,69%, net +28,65% ở seed 42, bốn vật cản, hai thác, không cầu. Khe mesh nhỏ nhất 8,6042 m, biên an toàn sprint-jump nhỏ nhất 0,2104 m theo R01/R02.
+- Dedicated compile tiếp tục dùng `UNITY_SERVER`. Smoke thực tế bị chặn vì thiếu module `LinuxStandaloneSupport/Variations/linux64_server_mono` của Unity 6000.6.8f1. Cần cài module tương ứng qua Unity Hub, sau đó chạy `tools/Build-LinuxDedicatedServer.ps1` và thử server trong môi trường Linux với Directory đã cấu hình.
+
+
+### Benchmark Standalone R03 (uncapped)
+
+Hai b?n Windows x64 Mono strict build th?nh c?ng, 0 l?i/c?nh b?o. B?n baseline d?ng source ENV tr??c thay ??i t?i `9589dd1`; b?n cu?i d?ng source R03. C?ng b?n sao validation, RTX 3050 Laptop D3D11, seed 42, ba process ??c l?p m?i ?? ph?n gi?i cho m?i b?n, 60 frame warm-up v? 180 frame ?o m?i g?c. Harness ri?ng ch? ph?c v? ?o, d?ng profile t?m, VSync = 0, targetFrameRate = -1 v? `--burst-disable-compilation` cho c? hai b?n v? kh?a cache Burst ?? g?p ? l?n build tr??c. FPS l? trung b?nh theo ba l?n, c?c ch? s? kh?c l? median c?a k?t qu? m?i l?n. C?c bot v?n ch?y trong scene th?c, n?n t?i combat c? dao ??ng.
+
+| ?? ph?n gi?i / g?c | FPS | Median / P95 (ms) | CPU / GPU (ms) | Draw / SetPass | Tam gi?c (ngh?n) | Unity native (MiB) | Kho?ng median 3 l?n (ms) | Delta median |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1280 combat | 273.3 ? 234.6 | 3.54/4.43 ? 3.87/5.16 | 3.60/1.16 ? 3.98/1.14 | 612.4/257.5 ? 553.2/254.1 | 1554.5 ? 1486.9 | 382.2 ? 371.1 | 3.46?3.85 ? 3.68?4.55 | +9.32% |
+| 1280 neighbor | 262.5 ? 261.9 | 3.57/4.41 ? 3.73/4.65 | 3.66/0.86 ? 3.73/0.90 | 578.9/198.0 ? 507.9/187.2 | 1307.2 ? 1231.3 | 387.7 ? 375.8 | 3.42?4.11 ? 3.46?3.94 | +4.48% |
+| 1280 overview | 303.7 ? 302.6 | 3.31/4.34 ? 3.14/4.13 | 3.35/0.66 ? 3.19/0.66 | 384.3/94.8 ? 378.9/96.8 | 610.6 ? 601.9 | 385.6 ? 375.0 | 3.07?3.4 ? 2.98?3.67 | -5.14% |
+| 1920 combat | 213.0 ? 248.8 | 4.88/6.73 ? 4.11/5.90 | 4.51/2.00 ? 4.08/2.08 | 582.0/252.6 ? 485.6/214.4 | 1525.9 ? 1356.4 | 381.2 ? 379.2 | 4.54?5.52 ? 3.96?4.77 | -15.78% |
+| 1920 neighbor | 218.7 ? 226.9 | 4.69/6.41 ? 4.20/7.18 | 4.53/1.47 ? 4.43/1.70 | 513.3/185.1 ? 541.6/218.5 | 1178.2 ? 1223.0 | 383.4 ? 382.8 | 4.48?5.13 ? 3.95?4.56 | -10.45% |
+| 1920 overview | 238.4 ? 277.5 | 4.20/5.96 ? 3.68/5.21 | 4.22/1.28 ? 3.57/1.41 | 372.8/95.5 ? 373.1/94.6 | 600.9 ? 596.8 | 383.0 ? 381.9 | 4.03?4.5 ? 3.62?3.78 | -12.38% |
+
+
+C? s?u k?ch b?n ??t ng?n s?ch median +10% theo ph??ng ph?p tr?n. Combat 720p s?t ng??ng (+9,32%); GPU time ? 1080p t?ng nh? v? P95 neighbor t?ng. Kh?ng k?t lu?n ??y l? b?o ??m tr?n m?i c?u h?nh. Counter GC/frame, texture memory v? mesh memory ri?ng kh?ng kh? d?ng ? release player. T?ng native memory ?? ?o ???c.
+
+### Kh?i t?o v? teardown
+
+Th?i gian marker (ms), cold / reload, baseline ? R03. SharedTextureInit g?m vi?c t?o texture d?ng chung v? g?i upload ph?a CPU; kh?ng ?o ri?ng upload GPU. MeadowDecorInit n?m trong VisualInit. Scene load g?m c?c h? th?ng c?n l?i.
+
+| ?? ph?n gi?i | Scene load cold | TerrainInit | ColliderMesh | SharedTextureInit | VisualInit | MeadowDecorInit R03 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1280 | 5235.1 ? 3789.4 | 234.29/25.43 ? 221.74/25.03 | 38.02/4.71 ? 31.99/4.21 | 59.59/0.62 ? 57.17/0.91 | 169.16/6.38 ? 165.69/12.39 | 17.55/5.15 |
+| 1920 | 3032.2 ? 3160.1 | 232.53/20.13 ? 232.97/19.29 | 33.47/4.73 ? 26.56/3.31 | 55.19/0.81 ? 52.20/0.53 | 175.87/5.90 ? 184.79/9.08 | 22.86/4.91 |
+
+
+?nh th?c t? v? CSV t?i `TestResults/ENV01/R03/{baseline,final}/{1280,1920}/run1..3/`, b?ng t?ng h?p `summary.json`. Hai c?p `continuous.png` / `continuous_motion.png` v? `cascade.png` / `cascade_motion.png` ghi h?nh ri?ng th?c ??ng v? th?c b?c. Player ghi shader supported=True v? effects=True. G?c th?c ??ng b? ??o l?n c?n che m?t ph?n, HUD respawn c? th? xu?t hi?n trong ?nh v? scene v?n ch?y combat; hi?u ?ng s??ng r?t nh?, kh?ng ?? ?? x?c nh?n r? to?n b? s??ng ? t?t c? kho?ng c?ch ch? b?ng ?nh. GPU shader bi?n th?, UV2 v? LOD ???c ki?m tra t? ??ng ri?ng. T?ng h?p ?nh `contact-1280.jpg` v? `contact-1920.jpg`. C?n l?u ? s? kh?c bi?t pixel gi?a hai ?nh kh?ng t? n? ch?ng minh h??ng cu?n UV; h??ng xu?ng ???c x?c ??nh t? t?a ?? UV v? c?ng th?c shader.
+
+### Tr?ng th?i ENV-01
+
+| M?c | Tr?ng th?i | B?ng ch?ng / gi?i h?n |
+|---|---|---|
+| 01.1 | PASS | Gross +27,69%, net +28,65%; R03 gi? geometry R02. |
+| 01.2 | PASS | B?n v?t c?n, kh?ng c?u, khe 8,6042 m; gi? ki?m ch?ng spawn v? nh?y R01/R02. |
+| 01.3 | PASS | Motif ?? ph?ng, trung t?m m? v? chuy?n m?u c?. |
+| 01.4 | PASS | C?y/??/th?m th?c v?t ngo?i vi ?? ho?n thi?n R01; ?nh R03. |
+| 01.5 | PASS | Th?n ??o nhi?u l?p, ba LOD, t?i nguy?n trang tr? kh?ng collider. |
+| 01.6 | PARTIAL | Hai th?c v? shader animation c? trong Standalone; b?ng ch?ng c?n s??ng c?n h?n ch?. |
+| 01.7 | PARTIAL | Paving/normal baked gi? nguy?n; thi?u counter upload GPU v? memory t?ng lo?i. |
+| 01.8 | PARTIAL | Median ??t 6/6; Linux Dedicated runtime ch?a th?c hi?n ???c, GC/frame thi?u. |
+
+### Ki?m th? R03
+
+- Strict compile 7 assembly v? Mirror, dedicated compile 5 production assembly: PASS (compile.log, server-compile.log).
+- PlayMode filter `StarterMeadow_ExpandedFootprintMatchesDeterministicCollider`, seed 80731, repeat 2: XML 1/1 PASS, 0 fail/skip, 4,92 s; log ghi 3 l?n d?ng footprint 395,596 ? 505,137 m?. Gi? nguy?n test identity; ki?m tra mesh d?ng l?i gi?ng vertices/triangles, ba LOD, material keyword, gi?i ph?ng mesh khi destroy. Kh?ng c? asset builder c?n ch?y l?i v? kh?ng ??i input bake.
+- C? s?u process R03 ??u ghi previousTerrainDestroyed=True khi reload. Counter native t?ng sau reload t? 379,88 ??n 401,44 MiB; ch?a c? ?? counter ?? x?c nh?n leak theo t?ng lo?i t?i nguy?n.
+- File build report n?m trong th? m?c validation v? GitCommit ph?n ?nh repo cha, baseline source ???c kh?i ph?c ri?ng t? 9589dd1. Build strict Mono ch?y v?i harness ?o c?c b?, kh?ng ??a harness ho?c bypass ??ng nh?p c?a m?i tr??ng ?o v?o source s?n ph?m.

@@ -28,16 +28,18 @@ namespace SmallArena.Networking
             var water = new Material(Resources.Load<Material>("Environment/StarterMeadowWater")) { name = "MeadowWater" };
             water.SetTexture("_NoiseTex", cliffTexture);
             meadowAssets.Add(water);
-            var drop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, true), water);
-            var cascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, true), water);
-            var distantDrop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, false), water);
-            var distantCascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, false), water);
+            var drop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, 2), water);
+            var cascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, 2), water);
+            var mediumDrop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, 1), water);
+            var mediumCascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, 1), water);
+            var distantDrop = AddMeadowMesh(meadow.transform, FallsMesh(island, .47f, false, 0), water);
+            var distantCascade = AddMeadowMesh(meadow.transform, FallsMesh(island, 1.36f, true, 0), water);
             var lod = meadow.AddComponent<LODGroup>();
             lod.SetLODs(new[]
             {
                 new LOD(.48f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 96), palette), drop, cascade }),
-                new LOD(.20f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 48), palette), distantDrop, distantCascade }),
-                new LOD(.01f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 24), palette), distantDrop, distantCascade })
+                new LOD(.20f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 48), palette), mediumDrop, mediumCascade }),
+                new LOD(0f, new Renderer[] { AddMeadowMesh(meadow.transform, CliffMesh(island, 24), palette), distantDrop, distantCascade })
             });
             lod.RecalculateBounds();
         }
@@ -151,7 +153,7 @@ namespace SmallArena.Networking
             return FinishMeadowMesh("MeadowCliff_" + segments, vertices, uv, triangles);
         }
 
-        private static Mesh FallsMesh(ArenaTerrain.IslandShape island, float angle, bool cascade, bool detailed)
+        private static Mesh FallsMesh(ArenaTerrain.IslandShape island, float angle, bool cascade, int detail)
         {
             var outward = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
             var across = Vector3.Cross(Vector3.up, outward);
@@ -166,7 +168,7 @@ namespace SmallArena.Networking
                     new Vector2(.22f,-3.1f), new Vector2(.9f,-3.38f), new Vector2(1.15f,-4.2f), new Vector2(1.5f,-13f) }
                 : new[] { new Vector2(-.4f,.05f), new Vector2(.28f,-.12f), new Vector2(.62f,-.85f),
                     new Vector2(.76f,-3.4f), new Vector2(.94f,-8f), new Vector2(1.6f,-14f) };
-            int columns = detailed ? 5 : 3;
+            int columns = detail == 2 ? 5 : 3;
             float width = cascade ? 1.28f : 1.65f;
             for (int i = 0; i < route.Length; i++)
             for (int j = 0; j < columns; j++)
@@ -180,26 +182,64 @@ namespace SmallArena.Networking
                 triangles.Add(a); triangles.Add(a + 1); triangles.Add(b);
                 triangles.Add(a + 1); triangles.Add(b + 1); triangles.Add(b);
             }
-            if (detailed)
+            var effects = new List<Vector2>(vertices.Count);
+            for (int i = 0; i < vertices.Count; i++) effects.Add(Vector2.zero);
+            if (detail > 0)
             {
-                // Source pool and a low splash ribbon reuse the scrolling foam near the shader's upper UV band.
-                AppendFoam(lip - outward * .55f + Vector3.up * .075f, outward, across, width, .95f);
+                var source = lip - outward * .55f;
+                source.y = (float)island.HeightAt(source.x, source.z) + .08f;
+                AppendFoam(source, width, .95f);
+                if (detail == 2) AppendMist(source + Vector3.up * .26f, width * .92f);
                 if (cascade)
-                    AppendFoam(lip + outward * .45f - Vector3.up * 3.05f, outward, across, width * 1.35f, .52f);
+                {
+                    var impact = lip + outward * .45f - Vector3.up * 3.05f;
+                    AppendFoam(impact, width * 1.35f, .52f);
+                    if (detail == 2) AppendMist(impact + Vector3.up * .32f, width * 1.28f);
+                }
             }
-            return FinishMeadowMesh((cascade ? "MeadowCascade" : "MeadowWaterfall") + (detailed ? "" : "_Far"),
+            var suffix = detail == 2 ? "" : detail == 1 ? "_Medium" : "_Far";
+            var mesh = FinishMeadowMesh((cascade ? "MeadowCascade" : "MeadowWaterfall") + suffix,
                 vertices, uv, new[] { triangles });
+            mesh.SetUVs(1, effects);
+            // Billboards expand in the vertex shader, so their CPU bounds must include that displacement.
+            if (detail == 2)
+            {
+                var bounds = mesh.bounds;
+                bounds.Expand(3f);
+                mesh.bounds = bounds;
+            }
+            return mesh;
 
-            void AppendFoam(Vector3 center, Vector3 along, Vector3 cross, float span, float depth)
+            void AppendFoam(Vector3 center, float span, float depth)
+            {
+                int start = vertices.Count, sides = detail == 2 ? 10 : 6;
+                vertices.Add(center);
+                uv.Add(Vector2.one * .5f);
+                effects.Add(Vector2.right);
+                for (int j = 0; j < sides; j++)
+                {
+                    float a = j * Mathf.PI * 2 / sides;
+                    vertices.Add(center + outward * (Mathf.Cos(a) * depth) + across * (Mathf.Sin(a) * span * .5f));
+                    uv.Add(new Vector2(.5f + .5f * Mathf.Sin(a), .5f + .5f * Mathf.Cos(a)));
+                    effects.Add(Vector2.right);
+                    triangles.Add(start);
+                    triangles.Add(start + j + 1);
+                    triangles.Add(start + (j + 1) % sides + 1);
+                }
+            }
+
+            void AppendMist(Vector3 center, float size)
             {
                 int start = vertices.Count;
-                for (int j = 0; j < 8; j++)
+                for (int j = 0; j < 4; j++)
                 {
-                    float a = j * Mathf.PI * .25f;
-                    vertices.Add(center + along * (Mathf.Cos(a) * depth) + cross * (Mathf.Sin(a) * span * .5f));
-                    uv.Add(new Vector2(.5f + .5f * Mathf.Sin(a), .78f + .18f * Mathf.Cos(a)));
-                    if (j >= 2) { triangles.Add(start); triangles.Add(start + j - 1); triangles.Add(start + j); }
+                    var corner = new Vector2(j % 2, j / 2);
+                    vertices.Add(center + new Vector3((corner.x - .5f) * size, (corner.y - .5f) * size * .48f, 0));
+                    uv.Add(corner);
+                    effects.Add(new Vector2(2, size));
                 }
+                triangles.Add(start); triangles.Add(start + 2); triangles.Add(start + 1);
+                triangles.Add(start + 1); triangles.Add(start + 2); triangles.Add(start + 3);
             }
         }
 
