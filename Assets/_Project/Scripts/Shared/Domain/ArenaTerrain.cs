@@ -34,10 +34,13 @@ namespace SmallArena.Domain
             public double SizeZ => MaxZ - MinZ;
             public int RadialRings { get; }
             public int AngularSegments { get; }
+            private readonly double horizontalScale;
             public IslandReliefKind Relief { get; }
+            public double MinHeight { get; private set; }
+            public double MaxHeight { get; private set; }
 
             internal IslandShape(double centerX, double centerZ, int radialRings, int angularSegments, IslandReliefKind relief,
-                double baseR, double a1, double p1, double a2, double p2, double a3, double p3, double a4, double p4, double a5, double p5)
+                double baseR, double a1, double p1, double a2, double p2, double a3, double p3, double a4, double p4, double a5, double p5, double horizontalScale = 1.0)
             {
                 CenterX = centerX;
                 CenterZ = centerZ;
@@ -45,6 +48,7 @@ namespace SmallArena.Domain
                 AngularSegments = angularSegments;
                 Relief = relief;
                 this.baseR = baseR;
+                this.horizontalScale = horizontalScale;
                 this.a1 = a1; this.p1 = p1;
                 this.a2 = a2; this.p2 = p2;
                 this.a3 = a3; this.p3 = p3;
@@ -69,13 +73,27 @@ namespace SmallArena.Domain
                 MinX = minX; MaxX = maxX; MinZ = minZ; MaxZ = maxZ;
             }
 
+            internal void MeasureMeshHeights()
+            {
+                MinHeight = MaxHeight = HeightAt(CenterX, CenterZ);
+                for (int ring = 1; ring <= RadialRings; ring++)
+                    for (int s = 0; s < AngularSegments; s++)
+                    {
+                        var theta = s * Math.PI * 2 / AngularSegments;
+                        var r = RadiusAt(theta) * ring / RadialRings;
+                        var height = HeightAt(CenterX + r * Math.Cos(theta), CenterZ + r * Math.Sin(theta));
+                        MinHeight = Math.Min(MinHeight, height);
+                        MaxHeight = Math.Max(MaxHeight, height);
+                    }
+            }
+
             public double RadiusAt(double angle)
-                => baseR
+                => horizontalScale * (baseR
                     + a1 * Math.Cos(angle + p1)
                     + a2 * Math.Cos(2.0 * angle + p2)
                     + a3 * Math.Cos(3.0 * angle + p3)
                     + a4 * Math.Cos(4.0 * angle + p4)
-                    + a5 * Math.Cos(5.0 * angle + p5);
+                    + a5 * Math.Cos(5.0 * angle + p5));
 
             public bool Contains(double x, double z, double margin = 0.0)
             {
@@ -115,7 +133,9 @@ namespace SmallArena.Domain
                     {
                         // Level footing within radius 0.65m of authored spawns prevents initial CharacterController slide.
                         var h = Amplitude * Math.Cos(x * WaveFrequency) * Math.Sin(z * WaveFrequency);
-                        return h * SpawnPadWeight(x, z);
+                        var transition = Math.Max(0.0, Math.Min(1.0, (Math.Sqrt(lx * lx + lz * lz) - 6.0) / 2.0));
+                        var combatWeight = horizontalScale == 1.0 ? 1.0 : transition * transition * (3.0 - 2.0 * transition);
+                        return h * SpawnPadWeight(x, z) * combatWeight;
                     }
 
                     case IslandReliefKind.TwinHills:
@@ -206,24 +226,33 @@ namespace SmallArena.Domain
         public static readonly double MaxSurfaceY;
         public static readonly double MinSurfaceY;
 
+        public static readonly IslandShape BaselineMeadow = CreateMeadow(1.0);
+        public const double MeadowScale = 1.13;
+
+        private static IslandShape CreateMeadow(double scale) => new IslandShape(0, 0, 16, 64, IslandReliefKind.UndulatingMeadow,
+            11.2, 0, 0, 0.40, 0.35, 0.45, 0.85, 1.05, Math.PI, 0, 0, scale);
+
         static ArenaTerrain()
         {
-            // Island 0: 4-lobed organic rounded clover, diagonal lobes enclosing (±6, ±6) with >3m margin.
-            var center = new IslandShape(0.0, 0.0, 16, 64, IslandReliefKind.UndulatingMeadow,
-                baseR: 11.2, a1: 0.0, p1: 0.0, a2: 0.40, p2: 0.35, a3: 0.45, p3: 0.85, a4: 1.05, p4: Math.PI, a5: 0.0, p5: 0.0);
-
+            var center = BaselineMeadow;
             // Place each expanded satellite island along N/S/E/W so true minimum boundary gap equals JumpGap (10.0m).
             var north = PlaceSatellite(center, 0.0, 1.0, 16, 64, IslandReliefKind.TwinHills,
-                baseR: 10.4, a1: 0.50, p1: 0.30, a2: 1.95, p2: 0.0, a3: 0.70, p3: -1.1, a4: 0.40, p4: 0.5, a5: 0.0, p5: 0.0, out var gapN);
+                baseR: 10.4, a1: 0.50, p1: 0.30, a2: 1.95, p2: 0.0, a3: 0.70, p3: -1.1, a4: 0.40, p4: 0.5, a5: 0.0, p5: 0.0, out _);
             var south = PlaceSatellite(center, 0.0, -1.0, 16, 64, IslandReliefKind.CraterBowl,
-                baseR: 10.2, a1: 1.00, p1: Math.PI * 0.5, a2: 1.80, p2: 0.15, a3: 1.20, p3: -Math.PI * 0.5, a4: 0.0, p4: 0.0, a5: 0.0, p5: 0.0, out var gapS);
+                baseR: 10.2, a1: 1.00, p1: Math.PI * 0.5, a2: 1.80, p2: 0.15, a3: 1.20, p3: -Math.PI * 0.5, a4: 0.0, p4: 0.0, a5: 0.0, p5: 0.0, out _);
             var east = PlaceSatellite(center, 1.0, 0.0, 16, 64, IslandReliefKind.DiagonalRidge,
-                baseR: 10.4, a1: 0.45, p1: -0.4, a2: 1.00, p2: Math.PI * 0.5, a3: 1.85, p3: 0.35, a4: 0.45, p4: 1.1, a5: 0.0, p5: 0.0, out var gapE);
+                baseR: 10.4, a1: 0.45, p1: -0.4, a2: 1.00, p2: Math.PI * 0.5, a3: 1.85, p3: 0.35, a4: 0.45, p4: 1.1, a5: 0.0, p5: 0.0, out _);
             var west = PlaceSatellite(center, -1.0, 0.0, 16, 64, IslandReliefKind.SteppedPlateau,
-                baseR: 10.4, a1: 0.95, p1: Math.PI, a2: 1.10, p2: 1.1, a3: 0.85, p3: 2.1, a4: 0.0, p4: 0.0, a5: 0.75, p5: 0.4, out var gapW);
+                baseR: 10.4, a1: 0.95, p1: Math.PI, a2: 1.10, p2: 1.1, a3: 0.85, p3: 2.1, a4: 0.0, p4: 0.0, a5: 0.75, p5: 0.4, out _);
 
-            Islands = new[] { center, north, south, east, west };
-            GapMidpoints = new[] { gapN, gapS, gapE, gapW };
+            Islands = new[] { CreateMeadow(MeadowScale), north, south, east, west };
+            var gaps = new Point2D[4];
+            for (int i = 0; i < gaps.Length; i++)
+            {
+                MinimumBoundaryDistance(Islands[0], Islands[i + 1], out var a, out var b);
+                gaps[i] = new Point2D((a.X + b.X) * 0.5, (a.Z + b.Z) * 0.5);
+            }
+            GapMidpoints = gaps;
 
             var minX = double.PositiveInfinity;
             var maxX = double.NegativeInfinity;
@@ -240,21 +269,9 @@ namespace SmallArena.Domain
                 if (island.MinZ < minZ) minZ = island.MinZ;
                 if (island.MaxZ > maxZ) maxZ = island.MaxZ;
 
-                var cY = island.HeightAt(island.CenterX, island.CenterZ);
-                if (cY < minY) minY = cY;
-                if (cY > maxY) maxY = cY;
-                for (var ring = 1; ring <= island.RadialRings; ring++)
-                {
-                    var frac = ring / (double)island.RadialRings;
-                    for (var s = 0; s < island.AngularSegments; s++)
-                    {
-                        var theta = s * 2.0 * Math.PI / island.AngularSegments;
-                        var r = island.RadiusAt(theta) * frac;
-                        var h = island.HeightAt(island.CenterX + r * Math.Cos(theta), island.CenterZ + r * Math.Sin(theta));
-                        if (h < minY) minY = h;
-                        if (h > maxY) maxY = h;
-                    }
-                }
+                island.MeasureMeshHeights();
+                minY = Math.Min(minY, island.MinHeight);
+                maxY = Math.Max(maxY, island.MaxHeight);
             }
 
             BoundsMinX = minX; BoundsMaxX = maxX;
@@ -329,6 +346,51 @@ namespace SmallArena.Domain
                 }
             }
             return Math.Sqrt(minDistSq);
+        }
+
+        // Minimum distance between the actual polygonal edges that the mesh builder emits.
+        public static double MinimumMeshBoundaryDistance(IslandShape a, IslandShape b)
+        {
+            Point2D[] Loop(IslandShape island)
+            {
+                var points = new Point2D[island.AngularSegments];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    var angle = i * 2 * Math.PI / points.Length;
+                    var r = island.RadiusAt(angle);
+                    points[i] = new Point2D(island.CenterX + r * Math.Cos(angle), island.CenterZ + r * Math.Sin(angle));
+                }
+                return points;
+            }
+            double ToSegment(Point2D p, Point2D start, Point2D end)
+            {
+                double x = end.X - start.X, z = end.Z - start.Z;
+                double dot = ((p.X - start.X) * x + (p.Z - start.Z) * z) / (x * x + z * z);
+                double t = Math.Max(0, Math.Min(1, dot));
+                double dx = p.X - start.X - x * t, dz = p.Z - start.Z - z * t;
+                return dx * dx + dz * dz;
+            }
+            double Side(Point2D from, Point2D to, Point2D point)
+                => (to.X - from.X) * (point.Z - from.Z) - (to.Z - from.Z) * (point.X - from.X);
+
+            var first = Loop(a);
+            var second = Loop(b);
+            foreach (var p in first) if (b.Contains(p.X, p.Z)) return 0;
+            foreach (var q in second) if (a.Contains(q.X, q.Z)) return 0;
+            double distance = double.PositiveInfinity;
+            for (int i = 0; i < first.Length; i++)
+            for (int j = 0; j < second.Length; j++)
+            {
+                var p = first[i];
+                var q = second[j];
+                var pNext = first[(i + 1) % first.Length];
+                var qNext = second[(j + 1) % second.Length];
+                if (Side(p, pNext, q) * Side(p, pNext, qNext) < 0 &&
+                    Side(q, qNext, p) * Side(q, qNext, pNext) < 0) return 0;
+                distance = Math.Min(distance, ToSegment(p, q, qNext));
+                distance = Math.Min(distance, ToSegment(q, p, pNext));
+            }
+            return Math.Sqrt(distance);
         }
 
         public static bool ContainsHorizontal(double x, double z)

@@ -8,7 +8,7 @@ namespace SmallArena.Networking
     [DefaultExecutionOrder(-200)]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(MeshCollider))]
-    public sealed class ArenaTerrainSurface : MonoBehaviour
+    public sealed partial class ArenaTerrainSurface : MonoBehaviour
     {
         private const float BottomInset = 0.45f;
         private Mesh generatedMesh;
@@ -240,7 +240,7 @@ namespace SmallArena.Networking
             // 3: Đảo Súng (alpine slate), 4: Đảo Tổng Lực (golden highland).
             var islandThemes = new[]
             {
-                ("ArenaIsland1_Meadow", new Color(0.56f, 0.86f, 0.44f, 1f), 0.14f),
+                ("ArenaIsland1_Meadow", Color.white, 0.14f),
                 ("ArenaIsland2_Sandstone", new Color(0.92f, 0.78f, 0.54f, 1f), 0.11f),
                 ("ArenaIsland3_AutumnGrove", new Color(0.76f, 0.72f, 0.36f, 1f), 0.13f),
                 ("ArenaIsland4_VolcanicSlate", new Color(0.62f, 0.70f, 0.80f, 1f), 0.18f),
@@ -253,8 +253,9 @@ namespace SmallArena.Networking
             for (var i = 0; i < islandThemes.Length; i++)
             {
                 var theme = islandThemes[i];
-                islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
-                var mat = CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
+                if (i != 0) islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
+                var albedo = i == 0 ? Resources.Load<Texture2D>("Environment/StarterMeadowPaving") : islandTextures[i];
+                var mat = CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, albedo);
                 ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
                 islandMaterials[i] = mat;
                 allMaterials[i] = mat;
@@ -269,6 +270,7 @@ namespace SmallArena.Networking
             flowerMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaMeadowFlowers", new Color(1.00f, 0.94f, 0.68f, 1f), 0.22f, null);
             meshRenderer.sharedMaterials = allMaterials;
 
+            BuildMeadowCliffs(cliffTemplate);
             tuftsMesh = BuildGrassTuftsMesh();
             var tuftsObject = new GameObject("GrassTufts", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
             tuftsObject.transform.SetParent(transform, false);
@@ -730,19 +732,22 @@ namespace SmallArena.Networking
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
                 var island = ArenaTerrain.Islands[i];
+                var distribution = i == 0 ? ArenaTerrain.BaselineMeadow : island;
                 var targetCount = i == 0 ? 64 : (i == 1 || i == 3) ? 18 : 48;
                 var placed = 0;
                 for (var attempt = 0; attempt < targetCount * 8 && placed < targetCount; attempt++)
                 {
-                    var x = island.MinX + rng.NextDouble() * island.SizeX;
-                    var z = island.MinZ + rng.NextDouble() * island.SizeZ;
-                    if (!island.Contains(x, z, margin)) continue;
+                    var x = distribution.MinX + rng.NextDouble() * distribution.SizeX;
+                    var z = distribution.MinZ + rng.NextDouble() * distribution.SizeZ;
+                    if (!distribution.Contains(x, z, margin)) continue;
+                    if (i == 0) { x *= ArenaTerrain.MeadowScale; z *= ArenaTerrain.MeadowScale; }
                     placed++;
                     var baseY = (float)island.HeightAt(x, z) - 0.02f;
                     var h = 0.19f + (float)rng.NextDouble() * 0.14f;
                     var w = 0.085f + (float)rng.NextDouble() * 0.04f;
                     var angle = (float)(rng.NextDouble() * System.Math.PI);
                     var root = new Vector3((float)x, baseY, (float)z);
+                    if (i == 0 && (x*x + z*z < 64 || System.Math.Abs(x) > 5 && System.Math.Abs(x) < 7 && System.Math.Abs(z) > 5 && System.Math.Abs(z) < 7)) continue;
                     AppendBlade(root, w, h, angle, vertices, normals, triangles);
                     AppendBlade(root, w * 0.95f, h * 0.90f, angle + 0.85f, vertices, normals, triangles);
                     AppendBlade(root, w * 0.92f, h * 0.82f, angle + 1.75f, vertices, normals, triangles);
@@ -792,6 +797,7 @@ namespace SmallArena.Networking
             for (var i = 0; i < ArenaTerrain.Islands.Count; i++)
             {
                 var island = ArenaTerrain.Islands[i];
+                var distribution = i == 0 ? ArenaTerrain.BaselineMeadow : island;
                 // Subtle stylized border pebbles perched along the rim band (rNorm ~ 0.87..0.93) to frame jump edges cleanly.
                 var rimPebbleClusters = i == 0 ? 18 : 14;
                 for (var c = 0; c < rimPebbleClusters; c++)
@@ -830,13 +836,15 @@ namespace SmallArena.Networking
                     var placed = 0;
                     for (var attempt = 0; attempt < flowerCount * 6 && placed < flowerCount; attempt++)
                     {
-                        var x = island.MinX + rng.NextDouble() * island.SizeX;
-                        var z = island.MinZ + rng.NextDouble() * island.SizeZ;
-                        if (!island.Contains(x, z, 1.35)) continue;
+                        var x = distribution.MinX + rng.NextDouble() * distribution.SizeX;
+                        var z = distribution.MinZ + rng.NextDouble() * distribution.SizeZ;
+                        if (!distribution.Contains(x, z, 1.35)) continue;
+                        if (i == 0) { x *= ArenaTerrain.MeadowScale; z *= ArenaTerrain.MeadowScale; }
                         placed++;
                         var fy = (float)island.HeightAt(x, z) + 0.055f + (float)rng.NextDouble() * 0.045f;
                         var fRad = 0.075f + (float)rng.NextDouble() * 0.045f;
                         var fYaw = (float)(rng.NextDouble() * System.Math.PI * 2.0);
+                        if (i == 0 && (x*x + z*z < 64 || System.Math.Abs(x) > 5 && System.Math.Abs(x) < 7 && System.Math.Abs(z) > 5 && System.Math.Abs(z) < 7)) continue;
                         AppendTinyFlower(new Vector3((float)x, fy, (float)z), fRad, fYaw, vertices, flowerTriangles);
                     }
                 }
@@ -916,6 +924,7 @@ namespace SmallArena.Networking
         {
             if (generatedMesh != null) { Destroy(generatedMesh); generatedMesh = null; }
 #if !UNITY_SERVER
+            foreach (var asset in meadowAssets) Destroy(asset);
             if (tuftsMesh != null) { Destroy(tuftsMesh); tuftsMesh = null; }
             if (rimDecorMesh != null) { Destroy(rimDecorMesh); rimDecorMesh = null; }
             if (islandMaterials != null)

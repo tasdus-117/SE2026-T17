@@ -8,6 +8,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
+using SmallArena.Domain;
 
 internal static class ArenaLayoutVerifier
 {
@@ -284,9 +285,30 @@ internal static class ArenaLayoutVerifier
             "The open arena should have no saved outer walls or obstacles.");
         Check(Number(floorCollider.Data, "m_IsTrigger") == 0 && Number(floorCollider.Data, "m_Enabled") == 1 && Number(floorCollider.Data, "m_Convex") == 0,
             "Floor MeshCollider must be solid, enabled and concave.");
-        var terrainRules = File.ReadAllText(System.IO.Path.Combine(prefix, "Scripts/Shared/Domain/ArenaTerrain.cs"));
-        Check(Regex.IsMatch(terrainRules, @"JumpGap\s*=\s*10(?:\.0)?\b"), "Arena terrain must preserve the 10.0m non-jumpable island gap.");
-        Check(Regex.IsMatch(terrainRules, @"Islands\s*=\s*new\[\]\s*\{\s*center,\s*north,\s*south,\s*east,\s*west\s*\}"), "Arena terrain must define all five islands.");
+        Check(ArenaTerrain.Islands.Count == 5 && ArenaTerrain.Islands.Select(island => island.Relief).Distinct().Count() == 5,
+            "Arena terrain must define five playable islands with distinct relief.");
+        Check(ArenaTerrain.JumpGap == 10.0, "Arena terrain must preserve the baseline 10.0m satellite placement reference.");
+        foreach (var island in ArenaTerrain.Islands)
+        {
+            Check(island.RadialRings > 0 && island.AngularSegments >= 3 && island.SizeX > 0 && island.SizeZ > 0
+                && island.Contains(island.CenterX, island.CenterZ) && double.IsFinite(island.HeightAt(island.CenterX, island.CenterZ)),
+                "Each playable island must have a valid walkable surface.");
+            for (int i = 0; i < island.AngularSegments; i++)
+                Check(island.RadiusAt(i * Math.PI * 2 / island.AngularSegments) > 0, "Walkable contour must have a positive radius.");
+        }
+        var body = player.Only("CharacterController").Data;
+        var edgeReach = 2 * (Number(body, "m_Radius") + Number(body, "m_SkinWidth"));
+        var takeoffSpeed = 5 * SprintRules.SpeedMultiplier;
+        var takeoffVelocity = Math.Sqrt(2 * 20 * 1.2 * SprintRules.JumpHeightMultiplier);
+        for (int a = 0; a < ArenaTerrain.Islands.Count; a++)
+        for (int b = a + 1; b < ArenaTerrain.Islands.Count; b++)
+        {
+            var gap = ArenaTerrain.MinimumMeshBoundaryDistance(ArenaTerrain.Islands[a], ArenaTerrain.Islands[b]);
+            var drop = Math.Max(ArenaTerrain.Islands[a].MaxHeight - ArenaTerrain.Islands[b].MinHeight,
+                ArenaTerrain.Islands[b].MaxHeight - ArenaTerrain.Islands[a].MinHeight);
+            var maxJump = takeoffSpeed * (takeoffVelocity + Math.Sqrt(takeoffVelocity * takeoffVelocity + 40 * drop)) / 20 + edgeReach;
+            Check(gap > maxJump, $"Island {a + 1}/{b + 1} mesh gap {gap:F3}m must exceed sprint-jump reach {maxJump:F3}m.");
+        }
         var centerSpawnZone = new Box(Vector3.Zero, new Vector3(16, 0, 16));
 
         var instances = scene.OfType("PrefabInstance").ToArray();

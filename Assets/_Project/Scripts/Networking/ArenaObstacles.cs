@@ -29,6 +29,8 @@ namespace SmallArena.Networking
         private Material barkMaterial;
         private Material foliageMaterial;
         private Material foliageLightMaterial;
+        private readonly Mesh[,] meadowModels = new Mesh[4, 3];
+        private Material[] meadowTreeMaterials, meadowRockMaterials;
         private Mesh trunkMesh;
         private Mesh boulderMesh;
         private Mesh cliffRockMesh;
@@ -52,11 +54,13 @@ namespace SmallArena.Networking
             return false;
         }
         public IReadOnlyList<ArenaObstacle> Layout => NetworkServer.active || NetworkClient.active ? networkLayout : offlineLayout;
-        public IReadOnlyList<Bounds> ReservedBounds => GetReservations();
+        public IReadOnlyList<Bounds> ReservedBounds { get; private set; } = Array.Empty<Bounds>();
         public Collider FloorCollider => floor;
 
         private void Awake()
         {
+            // Some authored spawn anchors are actor roots. Offline initialization moves those roots after Awake.
+            ReservedBounds = GetReservations().AsReadOnly();
             if (!NetworkServer.active && !NetworkClient.active) Generate(false);
         }
 
@@ -72,7 +76,7 @@ namespace SmallArena.Networking
         {
             if (floor != null && floor.TryGetComponent<ArenaTerrainSurface>(out var terrain)) terrain.EnsureBuilt();
             obstacleSeed = Guid.NewGuid().GetHashCode(); hasObstacleSeed = true;
-            var generated = CreateLayout(obstacleSeed, ColliderBounds(floor, floor.transform.position), GetReservations());
+            var generated = CreateLayout(obstacleSeed, ColliderBounds(floor, floor.transform.position), ReservedBounds);
             if (networked) foreach (var obstacle in generated) networkLayout.Add(obstacle);
             else offlineLayout = generated;
             RenderLayout();
@@ -126,7 +130,7 @@ namespace SmallArena.Networking
             var shapes = new[] { PrimitiveType.Cube, PrimitiveType.Sphere, PrimitiveType.Capsule };
             var firstShape = random.Next(3);
             var result = new List<ArenaObstacle>();
-            var centerIsland = SmallArena.Domain.ArenaTerrain.Islands[0];
+            var centerIsland = SmallArena.Domain.ArenaTerrain.BaselineMeadow;
             for (var index = 0; index < centerCount; index++)
             {
                 var shape = shapes[index == 0 ? firstShape : index == 1 ? (firstShape + random.Next(1, 3)) % 3 : random.Next(3)];
@@ -152,6 +156,28 @@ namespace SmallArena.Networking
                     var shape = islandIndex == 2 && n < 2 ? PrimitiveType.Capsule : shapes[random.Next(3)];
                     PlaceOnIsland(island, shape, random, reservations, result);
                 }
+            }
+            // Preserve the baseline random stream and satellite layout for every seed.
+            result.RemoveRange(0, centerCount);
+            var meadow = SmallArena.Domain.ArenaTerrain.Islands[0];
+            var meadowCount = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                var angle = (i + .5f) * Mathf.PI * .5f;
+                var radial = (float)meadow.RadiusAt(angle) - 1.35f;
+                var size = i % 2 == 0 ? new Vector3(.7f, 1.85f, .7f) :
+                    i == 1 ? new Vector3(.76f, .52f, .72f) : Vector3.one * .95f;
+                var x = radial * Mathf.Cos(angle);
+                var z = radial * Mathf.Sin(angle);
+                var y = (float)SmallArena.Domain.ArenaTerrain.MinHeight(x-size.x*.5f, z-size.z*.5f, x+size.x*.5f, z+size.z*.5f);
+                var obstacle = new ArenaObstacle { Shape = i % 2 == 0 ? PrimitiveType.Capsule : i == 1 ? PrimitiveType.Cube : PrimitiveType.Sphere,
+                    Position = new Vector3(x, y + size.y*.5f, z), Size = size };
+                var clearance = obstacle.Bounds;
+                clearance.Expand(Clearance * 2f);
+                var blocked = false;
+                foreach (var spawn in reservations)
+                    if (OverlapsHorizontal(clearance, spawn)) { blocked = true; break; }
+                if (!blocked) result.Insert(meadowCount++, obstacle);
             }
             return result;
         }
@@ -379,11 +405,69 @@ namespace SmallArena.Networking
             return mesh;
         }
 
+        private void ApplyMeadowVisual(GameObject root, ArenaObstacle obstacle)
+        {
+            if (meadowTreeMaterials == null)
+            {
+                meadowTreeMaterials = new[] {
+                    MakeObstacleMaterial("MeadowV2Bark", new Color32(157, 112, 70, 255), .05f),
+                    MakeObstacleMaterial("MeadowV2Leaf", new Color32(87, 139, 63, 255), .06f),
+                    MakeObstacleMaterial("MeadowV2LeafLight", new Color32(120, 166, 75, 255), .06f)
+                };
+                meadowRockMaterials = new[] {
+                    MakeObstacleMaterial("MeadowV2StoneMoss", Color.white, .03f)
+                };
+                var normal = Resources.Load<Texture2D>("Environment/StarterMeadowNormal");
+                var albedo = Resources.Load<Texture2D>("Environment/MeadowRockV2");
+                foreach (var mat in meadowRockMaterials)
+                {
+                    mat.SetTexture("_BaseMap", albedo);
+                    mat.SetTexture("_BumpMap", normal);
+                    mat.SetFloat("_BumpScale", .23f);
+                    mat.EnableKeyword("_NORMALMAP");
+                }
+            }
+
+            bool tree = obstacle.Shape == PrimitiveType.Capsule;
+            int variant = (tree ? 0 : 2) + (obstacle.Position.x < 0 ? 1 : 0);
+            var visual = new GameObject("MeadowPropV2", typeof(LODGroup));
+            visual.transform.SetParent(root.transform, false);
+            var scale = root.transform.localScale;
+            float uniform = tree ? MeadowPropModels.TreeScale : 1f;
+            visual.transform.localScale = new Vector3(uniform/scale.x, uniform/scale.y, uniform/scale.z);
+            visual.transform.localPosition = Vector3.down * (obstacle.Size.y * .5f / scale.y);
+            root.GetComponent<MeshFilter>().sharedMesh = null;
+            root.GetComponent<MeshRenderer>().enabled = false;
+
+            var lods = new LOD[3];
+            for (int lod = 0; lod < lods.Length; lod++)
+            {
+                var mesh = meadowModels[variant,lod];
+                if (mesh == null) meadowModels[variant,lod] = mesh = MeadowPropModels.Build(variant,lod);
+                var part = AddVisualPart(visual.transform, mesh.name, mesh,
+                    (tree ? meadowTreeMaterials : meadowRockMaterials)[0], Vector3.zero, Vector3.one);
+                var renderer = part.GetComponent<MeshRenderer>();
+                renderer.sharedMaterials = tree ? meadowTreeMaterials : meadowRockMaterials;
+                renderer.shadowCastingMode = lod == 0 ? UnityEngine.Rendering.ShadowCastingMode.On :
+                    UnityEngine.Rendering.ShadowCastingMode.Off;
+                lods[lod] = new LOD(lod == 0 ? .16f : lod == 1 ? .065f : 0f, new Renderer[] { renderer });
+            }
+            var group = visual.GetComponent<LODGroup>();
+            group.SetLODs(lods);
+            group.RecalculateBounds();
+        }
+
         private void ApplyObstacleVisual(GameObject root, ArenaObstacle obstacle)
         {
             EnsureObstacleMaterials();
             var filter = root.GetComponent<MeshFilter>();
             var renderer = root.GetComponent<MeshRenderer>();
+            bool meadow = SmallArena.Domain.ArenaTerrain.Islands[0].Contains(obstacle.Position.x, obstacle.Position.z);
+            if (meadow)
+            {
+                ApplyMeadowVisual(root, obstacle);
+                return;
+            }
             var s = root.transform.localScale;
             var invScale = new Vector3(1f / Mathf.Max(0.01f, s.x), 1f / Mathf.Max(0.01f, s.y), 1f / Mathf.Max(0.01f, s.z));
 
@@ -426,7 +510,7 @@ namespace SmallArena.Networking
                 new Vector3(sideScale, sideScale * 0.85f, sideScale * 0.9f));
         }
 
-        private static void AddVisualPart(Transform parent, string name, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale)
+        private static GameObject AddVisualPart(Transform parent, string name, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale)
         {
             var part = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
             part.layer = 0;
@@ -435,10 +519,14 @@ namespace SmallArena.Networking
             part.transform.localScale = localScale;
             part.GetComponent<MeshFilter>().sharedMesh = mesh;
             part.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            return part;
         }
 
         private void OnDestroy()
         {
+            foreach (var mesh in meadowModels) if (mesh != null) Destroy(mesh);
+            if (meadowTreeMaterials != null) foreach (var mat in meadowTreeMaterials) Destroy(mat);
+            if (meadowRockMaterials != null) foreach (var mat in meadowRockMaterials) Destroy(mat);
             if (rockMaterial != null) { Destroy(rockMaterial); rockMaterial = null; }
             if (rockAccentMaterial != null) { Destroy(rockAccentMaterial); rockAccentMaterial = null; }
             if (barkMaterial != null) { Destroy(barkMaterial); barkMaterial = null; }

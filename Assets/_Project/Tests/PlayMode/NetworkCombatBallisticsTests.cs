@@ -586,7 +586,8 @@ namespace SmallArena.Tests.PlayMode
             combat.AttackExecuted += observe;
             try
             {
-                camera.transform.position = shooter.transform.position + new Vector3(0, 4.5f, -6);
+                // Keep the pitched viewport ray on the throw axis so a floor hit cannot add lateral parallax.
+                camera.transform.position = shooter.transform.position + new Vector3(6, 4.5f, 0);
                 camera.transform.rotation = Quaternion.Euler(30, -90, 0);
                 typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
