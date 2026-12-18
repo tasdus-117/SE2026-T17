@@ -9,6 +9,7 @@ Shader "SmallArena/Environment/SoftCloud"
         _RimGlowColor ("Sun Silver Lining", Color) = (1.0, 0.965, 0.847, 1)
         _SunDirection ("Sun Direction", Vector) = (0.321, 0.766, -0.557, 0)
         _Opacity ("Opacity", Range(0, 1)) = 0.92
+        _Bank ("Sculpted bank silhouette", Float) = 0
     }
 
     SubShader
@@ -43,6 +44,7 @@ Shader "SmallArena/Environment/SoftCloud"
                 half4 _RimGlowColor;
                 float4 _SunDirection;
                 half _Opacity;
+                half _Bank;
             CBUFFER_END
 
             struct Attributes
@@ -76,8 +78,34 @@ Shader "SmallArena/Environment/SoftCloud"
                 return output;
             }
 
+            float dome(float x, float center, float width)
+            {
+                float d = (x - center) / width;
+                return sqrt(saturate(1.0 - d * d));
+            }
+
             half4 frag(Varyings input) : SV_Target
             {
+                if (_Bank > 0.5)
+                {
+                    float2 uv = input.uv;
+                    half3 shape = input.color.rgb;
+                    half3 noise = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv * float2(0.66, 0.24) + shape.xy).rgb;
+                    float x = uv.x + (noise.b - 0.5) * 0.065;
+                    float crest = dome(x, 0.5, 0.47) * 0.26;
+                    crest = max(crest, dome(x, 0.28, 0.16) * (0.21 + shape.r * 0.25));
+                    crest = max(crest, dome(x, 0.37 + shape.g * 0.25, 0.18) * (0.42 + shape.b * 0.22));
+                    crest = max(crest, dome(x, 0.72, 0.17) * (0.49 - shape.r * 0.25));
+                    crest = max(crest, dome(x, 0.19 + shape.b * 0.6, 0.11) * (0.35 + shape.g * 0.21));
+                    float top = 0.25 + crest + (noise.r - 0.5) * 0.15 + (noise.b - 0.5) * 0.12;
+                    float base = 0.25 - dome(x, 0.5, 0.47) * 0.14 + (noise.b - 0.5) * 0.09;
+                    float alpha = smoothstep(0.0, 0.08, uv.y - base) * smoothstep(0.0, 0.035, top - uv.y);
+                    alpha *= smoothstep(0.0, 0.09, min(x, 1.0 - x));
+                    half light = saturate((uv.y - base) / max(0.05, top - base) + (noise.g - 0.5) * 0.13);
+                    half3 tint = lerp(_UndersideColor.rgb, _MidtoneColor.rgb, smoothstep(0, 0.44, light));
+                    tint = lerp(tint, _SunTopColor.rgb * 1.48, smoothstep(0.36, 0.86, light + (noise.r - 0.5) * 0.32));
+                    return half4(MixFog(tint, input.fogCoord), alpha * _Opacity);
+                }
                 half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
                 float3 n = normalize(input.normalWS);
                 float3 v = normalize(input.viewDirWS);

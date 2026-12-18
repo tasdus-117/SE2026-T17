@@ -76,7 +76,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(upperVerts.Max(v => v.y), Is.LessThan((float)ArenaTerrain.IslandBottomY - 8f));
             Assert.That(deepVerts.Min(v => v.y), Is.LessThan(-24f));
 
-            // Distant scenery sits far outside playable islands (R = 135..250m) with 2 submeshes.
+            // Distant scenery sits far outside playable islands with 2 submeshes.
             var distantMesh = distant.GetComponent<MeshFilter>().sharedMesh;
             Assert.That(distantMesh.subMeshCount, Is.EqualTo(2));
             foreach (var v in distantMesh.vertices)
@@ -132,6 +132,26 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ArenaSky_HasSeparatedIslandsAndCascadesAboveRollingClouds()
+        {
+            yield return LoadArenaScene();
+            var env = ArenaWorldEnvironment.TryCreateForScene(loadedArena, hasGraphicsDevice: true);
+            Mesh MeshAt(string path) => env.transform.Find(path).GetComponent<MeshFilter>().sharedMesh;
+
+            // Measure distinct silhouettes from arena center, including the wrap around +/-180 degrees.
+            var islands = MeshAt("DistantIslands/FloatingIslands");
+            var angles = islands.vertices.Select(v => Mathf.Atan2(v.z, v.x) * Mathf.Rad2Deg).OrderBy(a => a).ToArray();
+            var gaps = angles.Zip(angles.Skip(1).Concat(new[] { angles[0] + 360f }), (a, b) => b - a).ToArray();
+            Assert.That(gaps.Count(g => g > 8f), Is.InRange(6, 10), "Leave open sky between the distant islands.");
+            Assert.That(gaps.Max(), Is.LessThan(75f), "Keep islands visible around the arena.");
+            var ocean = MeshAt("CloudOcean/UpperBillows");
+            Assert.That(ocean.bounds.size.y, Is.GreaterThan(4f), "Vary the elevation of the cloud banks.");
+            var falls = MeshAt("DistantIslands/DistantWaterfalls");
+            Assert.That(falls.bounds.min.y, Is.LessThan(ocean.bounds.center.y));
+            Assert.That(falls.bounds.max.y, Is.GreaterThan(5f));
+        }
+
+        [UnityTest]
         public IEnumerator DriftingClouds_RotateAcrossFrames_WithoutThrowing()
         {
             yield return LoadArenaScene();
@@ -143,6 +163,8 @@ namespace SmallArena.Tests.PlayMode
             var outerRing = env.transform.Find("CloudSystem/CumulusOuter");
             var innerYawBefore = innerRing.localEulerAngles.y;
             var outerYawBefore = outerRing.localEulerAngles.y;
+            var cirrus = env.transform.Find("CloudSystem/CirrusStreaks");
+            var cirrusYawBefore = cirrus.localEulerAngles.y;
 
             var elapsed = 0f;
             var deadline = Time.realtimeSinceStartup + 2f;
@@ -158,6 +180,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(innerDelta, Is.GreaterThan(0.05f));
             Assert.That(outerDelta, Is.GreaterThan(0.02f));
             Assert.That(innerDelta, Is.GreaterThan(outerDelta));
+            var cirrusDelta = Mathf.DeltaAngle(cirrusYawBefore, cirrus.localEulerAngles.y);
+            Assert.That(cirrusDelta, Is.Positive.And.LessThan(outerDelta));
         }
 
         [UnityTest]
