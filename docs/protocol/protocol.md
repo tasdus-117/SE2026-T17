@@ -13,11 +13,11 @@ The older milestone contracts below are historical where this section supersedes
 
 | Island | Duration | Authorized damage | Pickup interval |
 | --- | --- | --- | --- |
-| Đảo Tát | 180s | Unarmed melee only | None |
-| Đảo Dép | 180s | Slipper throws only | Slipper 1s |
-| Đảo Chổi | 180s | Broom | Broom 12s |
-| Đảo Súng | 180s | FishGun | FishGun 12s |
-| Đảo Tổng Lực | 300s | All weapon kinds | Slipper 1s; Broom/FishGun 12s each |
+| Đảo Tát | 60s | Unarmed melee only | None |
+| Đảo Dép | 60s | Slipper throws only | Slipper 3s |
+| Đảo Chổi | 60s | Broom | Broom 8s |
+| Đảo Súng | 60s | FishGun | FishGun 8s |
+| Đảo Tổng Lực | 90s | All weapon kinds | One wave every 4s |
 
 Every stage begins with 10s prep: clear prior pickups/flights/charge, reset HP and
 loadouts, place combatants randomly on the active island, then unlock gameplay.

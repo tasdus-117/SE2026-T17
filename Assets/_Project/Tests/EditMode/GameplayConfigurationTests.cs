@@ -20,7 +20,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(rules.ShotRangeMetres, Is.EqualTo(1.8));
             Assert.That(rules.MaxHorizontalSpeedMetresPerSecond, Is.EqualTo(5));
             Assert.That(rules.ValidInputTimeoutSeconds, Is.EqualTo(0.25));
-            Assert.That(rules.MatchDurationSeconds, Is.EqualTo(180));
+            Assert.That(rules.MatchDurationSeconds, Is.EqualTo(60));
             Assert.That(rules.RespawnDelaySeconds, Is.EqualTo(4));
             Assert.That(rules.MinimumSafeSpawnDistanceMetres, Is.EqualTo(5));
             Assert.That(rules.SpawnRetryIntervalSeconds, Is.EqualTo(0.5));

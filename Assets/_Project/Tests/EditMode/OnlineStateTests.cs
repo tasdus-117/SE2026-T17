@@ -48,22 +48,22 @@ namespace SmallArena.Tests.EditMode
             var match = new OnlineMatch(new GameplayConfiguration());
             Assert.That(match.State, Is.EqualTo(OnlineMatchState.Waiting));
             Assert.That(match.IsGameplayActive(0), Is.False);
-            Assert.That(match.TryFinish(190), Is.False);
+            Assert.That(match.TryFinish(70), Is.False);
             Assert.That(match.TryStart(10, false), Is.False);
             Assert.That(match.StartedAtSeconds, Is.Null);
             Assert.That(match.DeadlineSeconds, Is.Null);
             Assert.That(match.TryStart(10, true), Is.True);
             Assert.That(match.StartedAtSeconds, Is.EqualTo(10));
-            Assert.That(match.DeadlineSeconds, Is.EqualTo(190));
+            Assert.That(match.DeadlineSeconds, Is.EqualTo(70));
             Assert.That(match.IsGameplayActive(9.999), Is.False);
             Assert.That(match.IsGameplayActive(10), Is.True);
-            Assert.That(match.IsGameplayActive(189.999), Is.True);
-            Assert.That(match.IsGameplayActive(190), Is.False);
-            Assert.That(match.IsGameplayActive(190.001), Is.False);
+            Assert.That(match.IsGameplayActive(69.999), Is.True);
+            Assert.That(match.IsGameplayActive(70), Is.False);
+            Assert.That(match.IsGameplayActive(70.001), Is.False);
             Assert.That(match.TryStart(11, true), Is.False);
-            Assert.That(match.TryFinish(190), Is.True);
+            Assert.That(match.TryFinish(70), Is.True);
             Assert.That(match.State, Is.EqualTo(OnlineMatchState.Finished));
-            Assert.That(match.TryFinish(190), Is.False);
+            Assert.That(match.TryFinish(70), Is.False);
             Assert.That(match.TryAbort(), Is.False);
             Assert.That(match.TryStart(200, true), Is.False);
         }
@@ -73,7 +73,7 @@ namespace SmallArena.Tests.EditMode
         [TestCase(180.001, true)]
         public void FinishRequiresMatchDeadline_WithoutChoosingResults(double time, bool expected)
         {
-            var match = Playing();
+            var match = Playing(new GameplayConfiguration(matchDurationSeconds: 180, stageCount: 1));
             Assert.That(match.TryFinish(time), Is.EqualTo(expected));
             Assert.That(match.State, Is.EqualTo(expected ? OnlineMatchState.Finished : OnlineMatchState.Playing));
         }
@@ -341,7 +341,7 @@ namespace SmallArena.Tests.EditMode
         [TestCase(180.001)]
         public void MatchDeadline_RejectsGameplayBeforeExplicitFinish(double now)
         {
-            var match = Playing();
+            var match = Playing(new GameplayConfiguration(matchDurationSeconds: 180, stageCount: 1));
             var alive = Snapshot(match);
             var dead = Snapshot(match, life: CharacterLifeState.Dead, hp: 0, respawn: 180);
             var pending = Snapshot(match, life: CharacterLifeState.RespawnPending, hp: 0, respawn: 180);

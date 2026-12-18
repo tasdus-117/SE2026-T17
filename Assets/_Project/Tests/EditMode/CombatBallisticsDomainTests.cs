@@ -53,7 +53,7 @@ namespace SmallArena.Tests.EditMode
             impulse.Push(0, 1, 0, false); impulse.Push(-1, 0, .01, false);
             var p = impulse.Step(.19, .18); Assert.That(p.X, Is.EqualTo(-.36).Within(1e-9)); Assert.That(p.Z, Is.Zero);
         }
-        private const double Stage5 = 720;
+        private const double Stage5 = 240;
         [Test] public void SlipperRejectsMeleeAndThrowPreservesDurabilityOnLaunch()
         {
             var match = Match(); var p = match.ByParticipant("A");
@@ -438,7 +438,7 @@ namespace SmallArena.Tests.EditMode
             match.BindSpawn(1, 0); match.BindSpawn(2, 0); match.Tick(0);
             for (var stage = 0; stage < 4; stage++) match.Tick(match.Match.DeadlineSeconds.Value);
             Assert.That(match.StageIndex, Is.EqualTo(4));
-            Assert.That(match.Match.DeadlineSeconds, Is.EqualTo(Stage5 + 300));
+            Assert.That(match.Match.DeadlineSeconds, Is.EqualTo(Stage5 + 90));
             return match;
         }
     }

@@ -70,8 +70,9 @@ namespace SmallArena.Tests.PlayMode
             {
                 state.AdvanceClockForTesting(10.1); yield return null;
                 Assert.That(state.StageIndex,Is.EqualTo(stage)); Assert.That(state.Phase,Is.EqualTo(MatchLifecyclePhase.InProgress));
-                Assert.That(state.DisplayClock,Is.InRange(stage==4?299d:179d,stage==4?300d:180d));
-                state.AdvanceClockForTesting(stage==4?300:180); yield return null;
+                var duration = stage == 4 ? 90d : 60d;
+                Assert.That(state.DisplayClock,Is.InRange(duration - 1, duration));
+                state.AdvanceClockForTesting(duration); yield return null;
             }
             Assert.That(state.Phase,Is.EqualTo(MatchLifecyclePhase.Ended));
             Assert.That(hud.GetComponent<MatchResultHudView>().IsVisible,Is.True);
