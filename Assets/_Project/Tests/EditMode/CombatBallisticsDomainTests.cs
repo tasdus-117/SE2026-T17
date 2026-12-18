@@ -53,7 +53,7 @@ namespace SmallArena.Tests.EditMode
             impulse.Push(0, 1, 0, false); impulse.Push(-1, 0, .01, false);
             var p = impulse.Step(.19, .18); Assert.That(p.X, Is.EqualTo(-.36).Within(1e-9)); Assert.That(p.Z, Is.Zero);
         }
-        private const double Stage5 = 720;
+        private const double Stage5 = 240;
         [Test] public void SlipperRejectsMeleeAndThrowPreservesDurabilityOnLaunch()
         {
             var match = Match(); var p = match.ByParticipant("A");
@@ -294,6 +294,42 @@ namespace SmallArena.Tests.EditMode
             tracker.DropOnMap("B"); Assert.That(tracker.MapItemLost(), Is.True);
             Assert.That(tracker.MapItemLost(), Is.False); Assert.That(tracker.RemainingSeconds, Is.EqualTo(30));
         }
+        [TestCase(20)]
+        [TestCase(50)]
+        [TestCase(60)]
+        [TestCase(144)]
+        public void SprintBudgetIsPerPlayerAndRequiresRecovery(int hz)
+        {
+            var stamina = new SprintStamina();
+            var other = new SprintStamina();
+            for (int i = 0; i < hz * 5; i++)
+            {
+                stamina.Step(true, 1, 0, hz == 50 ? .0199999921f : 1f / hz);
+                other.Step(true, 0, 0, 1f / hz);
+            }
+            Assert.That(other.Current, Is.EqualTo(100));
+            Assert.That(stamina.Current, Is.Zero);
+            Assert.That(stamina.Exhausted, Is.True);
+            Assert.That(stamina.Step(true, 1, 0, 1), Is.False);
+            Assert.That(stamina.Current, Is.Zero);
+            Assert.That(stamina.Step(true, 1, 0, 1.45), Is.False);
+            Assert.That(stamina.Current, Is.EqualTo(29).Within(1e-5));
+            Assert.That(stamina.Step(false, 1, 0, .025), Is.False);
+            Assert.That(stamina.Exhausted, Is.True);
+            Assert.That(stamina.Step(true, 1, 0, .025), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-5));
+            Assert.That(stamina.Step(true, 1, 0, .5), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(20).Within(1e-5));
+            stamina.Step(false, 1, 0, 1.25);
+            Assert.That(stamina.Current, Is.EqualTo(25).Within(1e-5));
+            stamina.Step(false, 1, 0, 10);
+            Assert.That(stamina.Current, Is.EqualTo(100));
+            stamina.Step(true, 1, 0, 5);
+            stamina.Reset();
+            Assert.That(stamina.Current, Is.EqualTo(100));
+            Assert.That(stamina.Exhausted, Is.False);
+        }
+
         [Test] public void SprintRulesRequireMovementAndScaleSpeedJumpAndThrow()
         {
             Assert.That(SprintRules.IsActive(false, 1, 0), Is.False);
@@ -408,13 +444,13 @@ namespace SmallArena.Tests.EditMode
             }
             Assert.That(totalArea, Is.GreaterThan(1600.0), "Total playable area across all 5 expanded islands must exceed 1600 m^2.");
 
-            // Verify pairwise boundary gaps are >= 9.5m (uncrossable by sprint-jump) and non-overlapping.
+            // Verify that the measured gaps still block sprint-jumps.
             var center = ArenaTerrain.Islands[0];
             for (var i = 1; i < ArenaTerrain.Islands.Count; i++)
             {
                 var sat = ArenaTerrain.Islands[i];
                 var minGap = ArenaTerrain.MinimumBoundaryDistance(center, sat);
-                Assert.That(minGap, Is.InRange(9.5, 10.5), $"Gap between center and island {i} must block cross-island jumps.");
+                Assert.That(minGap, Is.GreaterThan(SprintRules.JumpDistance(8, 1.62, -20) + 1.5), $"Gap between center and island {i} must block cross-island jumps.");
                 for (var j = i + 1; j < ArenaTerrain.Islands.Count; j++)
                     Assert.That(ArenaTerrain.MinimumBoundaryDistance(sat, ArenaTerrain.Islands[j]), Is.GreaterThanOrEqualTo(9.5), $"Satellite islands {i} and {j} must remain unjumpable.");
             }
@@ -438,7 +474,7 @@ namespace SmallArena.Tests.EditMode
             match.BindSpawn(1, 0); match.BindSpawn(2, 0); match.Tick(0);
             for (var stage = 0; stage < 4; stage++) match.Tick(match.Match.DeadlineSeconds.Value);
             Assert.That(match.StageIndex, Is.EqualTo(4));
-            Assert.That(match.Match.DeadlineSeconds, Is.EqualTo(Stage5 + 300));
+            Assert.That(match.Match.DeadlineSeconds, Is.EqualTo(Stage5 + 90));
             return match;
         }
     }

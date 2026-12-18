@@ -14,7 +14,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(DirectoryTransportPolicy.Validate(url), Is.EqualTo(url));
             Assert.That(DirectoryConnectionOptions.Read(new[] { "--directory-url", url }).Url, Is.EqualTo(url));
             var options = DedicatedServerOptions.Read(new[] { "--dedicated-server" }, key => key == "SMALLARENA_DIRECTORY_URL" ? url : null);
-            Assert.That(options.Directory.Url, Is.EqualTo(url)); Assert.That(options.AllowGuest, Is.False);
+            Assert.That(options.Directory.Url, Is.EqualTo(url)); Assert.That(options.Enabled, Is.True);
         }
         [TestCase("http://203.0.113.10:18080")] [TestCase("http://api.smallarena.example.com")]
         [TestCase("http://192.168.1.10:18080")] [TestCase("http://localhost.example.com")]
@@ -35,9 +35,9 @@ namespace SmallArena.Tests.EditMode
         [Test]
         public void GuestRequiresExplicitTrustedServerConfiguration()
         {
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }).AllowGuest, Is.False);
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }).AllowGuest, Is.True);
-            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }, key => key == "SMALLARENA_ALLOW_GUEST" ? "false" : null).AllowGuest, Is.False);
+            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }).Enabled, Is.True);
+            Assert.Throws<System.ArgumentException>(() => DedicatedServerOptions.Read(new[] { "--dedicated-server", "--allow-guest" }));
+            Assert.That(DedicatedServerOptions.Read(new[] { "--dedicated-server" }, key => key == "SMALLARENA_ALLOW_GUEST" ? "false" : null).Enabled, Is.True);
         }
     }
 }

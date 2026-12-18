@@ -249,9 +249,11 @@ namespace SmallArena.Tests.PlayMode
             yield return SceneManager.LoadSceneAsync("MainMenu");
             yield return null;
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             manager.transport.enabled = false;
             transport = manager.gameObject.AddComponent<M1LoopbackTransport>();
             manager.transport = Transport.active = transport;
+            manager.FixtureAdmission = TestAccount.Identity;
             Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
             Object.FindAnyObjectByType<MultiplayerHubController>()?.SelectLan();
             var lobby = Object.FindAnyObjectByType<LobbyRoomView>();
@@ -313,9 +315,11 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(room.Count, Is.Zero);
             AssertFreshMenu();
             manager = (ArenaNetworkManager)NetworkManager.singleton;
+            manager.FixtureAdmission = TestAccount.Identity;
             manager.transport.enabled = false;
             transport = manager.gameObject.AddComponent<M1LoopbackTransport>();
             manager.transport = Transport.active = transport;
+            manager.FixtureAdmission = TestAccount.Identity;
             manager.HostRoom();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             Assert.That(NetworkServer.active && NetworkClient.activeHost, Is.True);
@@ -345,6 +349,7 @@ namespace SmallArena.Tests.PlayMode
             root.SetActive(false);
             manager = root.AddComponent<ArenaNetworkManager>();
             manager.transport = transport;
+            manager.FixtureAdmission = TestAccount.Identity;
             manager.playerPrefab = prefab;
             manager.autoCreatePlayer = true;
             manager.offlineScene = "Assets/_Project/Scenes/MainMenu.unity";

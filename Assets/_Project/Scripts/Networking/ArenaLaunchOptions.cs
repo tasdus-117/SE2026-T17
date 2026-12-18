@@ -101,6 +101,8 @@ namespace SmallArena.Networking
             arguments = serverArguments;
 #endif
             var options = Read(arguments, Environment.GetEnvironmentVariable);
+            // The legacy transport harness cannot authenticate users. Production clients always start at the account gate.
+            if (!options.DedicatedServer.Enabled && !ArenaNetworkManager.EditorFixture) options.Role = ArenaNetworkRole.None;
             // Server configuration is separate. An explicit empty URL environment override disables the client fallback.
             if (!options.DedicatedServer.Enabled && options.Directory.Url == ""
                 && Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL") == null)
@@ -110,7 +112,7 @@ namespace SmallArena.Networking
                     var path = Path.Combine(Application.streamingAssetsPath, "ClientDirectory.json");
                     if (File.Exists(path)) options.Directory = DirectoryConnectionOptions.Read(Array.Empty<string>(), defaultUrl: ReadClientDirectoryUrl(File.ReadAllText(path)));
                 }
-                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { /* LAN/offline remain available. */ }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { /* AuthMenu reports missing configuration. */ }
             }
             return options;
         }

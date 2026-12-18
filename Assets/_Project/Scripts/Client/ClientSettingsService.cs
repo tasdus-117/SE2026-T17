@@ -7,8 +7,8 @@ namespace SmallArena.Client
     public enum ClientSetting { FieldOfView, LookSensitivity, MasterVolume, SfxVolume, UiVolume }
     public enum ClientToggle { SprintFx, Nameplates, InvertY, VSync, ShowFps, ShowPing }
 
-    /// <summary>Local presentation preferences only. Authentication never enters this store.</summary>
-    public sealed class ClientSettingsService : IDisposable
+    /// <summary>Runtime presentation values. The shared service persists device and account scopes separately.</summary>
+    public sealed partial class ClientSettingsService : IDisposable
     {
         public const float DefaultFov = 60f;
         private static ClientSettingsService shared;
@@ -31,17 +31,30 @@ namespace SmallArena.Client
         public bool Fullscreen { get; private set; }
         public Vector2Int Resolution { get; private set; }
 
-        public ClientSettingsService(string preferencePrefix, bool applyToRuntime = false)
+        public ClientSettingsService(string preferencePrefix, bool applyToRuntime = false, string settingsRoot = null, ClientKeybindService bindings = null)
         {
             if (string.IsNullOrEmpty(preferencePrefix)) throw new ArgumentException(nameof(preferencePrefix));
             prefix = preferencePrefix; applyRuntime = applyToRuntime;
-            FieldOfView = Read("Fov", DefaultFov, 60, 100); LookSensitivity = Read("Sensitivity", 1, .2f, 3);
-            MasterVolume = Read("Master", 1, 0, 1); SfxVolume = Read("Sfx", 1, 0, 1); UiVolume = Read("Ui", 1, 0, 1);
-            SprintFx = Flag("SprintFx", true); Nameplates = Flag("Nameplates", true); InvertY = Flag("InvertY", false); VSync = Flag("VSync", true);
-            ShowFps = Flag("ShowFps", false); ShowPing = Flag("ShowPing", false);
-            Fullscreen = Flag("Fullscreen", Screen.fullScreen);
-            var width = PlayerPrefs.GetInt(prefix + "Width", 1280);
-            Resolution = width == 1600 ? new Vector2Int(1600, 900) : width == 1920 ? new Vector2Int(1920, 1080) : new Vector2Int(1280, 720);
+            if (applyRuntime || settingsRoot != null || preferencePrefix == "SmallArena.UI.")
+            {
+                var envRoot = settingsRoot == null ? Environment.GetEnvironmentVariable("SMALLARENA_SETTINGS_DIR") : null;
+                root = settingsRoot ?? (!string.IsNullOrWhiteSpace(envRoot) ? envRoot : System.IO.Path.Combine(
+                    SmallArena.Networking.ArenaNetworkManager.EditorFixture ? Application.temporaryCachePath : Application.persistentDataPath, "Settings"));
+                keys = bindings ?? ClientKeybindService.Shared;
+                keys.Changed += KeysChanged;
+                ApplyAccount(new AccountValues());
+                LoadDevice();
+            }
+            else
+            {
+                FieldOfView = Read("Fov", DefaultFov, 60, 100); LookSensitivity = Read("Sensitivity", 1, .2f, 3);
+                MasterVolume = Read("Master", 1, 0, 1); SfxVolume = Read("Sfx", 1, 0, 1); UiVolume = Read("Ui", 1, 0, 1);
+                SprintFx = Flag("SprintFx", true); Nameplates = Flag("Nameplates", true); InvertY = Flag("InvertY", false); VSync = Flag("VSync", true);
+                ShowFps = Flag("ShowFps", false); ShowPing = Flag("ShowPing", false);
+                Fullscreen = Flag("Fullscreen", Screen.fullScreen);
+                var width = PlayerPrefs.GetInt(prefix + "Width", 1280);
+                Resolution = width == 1600 ? new Vector2Int(1600, 900) : width == 1920 ? new Vector2Int(1920, 1080) : new Vector2Int(1280, 720);
+            }
             if (applyRuntime)
             {
                 ApplyAudioVideo(); SceneManager.sceneLoaded += SceneLoaded; Application.quitting += Dispose;
@@ -50,7 +63,7 @@ namespace SmallArena.Client
                 var explicitScreen = Array.Exists(args, a => a.StartsWith("-screen-", StringComparison.OrdinalIgnoreCase));
                 if (explicitScreen) Fullscreen = Screen.fullScreen;
                 // Explicit player CLI dimensions remain authoritative for fixtures and multi-window launches.
-                if (ClientAccountRuntime.CanCreateAccountView && PlayerPrefs.HasKey(prefix + "Width")
+                if (ClientAccountRuntime.CanCreateAccountView && hasDevice
                     && !explicitScreen) ApplyDisplay();
             }
         }
@@ -60,6 +73,7 @@ namespace SmallArena.Client
             => float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
         public void SetFloat(ClientSetting setting, float value)
         {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return;
             switch (setting)
             {
                 case ClientSetting.FieldOfView: FieldOfView = Clamp(value, 60, 100, DefaultFov); break;
@@ -83,22 +97,42 @@ namespace SmallArena.Client
                 case ClientToggle.ShowPing: ShowPing = value; break;
                 default: throw new ArgumentOutOfRangeException(nameof(setting));
             }
-            SaveAndApply();
+            SaveAndApply(setting == ClientToggle.VSync);
         }
         public void SetDisplay(bool fullscreen, Vector2Int resolution)
         {
             Fullscreen = fullscreen;
             Resolution = resolution == new Vector2Int(1600, 900) || resolution == new Vector2Int(1920, 1080) ? resolution : new Vector2Int(1280, 720);
-            SaveAndApply(); if (applyRuntime) ApplyDisplay();
+            SaveAndApply(true); if (applyRuntime) ApplyDisplay();
         }
         public void ResetDefaults()
         {
+            if (root != null) { ResetScope(false); return; }
             FieldOfView = DefaultFov; LookSensitivity = MasterVolume = SfxVolume = UiVolume = 1;
             SprintFx = Nameplates = VSync = Fullscreen = true; InvertY = ShowFps = ShowPing = false; Resolution = new Vector2Int(1280, 720);
-            SaveAndApply(); if (applyRuntime) ApplyDisplay(); Flush();
+            SaveAndApply(true); if (applyRuntime) ApplyDisplay(); Flush();
         }
-        private void SaveAndApply()
+        public void ResetScope(bool device)
         {
+            if (device) { VSync = true; SetDisplay(true, new Vector2Int(1280, 720)); }
+            else
+            {
+                if (profile != null && !string.IsNullOrEmpty(profile.conflict)) { profile.conflict = ""; localDirty = true; }
+                ApplyAccount(new AccountValues());
+                SaveAndApply();
+            }
+            Flush();
+        }
+        private void SaveAndApply(bool device = false)
+        {
+            if (root != null)
+            {
+                if (device) deviceDirty = true;
+                else RecordEdits();
+                Schedule();
+                if (applyRuntime) ApplyAudioVideo();
+                Changed?.Invoke(); return;
+            }
             PlayerPrefs.SetFloat(prefix + "Fov", FieldOfView); PlayerPrefs.SetFloat(prefix + "Sensitivity", LookSensitivity);
             PlayerPrefs.SetFloat(prefix + "Master", MasterVolume); PlayerPrefs.SetFloat(prefix + "Sfx", SfxVolume); PlayerPrefs.SetFloat(prefix + "Ui", UiVolume);
             PlayerPrefs.SetInt(prefix + "SprintFx", SprintFx ? 1 : 0); PlayerPrefs.SetInt(prefix + "Nameplates", Nameplates ? 1 : 0);
@@ -115,14 +149,19 @@ namespace SmallArena.Client
             if (display != null) display.FullscreenRequested += DisplayChanged;
         }
         private void ApplyDisplay() { BindDisplay(); display?.RequestDisplay(Fullscreen, Resolution); }
-        private void DisplayChanged(bool fullscreen) { Fullscreen = fullscreen; SaveAndApply(); }
+        private void DisplayChanged(bool fullscreen) { Fullscreen = fullscreen; SaveAndApply(true); }
         private void SceneLoaded(Scene scene, LoadSceneMode mode) { BindDisplay(); BindAudioSources(); }
         private void BindAudioSources()
         {
             foreach (var source in UnityEngine.Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Include))
                 if (source.GetComponent<ClientAudioChannel>() == null) source.gameObject.AddComponent<ClientAudioChannel>();
         }
-        public void Flush() => PlayerPrefs.Save();
+        public void Flush()
+        {
+            if (root == null) { PlayerPrefs.Save(); return; }
+            SaveLocal();
+            if (profile != null && profile.pending != 0) Retry();
+        }
         public void Dispose()
         {
             if (applyRuntime)
@@ -130,7 +169,14 @@ namespace SmallArena.Client
                 SceneManager.sceneLoaded -= SceneLoaded; Application.quitting -= Dispose;
                 if (display != null) display.FullscreenRequested -= DisplayChanged;
             }
-            Flush(); if (ReferenceEquals(shared, this)) shared = null;
+            if (root != null)
+            {
+                keys.Changed -= KeysChanged;
+                Detach();
+                ReleaseCacheOwnership();
+            }
+            else Flush();
+            if (ReferenceEquals(shared, this)) shared = null;
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatic() { shared?.Dispose(); shared = null; }

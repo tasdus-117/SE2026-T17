@@ -53,6 +53,7 @@ namespace SmallArena.Tests.PlayMode
             ConfirmDialogView.DismissActive();
             NotificationBannerView.ClearAll();
             MatchSessionNavigation.ClearNotice();
+            ClientSettingsService.Shared.Activate(null);
             if (savedFovCaptured)
             {
                 ClientSettingsService.Shared.SetFloat(ClientSetting.FieldOfView, savedFov);
@@ -167,12 +168,29 @@ namespace SmallArena.Tests.PlayMode
             }
         }
 
+        [Serializable] private sealed class PersistedProfile { public PersistedNumbers current = null; }
+        [Serializable] private sealed class PersistedNumbers { public float fov = 0, sensitivity = 0; }
+
         [UnityTest]
         public IEnumerator SettingsNumericInput_UpdatesSliderClampsValidatesAndPersists()
         {
             if (!ClientAccountRuntime.CanCreateAccountView) yield break;
             yield return SceneManager.LoadSceneAsync("MainMenu");
             yield return null;
+            var store = new SmallArena.Domain.ClientAuthSessionStore();
+            var now = DateTimeOffset.UtcNow;
+            var id = Guid.NewGuid().ToString("N").PadRight(43,'n');
+            store.SetAuthenticatedSession(new SmallArena.Domain.AuthenticatedUserSession(id,"tester","Tester",
+                new string('a',43),new string('r',43),now.AddMinutes(15),now.AddHours(1),now.AddHours(8)));
+            ClientSettingsService.Shared.Activate(new SmallArena.Domain.AuthSessionCoordinator(store,
+                new M6AccountSettingsTests.DirectoryStub { Offline = true }));
+            var path = Path.Combine(Application.temporaryCachePath, "Settings", "users",
+                BitConverter.ToString(System.Text.Encoding.UTF8.GetBytes(id)).Replace("-", "") + ".json");
+            PersistedNumbers Stored()
+            {
+                ClientSettingsService.Shared.Flush();
+                return JsonUtility.FromJson<PersistedProfile>(File.ReadAllText(path)).current;
+            }
             var menu = Object.FindAnyObjectByType<MainMenuController>();
             menu.OnSettingsClicked();
             yield return null;
@@ -195,7 +213,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             Assert.That(slider.value, Is.EqualTo(75).Within(0.01f));
             Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75).Within(0.01f));
-            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75).Within(0.01f));
+            Assert.That(Stored().fov, Is.EqualTo(75).Within(0.01f));
 
             var settingsChanges = 0;
             Action observeChange = () => settingsChanges++;
@@ -208,7 +226,7 @@ namespace SmallArena.Tests.PlayMode
                     input.value = rejected;
                     Assert.That(slider.value, Is.EqualTo(75), rejected);
                     Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75), rejected);
-                    Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75), rejected);
+                    Assert.That(Stored().fov, Is.EqualTo(75), rejected);
                     Assert.That(settingsChanges, Is.Zero, rejected);
                     input.Blur();
                     yield return null;
@@ -216,7 +234,7 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(input.value, Is.EqualTo("75"), "Invalid input must restore the previous valid display: " + rejected);
                     Assert.That(slider.value, Is.EqualTo(75), rejected);
                     Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(75), rejected);
-                    Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(75), rejected);
+                    Assert.That(Stored().fov, Is.EqualTo(75), rejected);
                     Assert.That(settingsChanges, Is.Zero, rejected);
                 }
             }
@@ -235,7 +253,7 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             Assert.That(slider.value, Is.EqualTo(60));
             Assert.That(ClientSettingsService.Shared.FieldOfView, Is.EqualTo(60));
-            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Fov"), Is.EqualTo(60));
+            Assert.That(Stored().fov, Is.EqualTo(60));
 
             slider.value = 100;
             input.Focus();
@@ -264,7 +282,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(sensitivity.value, Is.EqualTo(1.7f).Within(0.001f));
             Assert.That(sensitivityInput.value, Is.EqualTo("1.7"));
             Assert.That(ClientSettingsService.Shared.LookSensitivity, Is.EqualTo(1.7f).Within(0.001f));
-            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Sensitivity"), Is.EqualTo(1.7f).Within(0.001f));
+            Assert.That(Stored().sensitivity, Is.EqualTo(1.7f).Within(0.001f));
             sensitivityInput.Focus();
             sensitivityInput.value = "0.2";
             sensitivityInput.Blur();
@@ -276,12 +294,19 @@ namespace SmallArena.Tests.PlayMode
             sensitivityInput.Blur();
             yield return null;
             Assert.That(sensitivity.value, Is.EqualTo(3f).Within(0.001f));
-            Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Sensitivity"), Is.EqualTo(3f).Within(0.001f));
+            Assert.That(ClientSettingsService.Shared.LookSensitivity, Is.EqualTo(3f).Within(0.001f));
             if (!Application.isBatchMode)
-                foreach (var size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1280, 720) })
+                foreach (var size in new[] { new Vector2Int(1920, 1080), new Vector2Int(1280, 720), new Vector2Int(1600, 900), new Vector2Int(1366, 768), new Vector2Int(2560, 1440), new Vector2Int(3440, 1440) })
                 using (var resolution = new GameViewResolutionScope(size.x, size.y))
                 {
                     yield return GameViewResolutionScope.Ready(size.x, size.y);
+                    yield return new WaitForEndOfFrame();
+                    var sync = overlay.Root.Q("SettingsSync").worldBound;
+                    Assert.That(sync.width, Is.Positive);
+                    Assert.That(sync.xMin, Is.GreaterThanOrEqualTo(overlay.Root.Q("SettingsReset").worldBound.xMax));
+                    Assert.That(sync.xMax, Is.LessThanOrEqualTo(overlay.Root.Q("SettingsClose").worldBound.xMin));
+                    Assert.That(sync.yMax, Is.LessThanOrEqualTo(overlay.Root.worldBound.yMax));
+                    if (size.x != 1920 && size.x != 1280) continue;
                     foreach (var tab in new[] { "Gameplay", "Controls", "Audio" })
                     {
                         overlay.SelectTab(tab);
@@ -296,7 +321,7 @@ namespace SmallArena.Tests.PlayMode
                                 Assert.That(volumeInput.Q<TextElement>().contentRect.height, Is.GreaterThanOrEqualTo(volumeInput.resolvedStyle.fontSize));
                             }
                             yield return new WaitForEndOfFrame();
-                            resolution.Capture(Path.GetFullPath($"TestResults/PR116R01/screenshots/settings_{tab}_{size.x}x{size.y}.png"));
+                            resolution.Capture(Path.GetFullPath($"TestResults/UI09/screenshots/settings_{tab}_{size.x}x{size.y}.png"));
                             continue;
                         }
                         var name = tab == "Gameplay" ? "Fov" : "Sensitivity";
@@ -311,13 +336,14 @@ namespace SmallArena.Tests.PlayMode
                         Assert.That(field.value, Is.EqualTo(text), "Keyboard entry must reach the live TextField.");
                         Assert.That(overlay.Root.Q<UnityEngine.UIElements.Slider>(name).value,
                             Is.EqualTo(float.Parse(text, System.Globalization.CultureInfo.InvariantCulture)).Within(.001f));
-                        Assert.That(PlayerPrefs.GetFloat("SmallArena.UI." + (name == "Fov" ? "Fov" : "Sensitivity")),
+                        Assert.That(name == "Fov" ? Stored().fov : Stored().sensitivity,
                             Is.EqualTo(float.Parse(text, System.Globalization.CultureInfo.InvariantCulture)).Within(.001f));
                         yield return new WaitForEndOfFrame();
-                        resolution.Capture(Path.GetFullPath($"TestResults/PR116R01/screenshots/settings_{tab}_{size.x}x{size.y}.png"));
+                        resolution.Capture(Path.GetFullPath($"TestResults/UI09/screenshots/settings_{tab}_{size.x}x{size.y}.png"));
                     }
                 }
             overlay.Close();
+            store.Clear();
         }
 
         [UnityTest]

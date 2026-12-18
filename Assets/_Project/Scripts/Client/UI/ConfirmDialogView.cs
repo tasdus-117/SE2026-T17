@@ -21,7 +21,7 @@ namespace SmallArena.Client.UI
         private Action onCancel;
         private InputAction cancelAction;
         private bool resolved;
-        private Component owner;
+        private Component owner = null;
 
         public bool IsOpen => this != null && gameObject.activeSelf && !resolved;
         public TMP_Text TitleText { get; private set; }

@@ -39,7 +39,7 @@ namespace SmallArena.Domain
         }
     }
     [Serializable] public sealed class AuthProfileDto { public string id, username, displayName; }
-    [Serializable] public sealed class AuthTokensDto { public string accessToken, refreshToken; public int expiresInSeconds; public AuthProfileDto user; }
+    [Serializable] public sealed class AuthTokensDto { public string accessToken, refreshToken; public int expiresInSeconds; public long settingsRevision; public AuthProfileDto user; }
     [Serializable] public sealed class AuthCredentialsDto { public string username, password, clientFingerprint; }
     [Serializable] public sealed class AuthRegistrationDto { public string username, displayName, password; }
     [Serializable] public sealed class AuthRefreshDto { public string refreshToken; }
@@ -105,7 +105,7 @@ namespace SmallArena.Domain
             {
                 if (dto?.user == null || dto.expiresInSeconds <= 0 || dto.expiresInSeconds > 900) throw new ArgumentException();
                 return new AuthenticatedUserSession(dto.user.id, dto.user.username, dto.user.displayName, dto.accessToken, dto.refreshToken,
-                    Min(started.AddSeconds(dto.expiresInSeconds), absolute), Min(started.AddMinutes(60), absolute), absolute);
+                    Min(started.AddSeconds(dto.expiresInSeconds), absolute), Min(started.AddMinutes(60), absolute), absolute, dto.settingsRevision);
             }
             catch (ArgumentException) { throw new ClientServiceException(503, "invalid_auth_response"); }
             finally { if (dto != null) dto.accessToken = dto.refreshToken = null; }

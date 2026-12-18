@@ -1,0 +1,339 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using SmallArena.Client;
+using SmallArena.Client.UI;
+using SmallArena.Domain;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using Object = UnityEngine.Object;
+
+namespace SmallArena.Tests.PlayMode
+{
+    public sealed class M6AccountSettingsTests
+    {
+        internal sealed class DirectoryStub : IClientAuthHttp
+        {
+            public int Reads, Writes;
+            public string LastPut;
+            public bool Offline, Conflict;
+            public Func<string, ClientHttpResponse> CustomGet;
+            public TaskCompletionSource<ClientHttpResponse> Held;
+            public T Read<T>(string json) where T : class => JsonUtility.FromJson<T>(json);
+            public static ClientHttpResponse Snapshot(int revision, int fov = 60, bool ping = false, string[] keys = null)
+                => new ClientHttpResponse { Status = 200, Body = "{\"schemaVersion\":1,\"revision\":" + revision +
+                    ",\"settings\":{\"fov\":" + fov + ",\"sensitivity\":1,\"master\":1,\"sfx\":1,\"ui\":1," +
+                    "\"sprintFx\":true,\"nameplates\":true,\"invertY\":false,\"showFps\":false,\"showPing\":" +
+                    (ping ? "true" : "false") + ",\"keys\":[\"" + string.Join("\",\"", keys ?? Array.ConvertAll(ClientKeybindService.Entries, e => e.DefaultPath)) + "\"]}}" };
+
+            public Task<ClientHttpResponse> SendAsync(string method, string path, object body, IReadOnlyDictionary<string,string> headers, CancellationToken ct)
+            {
+                Assert.That(path, Is.EqualTo("/me/settings"));
+                Assert.That(headers.ContainsKey("Authorization"), Is.True);
+                if (method == "GET") Reads++;
+                else { Writes++; LastPut = JsonUtility.ToJson(body); }
+                if (Offline) return Task.FromResult(new ClientHttpResponse { Status = 503, Body = "{}" });
+                if (Held != null) return Held.Task;
+                if (method == "GET") return Task.FromResult(CustomGet != null ? CustomGet(path) : (Conflict ? Snapshot(1, 90, true) : Snapshot(0)));
+                if (Conflict && Writes == 1) return Task.FromResult(new ClientHttpResponse { Status = 409, Body = "{}" });
+                var rev = LastPut.Contains("\"revision\":0") ? 0 : LastPut.Contains("\"revision\":1") ? 1 : 2;
+                return Task.FromResult(new ClientHttpResponse { Status = 200, Body = LastPut.Replace("\"revision\":" + rev, "\"revision\":" + (rev + 1)) });
+            }
+        }
+
+        private string root, prefix;
+        private ClientSettingsService settings;
+        private ClientKeybindService keys;
+        private ClientAuthSessionStore store;
+        private AuthSessionCoordinator auth;
+        private DirectoryStub http;
+
+        [SetUp] public void Setup()
+        {
+            prefix = "UI09." + Guid.NewGuid().ToString("N") + ".";
+            root = Path.Combine(Application.temporaryCachePath, prefix + "Settings");
+            PlayerPrefs.SetInt(prefix + "Width", 1600);
+            PlayerPrefs.SetFloat(prefix + "Fov", 99);
+            http = new DirectoryStub();
+            store = new ClientAuthSessionStore();
+            auth = new AuthSessionCoordinator(store, http);
+            keys = new ClientKeybindService(prefix);
+            settings = new ClientSettingsService(prefix, false, root, keys);
+        }
+        [TearDown] public void Cleanup()
+        {
+            settings.Dispose(); keys.Dispose(); store.Clear();
+            foreach (var key in new[] { "Width", "Fov", "Keybinds" }) PlayerPrefs.DeleteKey(prefix + key);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        private void Login(char id, long revision = 0)
+        {
+            var now = DateTimeOffset.UtcNow;
+            store.SetAuthenticatedSession(new AuthenticatedUserSession(new string(id,43),"alice","Alice",
+                new string('a',43),new string('r',43),now.AddMinutes(15),now.AddHours(1),now.AddHours(8),revision));
+            settings.Activate(auth);
+        }
+
+        [Test] public void CacheHitRenameAccountSwitchAndDeviceMigration()
+        {
+            Login('a');
+            Assert.That(settings.FieldOfView, Is.EqualTo(60));
+            Assert.That(settings.Resolution.x, Is.EqualTo(1600));
+            settings.SetDisplay(false,new Vector2Int(1920,1080));
+            settings.SetFloat(ClientSetting.FieldOfView,75);
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4],"<Keyboard>/k",out var error),Is.True,error);
+            settings.Flush();
+            Assert.That(http.LastPut,Does.Not.Contain("width").And.Not.Contain("fullscreen").And.Not.Contain("vsync").And.Not.Contain("owner"));
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(store.TryUpdateProfile(store.Generation,store.Current.UserId,"alice","New Name"), Is.True);
+            settings.Activate(auth);
+            Assert.That(http.Reads, Is.EqualTo(1));
+            Login('b');
+            Assert.That(settings.FieldOfView,Is.EqualTo(60));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[4]),Is.EqualTo("<Keyboard>/space"));
+            settings.Dispose();
+            PlayerPrefs.SetInt(prefix + "Width",1280);
+            settings = new ClientSettingsService(prefix,false,root,keys);
+            Login('a',1);
+            Assert.That(http.Reads,Is.EqualTo(2),"Matching A revision requires no further GET.");
+            Assert.That(settings.FieldOfView,Is.EqualTo(75));
+            Assert.That(settings.Resolution.x,Is.EqualTo(1920));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[4]),Is.EqualTo("<Keyboard>/k"));
+            settings.ResetScope(true);
+            Assert.That(settings.FieldOfView,Is.EqualTo(75));
+            Assert.That(http.Writes,Is.EqualTo(1));
+        }
+        [UnityTest] public IEnumerator DebounceConflictAndOfflineRecovery()
+        {
+            Login('a'); http.Conflict = true;
+            for (int i=61; i<=80; i++) settings.SetFloat(ClientSetting.FieldOfView,i);
+            Assert.That(http.Writes,Is.Zero);
+            var deadline = Time.realtimeSinceStartup + 5;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(http.Writes,Is.EqualTo(2));
+            Assert.That(settings.ShowPing,Is.True);
+            Assert.That(settings.FieldOfView,Is.EqualTo(80));
+            http.Offline = true;
+            settings.SetFloat(ClientSetting.LookSensitivity,2); settings.Flush();
+            Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
+            settings.Activate(null); http.Offline = false;
+            Login('a',1);
+            Assert.That(settings.LookSensitivity,Is.EqualTo(2));
+            Assert.That(settings.SyncStatus,Is.EqualTo("Synced"));
+            Assert.That(http.LastPut,Does.Contain("\"sensitivity\":2"));
+        }
+        [UnityTest] public IEnumerator InflightEditsAndLateAccountReplyAreFenced()
+        {
+            Login('a');
+            var hold = http.Held = new TaskCompletionSource<ClientHttpResponse>();
+            settings.SetFloat(ClientSetting.FieldOfView,71); settings.Flush();
+            settings.SetFloat(ClientSetting.FieldOfView,76);
+            http.Held = null; hold.SetResult(DirectoryStub.Snapshot(1,71));
+            yield return null;
+            Assert.That(settings.FieldOfView,Is.EqualTo(76));
+            settings.Flush();
+            Assert.That(http.LastPut,Does.Contain("\"fov\":76"));
+            hold = http.Held = new TaskCompletionSource<ClientHttpResponse>();
+            settings.Retry(); http.Held = null;
+            Login('b');
+            var files = Directory.GetFiles(Path.Combine(root,"users"),"*.json");
+            var snapshots = Array.ConvertAll(files, File.ReadAllText);
+            hold.SetResult(DirectoryStub.Snapshot(3,88,true)); yield return null;
+            Assert.That(settings.FieldOfView,Is.EqualTo(60)); Assert.That(settings.ShowPing,Is.False);
+            Assert.That(Array.ConvertAll(files,File.ReadAllText),Is.EqualTo(snapshots));
+        }
+        [Test] public void CorruptedSnapshotRecoversWithoutReadingLegacyAccountPrefs()
+        {
+            Login('a'); settings.Activate(null);
+            var file = Directory.GetFiles(Path.Combine(root,"users"),"*.json")[0];
+            File.WriteAllText(file,"{");
+            Login('a');
+            Assert.That(http.Reads,Is.EqualTo(2));
+            Assert.That(settings.FieldOfView,Is.EqualTo(60));
+            Assert.That(File.ReadAllText(file), Does.Not.Contain("Token"));
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(file),"*.invalid-*").Length,Is.EqualTo(1));
+        }
+
+        [UnityTest] public IEnumerator R01_01_DetachWriteFailureRetainsInMemoryRecoveryWithoutCrossAccountLeak()
+        {
+            Login('a');
+            var userFile = Directory.GetFiles(Path.Combine(root, "users"), "*.json")[0];
+            http.Offline = true;
+            // Lock Account A's cache file to simulate disk-write failure during logout/detach.
+            using (var blocker = new FileStream(userFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                settings.SetFloat(ClientSetting.FieldOfView, 83);
+                settings.Activate(null); // Detach must not lose pending FOV=83 and must report Sync failed.
+                Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
+                Assert.That(settings.FieldOfView, Is.EqualTo(60));
+                // Account B logs in while A's unsaved edits are in memory: zero leakage.
+                http.Offline = false;
+                Login('b');
+                Assert.That(settings.FieldOfView, Is.EqualTo(60));
+                Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+                // Delayed response for A after B login cannot mutate B.
+                var hold = http.Held = new TaskCompletionSource<ClientHttpResponse>();
+                settings.Retry(); http.Held = null;
+                settings.Activate(null);
+                hold.SetResult(DirectoryStub.Snapshot(5, 99, true));
+                yield return null;
+                Assert.That(settings.FieldOfView, Is.EqualTo(60));
+            }
+            // Disk is writable again: Account A logs back in, recovers pending FOV=83, persists and syncs.
+            Login('a');
+            Assert.That(settings.FieldOfView, Is.EqualTo(83));
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(http.LastPut, Does.Contain("\"fov\":83"));
+            // Disposal on write failure must not throw or hang, and must report Sync failed.
+            using (var blocker = new FileStream(userFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                settings.SetFloat(ClientSetting.FieldOfView, 88);
+                Assert.DoesNotThrow(() => settings.Dispose());
+                Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
+            }
+        }
+
+        [UnityTest] public IEnumerator R01_02_ConcurrentKeybindConflictPreservesScalarsSurfacesConflictAndStopsRetryLoop()
+        {
+            // Reserved keys rejected on client.
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4], "<Keyboard>/tab", out _), Is.False);
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4], "<Keyboard>/f11", out _), Is.False);
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4], "<Keyboard>/escape", out _), Is.False);
+
+            // 1. Non-conflicting concurrent keybind edits merge cleanly.
+            var serverJumpK = Array.ConvertAll(ClientKeybindService.Entries, e => e.DefaultPath);
+            serverJumpK[4] = "<Keyboard>/k"; // Jump = K on server
+            Login('a');
+            http.Conflict = true;
+            http.CustomGet = _ => DirectoryStub.Snapshot(1, 60, false, serverJumpK);
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[7], "<Keyboard>/v", out _), Is.True); // Throw = V locally
+            settings.Flush();
+            var deadline = Time.realtimeSinceStartup + 5;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[4]), Is.EqualTo("<Keyboard>/k"));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[7]), Is.EqualTo("<Keyboard>/v"));
+
+            // 2. Same-action-different-key conflict resolves deterministically (local Jump=L over server Jump=K).
+            http.Writes = 0; http.Conflict = true;
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4], "<Keyboard>/l", out _), Is.True);
+            settings.Flush();
+            deadline = Time.realtimeSinceStartup + 5;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[4]), Is.EqualTo("<Keyboard>/l"));
+
+            // 3. Same-key-different-action conflict + unrelated scalar edits:
+            //    Server has Jump=K; local edits Throw=K + FOV=82 + ShowFps=true.
+            settings.Dispose();
+            settings = new ClientSettingsService(prefix, false, root, keys);
+            http.Writes = 0; http.Reads = 0; http.Conflict = false; http.CustomGet = null;
+            Login('a');
+            http.Writes = 0; http.Conflict = true;
+            http.CustomGet = _ => DirectoryStub.Snapshot(1, 60, false, serverJumpK);
+            settings.SetFloat(ClientSetting.FieldOfView, 82);
+            settings.SetToggle(ClientToggle.ShowFps, true);
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[7], "<Keyboard>/k", out _), Is.True); // Collides with server Jump=K
+            settings.Flush();
+            deadline = Time.realtimeSinceStartup + 5;
+            while (settings.SyncStatus != "Keybind conflict" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.HasKeybindConflict, Is.True);
+            Assert.That(settings.SyncDetail, Does.Contain("Throw").And.Contain("Jump"));
+            // Valid scalar edits were preserved and synced; duplicate key was never applied or uploaded.
+            Assert.That(settings.FieldOfView, Is.EqualTo(82));
+            Assert.That(settings.ShowFps, Is.True);
+            Assert.That(http.LastPut, Does.Contain("\"fov\":82").And.Contain("\"showFps\":true"));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[4]), Is.EqualTo("<Keyboard>/k"));
+            Assert.That(keys.GetEffectivePath(ClientKeybindService.Entries[7]), Is.EqualTo("<Keyboard>/g"));
+            // No infinite retry loop.
+            var writesAfterConflict = http.Writes; var readsAfterConflict = http.Reads;
+            yield return new WaitForSecondsRealtime(0.2f);
+            Assert.That(http.Writes, Is.EqualTo(writesAfterConflict));
+            Assert.That(http.Reads, Is.EqualTo(readsAfterConflict));
+
+            // 4. Account switch with unresolved conflict isolates Account B.
+            http.Conflict = false; http.CustomGet = null;
+            Login('b');
+            Assert.That(settings.HasKeybindConflict, Is.False);
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(settings.SyncDetail, Is.Empty);
+
+            // 5. Restart with persisted conflict surfaces conflict for Account A until resolved.
+            settings.Dispose();
+            settings = new ClientSettingsService(prefix, false, root, keys);
+            Login('a', 2);
+            Assert.That(settings.HasKeybindConflict, Is.True);
+            Assert.That(settings.SyncDetail, Does.Contain("Throw").And.Contain("Jump"));
+
+            // 6. Resolving conflict by rebinding clears conflict and syncs cleanly.
+            Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[7], "<Keyboard>/v", out _), Is.True);
+            settings.Flush();
+            deadline = Time.realtimeSinceStartup + 5;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.HasKeybindConflict, Is.False);
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+        }
+
+        [Test] public void R01_03_CrossProcessCacheOwnershipPreventsConcurrentOverwriteAndRecoversOnExit()
+        {
+            Login('a');
+            settings.SetDisplay(false, new Vector2Int(1920, 1080));
+            settings.SetFloat(ClientSetting.FieldOfView, 77);
+            settings.Flush();
+            http.CustomGet = _ => DirectoryStub.Snapshot(1, 77);
+            Assert.That(settings.HasCacheOwnership, Is.True);
+            var deviceFile = Path.Combine(root, "device.json");
+            var userFile = Directory.GetFiles(Path.Combine(root, "users"), "*.json")[0];
+            var deviceBefore = File.ReadAllText(deviceFile);
+            var userBefore = File.ReadAllText(userFile);
+
+            // Second writer targeting the SAME root cannot acquire ownership or overwrite files.
+            using (var keys2 = new ClientKeybindService(prefix + "2."))
+            using (var writer2 = new ClientSettingsService(prefix + "2.", false, root, keys2))
+            {
+                Assert.That(writer2.HasCacheOwnership, Is.False);
+                Assert.That(writer2.SyncStatus, Is.EqualTo("Cache locked"));
+                writer2.SetDisplay(true, new Vector2Int(1280, 720));
+                writer2.Activate(auth);
+                Assert.That(writer2.SyncStatus, Is.EqualTo("Cache locked"));
+                Assert.That(File.ReadAllText(deviceFile), Is.EqualTo(deviceBefore));
+                Assert.That(File.ReadAllText(userFile), Is.EqualTo(userBefore));
+
+                // Releasing Writer 1 (simulating process exit) lets Writer 2 acquire ownership cleanly.
+                settings.Dispose();
+                writer2.Activate(auth);
+                Assert.That(writer2.HasCacheOwnership, Is.True);
+                Assert.That(writer2.FieldOfView, Is.EqualTo(77));
+                Assert.That(writer2.SyncStatus, Is.EqualTo("Synced"));
+            }
+
+            // Interrupted write / backup recovery: corrupt primary, valid .bak recovers cleanly.
+            File.Copy(userFile, userFile + ".bak", true);
+            File.WriteAllText(userFile, "{corrupt");
+            settings = new ClientSettingsService(prefix, false, root, keys);
+            Login('a', 1);
+            Assert.That(settings.FieldOfView, Is.EqualTo(77));
+
+            // Separate cache roots work concurrently with zero contention.
+            var root2 = Path.Combine(Application.temporaryCachePath, prefix + "Settings2");
+            try
+            {
+                using (var keys2 = new ClientKeybindService(prefix + "3."))
+                using (var separate = new ClientSettingsService(prefix + "3.", false, root2, keys2))
+                {
+                    Assert.That(settings.HasCacheOwnership, Is.True);
+                    Assert.That(separate.HasCacheOwnership, Is.True);
+                }
+            }
+            finally { if (Directory.Exists(root2)) Directory.Delete(root2, true); }
+        }
+    }
+}
+#endif

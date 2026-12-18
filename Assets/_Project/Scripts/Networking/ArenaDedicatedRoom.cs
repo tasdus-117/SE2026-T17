@@ -35,7 +35,7 @@ namespace SmallArena.Networking
         {
             if (!IsDedicatedServer || !connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Contains(connection)) return;
             if (request.ProtocolVersion != LobbyAdmissionRequest.CurrentVersion
-                || !AllowGuest && (string.IsNullOrEmpty(request.AdmissionTicket) || request.AllocationGeneration == 0))
+                || RequiresTicket && (string.IsNullOrEmpty(request.AdmissionTicket) || request.AllocationGeneration == 0))
             { RejectRoomConnection(connection, "Room no longer available or incompatible client."); return; }
             var claim = request.Claim;
             if (claim.Version != RoomOwnerClaim.ContractVersion || claim.RoomInstanceId != RoomInstanceId

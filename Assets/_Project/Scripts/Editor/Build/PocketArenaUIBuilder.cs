@@ -94,7 +94,7 @@ namespace SmallArena.Tools
             {
                 if (component == null || component.GetType().Name != "ServerMatchLifecycleController") continue;
                 var serialized = new SerializedObject(component);
-                serialized.FindProperty("matchDurationSeconds").doubleValue = 60;
+                serialized.FindProperty("matchDurationSeconds").doubleValue = SmallArena.Domain.MatchStageRules.BaseDurationSeconds;
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
             PrefabUtility.SaveAsPrefabAsset(server, serverPath); PrefabUtility.UnloadPrefabContents(server);

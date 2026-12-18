@@ -109,13 +109,14 @@ namespace SmallArena.Client.UI
         {
             if (headerIdentity == null) return;
             var name = accountRuntime?.Store.Current?.DisplayName;
-            headerIdentity.text = string.IsNullOrEmpty(name) ? "GUEST" : name;
+            headerIdentity.text = string.IsNullOrEmpty(name) ? "SIGN IN" : name;
         }
 
         public void OnSinglePlayerClicked() => SceneNavigation.LoadSinglePlayer();
 
         public void OnMultiplayerClicked()
         {
+            if (!ClientAccountRuntime.RequirePlayer()) return;
             if (lobbyController != null) lobbyController.ShowConnectionPanel();
         }
 
@@ -133,9 +134,7 @@ namespace SmallArena.Client.UI
         {
             var runtime = ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu();
             if (runtime == null) return;
-            var message = runtime.Store.IsGuestMode
-                ? "Leave Guest mode and return to the account screen?"
-                : "Sign out of your account and return to the account screen?";
+            const string message = "Sign out of your account and return to the account screen?";
             ConfirmDialogView.Show(this, "LOG OUT", message, "LOG OUT", "CANCEL", () => runtime.SignOutToAuth());
         }
     }

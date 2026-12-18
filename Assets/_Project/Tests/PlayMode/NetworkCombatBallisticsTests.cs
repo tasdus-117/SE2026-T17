@@ -98,7 +98,7 @@ namespace SmallArena.Tests.PlayMode
                 transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
                 transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest {
                     Version = ReconnectProtocol.Version, RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId,
-                    PlayerSessionId = credential.PlayerSessionId, ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
+                    PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId, ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
                 transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
                 transport.SendFromVirtual(5, new ReconnectAckMessage { Value = new MatchBaselineAckMessage {
                     PlayerSessionId = baseline.PlayerSessionId, SnapshotId = baseline.SnapshotId, MatchSessionId = baseline.MatchSessionId,
@@ -196,7 +196,7 @@ namespace SmallArena.Tests.PlayMode
                 transport.ConnectResumeVirtual(5);yield return Until(()=>NetworkServer.connections.ContainsKey(5));
                 transport.SendFromVirtual(5,new ReconnectAttemptMessage { Value=new ReconnectAttemptRequest {
                     Version=ReconnectProtocol.Version,RoomCode=credential.RoomCode,RoomInstanceId=credential.RoomInstanceId,
-                    PlayerSessionId=credential.PlayerSessionId,ReconnectToken=credential.ReconnectToken,RequestId=Guid.NewGuid().ToString("N") }});
+                    PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId,ReconnectToken=credential.ReconnectToken,RequestId=Guid.NewGuid().ToString("N") }});
                 transport.SendFromVirtual(5,new ReadyMessage());yield return Until(()=>baseline!=null);
                 var victim=baseline.Participants.Single(p=>p.PlayerSessionId==credential.PlayerSessionId);
                 var attacker=baseline.Participants.Single(p=>p.NetId==shooter.netId);
@@ -586,7 +586,8 @@ namespace SmallArena.Tests.PlayMode
             combat.AttackExecuted += observe;
             try
             {
-                camera.transform.position = shooter.transform.position + new Vector3(0, 4.5f, -6);
+                // Keep the pitched viewport ray on the throw axis so a floor hit cannot add lateral parallax.
+                camera.transform.position = shooter.transform.position + new Vector3(6, 4.5f, 0);
                 camera.transform.rotation = Quaternion.Euler(30, -90, 0);
                 typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
@@ -803,7 +804,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(config.FindProperty("respawnSeconds").floatValue, Is.EqualTo(4f));
             Assert.That(config.FindProperty("targetKills").intValue, Is.EqualTo(0));
             Assert.That(config.FindProperty("stageCount").intValue, Is.EqualTo(MatchStageRules.TotalStages));
-            Assert.That(config.FindProperty("matchDurationSeconds").floatValue, Is.EqualTo(180f));
+            Assert.That(config.FindProperty("matchDurationSeconds").floatValue, Is.EqualTo(60f));
             yield break;
         }
         private static NetworkLootItem Dropped() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.IsDroppedWeapon);
@@ -1077,7 +1078,7 @@ namespace SmallArena.Tests.PlayMode
             transport.DisconnectVirtual(2); yield return Until(() => !NetworkServer.connections.ContainsKey(2));
             transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
             transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest { Version = ReconnectProtocol.Version,
-                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId,
+                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId,
                 ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
             Assert.That(baseline.Version, Is.EqualTo(ReconnectProtocol.Version));
@@ -1201,7 +1202,7 @@ namespace SmallArena.Tests.PlayMode
             yield return new WaitForSeconds(1.05f);
             transport.ConnectResumeVirtual(5); yield return Until(() => NetworkServer.connections.ContainsKey(5));
             transport.SendFromVirtual(5, new ReconnectAttemptMessage { Value = new ReconnectAttemptRequest { Version = ReconnectProtocol.Version,
-                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId,
+                RoomCode = credential.RoomCode, RoomInstanceId = credential.RoomInstanceId, PlayerSessionId = credential.PlayerSessionId, UserId = credential.UserId,
                 ReconnectToken = credential.ReconnectToken, RequestId = Guid.NewGuid().ToString("N") } });
             transport.SendFromVirtual(5, new ReadyMessage()); yield return Until(() => baseline != null);
             var row = baseline.Participants.Single(p => p.PlayerSessionId == credential.PlayerSessionId);
@@ -1306,6 +1307,7 @@ namespace SmallArena.Tests.PlayMode
             // Stage 5 (Đảo Tổng Lực): teleports to Islands[4] and ends match after Stage 5 finishes.
             yield return Until(() => lifecycle.Session.StageIndex == 4 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             Assert.That(ArenaTerrain.Islands[4].Contains(shooter.transform.position.x, shooter.transform.position.z), Is.True);
+            Assert.That(lifecycle.Session.CurrentStageDurationSeconds, Is.EqualTo(5.4).Within(1e-9));
             yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.Ended);
             Assert.That(lifecycle.ReplicatedState.StageIndex, Is.EqualTo(4));
         }

@@ -1,8 +1,6 @@
 using Mirror;
-using SmallArena.Domain;
 using SmallArena.Networking;
 using SmallArena.Input;
-using SmallArena.Protocol;
 using UnityEngine;
 
 namespace SmallArena.Client.Presentation
@@ -33,7 +31,7 @@ namespace SmallArena.Client.Presentation
         private NetworkIdentity targetIdentity;
         private NetworkHealth targetHealth;
         private PlayerInputHandler input;
-        private ISprintStateSource sprintSource;
+        private PlayerController sprintSource;
 #if !UNITY_SERVER
         private SmallArena.Client.UI.SprintSpeedFx sprintFx;
 #endif
@@ -50,7 +48,7 @@ namespace SmallArena.Client.Presentation
             targetIdentity = target != null ? target.GetComponent<NetworkIdentity>() : null;
             targetHealth = target != null ? target.GetComponent<NetworkHealth>() : null;
             input = target != null ? target.GetComponent<PlayerInputHandler>() : null;
-            sprintSource = target != null ? target.GetComponent<ISprintStateSource>() : null;
+            sprintSource = target != null ? target.GetComponent<PlayerController>() : null;
             currentVelocity = Vector3.zero;
             if (target == null) ResetSprintFxImmediate();
         }
@@ -150,14 +148,13 @@ namespace SmallArena.Client.Presentation
                 if (!targetIdentity.isLocalPlayer) return false;
                 if (NetworkClient.active && !NetworkClient.ready) return false;
                 if (targetHealth != null && !targetHealth.CanAct) return false;
-                var move = input.MoveInput;
-                return SprintRules.IsActive(input.SprintHeld, move.x, move.y);
             }
             return sprintSource != null && sprintSource.IsSprinting;
         }
 
         private void UpdateSprintFeedback()
         {
+            if (sprintSource != null && sprintSource.IsExhausted) { ResetSprintFxImmediate(); return; }
             var sprinting = IsLocalTargetSprinting() && settings.SprintFx;
             if (cachedCamera != null)
             {

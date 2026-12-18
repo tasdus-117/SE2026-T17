@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using SmallArena.Client;
 using SmallArena.Client.UI;
@@ -214,7 +215,12 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
                 var menu = Object.FindAnyObjectByType<InGameMenuController>();
                 var combat = arena.Player.GetComponent<CombatController>();
+                var player = arena.Player.GetComponent<PlayerController>();
+                var healthPanel = (RectTransform)Object.FindAnyObjectByType<NetworkHealthHUD>().transform.Find("LocalHealthPanel");
+                var staminaRow = healthPanel.Find("Stamina");
                 yield return Frames(5);
+                var tutorialCard = (RectTransform)coach.GetComponentInChildren<Image>().transform;
+                Assert.That(tutorialCard.TransformPoint(tutorialCard.rect.max).y, Is.LessThan(healthPanel.TransformPoint(healthPanel.rect.min).y));
                 Assert.That(prompt.text, Does.Contain("look around"));
                 var start = arena.Player.position;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.K));
@@ -262,9 +268,12 @@ namespace SmallArena.Tests.PlayMode
                             yield return new WaitForSecondsRealtime(30.1f);
                             yield return null;
                             Assert.That(prompt.text, Is.EqualTo("Time is up"));
+                            Assert.That(staminaRow.gameObject.activeInHierarchy, Is.False);
+                            ExhaustTutorialStamina(player);
                             coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Retry Island").onClick.Invoke();
                             yield return Frames(5);
                             Assert.That(prompt.text, Does.Contain("Island 2/5"));
+                            AssertTutorialStaminaRefilled(player, staminaRow);
                         }
                         var pickup = WeaponPickup.ActivePickups.First(item => !item.IsCollected && (stage != 4 || item.Kind == CombatPickupKind.Broom));
                         PlaceTrainingPlayer(arena, pickup.transform.position + (stage == 4 ? Vector3.left * .65f : Vector3.zero));
@@ -302,6 +311,7 @@ namespace SmallArena.Tests.PlayMode
                     var dummyHealth = Object.FindObjectsByType<Health>().Single(h => h.transform != arena.Player);
                     Assert.That(dummyHealth.CurrentHealth, Is.EqualTo(dummyHealth.MaxHealth));
                     Assert.That(arena.Target, Is.EqualTo(target));
+                    if (stage == 0) ExhaustTutorialStamina(player);
                     if (stage == 1)
                     {
                         Assert.That(combat.TryThrow(0, 0, 1, 2.5f), Is.True);
@@ -326,6 +336,11 @@ namespace SmallArena.Tests.PlayMode
                         yield return null;
                     Assert.That(prompt.text, Does.Contain(expectedPrompt),
                         $"Stage {stage}, last observed prompt: {prompt.text}");
+                    if (stage == 0)
+                    {
+                        yield return null;
+                        AssertTutorialStaminaRefilled(player, staminaRow);
+                    }
                 }
                 coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Replay Tutorial").onClick.Invoke();
                 yield return Frames(4);
@@ -341,10 +356,8 @@ namespace SmallArena.Tests.PlayMode
             finally
             {
                 Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
-                if (hadPreference) PlayerPrefs.SetString(prefKey, savedPreference);
-                else PlayerPrefs.DeleteKey(prefKey);
-                PlayerPrefs.Save();
-                bindings.Dispose();
+                Assert.That(PlayerPrefs.HasKey(prefKey), Is.EqualTo(hadPreference));
+                Assert.That(PlayerPrefs.GetString(prefKey), Is.EqualTo(savedPreference));
             }
         }
 
@@ -411,6 +424,24 @@ namespace SmallArena.Tests.PlayMode
         private static IEnumerator Frames(int count)
         {
             while (count-- > 0) yield return null;
+        }
+
+        private static void ExhaustTutorialStamina(PlayerController player)
+        {
+            // The lessons gate sprint input. Seed an exhausted budget to exercise the teleport reset.
+            var field = typeof(PlayerController).GetField("stamina", BindingFlags.Instance | BindingFlags.NonPublic);
+            var stamina = (SprintStamina)field.GetValue(player);
+            stamina.Step(true, 1, 0, 5);
+            Assert.That(player.Stamina, Is.Zero);
+            Assert.That(player.IsExhausted, Is.True);
+        }
+
+        private static void AssertTutorialStaminaRefilled(PlayerController player, Transform row)
+        {
+            Assert.That(player.Stamina, Is.EqualTo(SprintStamina.Maximum));
+            Assert.That(player.IsExhausted, Is.False);
+            Assert.That(row.gameObject.activeInHierarchy, Is.True);
+            Assert.That(row.Find("Value").GetComponent<TMP_Text>().text, Is.EqualTo("100/100"));
         }
 
         private static void PlaceTrainingPlayer(TutorialArena arena, Vector3 position)

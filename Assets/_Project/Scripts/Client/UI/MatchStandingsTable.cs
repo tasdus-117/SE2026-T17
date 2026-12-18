@@ -28,7 +28,7 @@ namespace SmallArena.Client.UI
         public static string PlayerName(IMatchHudState state, int slot)
         {
             if (state.IsOfflineMatch)
-                return slot == 0 ? ClientAccountRuntime.Instance?.Store.Current?.DisplayName ?? "Guest" : state.DisplayNameFor(slot);
+                return slot == 0 ? ClientAccountRuntime.Instance?.Store.Current?.DisplayName ?? "Player" : state.DisplayNameFor(slot);
             var manager = NetworkManager.singleton as ArenaNetworkManager;
             if (manager != null && manager.CurrentRoom.Members != null)
                 foreach (var member in manager.CurrentRoom.Members)

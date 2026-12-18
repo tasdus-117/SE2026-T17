@@ -6,7 +6,6 @@ param(
     [string]$RoomCode = 'LACAL2',
     [string]$RoomName = 'Local Test Arena',
     [ValidateSet(4)][int]$MaxPlayers = 4,
-    [switch]$AllowGuest,
     [switch]$ResetDb,
     [string]$DatabasePath = ''
 )
@@ -134,7 +133,6 @@ $environment = @{
     ROOM_DIRECTORY_ADDR = '127.0.0.1:' + $DirectoryPort
     ROOM_DIRECTORY_AUTH_TOKEN = $token
     AUTH_DB_PATH = $database
-    SMALLARENA_ALLOW_GUEST = 'false'
 }
 $previousEnvironment = @{}
 $directoryProcess = $serverProcess = $null
@@ -158,14 +156,13 @@ try {
     $arguments = @('-batchmode', '-nographics', '--dedicated-server', '--port', [string]$GamePort,
         '--public-host', '127.0.0.1', '--room-code', $RoomCode, '--room-name', $RoomName,
         '--max-players', [string]$MaxPlayers, '--directory-url', $directoryUrl, '-logFile', '-')
-    if ($AllowGuest) { $arguments += '--allow-guest' }
     $quoted = @($arguments | ForEach-Object { Quote-PowerShellLiteral $_ })
     # Only the worker reads the inherited secret; it is never embedded in the encoded command or a file.
     $command = '& ' + (Quote-PowerShellLiteral $ServerExe) + ' ' + ($quoted -join ' ') + ' --directory-token $env:ROOM_DIRECTORY_AUTH_TOKEN'
     $serverProcess = Start-StackConsole 'Small Arena - Dedicated Server' (Split-Path -Parent $ServerExe) $command
+    Write-Host "Auth DB: $database"
     Write-Host "Directory URL: $directoryUrl"
     Write-Host "Game Server Address: 127.0.0.1:$GamePort | Room Code: $RoomCode"
-    Write-Host "AllowGuest: $([bool]$AllowGuest) | Auth DB: $database"
     Write-Host "Directory console PID: $($directoryProcess.Id) | Server console PID: $($serverProcess.Id)"
     Write-Host 'Go is healthy; watch the Dedicated console for room registration. Start the client with --directory-url above.'
     Write-Host 'Stop: Ctrl+C in the Dedicated console first, then the Go console. If needed, force-stop only a printed console tree with taskkill /PID <PID> /T /F.'

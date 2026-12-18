@@ -16,6 +16,7 @@ namespace SmallArena.Server.Simulation
         private Health playerHealth;
         private Health dummy;
         private CharacterController body;
+        private IOfflineMovement movement;
         private WeaponPickup template;
         private GameObject objects;
         private Collider floor;
@@ -34,6 +35,7 @@ namespace SmallArena.Server.Simulation
             combat = player.GetComponent<CombatController>();
             playerHealth = player.GetComponent<Health>();
             body = player.GetComponent<CharacterController>();
+            movement = player.GetComponent<IOfflineMovement>();
             dummy = target.GetComponent<Health>();
             dummy.DamageAuthority = RejectPracticeDamage;
             template = pickup;
@@ -100,6 +102,7 @@ namespace SmallArena.Server.Simulation
         private void Teleport()
         {
             body.enabled = false;
+            movement?.ResetMotionForTeleport();
             Player.SetPositionAndRotation(Spawn, Quaternion.identity);
             body.enabled = true;
             playerHealth.ResetForStage();

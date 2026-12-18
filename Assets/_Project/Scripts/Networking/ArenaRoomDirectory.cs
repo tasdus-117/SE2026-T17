@@ -48,6 +48,7 @@ namespace SmallArena.Networking
         }
         public void StartHostedRoom(string roomName = null, bool isPublic = true)
         {
+            if (!CanEnterRoom()) return;
             if (DirectoryMode == RoomSessionMode.Online) { AllocateOnlineRoom(roomName, isPublic); return; }
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
             var name = string.IsNullOrWhiteSpace(roomName)
@@ -182,7 +183,7 @@ namespace SmallArena.Networking
         {
             if (!connection.isAuthenticated || rejectedConnections.Contains(connection) || !pendingRoomAdmissions.Contains(connection)) return;
             if (request.Version != LobbyAdmissionRequest.CurrentVersion
-                || !AllowGuest && (string.IsNullOrEmpty(request.RoomCode) || string.IsNullOrEmpty(request.RoomInstanceId)
+                || RequiresTicket && (string.IsNullOrEmpty(request.RoomCode) || string.IsNullOrEmpty(request.RoomInstanceId)
                     || string.IsNullOrEmpty(request.AdmissionTicket) || request.AllocationGeneration == 0)
                 || ((!string.IsNullOrEmpty(request.RoomCode) || !string.IsNullOrEmpty(request.RoomInstanceId))
                     && (request.RoomCode != CurrentRoomCode || request.RoomInstanceId != RoomInstanceId)))

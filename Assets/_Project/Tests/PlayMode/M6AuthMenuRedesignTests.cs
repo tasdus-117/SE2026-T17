@@ -36,6 +36,40 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AccountOnlyPanel_UsesResponsiveKeyboardForm()
+        {
+            yield return SceneManager.LoadSceneAsync("AuthMenu");
+            yield return null;
+            if (!ClientAccountRuntime.CanCreateAccountView)
+            {
+                Assert.That(Object.FindAnyObjectByType<ClientAccountView>(), Is.Null);
+                yield break;
+            }
+            var view = Object.FindAnyObjectByType<ClientAccountView>();
+            var root = view.GetComponent<UIDocument>().rootVisualElement;
+            Assert.That(root.Q("AuthGuest"), Is.Null);
+            foreach (var size in new[] { new Vector2Int(1920,1080), new Vector2Int(1600,900), new Vector2Int(1280,720),
+                new Vector2Int(1440,1080), new Vector2Int(2560,1080), new Vector2Int(1366,768), new Vector2Int(2560,1440), new Vector2Int(3440,1440) })
+            using (var scope = new GameViewResolutionScope(size.x,size.y))
+            {
+                yield return GameViewResolutionScope.Ready(size.x,size.y);
+                foreach (var register in new[] { false,true })
+                {
+                    view.SelectMode(register);
+                    yield return null;
+                    var submit = root.Q<ToolkitButton>("AuthSubmit");
+                    Assert.That(submit.worldBound.yMax,Is.LessThanOrEqualTo(root.Q<ScrollView>("AuthPanel").contentViewport.worldBound.yMax + 2));
+                    Assert.That(root.Q<TextField>("AuthPassword").worldBound.yMax, Is.LessThan(submit.worldBound.yMin));
+                    if (size.x != 1366 && size.x != 3440)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        scope.Capture(System.IO.Path.GetFullPath($"TestResults/UI09/screenshots/auth_{register}_{size.x}x{size.y}.png"));
+                    }
+                }
+            }
+        }
+
+        [UnityTest]
         public IEnumerator AuthMenu_ContainsRequiredAuthenticationControls()
         {
             yield return SceneManager.LoadSceneAsync("AuthMenu", LoadSceneMode.Single);
@@ -46,6 +80,14 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(keyArt, Is.Not.Null, "Approved AuthMenuKeyArt resource must exist.");
             Assert.That(keyArt.width, Is.EqualTo(1672));
             Assert.That(keyArt.height, Is.EqualTo(941));
+            var importer = (UnityEditor.TextureImporter)UnityEditor.AssetImporter.GetAtPath(UnityEditor.AssetDatabase.GetAssetPath(keyArt));
+            Assert.That(importer.sRGBTexture, Is.True);
+            Assert.That(importer.mipmapEnabled, Is.False);
+            Assert.That(importer.wrapMode, Is.EqualTo(TextureWrapMode.Clamp));
+            Assert.That(importer.filterMode, Is.EqualTo(FilterMode.Bilinear));
+            Assert.That(importer.maxTextureSize, Is.EqualTo(2048));
+            Assert.That(importer.npotScale, Is.EqualTo(UnityEditor.TextureImporterNPOTScale.None));
+            Assert.That(importer.textureCompression, Is.EqualTo(UnityEditor.TextureImporterCompression.CompressedHQ));
 
             if (!ClientAccountRuntime.CanCreateAccountView)
             {
@@ -73,7 +115,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(password, Is.Not.Null);
             Assert.That(password.isPasswordField, Is.True);
             Assert.That(submit.text, Is.EqualTo("Sign In"));
-            Assert.That(guest.text, Is.EqualTo("Continue as Guest"));
+            Assert.That(guest, Is.Null);
             Assert.That(submit.enabledSelf, Is.False);
 
             view.SelectMode(true);
@@ -201,11 +243,11 @@ namespace SmallArena.Tests.PlayMode
                 yield return null;
                 yield return null;
                 var panel = root.Q<ScrollView>("AuthPanel");
-                var guest = root.Q<ToolkitButton>("AuthGuest");
+                var primary = root.Q<ToolkitButton>("AuthSubmit");
                 Assert.That(panel.worldBound.width, Is.GreaterThanOrEqualTo(580f));
                 Assert.That(panel.worldBound.xMin, Is.GreaterThanOrEqualTo(root.worldBound.xMin - 1f));
                 Assert.That(panel.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax + 1f));
-                Assert.That(guest.worldBound.yMax, Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
+                Assert.That(primary.worldBound.yMax, Is.LessThanOrEqualTo(panel.contentViewport.worldBound.yMax + 2f));
             }
         }
     }

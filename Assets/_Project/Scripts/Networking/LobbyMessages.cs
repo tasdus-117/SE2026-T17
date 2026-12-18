@@ -31,8 +31,8 @@ namespace SmallArena.Networking
         public LobbyMember[] Members;
     }
 
-    // Optional Guest presentation message; existing v8 admission layouts remain unchanged.
-    public struct LobbyGuestNameRequest : NetworkMessage { public string DisplayName; }
+    // One challenge per pending LAN connection, binding both nonce and host UserId. Only the one-use proof returns through lobby admission.
+    public struct LanChallenge : NetworkMessage { public string Nonce; public string HostUserId; }
     public struct LobbyReadyRequest : NetworkMessage { public bool IsReady; }
     public struct LobbyAdmissionRequest : NetworkMessage
     {
@@ -63,23 +63,30 @@ namespace SmallArena.Networking
 
     public static class LobbyAdmissionSerialization
     {
-        public static void WriteGuestName(this NetworkWriter writer, LobbyGuestNameRequest value) => writer.WriteString(value.DisplayName);
-        public static LobbyGuestNameRequest ReadGuestName(this NetworkReader reader)
+        public static void WriteLanChallenge(this NetworkWriter writer, LanChallenge value)
+        { writer.WriteString(value.Nonce); writer.WriteString(value.HostUserId); }
+        public static LanChallenge ReadLanChallenge(this NetworkReader reader)
         {
             try
             {
-                if (reader.Remaining >= sizeof(ushort))
-                {
-                    var position = reader.Position;
-                    var size = reader.ReadUShort();
-                    if (size <= 97 && (size == 0 || reader.Remaining >= size - 1))
-                    { reader.Position = position; return new LobbyGuestNameRequest { DisplayName = reader.ReadString() }; }
-                }
+                if (TryReadBoundedString(reader, 97, out var nonce) && TryReadBoundedString(reader, 97, out var hostUserId))
+                    return new LanChallenge { Nonce = nonce, HostUserId = hostUserId };
             }
             catch (ArgumentException) { }
             // Never let malformed presentation bytes trigger Mirror's raw-buffer exception logger.
             reader.Position = reader.Capacity;
             return default;
+        }
+        private static bool TryReadBoundedString(NetworkReader reader, int maxSize, out string value)
+        {
+            value = null;
+            if (reader.Remaining < sizeof(ushort)) return false;
+            var position = reader.Position;
+            var size = reader.ReadUShort();
+            if (size > maxSize || (size > 0 && reader.Remaining < size - 1)) return false;
+            reader.Position = position;
+            value = reader.ReadString();
+            return true;
         }
         public static void WriteLobbyAdmission(this NetworkWriter writer, LobbyAdmissionRequest value)
         {

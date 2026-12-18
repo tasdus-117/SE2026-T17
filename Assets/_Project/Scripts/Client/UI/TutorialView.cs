@@ -268,14 +268,14 @@ namespace SmallArena.Client.UI
             var scaler = canvasObject.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0f;
+            scaler.matchWidthOrHeight = .5f; // Keep the same scale as the local HUD above.
 
             card = new GameObject("Tutorial card", typeof(RectTransform), typeof(Image));
             var rect = (RectTransform)card.transform;
             rect.SetParent(canvas.transform, false);
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 0);
-            rect.anchoredPosition = new Vector2(0, 34);
-            rect.sizeDelta = new Vector2(720, 98);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1);
+            rect.anchoredPosition = new Vector2(32, -196);
+            rect.sizeDelta = new Vector2(470, 104);
             var image = card.GetComponent<Image>();
             PartyUiTheme.StyleCard(image);
             image.raycastTarget = false;

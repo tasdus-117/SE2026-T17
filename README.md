@@ -154,15 +154,13 @@ Cần Go 1.23+ trên `PATH` và Windows player build cùng revision (`tools/Buil
 ```powershell
 .\tools\Start-LocalOnlineStack.bat
 .\tools\Start-LocalOnlineStack.ps1 -ServerExe '.\Builds\WindowsStandalone\SmallArena.exe' -DirectoryPort 18080 -GamePort 7777
-# Chỉ dành cho dev: cho phép Guest; ResetDb xóa toàn bộ local accounts/sessions.
-.\tools\Start-LocalOnlineStack.bat -AllowGuest -ResetDb
 ```
 
-Helper mở hai console, đợi Go `/healthz` tối đa khoảng 15s rồi launch Dedicated Server. Default: Directory `http://127.0.0.1:18080`, KCP `127.0.0.1:7777`, room `LACAL2` / `Local Test Arena`, 4 players, Guest **off**. `LOCAL1` không hợp lệ vì alphabet RoomCode loại `O`/`1`; dùng `-RoomCode ABC234` để đổi. `-RoomName` đổi tên phòng; `-MaxPlayers` hiện chỉ nhận `4`.
+Helper build Go trước, đợi `/healthz` tối đa 30s rồi launch Dedicated Server. Default: Directory `http://127.0.0.1:18080`, KCP `127.0.0.1:7777`, room `LACAL2` / `Local Test Arena`, 4 players. `LOCAL1` không hợp lệ vì alphabet RoomCode loại `O`/`1`; dùng `-RoomCode ABC234` để đổi. `-RoomName` đổi tên phòng; `-MaxPlayers` hiện chỉ nhận `4`.
 
-SQLite nằm tại `Temp/local-online-stack/auth.db` (gitignored), giữ dữ liệu giữa các lượt trừ khi dùng `-ResetDb`; dừng stack trước khi reset. Management token CSPRNG 32-byte mới mỗi lượt chỉ truyền qua môi trường/CLI, không hardcode, không lưu file hay in ra summary; môi trường shell gọi được khôi phục. Mặc định Guest off cũng ghi đè env Guest kế thừa.
+SQLite nằm tại `%LOCALAPPDATA%/SmallArena/local-online-stack/auth.db` (gitignored), giữ dữ liệu giữa các lượt trừ khi dùng `-ResetDb`; dừng stack trước khi reset. Management token CSPRNG 32-byte mới mỗi lượt chỉ truyền qua môi trường/CLI, không hardcode, không lưu file hay in ra summary; môi trường shell gọi được khôi phục.
 
-Client chạy riêng với `--directory-url http://127.0.0.1:18080`, vào AuthMenu đăng ký/đăng nhập rồi Multiplayer → Online. Đợi console Dedicated báo đăng ký room trước khi Create Room. Ctrl+C tại console Dedicated trước, rồi console Go; summary có PID console và lệnh force-stop theo từng process tree nếu cần. Đóng launcher không tự dừng hai service. Nếu cold Go download/compile vượt timeout, warm cache/build ra `Temp/` rồi chạy lại. Đây là loopback dev, không phải cấu hình triển khai WAN.
+Client chạy riêng với `--directory-url http://127.0.0.1:18080`, vào AuthMenu đăng ký/đăng nhập rồi Multiplayer → Online. Đợi console Dedicated báo đăng ký room trước khi Create Room. Ctrl+C tại console Dedicated trước, rồi console Go; summary có PID console và lệnh force-stop theo từng process tree nếu cần. Đóng launcher không tự dừng hai service. Đây là loopback dev, không phải cấu hình triển khai WAN.
 
 ### M5 local: Go + Dedicated + Client (ba terminal, thao tác thủ công)
 
@@ -215,7 +213,9 @@ Remove-Item Env:SMALLARENA_DEDICATED_SERVER -ErrorAction SilentlyContinue
 
 Client URL: **CLI `--directory-url` > env `SMALLARENA_DIRECTORY_URL` > `StreamingAssets/ClientDirectory.json` > Online unavailable**. JSON chỉ chứa public URL: `{"directoryUrl":"https://directory.example.com"}` (thay bằng URL triển khai thật); source file ở `Assets/StreamingAssets/ClientDirectory.json`, player file ở `SmallArena_Data/StreamingAssets/ClientDirectory.json`. Không đặt secret, user tokens hoặc owner proof vào file. HTTP chỉ được client validator chấp nhận trên loopback. Env có mặt với giá trị rỗng tắt fallback; hành vi gán env rỗng phụ thuộc PowerShell/OS, không dùng nó thay việc kiểm tra config.
 
-Trên baseline `9b41173`, AuthMenu Login/Register/Guest → MainMenu và authenticated Online allocate/join-ticket → Mirror admission đã có. Client giữ access/refresh tokens trong RAM, không dùng management token; Dedicated lấy verified UserID/DisplayName từ ticket consume. Guest chơi Offline/LAN; Direct production Dedicated mặc định `AllowGuest=false` vẫn cần ticket, chỉ dev server bật `--allow-guest` rõ ràng mới cho Guest. M5.4-E yêu cầu HTTPS non-loopback và trusted reverse proxy cho Go backend non-loopback; KCP gameplay chưa mã hóa nên public WAN vẫn bị chặn. End-to-end smoke **cùng build Protocol7** còn cần chạy theo checklist.
+M6-UI-09 yêu cầu đăng nhập trước cả Tutorial, Singleplayer, LAN, Direct Connect và Online. Cấu hình cùng dịch vụ Auth cho các máy LAN. Host và người vào phòng phải liên lạc được với dịch vụ khi vào. Client và Dedicated cần cùng gameplay protocol 12. Luồng Online giữ ticket và owner claim hiện hành. Đường dẫn HTTP ngoài loopback yêu cầu HTTPS, KCP vẫn chưa mã hóa.
+
+Settings đồng bộ theo User ID. Độ phân giải, fullscreen và VSync chỉ lưu tại máy. Khi đồng bộ lỗi, tiếp tục chơi và chọn Retry trong Settings. Xem [API, migration và xử lý xung đột](services/room-directory/README.md#m6-ui-09).
 
 ### Lộ trình M5 và trạng thái xác minh
 

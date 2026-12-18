@@ -11,6 +11,7 @@ Shader "SmallArena/Environment/CloudOcean"
         _ScrollA ("Layer A Scroll", Vector) = (0.008, 0.004, 3.2, 0)
         _ScrollB ("Layer B Scroll", Vector) = (-0.005, 0.007, 5.8, 0)
         _Opacity ("Opacity", Range(0, 1)) = 0.86
+        _Relief ("Rolling cloud relief", Float) = 0
     }
 
     SubShader
@@ -46,6 +47,7 @@ Shader "SmallArena/Environment/CloudOcean"
                 float4 _ScrollA;
                 float4 _ScrollB;
                 half _Opacity;
+                half _Relief;
             CBUFFER_END
 
             struct Attributes
@@ -87,6 +89,12 @@ Shader "SmallArena/Environment/CloudOcean"
                 half swell = saturate(sA.r * 0.58 + sB.r * 0.42);
                 half puff = saturate(sA.g * 0.55 + sB.g * 0.45);
                 half billow = saturate(swell * 0.54 + puff * 0.46);
+                if (_Relief > 0.5)
+                {
+                    half relief = saturate((input.posWS.y + 21.0) * 0.10);
+                    half field = sA.r * 0.42 + sA.b * 0.18 + sB.r * 0.22 + relief * 0.18;
+                    billow = smoothstep(0.29, 0.71, field) * 0.70 + 0.18 + (sB.g - 0.5) * 0.08;
+                }
 
                 // Soft painterly 3-tone shading with crisp puffy crests
                 half3 col = lerp(_TroughColor.rgb, _MidColor.rgb, smoothstep(0.16, 0.52, billow));
@@ -98,6 +106,7 @@ Shader "SmallArena/Environment/CloudOcean"
                 float sunRim = saturate(dot(radialDir, sunHoriz) * 0.5 + 0.5);
                 float crestMask = smoothstep(0.56, 0.90, billow);
                 col = lerp(col, _SunGlowColor.rgb, crestMask * sunRim * 0.34);
+                col *= 1.0 + _Relief * (0.18 + crestMask * 0.26);
 
                 // Smooth radial horizon fade driven by vertex color alpha
                 half alpha = saturate(input.color.a * lerp(0.76, 1.0, billow) * _Opacity);

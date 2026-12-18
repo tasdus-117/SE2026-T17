@@ -144,8 +144,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hubView.HostButton.interactable, Is.False, "Guest must not be allowed to create Online rooms.");
             hubView.LanButton.onClick.Invoke();
             yield return null;
-            Assert.That(port.DirectoryMode, Is.EqualTo(RoomSessionMode.Lan), "Guest must still be able to switch to LAN manually.");
-            Assert.That(hubView.HostButton.interactable, Is.True);
+            Assert.That(port.DirectoryMode, Is.EqualTo(RoomSessionMode.Lan), "Changing modes must not grant admission.");
+            Assert.That(hubView.HostButton.interactable || hubView.DirectConnect.Open.interactable, Is.False);
         }
 
         [UnityTest]
@@ -201,13 +201,13 @@ namespace SmallArena.Tests.PlayMode
             hubView.HostButton.onClick.Invoke();
             Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("alice's room"));
 
-            // Guest falls back cleanly to Guest's room.
+            // Switching accounts must discard the previous name.
             hubView.HostRoom.Cancel.onClick.Invoke();
-            runtime.Store.EnterGuestMode();
+            TestAccount.Login(runtime);
             hub.SelectLan();
             yield return null;
             hubView.HostButton.onClick.Invoke();
-            Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("Guest's room"));
+            Assert.That(hubView.HostRoom.RoomName.text, Is.EqualTo("Player's room"));
         }
 
         [UnityTest]

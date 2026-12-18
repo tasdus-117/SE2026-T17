@@ -58,7 +58,7 @@ namespace SmallArena.Client
         public ClientKeybindService(string preferencePrefix, InputActionAsset template = null)
         {
             if (string.IsNullOrEmpty(preferencePrefix)) throw new ArgumentException(nameof(preferencePrefix));
-            prefKey = preferencePrefix + "Keybinds";
+            prefKey = preferencePrefix == "SmallArena.UI." ? null : preferencePrefix + "Keybinds";
             workingAsset = template != null ? UnityEngine.Object.Instantiate(template) : BuildDefaultAsset();
             LoadSavedOverrides();
         }
@@ -120,7 +120,7 @@ namespace SmallArena.Client
             error = "";
             if (string.IsNullOrWhiteSpace(newPath)) { error = "Invalid key binding."; return false; }
             var normalized = NormalizePath(newPath);
-            if (ReservedPaths.Contains(normalized))
+            if (ReservedPaths.Contains(normalized) || !Supported.IsMatch(normalized))
             {
                 error = "That key is reserved for menu or display navigation.";
                 return false;
@@ -206,8 +206,7 @@ namespace SmallArena.Client
         {
             CancelRebind();
             workingAsset?.RemoveAllBindingOverrides();
-            PlayerPrefs.DeleteKey(prefKey);
-            PlayerPrefs.Save();
+            if (prefKey != null) { PlayerPrefs.DeleteKey(prefKey); PlayerPrefs.Save(); }
             Changed?.Invoke();
         }
 
@@ -244,14 +243,14 @@ namespace SmallArena.Client
 
         private void SaveOverrides()
         {
-            if (workingAsset == null) return;
+            if (prefKey == null || workingAsset == null) return;
             PlayerPrefs.SetString(prefKey, ExportJson());
             PlayerPrefs.Save();
         }
 
         private void LoadSavedOverrides()
         {
-            if (workingAsset == null || !PlayerPrefs.HasKey(prefKey)) return;
+            if (prefKey == null || workingAsset == null || !PlayerPrefs.HasKey(prefKey)) return;
             var json = PlayerPrefs.GetString(prefKey, "");
             if (string.IsNullOrWhiteSpace(json)) return;
             try
@@ -272,6 +271,33 @@ namespace SmallArena.Client
                 }
             }
             catch (Exception) { workingAsset.RemoveAllBindingOverrides(); }
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex Supported = new System.Text.RegularExpressions.Regex(
+            @"^(<mouse>/(left|middle|right|forward|back)button|<keyboard>/([a-z]|[0-9]|space|enter|backspace|backquote|quote|semicolon|comma|period|slash|backslash|leftbracket|rightbracket|minus|equals|(left|right)(shift|alt|ctrl|meta)|capslock|numlock|printscreen|scrolllock|pause|insert|home|end|pageup|pagedown|delete|(up|down|left|right)arrow|numpad([0-9]|enter|divide|multiply|plus|minus|period|equals)|f([1-9]|1[0-2])))$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        internal static bool ValidPaths(string[] paths)
+        {
+            if (paths == null || paths.Length != Entries.Length) return false;
+            var used = new HashSet<string>(ReservedPaths, StringComparer.OrdinalIgnoreCase) { "<Keyboard>/j", "<Keyboard>/rightShift" };
+            foreach (var path in paths)
+                if (string.IsNullOrEmpty(path) || path.Length > 40 || !Supported.IsMatch(path) || !used.Add(path)) return false;
+            return true;
+        }
+
+        internal void LoadProfile(string[] paths)
+        {
+            CancelRebind();
+            workingAsset.RemoveAllBindingOverrides();
+            for (int i = 0; i < Entries.Length; ++i)
+            {
+                var entry = Entries[i];
+                if (entry.DefaultPath == paths[i]) continue;
+                var action = FindAction(entry.ActionName);
+                action.ApplyBindingOverride(ResolveBindingIndex(action, entry), paths[i]);
+            }
+            Changed?.Invoke();
         }
 
         private static string NormalizePath(string path)

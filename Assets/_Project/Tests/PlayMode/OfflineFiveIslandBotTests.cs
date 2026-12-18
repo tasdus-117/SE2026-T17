@@ -22,7 +22,7 @@ using Object = UnityEngine.Object;
 namespace SmallArena.Tests.PlayMode
 {
     /// <summary>End-to-end parity tests for Offline vs Bot (1 Player + 3 AI Bots) across all 5 islands.</summary>
-    public sealed class OfflineFiveIslandBotTests : InputTestFixture
+    public sealed class OfflineFiveIslandBotTests : UiInputTestFixture
     {
         private Scene arena;
         private Keyboard keyboard;
@@ -75,6 +75,39 @@ namespace SmallArena.Tests.PlayMode
         {
             Time.captureDeltaTime = previousCaptureDeltaTime;
             base.TearDown();
+        }
+
+        [UnityTest]
+        public IEnumerator SprintBudget_ResetsOnRespawnAndNextIsland()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            coordinator.AdvanceClockForTesting(10.1);
+            yield return null;
+            var controller = player.GetComponent<SmallArena.Client.PlayerController>();
+            var bot = coordinator.Combatants[1].BotBrain;
+            Assert.That(controller.Stamina, Is.EqualTo(100));
+            for (var life = 0; life < 2; life++)
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.RightShift));
+                for (int i = 0; i < 8; i++) yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(controller.Stamina, Is.LessThan(100));
+                Assert.That(bot.Stamina, Is.EqualTo(100), "Frozen bots do not spend the local budget.");
+                if (life == 0)
+                {
+                    Assert.That(playerHealth.TakeDamage(10), Is.True);
+                    coordinator.AdvanceClockForTesting(4.1);
+                    Assert.That(playerHealth.IsDead, Is.False);
+                }
+                else
+                {
+                    coordinator.AdvanceClockForTesting(60);
+                    Assert.That(coordinator.StageIndex, Is.EqualTo(1));
+                    Assert.That(controller.IsSprinting, Is.False);
+                }
+                Assert.That(controller.Stamina, Is.EqualTo(100));
+            }
         }
 
         [UnityTest]

@@ -46,7 +46,7 @@ namespace SmallArena.Tests.PlayMode
                 browser.Rooms.Add(new RoomListingInfo(code, "Room " + i, "Host", 1));
             }
             var controller = UnityEngine.Object.FindAnyObjectByType<MultiplayerHubController>();
-            controller.Bind(browser); OpenPanel();
+            controller.Bind(browser); controller.OnlineAuthorized = () => true; OpenPanel();
             return controller.GetComponent<MultiplayerHubView>();
         }
         private static RectTransform[] Rows(ScrollRect scroll) => scroll.content.Cast<Transform>()

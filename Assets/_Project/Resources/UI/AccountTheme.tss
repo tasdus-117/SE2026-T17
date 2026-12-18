@@ -16,8 +16,6 @@
 .account-card Button.btn-primary { background-color: #2563EB; color: #FFFFFF; -unity-font-style: bold; opacity: 1; }
 .account-card Button.btn-primary:hover { background-color: #1D4ED8; }
 .account-card Button.btn-primary:active { background-color: #1E40AF; }
-.account-secondary { background-color: #1E293B; color: #F8FAFC; border-color: #64748B; }
-.account-secondary:hover { background-color: #334155; }
 .account-card Button:disabled { background-color: #334155; color: #CBD5E1; }
 .account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
 .account-card TextField { flex-direction: column; margin: 8px 0 0 0; }
@@ -40,7 +38,6 @@
 .account-helper { color: #CBD5E1; white-space: normal; font-size: 12px; margin-top: 6px; }
 .account-feedback { color: #FDE68A; white-space: normal; min-height: 28px; margin: 8px 0; font-size: 13px; }
 .account-feedback:focus { border-width: 1px; border-color: #93C5FD; }
-.account-divider { color: #CBD5E1; -unity-text-align: middle-center; margin: 2px 0; }
 .auth-showcase { flex-grow: 1; min-height: 0; padding: 32px 40px; background-color: #0C1824; overflow: hidden; }
 .showcase-grid { position: absolute; top: 32px; bottom: 32px; left: 32px; right: 32px; border-width: 1px; border-color: #243849; border-radius: 12px; }
 .showcase-line { position: absolute; left: 0; right: 0; height: 1px; background-color: #162B39; }
@@ -87,8 +84,6 @@
 .account-card Button.btn-primary:hover { background-color: #F5896B; }
 .account-card Button.btn-primary:active { background-color: #D15B3E; }
 .account-card Button.btn-primary:disabled { background-color: #334155; color: #CBD5E1; opacity: 0.45; }
-.account-secondary { background-color: var(--sa-bg-card); color: var(--sa-text); border-color: var(--sa-border); }
-.account-secondary:hover { background-color: var(--sa-bg-card-hover); }
 .account-tabs Button { background-color: var(--sa-bg-card); color: var(--sa-text-muted); }
 .account-tabs Button.selected { background-color: var(--sa-bg-card-hover); color: var(--sa-accent-coral); border-color: var(--sa-accent-coral); }
 .account-card .unity-text-field__input, .account-card .unity-base-text-field__input { border-radius: var(--sa-radius-input); background-color: var(--sa-bg-card); border-color: var(--sa-border); }
@@ -122,9 +117,6 @@
 .account-card Button.btn-primary:hover { background-color: #F48C71; }
 .account-card Button.btn-primary:active { background-color: #D65E3F; }
 .account-card Button.btn-primary:disabled { background-color: #253645; color: #91A3B3; opacity: .45; }
-.account-card Button.account-secondary { background-color: #20252B; color: #F1F4F7; }
-.account-card Button.account-secondary:hover { background-color: #2B3139; }
-.account-card Button.account-secondary:active { background-color: #171B20; }
 .account-card .account-tabs Button { background-color: #0B131C; color: #91A3B3; border-color: #344859; }
 .account-card .account-tabs Button.selected { background-color: #253645; color: #ED7657; border-color: #ED7657; }
 .account-card .unity-text-field__input, .account-card .unity-base-text-field__input { background-color: #0B131C; color: #F1F4F7; border-color: #344859; border-radius: 4px; --unity-cursor-color: #F1F4F7; --unity-selection-color: rgba(237, 118, 87, .3); }
@@ -220,14 +212,6 @@
 .auth-redesign .account-card Button.btn-primary:disabled {
     background-color: #E6D8BE; color: #8A99AC; border-color: #D5C5A7; border-bottom-width: 4px; border-bottom-color: #C7B596; opacity: 0.85;
 }
-.auth-redesign .account-card .account-divider { color: #7D8FA3; font-size: 15px; -unity-font-style: bold; margin: 6px 0; }
-.auth-redesign .account-card Button.account-secondary {
-    min-height: 54px; background-color: #80A967; color: #FFFDF8; -unity-font-style: bold; font-size: 19px;
-    border-color: #6B9453; border-bottom-width: 5px; border-bottom-color: #567A40;
-}
-.auth-redesign .account-card Button.account-secondary:hover { background-color: #8FB777; border-color: #77A25F; }
-.auth-redesign .account-card Button.account-secondary:active { background-color: #6E9656; border-bottom-width: 2px; }
-.auth-redesign .account-card Button.account-secondary:disabled { background-color: #C7D5BD; color: #F5F8F2; border-color: #B4C4A9; border-bottom-color: #A4B598; }
 .auth-redesign .account-panel .unity-scroller--vertical { background-color: rgba(210, 184, 146, 0.25); }
 .auth-redesign .account-panel .unity-scroller--vertical #unity-tracker { background-color: rgba(210, 184, 146, 0.25); }
 .auth-redesign .account-panel .unity-scroller--vertical #unity-dragger { background-color: rgba(37, 61, 96, 0.35); }

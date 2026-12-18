@@ -753,9 +753,34 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(simulation.IsSprinting, Is.False);
         }
 
+        [UnityTest]
+        public IEnumerator OwnerStamina_SurvivesRebindingAndRejectsStaleIntent()
+        {
+            yield return StartHost();
+            Assert.That(bridge.syncMode, Is.EqualTo(SyncMode.Owner));
+            Assert.That(bridge.syncInterval, Is.GreaterThanOrEqualTo(.1f));
+            for (int i = 0; i < Mathf.RoundToInt(5f / Time.fixedDeltaTime); i++)
+            {
+                ReceiveDirect(sequence++, i % 2 == 0 ? Vector2.right : Vector2.left, sprint: true);
+                StepAt(NetworkTime.localTime);
+            }
+            Assert.That(simulation.IsSprinting, Is.False);
+            Assert.That(bridge.Stamina, Is.Zero);
+            Assert.That(bridge.IsExhausted, Is.True);
+            simulation.ResetForBinding();
+            Assert.That(bridge.Stamina, Is.Zero);
+            Assert.That(bridge.IsExhausted, Is.True);
+            ReceiveDirect(sequence++, Vector2.right, sprint: true);
+            ReceiveDirect(sequence - 2, Vector2.left, sprint: true);
+            StepAt(NetworkTime.localTime);
+            Assert.That(simulation.AcceptedMove, Is.EqualTo(Vector2.right));
+            Assert.That(simulation.IsSprinting, Is.False);
+            Assert.That(bridge.IsSprinting, Is.False);
+        }
+
         [Test]
-        public void WireChanges_BumpReconnectProtocolVersionToEleven()
-            => Assert.That(ReconnectProtocol.Version, Is.EqualTo(11));
+        public void WireChanges_BumpReconnectProtocolForOwnerStamina()
+            => Assert.That(ReconnectProtocol.Version, Is.EqualTo(13));
 
         [UnityTest]
         public IEnumerator SprintIntent_NearZeroMoveInput_NeverActivatesSprintOrBoostsJumpHeight()

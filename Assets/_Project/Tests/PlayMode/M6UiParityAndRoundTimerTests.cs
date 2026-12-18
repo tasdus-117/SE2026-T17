@@ -28,6 +28,7 @@ namespace SmallArena.Tests.PlayMode
         [TearDown] public void Cleanup()
         { Object.DestroyImmediate(hud); MatchHudRegistry.UnregisterOffline(state); }
         [TestCase(60, "01:00", false)]
+        [TestCase(90, "01:30", false)]
         [TestCase(120, "02:00", false)]
         [TestCase(180, "03:00", false)]
         [TestCase(300, "05:00", false)]
@@ -45,9 +46,13 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(clock.transform.parent.GetComponents<Image>().Any(i => i.enabled), Is.False);
             Assert.That(clock.transform.parent.GetComponents<Outline>().Any(i => i.enabled), Is.False);
         }
-        [TestCase(0,180)] [TestCase(1,180)] [TestCase(2,180)] [TestCase(3,180)] [TestCase(4,300)]
-        public void SharedRoundDurations_AreThreeMinutesThenFive(int stage, double expected)
-        { Assert.That(MatchStageRules.ForStage(stage).DurationSeconds, Is.EqualTo(expected)); }
+        [TestCase(0,60)] [TestCase(1,60)] [TestCase(2,60)] [TestCase(3,60)] [TestCase(4,90)]
+        public void SharedRoundDurations_AreSixtySecondsThenNinety(int stage, double expected)
+        {
+            var definition = MatchStageRules.ForStage(stage);
+            Assert.That(definition.DurationSeconds, Is.EqualTo(expected));
+            if (stage == 4) Assert.That(definition.Subtitle, Does.Contain("90 giây"));
+        }
         [TestCase(60)] [TestCase(180)]
         public void Runtime_UsesOfficialDurationsAcrossAllFiveStages(double authoredDuration)
         {
@@ -57,9 +62,11 @@ namespace SmallArena.Tests.PlayMode
             var now = 0d;
             for (var i=0;i<5;i++)
             {
-                Assert.That(runtime.StageIndex, Is.EqualTo(i)); Assert.That(runtime.CurrentStageDurationSeconds, Is.EqualTo(i==4?300:180));
+                Assert.That(runtime.StageIndex, Is.EqualTo(i));
+                Assert.That(runtime.CurrentStageDurationSeconds, Is.EqualTo(i == 4 ? 90 : 60));
                 now += runtime.CurrentStageDurationSeconds; runtime.Tick(now);
             }
+            Assert.That(now, Is.EqualTo(330));
             Assert.That(runtime.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
         }
         [UnityTest] public IEnumerator ScoreboardAndResult_RenderSameOfflineStandingsAndActions()
@@ -68,7 +75,7 @@ namespace SmallArena.Tests.PlayMode
             board.Render(state);
             var card = board.transform.Find("StandingsCard");
             Assert.That(card.GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmCream));
-            Assert.That(card.Find("StandingRow0/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Guest"));
+            Assert.That(card.Find("StandingRow0/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Player"));
             Assert.That(card.Find("StandingRow0/Cell2").GetComponent<TMP_Text>().text, Is.EqualTo("3"));
             Assert.That(card.Find("StandingRow1/Cell1").GetComponent<TMP_Text>().text, Is.EqualTo("Bot 1"));
             Assert.That(card.Find("StandingRow0").GetComponent<Image>().color, Is.EqualTo(PartyUiTheme.WarmNeutral));
@@ -99,7 +106,7 @@ namespace SmallArena.Tests.PlayMode
             state.Entries.Add(new MatchKillFeedEntry{AttackerId="one",VictimId="two",AttackerSlot=0,VictimSlot=1,ServerTime=0});
             yield return new WaitForSecondsRealtime(.12f);
             var feed=hud.GetComponent<KillFeedHudView>();
-            Assert.That(feed.FeedText, Does.Contain("<color=#FACC15><b>Guest</b></color> eliminated <color=#FACC15><b>Bot 1</b></color>"));
+            Assert.That(feed.FeedText, Does.Contain("<color=#FACC15><b>Player</b></color> eliminated <color=#FACC15><b>Bot 1</b></color>"));
             var container=hud.transform.Find("KillFeedRows");
             var containerImg=container.GetComponent<Image>();
             Assert.That(containerImg==null || containerImg.color.a==0f, Is.True);
@@ -110,7 +117,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(row.GetComponents<Outline>().Any(o => o.enabled), Is.False);
             var entry=row.Find("Entry").GetComponent<TMP_Text>();
             Assert.That(entry.text, Does.StartWith("KO |"));
-            Assert.That(entry.text, Does.Contain("<color=#FACC15><b>Guest</b></color>"));
+            Assert.That(entry.text, Does.Contain("<color=#FACC15><b>Player</b></color>"));
             Assert.That(entry.GetComponent<Shadow>(), Is.Not.Null);
             Assert.That(KillFeedHudView.HighlightName("</noparse><color=red>bad"), Does.Not.Contain("</noparse><color=red>"));
         }
@@ -160,7 +167,7 @@ namespace SmallArena.Tests.PlayMode
             var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab");
             var controller=prefab.GetComponentsInChildren<MonoBehaviour>(true).Single(c=>c!=null && c.GetType().Name=="ServerMatchLifecycleController");
             var serialized=new SerializedObject(controller);
-            Assert.That(serialized.FindProperty("matchDurationSeconds").doubleValue,Is.EqualTo(180));
+            Assert.That(serialized.FindProperty("matchDurationSeconds").doubleValue,Is.EqualTo(60));
             Assert.That(serialized.FindProperty("stageCount").intValue,Is.EqualTo(5));
         }
         private sealed class HealthSample:IHealthSource
@@ -182,7 +189,7 @@ namespace SmallArena.Tests.PlayMode
             public List<MatchKillFeedEntry> Entries{get;}=new List<MatchKillFeedEntry>(); public IReadOnlyList<MatchKillFeedEntry> Feed=>Entries;
             public double FeedClockNow=>1; public bool IsOfflineMatch=>true; public bool IsLocalBound=>true; public string LocalParticipantId=>"one";
             public ParticipantLifeState LocalLifeState=>ParticipantLifeState.Alive; public double LocalRespawnRemainingSeconds=>0;
-            public string DisplayNameFor(int slot)=>slot==0?"Guest":"Bot "+slot;
+            public string DisplayNameFor(int slot)=>slot==0?"Player":"Bot "+slot;
             public void RequestReplay(){Replayed=true;}
         }
     }

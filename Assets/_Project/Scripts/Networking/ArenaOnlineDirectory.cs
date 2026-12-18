@@ -113,6 +113,7 @@ namespace SmallArena.Networking
         }
         private void JoinResolvedRoom(RoomResolvedEndpoint endpoint)
         {
+            if (!CanEnterRoom()) return;
             if (!(transport is PortTransport port)) throw new InvalidOperationException("Port-based transport required.");
             ConfigureRoom(); expectedDirectoryRoom = endpoint.RoomInstanceId; expectedDirectoryCode = endpoint.RoomCode;
             expectedJoinEndpoint = endpoint; lobbyAdmitted = false; ActiveSessionMode = DirectoryMode;

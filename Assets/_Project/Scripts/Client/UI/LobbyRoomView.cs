@@ -284,7 +284,7 @@ namespace SmallArena.Client.UI
                 {
                     slotNames[index].richText = false;
                     slotNames[index].text = occupied
-                        ? $"{index + 1}. {(!string.IsNullOrEmpty(member.DisplayName) ? member.DisplayName : "Guest")}{(isHost ? (isOnline ? " (Leader)" : " (Host)") : "")}{(isLocal ? " (You)" : "")}"
+                        ? $"{index + 1}. {(!string.IsNullOrEmpty(member.DisplayName) ? member.DisplayName : "Player")}{(isHost ? (isOnline ? " (Leader)" : " (Host)") : "")}{(isLocal ? " (You)" : "")}"
                         : $"{index + 1}. Empty slot";
                     slotNames[index].color = occupied ? PartyUiTheme.DeepOcean : PartyUiTheme.OceanMuted;
                 }

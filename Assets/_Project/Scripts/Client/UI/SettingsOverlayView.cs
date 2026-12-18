@@ -13,6 +13,7 @@ namespace SmallArena.Client.UI
         private ClientSettingsService settings;
         private ClientKeybindService keybinds;
         private VisualElement list;
+        private Button sync, resetScope;
         private Label infoTitle, infoDescription, keybindStatus;
         private DropdownField displayMode, resolutionChoice;
         private Toggle showFpsToggle, showPingToggle;
@@ -54,14 +55,19 @@ namespace SmallArena.Client.UI
             infoTitle = new Label(); infoTitle.AddToClassList("sa-info-title"); aside.Add(infoTitle);
             infoDescription = new Label(); infoDescription.AddToClassList("sa-info-text"); aside.Add(infoDescription);
             var footer = new VisualElement(); footer.AddToClassList("sa-sheet-footer"); sheet.Add(footer);
-            var reset = new Button(() =>
+            resetScope = new Button(() =>
             {
-                settings.ResetDefaults();
-                keybinds.ResetDefaults();
+                bool device = ActiveTab == "Video";
+                settings.ResetScope(device);
                 SelectTab(ActiveTab);
-                NotificationBannerView.Show(NotificationSeverity.Info, "Settings and keybinds reset to defaults.");
+                NotificationBannerView.Show(NotificationSeverity.Info, device ? "Display settings reset." : "Account settings and keybinds reset.");
             }) { text = "Reset Defaults", name = "SettingsReset" };
-            reset.AddToClassList("sa-btn-cancel"); footer.Add(reset);
+            resetScope.AddToClassList("sa-btn-cancel"); footer.Add(resetScope);
+            sync = new Button(settings.Retry) { name = "SettingsSync" };
+            sync.AddToClassList("sa-btn-secondary"); footer.Add(sync);
+            settings.SyncChanged += RefreshSync;
+            settings.ProfileLoaded += ReloadProfile;
+            RefreshSync();
             var close = new Button(Close) { text = "Close  /  Esc", name = "SettingsClose" }; close.AddToClassList("sa-btn-primary"); footer.Add(close);
             menu = GetComponent<CanvasGroup>(); if (menu == null) menu = gameObject.AddComponent<CanvasGroup>();
             previousInteractable = menu.interactable; previousBlocksRaycasts = menu.blocksRaycasts;
@@ -100,10 +106,11 @@ namespace SmallArena.Client.UI
             foreach (var button in Root.Query<Button>().ToList())
                 if (button.name.StartsWith("SettingsTab_", System.StringComparison.Ordinal))
                     button.EnableInClassList("sa-card--selected", button.name == "SettingsTab_" + tab);
+            resetScope.text = tab == "Video" ? "Reset Device" : "Reset Account";
             Describe(tab == "Keybind" ? "KEYBIND" : tab,
                 tab == "Keybind"
                     ? "Select EDIT on any action and press a keyboard key or mouse button. Press Esc to cancel rebinding. Escape, Tab, and F11 are reserved."
-                    : "Changes apply immediately and are saved on this device. Reset Defaults restores presentation preferences and keybinds.");
+                    : "Controls, audio and gameplay follow your account. Display mode, resolution and VSync stay on this device.");
             switch (tab)
             {
                 case "Gameplay":
@@ -124,8 +131,8 @@ namespace SmallArena.Client.UI
                     Choice("Display Mode", "Display", new[] { "Fullscreen", "Windowed" }, settings.Fullscreen ? "Fullscreen" : "Windowed", v => settings.SetDisplay(v == "Fullscreen", settings.Resolution), "Borderless fullscreen or a centered window. F11 remains available.");
                     Choice("Resolution", "Resolution", new[] { "1280x720", "1600x900", "1920x1080" }, settings.Resolution.x + "x" + settings.Resolution.y, v => settings.SetDisplay(settings.Fullscreen, v == "1920x1080" ? new Vector2Int(1920, 1080) : v == "1600x900" ? new Vector2Int(1600, 900) : new Vector2Int(1280, 720)), "Requested output resolution, clamped to the current display.");
                     Toggle("VSync", "VSync", settings.VSync, v => settings.SetToggle(ClientToggle.VSync, v), "Synchronize rendered frames to the display refresh rate.");
-                    showFpsToggle = Toggle("Display FPS", "ShowFps", settings.ShowFps, v => settings.SetToggle(ClientToggle.ShowFps, v), "Show smoothed frames per second in the upper-right HUD.");
-                    showPingToggle = Toggle("Display Ping", "ShowPing", settings.ShowPing, v => settings.SetToggle(ClientToggle.ShowPing, v), "Show network round-trip latency (ms) in multiplayer matches.");
+                    showFpsToggle = Toggle("Display FPS (account)", "ShowFps", settings.ShowFps, v => settings.SetToggle(ClientToggle.ShowFps, v), "Show smoothed frames per second in the upper-right HUD.");
+                    showPingToggle = Toggle("Display Ping (account)", "ShowPing", settings.ShowPing, v => settings.SetToggle(ClientToggle.ShowPing, v), "Show network round-trip latency (ms) in multiplayer matches.");
                     break;
                 case "Audio":
                     Slider("Master Volume %", "Master", settings.MasterVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.MasterVolume, v / 100), "Overall listening volume, including both UI and sound effects.");
@@ -137,7 +144,7 @@ namespace SmallArena.Client.UI
 
         private void BuildKeybindRows()
         {
-            keybindStatus = new Label("") { name = "KeybindStatus" };
+            keybindStatus = new Label(settings.HasKeybindConflict ? settings.SyncDetail : "") { name = "KeybindStatus" };
             keybindStatus.AddToClassList("sa-keybind-status");
             list.Add(keybindStatus);
             foreach (var entry in ClientKeybindService.Entries)
@@ -260,6 +267,22 @@ namespace SmallArena.Client.UI
             if (name == "Display") displayMode = control; else if (name == "Resolution") resolutionChoice = control;
             control.RegisterValueChangedCallback(e => changed(e.newValue)); Row(title, control, description);
         }
+        private void ReloadProfile() => SelectTab(ActiveTab);
+        private void RefreshSync()
+        {
+            bool actionable = settings.SyncStatus == "Sync failed" || settings.SyncStatus == "Keybind conflict" || settings.SyncStatus == "Cache locked";
+            sync.text = settings.SyncStatus == "Sync failed" ? "Sync failed · Retry"
+                : settings.SyncStatus == "Keybind conflict" ? "Keybind conflict · Retry"
+                : settings.SyncStatus == "Cache locked" ? "Cache locked · Retry"
+                : settings.SyncStatus;
+            sync.SetEnabled(actionable);
+            if (!string.IsNullOrEmpty(settings.SyncDetail))
+            {
+                if (keybindStatus != null && settings.HasKeybindConflict) keybindStatus.text = settings.SyncDetail;
+                if (IsVisible && actionable) NotificationBannerView.Show(NotificationSeverity.Warning, settings.SyncDetail);
+            }
+        }
+
         private void RefreshDisplay()
         {
             displayMode?.SetValueWithoutNotify(settings.Fullscreen ? "Fullscreen" : "Windowed");
@@ -273,7 +296,7 @@ namespace SmallArena.Client.UI
             if (!IsVisible) return;
             keybinds?.CancelRebind();
             listeningId = null;
-            IsVisible = false; settings.Changed -= RefreshDisplay; settings.Flush();
+            IsVisible = false; settings.SyncChanged -= RefreshSync; settings.ProfileLoaded -= ReloadProfile; settings.Changed -= RefreshDisplay; settings.Flush();
             if (menu != null) { menu.interactable = previousInteractable; menu.blocksRaycasts = previousBlocksRaycasts; }
             if (UnityEngine.EventSystems.EventSystem.current != null)
             {

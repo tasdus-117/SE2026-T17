@@ -19,30 +19,66 @@ namespace SmallArena.Tests.PlayMode
     public sealed class NetworkLobbyStartAndPostMatchReturnTests : LobbyTestFixture
     {
         [UnityTest]
+        public IEnumerator LanProof_RequiresVerifiedIdentityAndRejectsForgedTicket()
+        {
+            OpenLanPanel();
+            manager.FixtureAdmission = null;
+            string expected = null, seenHost = null;
+            var hostId = TestAccount.Identity(0).UserId;
+            var proof = new string('t', 43);
+            manager.ClientUserId = () => hostId;
+            manager.IssueLanProof = (challenge, hostUserId) => { expected = challenge; seenHost = hostUserId; return System.Threading.Tasks.Task.FromResult(proof); };
+            var held = new System.Threading.Tasks.TaskCompletionSource<SmallArena.Domain.VerifiedPlayerIdentity?>();
+            manager.ConsumeLanProof = (challenge, ticket) =>
+            {
+                if (ticket == new string('d', 43)) return held.Task;
+                return System.Threading.Tasks.Task.FromResult<SmallArena.Domain.VerifiedPlayerIdentity?>(
+                    challenge == expected && seenHost == hostId && ticket == proof ? TestAccount.Identity(0) : (SmallArena.Domain.VerifiedPlayerIdentity?)null);
+            };
+            manager.StartHostedRoom();
+            yield return Until(() => server.Room.Count == 1);
+            Assert.That(expected, Has.Length.EqualTo(32));
+            Assert.That(seenHost, Is.EqualTo(hostId));
+            Assert.That(server.Room.Members.Single().UserId, Is.EqualTo(hostId));
+            transport.ConnectResumeVirtual(2); transport.Pump();
+            transport.SendFromVirtual(2, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, AdmissionTicket = proof });
+            yield return Until(() => transport.RejectionTo(2) != null);
+            Assert.That(server.Room.Count, Is.EqualTo(1));
+            // Disconnect before async verify completes must not admit the peer.
+            transport.ConnectResumeVirtual(3); transport.Pump();
+            transport.SendFromVirtual(3, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, AdmissionTicket = new string('d', 43) });
+            transport.DisconnectVirtual(3); transport.Pump();
+            held.SetResult(TestAccount.Identity(3));
+            yield return null;
+            Assert.That(server.Room.Count, Is.EqualTo(1));
+        }
+
+        [UnityTest]
         public IEnumerator LanHostAndJoiner_ReplicateConfiguredDisplayNamesWithoutAccountIdentity()
         {
-            OpenLanPanel(); manager.ClientDisplayName = () => "LAN Hero";
+            OpenLanPanel(); manager.ClientDisplayName = () => "Unverified";
+            manager.FixtureAdmission = id => new SmallArena.Domain.VerifiedPlayerIdentity(id.ToString().PadLeft(43,'u'),
+                "player", id == 0 ? "LAN Hero" : "LAN Friend", new string('s',43));
             view.HostButton.onClick.Invoke();
             Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             Assert.That(view.SlotName(0), Does.Contain("LAN Hero (Host)").And.Not.Contain("Player 1"));
             transport.ConnectResumeVirtual(2); transport.Pump();
-            transport.SendFromVirtual(2, new LobbyGuestNameRequest { DisplayName = "  LAN Friend  " });
             transport.SendFromVirtual(2, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion });
             yield return Until(() => manager.CurrentRoom.Members?.Length == 2);
             Assert.That(view.SlotName(1), Does.Contain("LAN Friend"));
-            Assert.That(manager.CurrentRoom.Members.All(m => string.IsNullOrEmpty(m.UserId)), Is.True);
+            Assert.That(manager.CurrentRoom.Members.All(m => !string.IsNullOrEmpty(m.UserId)), Is.True);
             transport.ConnectResumeVirtual(3); transport.Pump();
-            transport.SendFromVirtual(3, new LobbyGuestNameRequest { DisplayName = "bad\nname" });
             transport.SendFromVirtual(3, new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion });
             yield return Until(() => manager.CurrentRoom.Members?.Length == 3);
-            Assert.That(view.SlotName(2), Does.Contain("Guest"));
+            Assert.That(view.SlotName(2), Does.Contain("LAN Friend").And.Not.Contain("Unverified"));
         }
         [UnityTest]
         public IEnumerator LanNativeClient_TransmitsConfiguredDisplayNameBeforeAdmission()
         {
             manager.onlineScene = ""; manager.autoCreatePlayer = false;
-            manager.ClientDisplayName = () => "LAN Joiner";
+            manager.FixtureAdmission = id => new SmallArena.Domain.VerifiedPlayerIdentity(new string('u',43),
+                "player", "LAN Joiner", new string('s',43));
             manager.StartServer(); manager.StartClient();
             yield return Until(() => manager.CurrentRoom.Members?.Length == 1);
             Assert.That(view.SlotName(0), Does.Contain("LAN Joiner"));

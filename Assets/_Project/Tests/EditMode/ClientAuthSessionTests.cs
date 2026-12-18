@@ -44,17 +44,17 @@ namespace SmallArena.Tests.EditMode
         public void Store_IsRamOnlyAndClearsTokenReferencesAndEpoch()
         {
             var store = new ClientAuthSessionStore(); var session = Session();
-            Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+            Assert.That(store.IsAuthenticated, Is.False);
             Assert.That(store.Current, Is.Null);
             store.SetAuthenticatedSession(session); var epoch = store.Generation;
-            Assert.That(store.IsAuthenticated && !store.IsGuestMode, Is.True);
+            Assert.That(store.IsAuthenticated, Is.True);
             Assert.That(store.NeedsProactiveRefresh(Now.AddSeconds(841), TimeSpan.FromSeconds(60)), Is.True);
             Assert.That(store.NeedsProactiveRefresh(Now.AddSeconds(839), TimeSpan.FromSeconds(60)), Is.False);
-            store.EnterGuestMode();
+            store.Clear();
             Assert.That(store.Current, Is.Null); Assert.That(session.AccessToken, Is.Null); Assert.That(session.RefreshToken, Is.Null);
-            Assert.That(store.IsGuestMode && !store.IsAuthenticated && store.Generation > epoch, Is.True);
+            Assert.That(!store.IsAuthenticated && store.Generation > epoch, Is.True);
             store.SetAuthenticatedSession(Session()); session = store.Current; store.Clear();
-            Assert.That(session.AccessToken, Is.Null); Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+            Assert.That(session.AccessToken, Is.Null); Assert.That(store.IsAuthenticated, Is.False);
             store.SetAuthenticatedSession(Session()); var fresh = store.Current;
             Assert.That(store.CurrentAtGeneration(epoch), Is.Null);
             Assert.That(store.TryClear(epoch), Is.False); Assert.That(store.Current, Is.SameAs(fresh));
@@ -72,7 +72,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(http.Requests[0].Path, Is.EqualTo("/v1/auth/login"));
             http.Reply(0, 401, new AuthErrorDto { error = "invalid_credentials" });
             try { await login; Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
-            Assert.That(store.IsAuthenticated || store.IsGuestMode, Is.False);
+            Assert.That(store.IsAuthenticated, Is.False);
             Assert.That(((AuthCredentialsDto)http.Requests[0].Body).password, Is.Null);
         }
         [Test]
@@ -191,9 +191,9 @@ namespace SmallArena.Tests.EditMode
             var store = new ClientAuthSessionStore(); var http = new Http(); var auth = new AuthSessionCoordinator(store, http, () => Now);
             try { await new AuthenticatedRoomRequests(auth, http).AllocateRoomAsync(); Assert.Fail(); } catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
             Assert.That(http.Requests, Is.Empty);
-            var login = auth.LoginAsync("player", new string('x', 15)); store.EnterGuestMode(); http.Reply(0, 200, Tokens());
+            var login = auth.LoginAsync("player", new string('x', 15)); store.Clear(); http.Reply(0, 200, Tokens());
             try { await login; Assert.Fail(); } catch (OperationCanceledException) { }
-            Assert.That(store.IsGuestMode && !store.IsAuthenticated, Is.True);
+            Assert.That(!store.IsAuthenticated, Is.True);
             Assert.That(((AuthCredentialsDto)http.Requests[0].Body).password, Is.Null);
         }
         [Test]
