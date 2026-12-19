@@ -11,6 +11,9 @@ var initialSchema string
 //go:embed migrations/002_settings.sql
 var settingsSchema string
 
+//go:embed migrations/003_first_run_tutorial.sql
+var tutorialSchema string
+
 func (s *Store) migrate(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -20,26 +23,19 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
 		return err
 	}
-	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, 1).Scan(&count); err != nil {
-		return err
-	}
-	if count == 0 {
-		if _, err = tx.ExecContext(ctx, initialSchema); err != nil {
+	for i, schema := range []string{initialSchema, settingsSchema, tutorialSchema} {
+		version := i + 1
+		var applied bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?)`, version).Scan(&applied); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (?, unixepoch())`, 1); err != nil {
+		if applied {
+			continue
+		}
+		if _, err = tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
-	}
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version=2`).Scan(&count); err != nil {
-		return err
-	}
-	if count == 0 {
-		if _, err = tx.ExecContext(ctx, settingsSchema); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (2,unixepoch())`); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (?, unixepoch())`, version); err != nil {
 			return err
 		}
 	}

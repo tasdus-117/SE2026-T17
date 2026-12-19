@@ -129,7 +129,7 @@ func TestStorePragmasMigrationsAndPersistence(t *testing.T) {
 	}
 	defer s.Close()
 	var count int
-	if err = s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil || count != 2 {
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}
 	svc, err = NewService(s, c)

@@ -76,6 +76,54 @@ namespace SmallArena.Tests.EditMode
             Assert.That(((AuthCredentialsDto)http.Requests[0].Body).password, Is.Null);
         }
         [Test]
+        public async Task FirstRunTutorial_UsesAccountStatusAcrossLoginRefreshAndSwitch()
+        {
+            var store = new ClientAuthSessionStore();
+            var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now);
+            var login = auth.LoginAsync("player", "test passphrase");
+            var payload = Tokens(); payload.tutorialStatus = "pending";
+            http.Reply(0, 200, payload);
+            var generation = await login;
+            Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Pending));
+
+            var save = auth.CompleteFirstRunTutorialAsync(generation);
+            Assert.That(http.Requests[1].Method, Is.EqualTo("PUT"));
+            Assert.That(http.Requests[1].Path, Is.EqualTo("/me/tutorial-completion"));
+            Assert.That(http.Requests[1].Body, Is.Null);
+            Assert.That(http.Requests[1].Headers["Authorization"], Is.EqualTo("Bearer " + new string('b', 43)));
+            http.Reply(1, 503);
+            try { await save; Assert.Fail("Write failure must remain retryable."); }
+            catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(503)); }
+            Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Pending));
+            save = auth.CompleteFirstRunTutorialAsync(generation);
+            var refresh = auth.RefreshAsync();
+            http.Reply(2, 204);
+            await save;
+            Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Completed));
+
+            payload = Tokens(); payload.tutorialStatus = "pending"; // Snapshot issued before the completion acknowledgment.
+            http.Reply(3, 200, payload);
+            await refresh;
+            Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Completed));
+
+            var stale = auth.LoginAsync("player", "test passphrase");
+            var second = auth.LoginAsync("other", "another test passphrase");
+            payload = Tokens();
+            payload.user.id = new string('v', 43); payload.user.username = "other";
+            http.Reply(5, 200, payload); // A directory without the extension supplies no status.
+            Assert.That(store.CurrentAtGeneration(await second).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Unknown));
+            payload = Tokens(); payload.tutorialStatus = "pending";
+            http.Reply(4, 200, payload);
+            try { await stale; Assert.Fail("The earlier login must remain stale."); }
+            catch (OperationCanceledException) { }
+            try { await auth.CompleteFirstRunTutorialAsync(generation); Assert.Fail("The previous account may not complete Tutorial."); }
+            catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
+            Assert.That(store.Current.Username, Is.EqualTo("other"));
+            Assert.That(http.Requests.Count, Is.EqualTo(6));
+        }
+
+        [Test]
         public void InputValidation_RejectsInvalidNamesAndCountsEmojiAsOneCharacter()
         {
             Assert.That(AuthInputValidator.Validate("ab", "Player", new string('x', 15), true), Is.Not.Empty);

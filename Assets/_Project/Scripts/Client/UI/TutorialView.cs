@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using System.Net.Http;
 using SmallArena.Domain;
 using SmallArena.Input;
 using SmallArena.Client.Presentation;
@@ -36,8 +38,19 @@ namespace SmallArena.Client.UI
         private float previousScale;
         private bool paused;
         private string instruction;
+        private ClientAccountRuntime firstRunAccount;
+        private long accountGeneration;
+        private bool savingCompletion;
+        private double retrySaveAt = double.PositiveInfinity;
+        private string completionMessage;
         private bool Playing => step >= Step.Look && step <= Step.Hit;
         private bool Accepting => Playing && !paused && (startingClock || Time.realtimeSinceStartupAsDouble < deadline);
+
+        internal void TrackFirstRun(ClientAccountRuntime account, long generation)
+        {
+            firstRunAccount = account;
+            accountGeneration = generation;
+        }
 
         private void Awake()
         {
@@ -94,6 +107,7 @@ namespace SmallArena.Client.UI
 
         private void Update()
         {
+            if (Time.realtimeSinceStartupAsDouble >= retrySaveAt) SaveCompletion();
             if (paused) return;
             if (step == Step.Transition)
             {
@@ -162,6 +176,55 @@ namespace SmallArena.Client.UI
             exitLabel.text = result == Step.Timeout ? "Leave Tutorial" : "Return to Main Menu";
             choices.SetActive(true);
             SceneNavigation.ShowMenuCursor();
+            if (result == Step.Complete && firstRunAccount != null) SaveCompletion();
+        }
+
+        private async void SaveCompletion()
+        {
+            if (savingCompletion) return;
+            retrySaveAt = double.PositiveInfinity;
+            var account = firstRunAccount;
+            if (account == null || !account.OnlineAuthorized || account.Auth == null
+                || account.Store.CurrentAtGeneration(accountGeneration) == null)
+            {
+                SetCompletionMessage("Could not save progress. Sign in again to retry the Tutorial.");
+                return;
+            }
+
+            savingCompletion = true;
+            SetCompletionMessage("Tutorial Complete\nSaving progress...");
+            try
+            {
+                await account.Auth.CompleteFirstRunTutorialAsync(accountGeneration);
+                if (this == null) return;
+                firstRunAccount = null;
+                SetCompletionMessage("Tutorial Complete\nProgress saved.");
+            }
+            catch (Exception failure) when (failure is ClientServiceException || failure is HttpRequestException
+                || failure is OperationCanceledException || failure is ObjectDisposedException)
+            {
+                var current = account != null && account.Store.CurrentAtGeneration(accountGeneration) != null;
+                if (this == null)
+                {
+                    if (current) NotificationBannerView.Show(NotificationSeverity.Warning,
+                        "Could not save Tutorial progress. Sign in again to retry the Tutorial.");
+                    return;
+                }
+                var status = (failure as ClientServiceException)?.Status;
+                if (current && (status == null || status == 429 || status >= 500))
+                {
+                    retrySaveAt = Time.realtimeSinceStartupAsDouble + Math.Max(5, (failure as ClientServiceException)?.RetryAfterSeconds ?? 0);
+                    SetCompletionMessage("Could not save progress. Retrying while you stay here.");
+                }
+                else SetCompletionMessage("Could not save progress. Sign in again to retry the Tutorial.");
+            }
+            finally { savingCompletion = false; }
+        }
+
+        private void SetCompletionMessage(string value)
+        {
+            completionMessage = value;
+            if (step == Step.Complete) Refresh();
         }
 
         private void Retry()
@@ -228,7 +291,7 @@ namespace SmallArena.Client.UI
                 Step.Hit when weapon == WeaponKind.Slipper => $"Aim at the target. Hold {Key("charge")} for a second, then release.",
                 Step.Hit => $"Aim at the target and press {Key("attack")} to " + (weapon == WeaponKind.FishGun ? "shoot." : "hit it."),
                 Step.Timeout => "Time is up",
-                Step.Complete => "Tutorial Complete",
+                Step.Complete => completionMessage ?? "Tutorial Complete",
                 Step.Transition => "Island complete",
                 _ => "Get ready"
             };

@@ -37,6 +37,7 @@ namespace SmallArena.Client.UI
             if (Thread.CurrentThread.ManagedThreadId != mainThread) throw new InvalidOperationException("Bind account visuals on the Unity main thread.");
             if (!ClientAccountRuntime.CanCreateAccountView) return;
             if (disposed) throw new ObjectDisposedException(nameof(ClientAccountView));
+            if (runtime != service) CancelVisualRequest();
             if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
             runtime = service ?? throw new ArgumentNullException(nameof(service));
             if (!isActiveAndEnabled) return;
@@ -162,34 +163,44 @@ namespace SmallArena.Client.UI
             if (runtime.Auth == null) { message.text = "Service not configured. Set --directory-url and restart."; return; }
             request?.Dispose(); request = new CancellationTokenSource(); var operation = request; var generation = viewGeneration;
             busy = true; RenderForm(); message.text = "Please wait...";
+            var account = runtime;
+            var auth = account.Auth;
+            var submittedUsername = username.value.Trim();
+            var previousSelection = account.Store.Generation;
+            long? selected = null;
+            var routed = false;
             var secret = password.value; password.SetValueWithoutNotify("");
             try
             {
                 if (register)
                 {
-                    await runtime.Auth.RegisterAsync(username.value.Trim(), secret, operation.Token);
-                    if (operation.IsCancellationRequested || !CanApply(generation)) return;
+                    await auth.RegisterAsync(submittedUsername, secret, operation.Token);
+                    if (operation.IsCancellationRequested || !CanApply(generation) || account.Store.Generation != previousSelection
+                        || account.Auth != auth || auth.IsEndingSession) return;
                     register = false; RenderForm();
-                    await runtime.Auth.LoginAsync(username.value.Trim(), secret, operation.Token);
-                    if (operation.IsCancellationRequested || !CanApply(generation)) return;
-                    runtime.CompleteAccountSelection();
                 }
-                else
-                {
-                    await runtime.Auth.LoginAsync(username.value.Trim(), secret, operation.Token);
-                    if (operation.IsCancellationRequested || !CanApply(generation)) return;
-                    runtime.CompleteAccountSelection();
-                }
+                selected = await auth.LoginAsync(submittedUsername, secret, operation.Token);
+                if (operation.IsCancellationRequested || !CanApply(generation)) return;
+                routed = account.CompleteAccountSelection(selected.Value);
+                if (!routed) message.text = "Please sign in again to continue.";
             }
             catch (ClientServiceException failure)
-            { if (!operation.IsCancellationRequested && CanApply(generation)) { ShowFieldFailure(failure.Message); lastRetry = -1; retryAt = failure.RetryAfterSeconds > 0 ? Time.realtimeSinceStartupAsDouble + failure.RetryAfterSeconds : 0; } }
+            {
+                if (!operation.IsCancellationRequested && CanApply(generation))
+                {
+                    if (selected.HasValue) message.text = failure.Message;
+                    else ShowFieldFailure(failure.Message);
+                    lastRetry = -1; retryAt = failure.RetryAfterSeconds > 0 ? Time.realtimeSinceStartupAsDouble + failure.RetryAfterSeconds : 0;
+                }
+            }
             catch (ArgumentException failure) { if (!operation.IsCancellationRequested && CanApply(generation)) ShowFieldFailure(failure.Message); }
-            catch (Exception failure) when (failure is OperationCanceledException || failure is System.Net.Http.HttpRequestException)
+            catch (Exception failure) when (failure is OperationCanceledException || failure is System.Net.Http.HttpRequestException || failure is ObjectDisposedException)
             { if (!operation.IsCancellationRequested && CanApply(generation)) message.text = "Service unavailable or timed out. Please try again."; }
             finally
             {
                 secret = null;
-                if (request == operation) { request = null; busy = false; if (CanApply(generation)) { RenderForm(); Refresh(); } }
+                if (selected.HasValue && !routed) account.Store.TryClear(selected.Value);
+                if (request == operation) { request = null; busy = routed; if (CanApply(generation)) Refresh(); }
                 operation.Dispose();
             }
         }

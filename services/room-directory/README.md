@@ -66,13 +66,16 @@ Auth là control plane độc lập; M5.4-B bên dưới yêu cầu user token t
 | Route | JSON / quyền | Kết quả |
 |---|---|---|
 | POST /v1/auth/register | `username`, `password`; `displayName` optional (blank defaults to username) | 201 `{id,username,displayName}`; trùng username 409 |
-| POST /v1/auth/login | `username`, `password`, optional `clientFingerprint` | 200 `{accessToken,refreshToken,expiresInSeconds,user}` |
-| POST /v1/auth/refresh | `refreshToken` | 200 token pair mới; reuse token đã dùng thu hồi toàn session |
+| POST /v1/auth/login | `username`, `password`, optional `clientFingerprint` | 200 `{accessToken,refreshToken,expiresInSeconds,user,settingsRevision,tutorialStatus}` |
+| POST /v1/auth/refresh | `refreshToken` | 200 token pair mới cùng trạng thái tài khoản; reuse token đã dùng thu hồi toàn session |
 | POST /v1/auth/logout | Bearer access token; body rỗng hoặc `{}` | 204, thu hồi session và xóa access tokens |
+| PUT /me/tutorial-completion | Bearer access token; body rỗng hoặc `{}` | 204, hoàn thành Tutorial cho tài khoản trong phiên; gọi lại an toàn |
 | PATCH /v1/auth/display-name | Bearer access token; `{displayName}` (trimmed, 2–24 printable characters) | 200 `{userId,username,displayName}`; 400 invalid, 401 unauthenticated, 429 rate limit |
 | GET /v1/auth/me | Bearer access token | 200 `{id,username,displayName}` |
 
 Lỗi auth dùng `{"error":"..."}`; unknown user/wrong password cùng 401 `invalid_credentials`. JSON tối đa 8192 byte, cấm unknown/trailing fields, phản hồi `no-store`. Tokens là 32-byte CSPRNG Base64URL; DB chỉ giữ SHA-256, không ghi token/password vào log. `clientFingerprint` chỉ metadata, không phải bằng chứng xác thực.
+
+Migration 003 gán `tutorialStatus: "legacy"` cho tài khoản hiện hữu. Đăng ký mới lưu `"pending"` cùng hàng tài khoản và chỉ chuyển sang `"completed"` khi client báo đã thực hiện đủ các bước hướng dẫn. Trạng thái này phục vụ onboarding, không cấp quyền hay phần thưởng. Nâng cấp tất cả instance Directory trước khi phát hành client mới. Client cũ vẫn đọc được phản hồi có trường bổ sung. Client mới cần trạng thái hợp lệ để chọn cảnh sau đăng nhập.
 
 - `AUTH_DB_PATH`: mặc định `./data/smallarena.db`; migration nhúng/versioned. WAL, busy_timeout=5000, foreign_keys=ON; một connection, transaction ngắn, không giữ DB khi hash. Folder mới 0700, file 0600 (POSIX); parent đã có phải 0700 hoặc startup từ chối. Windows `Chmod` không thiết lập NTFS ACL. `data/`, `*.db`, `*.db-wal`, `*.db-shm` được ignore trong service; không commit DB, không đặt vào share/public directory.
 - `AUTH_ARGON2_MEMORY_KIB=32768`, `AUTH_ARGON2_TIME=2`, `AUTH_ARGON2_THREADS=2`; salt 16 byte, key 32 byte, PHC Argon2id v19. Username ASCII 3–20; displayName tùy chọn khi register: trim/printable 2–20 rune; profile update 2–24 rune; password 15–128 rune + denylist nhúng, không ép composition.

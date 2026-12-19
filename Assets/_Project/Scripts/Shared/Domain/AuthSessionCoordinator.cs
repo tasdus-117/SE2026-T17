@@ -30,6 +30,7 @@ namespace SmallArena.Domain
             if (code == "no_available_rooms") return "No dedicated rooms available. Try Create Room again later.";
             if (code == "active_room_quota") return "A room or reservation is already active. Leave the room or wait up to 30s before retrying.";
             if (code == "username_unavailable") return "Username is already in use.";
+            if (code == "tutorial_status_unavailable") return "The account service did not provide Tutorial status. Please try signing in again.";
             if (status == 429) return "Too many attempts. Please wait before retrying.";
             if (code == "invalid_display_name") return "Display name must have 2-24 printable characters.";
             if (status == 400 || status == 422) return "Check the fields and use an uncommon 15-128 character password.";
@@ -39,7 +40,7 @@ namespace SmallArena.Domain
         }
     }
     [Serializable] public sealed class AuthProfileDto { public string id, username, displayName; }
-    [Serializable] public sealed class AuthTokensDto { public string accessToken, refreshToken; public int expiresInSeconds; public long settingsRevision; public AuthProfileDto user; }
+    [Serializable] public sealed class AuthTokensDto { public string accessToken, refreshToken, tutorialStatus; public int expiresInSeconds; public long settingsRevision; public AuthProfileDto user; }
     [Serializable] public sealed class AuthCredentialsDto { public string username, password, clientFingerprint; }
     [Serializable] public sealed class AuthRegistrationDto { public string username, displayName, password; }
     [Serializable] public sealed class AuthRefreshDto { public string refreshToken; }
@@ -82,19 +83,19 @@ namespace SmallArena.Domain
         }
         public Task RegisterAsync(string username, string password, CancellationToken cancellation = default)
             => RegisterAsync(username, null, password, cancellation);
-        public async Task LoginAsync(string username, string password, CancellationToken cancellation = default)
+        public async Task<long> LoginAsync(string username, string password, CancellationToken cancellation = default)
         {
             // Registration policy must not prevent submitting existing credentials to the server.
             var error = AuthInputValidator.ValidateLogin(username, password);
             if (error != "") throw new ArgumentException(error);
-            Store.Clear(); var epoch = Store.Generation; var started = now();
+            var epoch = Store.BeginLogin(); var started = now();
             var body = new AuthCredentialsDto { username = username, password = password, clientFingerprint = fingerprint };
             try
             {
                 var response = await Http.SendAsync("POST", "/v1/auth/login", body, Headers(), cancellation);
                 Check(response); cancellation.ThrowIfCancellationRequested();
-                if (epoch != Store.Generation) throw new OperationCanceledException();
-                Store.SetAuthenticatedSession(Session(response.Body, started, started.AddHours(8)));
+                var session = Session(response.Body, started, started.AddHours(8));
+                return Store.TryCompleteLogin(epoch, session) ?? throw new OperationCanceledException();
             }
             finally { body.password = null; }
         }
@@ -104,8 +105,15 @@ namespace SmallArena.Domain
             try
             {
                 if (dto?.user == null || dto.expiresInSeconds <= 0 || dto.expiresInSeconds > 900) throw new ArgumentException();
+                var tutorial = dto.tutorialStatus switch
+                {
+                    "legacy" => FirstRunTutorialStatus.Legacy,
+                    "pending" => FirstRunTutorialStatus.Pending,
+                    "completed" => FirstRunTutorialStatus.Completed,
+                    _ => FirstRunTutorialStatus.Unknown
+                };
                 return new AuthenticatedUserSession(dto.user.id, dto.user.username, dto.user.displayName, dto.accessToken, dto.refreshToken,
-                    Min(started.AddSeconds(dto.expiresInSeconds), absolute), Min(started.AddMinutes(60), absolute), absolute, dto.settingsRevision);
+                    Min(started.AddSeconds(dto.expiresInSeconds), absolute), Min(started.AddMinutes(60), absolute), absolute, dto.settingsRevision, tutorial);
             }
             catch (ArgumentException) { throw new ClientServiceException(503, "invalid_auth_response"); }
             finally { if (dto != null) dto.accessToken = dto.refreshToken = null; }
@@ -175,6 +183,12 @@ namespace SmallArena.Domain
         {
             var response = await SendAuthenticatedAsync("GET", "/v1/auth/me", null, cancellation: cancellation);
             return Http.Read<AuthProfileDto>(response.Body);
+        }
+        public async Task CompleteFirstRunTutorialAsync(long generation)
+        {
+            var response = await SendAtGenerationAsync(generation, "PUT", "/me/tutorial-completion", null, null, CancellationToken.None);
+            if (response.Status != 204) throw new ClientServiceException(503, "invalid_auth_response");
+            if (!Store.TryMarkTutorialCompleted(generation)) throw new OperationCanceledException();
         }
         public async Task UpdateDisplayNameAsync(string newDisplayName, CancellationToken cancellation = default)
         {

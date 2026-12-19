@@ -24,7 +24,8 @@ namespace SmallArena.Tests.PlayMode
         {
             var now = DateTimeOffset.UtcNow;
             runtime.Store.SetAuthenticatedSession(new SmallArena.Domain.AuthenticatedUserSession(new string('u',43),
-                "player", "Player", new string('a',43), new string('r',43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+                "player", "Player", new string('a',43), new string('r',43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8),
+                tutorialStatus: SmallArena.Domain.FirstRunTutorialStatus.Legacy));
         }
         public static SmallArena.Domain.VerifiedPlayerIdentity Identity(int id)
             => new SmallArena.Domain.VerifiedPlayerIdentity(id.ToString().PadLeft(43, 'u'), "player", "Player " + id, new string('s',43));

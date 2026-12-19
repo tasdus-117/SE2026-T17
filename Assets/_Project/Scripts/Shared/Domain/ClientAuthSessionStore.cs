@@ -2,10 +2,13 @@ using System;
 
 namespace SmallArena.Domain
 {
+    public enum FirstRunTutorialStatus { Unknown, Legacy, Pending, Completed }
+
     public sealed class AuthenticatedUserSession
     {
         public string UserId { get; }
         public long SettingsRevision { get; }
+        public FirstRunTutorialStatus TutorialStatus { get; internal set; }
         public string Username { get; }
         public string DisplayName { get; private set; }
         public string AccessToken { get; private set; }
@@ -14,11 +17,13 @@ namespace SmallArena.Domain
         public DateTimeOffset RefreshExpiresAtUtc { get; }
         public DateTimeOffset AbsoluteExpiresAtUtc { get; }
         public AuthenticatedUserSession(string userId, string username, string displayName, string accessToken, string refreshToken,
-            DateTimeOffset accessExpiresAtUtc, DateTimeOffset refreshExpiresAtUtc, DateTimeOffset absoluteExpiresAtUtc, long settingsRevision = 0)
+            DateTimeOffset accessExpiresAtUtc, DateTimeOffset refreshExpiresAtUtc, DateTimeOffset absoluteExpiresAtUtc,
+            long settingsRevision = 0, FirstRunTutorialStatus tutorialStatus = FirstRunTutorialStatus.Unknown)
         {
             if (!AuthInputValidator.IsValidProfile(userId, username, displayName) || !ValidToken(accessToken) || !ValidToken(refreshToken) || accessExpiresAtUtc > absoluteExpiresAtUtc
                 || refreshExpiresAtUtc > absoluteExpiresAtUtc) throw new ArgumentException("Invalid auth session.");
             SettingsRevision = settingsRevision; UserId = userId; Username = username; DisplayName = displayName; AccessToken = accessToken; RefreshToken = refreshToken;
+            TutorialStatus = tutorialStatus;
             AccessExpiresAtUtc = accessExpiresAtUtc; RefreshExpiresAtUtc = refreshExpiresAtUtc; AbsoluteExpiresAtUtc = absoluteExpiresAtUtc;
         }
         private static bool ValidToken(string token)
@@ -53,15 +58,41 @@ namespace SmallArena.Domain
             lock (sync) { current?.ClearSecrets(); current = session; generation++; }
             Changed?.Invoke();
         }
+        internal long? TryCompleteLogin(long expectedGeneration, AuthenticatedUserSession session)
+        {
+            long selected;
+            lock (sync)
+            {
+                if (generation != expectedGeneration) { session.ClearSecrets(); return null; }
+                current?.ClearSecrets();
+                current = session;
+                selected = ++generation;
+            }
+            Changed?.Invoke();
+            return selected;
+        }
         public bool TryReplace(long expectedGeneration, AuthenticatedUserSession session, long? expectedProfileRevision = null)
         {
             lock (sync)
             {
                 if (generation != expectedGeneration || current == null || current.UserId != session.UserId) { session.ClearSecrets(); return false; }
                 if (expectedProfileRevision.HasValue && profileRevision != expectedProfileRevision.Value) session.SetDisplayName(current.DisplayName);
+                // A refresh started before the completion write may still return Pending.
+                if (current.TutorialStatus == FirstRunTutorialStatus.Completed) session.TutorialStatus = FirstRunTutorialStatus.Completed;
                 current.ClearSecrets(); current = session;
             }
             Changed?.Invoke(); return true;
+        }
+        internal bool TryMarkTutorialCompleted(long expectedGeneration)
+        {
+            lock (sync)
+            {
+                if (generation != expectedGeneration || current == null) return false;
+                if (current.TutorialStatus != FirstRunTutorialStatus.Pending) return true;
+                current.TutorialStatus = FirstRunTutorialStatus.Completed;
+            }
+            Changed?.Invoke();
+            return true;
         }
         public bool TryUpdateProfile(long expectedGeneration, string userId, string username, string displayName)
         {
@@ -82,10 +113,14 @@ namespace SmallArena.Domain
             }
             Changed?.Invoke(); return true;
         }
-        public void Clear()
+        public void Clear() => BeginLogin();
+
+        internal long BeginLogin()
         {
-            lock (sync) { current?.ClearSecrets(); current = null; generation++; }
+            long selected;
+            lock (sync) { current?.ClearSecrets(); current = null; selected = ++generation; }
             Changed?.Invoke();
+            return selected;
         }
     }
 }
