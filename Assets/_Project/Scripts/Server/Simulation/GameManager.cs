@@ -12,7 +12,7 @@ namespace SmallArena.Core
 {
     /// <summary>Scene readiness and lifecycle coordination; no gameplay simulation.</summary>
     [DisallowMultipleComponent]
-    public sealed class GameManager : MonoBehaviour, IMatchStateSource
+    public sealed class GameManager : MonoBehaviour, IMatchStateSource, ITutorialEntry
     {
         [SerializeField] private GameObject playerInstance;
         [SerializeField] private GameObject botInstance;
@@ -106,6 +106,17 @@ namespace SmallArena.Core
             if (CurrentState != MatchState.Playing) return;
             if (localPlayerWon) stateMachine.TriggerVictory();
             else stateMachine.TriggerDefeat();
+        }
+
+        public ITutorialArena BeginTraining()
+        {
+            if (!isActiveAndEnabled || NetworkServer.active || NetworkClient.active || offlineCoordinator != null) return null;
+            enabled = false;
+            if (readinessProvider is OfflineMatchReadinessProbe probe && probe.MatchHud != null)
+                probe.MatchHud.gameObject.SetActive(false);
+            var arena = gameObject.AddComponent<TutorialArena>();
+            arena.Initialize(playerInstance, botInstance, pickupInstance.GetComponent<WeaponPickup>());
+            return arena;
         }
 
         private void Start()

@@ -790,6 +790,9 @@ namespace SmallArena.Client.Presentation
             if (offlineHealth != null) { observedHp = offlineHealth.CurrentHealth; offlineHealth.OnHealthChanged += ObserveHealth; }
             appliedSlot = -1; ResetMotion(); ResetExpressions();
         }
+        // A standalone actor has no match lifecycle. Health and the combat source still drive its pose.
+        internal void UseStandaloneLifecycle() => offlineMatch = null;
+
         public void RefreshOfflineSources()
         {
 #if !UNITY_SERVER

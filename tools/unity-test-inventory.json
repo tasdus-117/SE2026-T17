@@ -1416,6 +1416,7 @@
                      "SmallArena.Tests.PlayMode.ThirdPersonCameraTests.ViewportAim_IgnoresSelfAndConvergesAtVisibleTarget(24.0f)",
                      "SmallArena.Tests.PlayMode.ThirdPersonCameraTests.ViewportAim_IgnoresSelfAndConvergesAtVisibleTarget(3.0f)",
                      "SmallArena.Tests.PlayMode.ThirdPersonCameraTests.WallBehindMuzzle_UsesForwardMinimumConvergence",
+                     "SmallArena.Tests.PlayMode.TutorialAnimationTests.OfflinePlayerUsesTheSameLocomotionAndAttackPoses",
                      "SmallArena.Tests.PlayMode.Tv3HealthBindingTests.Disable_RejectsLateCallbackAndEnableRefreshes",
                      "SmallArena.Tests.PlayMode.Tv3HealthBindingTests.Rebind_RejectsAlreadyCapturedOldCallback",
                      "SmallArena.Tests.PlayMode.Tv3HealthBindingTests.Unbind_ClearsOldHealth",

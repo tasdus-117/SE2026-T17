@@ -41,12 +41,11 @@ namespace SmallArena.Tests.PlayMode
             keyboard = InputSystem.AddDevice<Keyboard>(); InputSystem.AddDevice<Mouse>();
         }
         public override void TearDown() { Time.captureDeltaTime = captureDelta; base.TearDown(); }
-        private IEnumerator Offline(bool tutorial = false)
+        private IEnumerator Offline()
         {
             TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             var menu = Object.FindAnyObjectByType<MainMenuController>();
-            if (tutorial) menu.OnTutorialClicked();
-            else menu.OnSinglePlayerClicked();
+            menu.OnSinglePlayerClicked();
             yield return Until(() => Object.FindAnyObjectByType<OfflineMatchCoordinator>() != null);
             offline = Object.FindAnyObjectByType<OfflineMatchCoordinator>();
             foreach (var actor in offline.Combatants) if (actor.BotBrain != null) actor.BotBrain.enabled = false;
@@ -101,10 +100,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator Stamina_LocalGameplayOnly_DrainsRecoversAndRebinds()
         {
-            yield return Offline(tutorial: true);
+            yield return Offline();
             var panel = (RectTransform)hud.transform.Find("LocalHealthPanel");
-            var coach = (RectTransform)Object.FindAnyObjectByType<TutorialView>().GetComponentInChildren<Image>().transform;
-            Assert.That(coach.TransformPoint(coach.rect.max).y, Is.LessThan(panel.TransformPoint(panel.rect.min).y));
             var row = panel.Find("Stamina");
             Assert.That(row, Is.Not.Null);
             Assert.That(row.gameObject.activeInHierarchy, Is.False, "No sprint during preparation.");

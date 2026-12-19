@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using SmallArena.Client;
 using SmallArena.Client.UI;
@@ -206,58 +207,144 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(bindings.TrySetBinding(jump, "<Keyboard>/k", out var error), Is.True, error);
                 ButtonNamed("TutorialButton").onClick.Invoke();
                 yield return WaitForScene("Arena_MVP");
-                AssertFreshMatch();
-                Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
+                var arena = Object.FindAnyObjectByType<TutorialArena>();
                 var coach = Object.FindAnyObjectByType<TutorialView>();
-                Assert.That(coach, Is.Not.Null);
                 var prompt = coach.GetComponentInChildren<TMP_Text>(true);
-                Assert.That(prompt, Is.Not.Null);
-                Assert.That(prompt.text, Does.Contain("Get ready"));
-                Assert.That(coach.GetComponentInChildren<GraphicRaycaster>(true), Is.Null);
-
-                var match = Object.FindAnyObjectByType<GameManager>().OfflineCoordinator;
-                foreach (var combatant in match.Combatants)
-                    if (combatant.BotBrain != null) combatant.BotBrain.enabled = false;
-                match.AdvanceClockForTesting(10.5);
-                for (var frame = 0; frame < 8; frame++) yield return null;
-                Assert.That(prompt.text, Does.Contain("1/3"));
-
+                Assert.That(Object.FindAnyObjectByType<OfflineMatchCoordinator>(), Is.Null);
+                Assert.That(Object.FindAnyObjectByType<OfflineBotBrain>(), Is.Null);
+                Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
                 var menu = Object.FindAnyObjectByType<InGameMenuController>();
+                var combat = arena.Player.GetComponent<CombatController>();
+                var player = arena.Player.GetComponent<PlayerController>();
+                var healthPanel = (RectTransform)Object.FindAnyObjectByType<NetworkHealthHUD>().transform.Find("LocalHealthPanel");
+                var staminaRow = healthPanel.Find("Stamina");
+                yield return Frames(5);
+                var tutorialCard = (RectTransform)coach.GetComponentInChildren<Image>().transform;
+                Assert.That(tutorialCard.TransformPoint(tutorialCard.rect.max).y, Is.LessThan(healthPanel.TransformPoint(healthPanel.rect.min).y));
+                Assert.That(prompt.text, Does.Contain("look around"));
+                var start = arena.Player.position;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.K));
+                yield return Frames(5);
+                Assert.That(Vector3.ProjectOnPlane(arena.Player.position - start, Vector3.up).magnitude, Is.LessThan(.01f));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return Frames(3);
                 menu.OpenMenu();
-                yield return null;
-                Assert.That(prompt.gameObject.activeInHierarchy, Is.False);
+                double pauseTime = Time.timeAsDouble;
+                yield return Frames(4);
+                Assert.That(Time.timeAsDouble, Is.EqualTo(pauseTime));
                 menu.Resume();
-                yield return null;
-                yield return null;
-                Assert.That(prompt.gameObject.activeInHierarchy, Is.True);
-
+                yield return Frames(4);
+                InputSystem.QueueDeltaStateEvent(mouse.delta, new Vector2(45, 0));
+                yield return Frames(3);
+                Assert.That(prompt.text, Does.Contain("Walk to"));
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-                for (var frame = 0; frame < 30 && !prompt.text.Contains("2/3"); frame++) yield return null;
+                for (int i = 0; i < 55 && !prompt.text.Contains("to jump"); i++) yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                Assert.That(prompt.text, Does.Contain("2/3").And.Contain(bindings.GetDisplayString(jump)));
-
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.K));
-                for (var frame = 0; frame < 30 && !prompt.text.Contains("3/3"); frame++) yield return null;
+                yield return Frames(4);
+                Assert.That(prompt.text, Does.Contain("to jump"));
+                menu.OpenMenu();
+                Assert.That(bindings.TrySetBinding(jump, "<Keyboard>/l", out error), Is.True, error);
+                Assert.That(prompt.text, Does.Contain(bindings.GetDisplayString(jump)));
+                menu.Resume();
+                yield return Frames(4);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.L));
+                yield return Frames(3);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                Assert.That(prompt.text, Does.Contain("3/3"));
+                yield return Frames(45);
+                Assert.That(prompt.text, Does.Contain("hit it"));
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.J));
-                for (var frame = 0; frame < 30 && !prompt.text.Contains("Tutorial complete"); frame++) yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                Assert.That(prompt.text, Does.Contain("Tutorial complete"));
-
-                FinishAllStages(match);
-                yield return null;
-                Assert.That(prompt.gameObject.activeInHierarchy, Is.False);
-                var scene = SceneManager.GetActiveScene();
-                Object.FindAnyObjectByType<MatchResultHudView>().ReturnButton.onClick.Invoke();
-                yield return WaitForReload(scene);
-                Assert.That(coach == null, Is.True);
-                Assert.That(Object.FindAnyObjectByType<TutorialView>().GetComponentInChildren<TMP_Text>(true).text,
-                    Does.Contain("Get ready"));
+                for (int stage = 0; stage < 5; stage++)
+                {
+                    Assert.That(Object.FindObjectsByType<Health>().Length, Is.EqualTo(2));
+                    Assert.That(Object.FindAnyObjectByType<OfflineBotBrain>(), Is.Null);
+                    if (stage > 0)
+                    {
+                        if (stage == 1)
+                        {
+                            var missing = WeaponPickup.ActivePickups.Single();
+                            Object.Destroy(missing.gameObject);
+                            yield return Frames(3);
+                            Assert.That(WeaponPickup.ActivePickups.Count, Is.EqualTo(1));
+                            yield return new WaitForSecondsRealtime(30.1f);
+                            yield return null;
+                            Assert.That(prompt.text, Is.EqualTo("Time is up"));
+                            Assert.That(staminaRow.gameObject.activeInHierarchy, Is.False);
+                            ExhaustTutorialStamina(player);
+                            coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Retry Island").onClick.Invoke();
+                            yield return Frames(5);
+                            Assert.That(prompt.text, Does.Contain("Island 2/5"));
+                            AssertTutorialStaminaRefilled(player, staminaRow);
+                        }
+                        var pickup = WeaponPickup.ActivePickups.First(item => !item.IsCollected && (stage != 4 || item.Kind == CombatPickupKind.Broom));
+                        PlaceTrainingPlayer(arena, pickup.transform.position + (stage == 4 ? Vector3.left * .65f : Vector3.zero));
+                        Assert.That(combat.TryPickupNearby(), Is.True);
+                        yield return Frames(4);
+                    }
+                    if (stage == 2)
+                    {
+                        PlaceTrainingPlayer(arena, arena.Spawn + Vector3.down * 15);
+                        yield return Frames(5);
+                        Assert.That(Vector3.Distance(arena.Player.position, arena.Spawn), Is.LessThan(.5f));
+                        Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Broom));
+                    }
+                    var target = arena.Target;
+                    PlaceTrainingPlayer(arena, target - Vector3.forward * (stage == 1 || stage == 3 ? 2.5f : 1.25f));
+                    yield return Frames(5);
+                    combat.SubmitAim3D(0, 0, -1);
+                    yield return Frames(70);
+                    Assert.That(prompt.text, Does.Contain("Island " + (stage + 1) + "/5"));
+                    if (stage == 3)
+                    {
+                        // Fire the rest of the magazine into a clear miss lane. Recoil must not move the exercise.
+                        for (int round = 1; round < WeaponProfile.Ranged.Magazine; ++round)
+                        {
+                            PlaceTrainingPlayer(arena, target - Vector3.forward * 2.5f);
+                            combat.SubmitAim3D(0, .1f, -1);
+                            yield return Frames(70);
+                        }
+                        yield return Frames(90);
+                        Assert.That(combat.RemainingUses, Is.EqualTo(WeaponProfile.Ranged.Magazine));
+                        Assert.That(prompt.text, Does.Contain("Island 4/5"));
+                        PlaceTrainingPlayer(arena, target - Vector3.forward * 2.5f);
+                        yield return Frames(5);
+                    }
+                    var dummyHealth = Object.FindObjectsByType<Health>().Single(h => h.transform != arena.Player);
+                    Assert.That(dummyHealth.CurrentHealth, Is.EqualTo(dummyHealth.MaxHealth));
+                    Assert.That(arena.Target, Is.EqualTo(target));
+                    if (stage == 0) ExhaustTutorialStamina(player);
+                    if (stage == 1)
+                    {
+                        Assert.That(combat.TryThrow(0, 0, 1, 2.5f), Is.True);
+                        yield return Frames(75);
+                        Assert.That(prompt.text, Does.Contain("Island 2/5"));
+                        Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper));
+                        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 2 });
+                        yield return Frames(60);
+                        Assert.That(combat.IsChargingSlipper, Is.True);
+                        Assert.That(combat.TryThrow(0, 0, 1, 2.5f), Is.True);
+                        InputSystem.QueueStateEvent(mouse, new MouseState());
+                    }
+                    else
+                    {
+                        var aim = arena.Target - arena.Player.position;
+                        float horizontal = new Vector2(aim.x, aim.z).magnitude;
+                        combat.SubmitAim3D(aim.x / horizontal, aim.y / horizontal, aim.z / horizontal, aim.magnitude);
+                    }
+                    var expectedPrompt = stage == 4 ? "Tutorial Complete" : "Island " + (stage + 2) + "/5";
+                    var transitionDeadline = Time.realtimeSinceStartupAsDouble + 5;
+                    while (!prompt.text.Contains(expectedPrompt) && Time.realtimeSinceStartupAsDouble < transitionDeadline)
+                        yield return null;
+                    Assert.That(prompt.text, Does.Contain(expectedPrompt),
+                        $"Stage {stage}, last observed prompt: {prompt.text}");
+                    if (stage == 0)
+                    {
+                        yield return null;
+                        AssertTutorialStaminaRefilled(player, staminaRow);
+                    }
+                }
+                coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Replay Tutorial").onClick.Invoke();
+                yield return Frames(4);
+                Assert.That(prompt.text, Does.Contain("look around"));
 
                 Object.FindAnyObjectByType<InGameMenuController>().LeaveMatch();
                 yield return WaitForScene("MainMenu");
@@ -332,6 +419,38 @@ namespace SmallArena.Tests.PlayMode
                 if (coordinator.Phase == MatchLifecyclePhase.InProgress)
                     coordinator.AdvanceClockForTesting(coordinator.CurrentStage.DurationSeconds + 1.0);
             }
+        }
+
+        private static IEnumerator Frames(int count)
+        {
+            while (count-- > 0) yield return null;
+        }
+
+        private static void ExhaustTutorialStamina(PlayerController player)
+        {
+            // The lessons gate sprint input. Seed an exhausted budget to exercise the teleport reset.
+            var field = typeof(PlayerController).GetField("stamina", BindingFlags.Instance | BindingFlags.NonPublic);
+            var stamina = (SprintStamina)field.GetValue(player);
+            stamina.Step(true, 1, 0, 5);
+            Assert.That(player.Stamina, Is.Zero);
+            Assert.That(player.IsExhausted, Is.True);
+        }
+
+        private static void AssertTutorialStaminaRefilled(PlayerController player, Transform row)
+        {
+            Assert.That(player.Stamina, Is.EqualTo(SprintStamina.Maximum));
+            Assert.That(player.IsExhausted, Is.False);
+            Assert.That(row.gameObject.activeInHierarchy, Is.True);
+            Assert.That(row.Find("Value").GetComponent<TMP_Text>().text, Is.EqualTo("100/100"));
+        }
+
+        private static void PlaceTrainingPlayer(TutorialArena arena, Vector3 position)
+        {
+            var controller = arena.Player.GetComponent<CharacterController>();
+            controller.enabled = false;
+            arena.Player.position = position;
+            controller.enabled = true;
+            Physics.SyncTransforms();
         }
 
         private static IEnumerator LoadMainMenu()
