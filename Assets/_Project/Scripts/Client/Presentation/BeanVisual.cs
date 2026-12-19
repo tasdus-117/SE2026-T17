@@ -790,6 +790,9 @@ namespace SmallArena.Client.Presentation
             if (offlineHealth != null) { observedHp = offlineHealth.CurrentHealth; offlineHealth.OnHealthChanged += ObserveHealth; }
             appliedSlot = -1; ResetMotion(); ResetExpressions();
         }
+        // A standalone actor has no match lifecycle. Health and the combat source still drive its pose.
+        internal void UseStandaloneLifecycle() => offlineMatch = null;
+
         public void RefreshOfflineSources()
         {
 #if !UNITY_SERVER
@@ -923,7 +926,8 @@ namespace SmallArena.Client.Presentation
             else if (offlineHuman || combatSource != null && combatSource.AttackPoseActive) desiredFacing = ActorHorizontalFacing();
             else if (moving) desiredFacing = Quaternion.LookRotation(observedMove);
             previousFacing = facing;
-            facing = networked || offlineHuman ? desiredFacing : Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
+            var snapFacing = CombatPoseActive || combatSource != null && combatSource.AttackPoseActive;
+            facing = snapFacing ? desiredFacing : Quaternion.Slerp(facing, desiredFacing, 1 - Mathf.Exp(-turnResponse * dt));
             var turnDeltaDeg = Mathf.DeltaAngle(previousFacing.eulerAngles.y, facing.eulerAngles.y);
             var localVelocity = Quaternion.Inverse(facing) * velocity;
             // Replica controllers are disabled. Probe only the replicated Environment geometry.

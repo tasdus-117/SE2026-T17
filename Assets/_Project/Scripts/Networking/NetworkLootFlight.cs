@@ -26,9 +26,13 @@ namespace SmallArena.Networking
         [SyncVar] private int storedAmmo;
         [SyncVar] private int storedDurability;
         [SyncVar] private double storedDeadline;
+        private double throwerGraceUntil;
         public int StoredAmmo => storedAmmo;
         public int StoredDurability => storedDurability;
         public double StoredDeadline => storedDeadline;
+        internal bool IsBlockedByThrowerGrace(uint actorNetId)
+            => droppedWeapon && flightActor != 0 && actorNetId == flightActor
+                && SmallArena.Domain.PickupContentionTracker.IsThrowerGraceActive(NetworkTime.localTime, throwerGraceUntil);
         public void ConfigureFlight(bool isBullet, string session, uint actor, ulong sequence, int ammo, double deadline, Vector3 velocity)
             => ConfigureFlight(isBullet, session, actor, sequence, ammo, kind == SmallArena.Domain.CombatPickupKind.DamageBuff ? SmallArena.Domain.CombatLoadout.SlipperDurability : 0, deadline, velocity);
         public void ConfigureFlight(bool isBullet, string session, uint actor, ulong sequence, int ammo, int durability, double deadline, Vector3 velocity)
@@ -42,6 +46,10 @@ namespace SmallArena.Networking
         [Server] public void SetStoredDurability(int value) { if (isServer) storedDurability = value < 0 ? 0 : value; }
         [Server] public void PublishFlight(Vector3 position, Vector3 velocity, bool active)
         {
+            if (droppedWeapon && flying && !active)
+                throwerGraceUntil = NetworkTime.localTime + SmallArena.Domain.PickupContentionTracker.ThrowerRePickupGraceSeconds;
+            else if (active)
+                throwerGraceUntil = 0;
             flightPosition = position; flightVelocity = velocity; flying = active; flightSampleTime = NetworkTime.time;
             transform.position = position;
         }

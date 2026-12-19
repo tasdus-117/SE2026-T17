@@ -41,12 +41,11 @@ namespace SmallArena.Tests.PlayMode
             keyboard = InputSystem.AddDevice<Keyboard>(); InputSystem.AddDevice<Mouse>();
         }
         public override void TearDown() { Time.captureDeltaTime = captureDelta; base.TearDown(); }
-        private IEnumerator Offline(bool tutorial = false)
+        private IEnumerator Offline()
         {
             TestAccount.Login(ClientAccountRuntime.EnsureForMenu());
             var menu = Object.FindAnyObjectByType<MainMenuController>();
-            if (tutorial) menu.OnTutorialClicked();
-            else menu.OnSinglePlayerClicked();
+            menu.OnSinglePlayerClicked();
             yield return Until(() => Object.FindAnyObjectByType<OfflineMatchCoordinator>() != null);
             offline = Object.FindAnyObjectByType<OfflineMatchCoordinator>();
             foreach (var actor in offline.Combatants) if (actor.BotBrain != null) actor.BotBrain.enabled = false;
@@ -101,10 +100,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator Stamina_LocalGameplayOnly_DrainsRecoversAndRebinds()
         {
-            yield return Offline(tutorial: true);
+            yield return Offline();
             var panel = (RectTransform)hud.transform.Find("LocalHealthPanel");
-            var coach = (RectTransform)Object.FindAnyObjectByType<TutorialView>().GetComponentInChildren<Image>().transform;
-            Assert.That(coach.TransformPoint(coach.rect.max).y, Is.LessThan(panel.TransformPoint(panel.rect.min).y));
             var row = panel.Find("Stamina");
             Assert.That(row, Is.Not.Null);
             Assert.That(row.gameObject.activeInHierarchy, Is.False, "No sprint during preparation.");
@@ -240,7 +237,12 @@ namespace SmallArena.Tests.PlayMode
                 presenter.enabled = false; yield return null; presenter.enabled = true; yield return null;
                 Assert.That(hud.transform.Cast<Transform>().Count(t => t.name == "Combat feedback"), Is.EqualTo(1));
                 var crosshair = (RectTransform)hud.transform.Find("Combat feedback/Crosshair");
-                Assert.That(crosshair.GetComponent<TMP_Text>().fontMaterial.IsKeywordEnabled("OUTLINE_ON"), Is.True);
+                Assert.That(crosshair, Is.Not.Null);
+                var dot = crosshair.Find("CenterDot");
+                Assert.That(dot, Is.Not.Null);
+                Assert.That(dot.GetComponent<Image>(), Is.Not.Null);
+                Assert.That(dot.GetComponent<Outline>(), Is.Not.Null);
+                Assert.That(crosshair.GetComponentsInChildren<Image>(true).All(img => !img.raycastTarget), Is.True);
                 Assert.That(hud.transform.Find("ClockPlate/MatchClock").GetComponent<TMP_Text>().fontMaterial.IsKeywordEnabled("OUTLINE_ON"), Is.True);
                 Assert.That(crosshair.anchorMin, Is.EqualTo(new Vector2(.5f, .5f))); Assert.That(crosshair.anchoredPosition, Is.EqualTo(Vector2.zero));
                 var view = Object.FindAnyObjectByType<InGameMenuView>(); view.EnsureDesignSystem();

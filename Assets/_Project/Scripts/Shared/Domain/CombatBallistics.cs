@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace SmallArena.Domain
 {
@@ -412,6 +413,75 @@ namespace SmallArena.Domain
             var b = ox * x + oy * y + oz * z; var discriminant = b * b - a * c;
             if (discriminant < 0 || !Finite(discriminant)) return false;
             fraction = (-b - Math.Sqrt(discriminant)) / a; return fraction >= 0 && fraction <= 1;
+        }
+    }
+
+    /// <summary>Deterministic auto-pickup contention: earliest arrival tick, then closest sqr-distance, then lowest id.</summary>
+    public sealed class PickupContentionTracker
+    {
+        public const double ThrowerRePickupGraceSeconds = 0.6;
+        private readonly Dictionary<ulong, ulong> arrivals = new Dictionary<ulong, ulong>(4);
+        private readonly HashSet<ulong> seen = new HashSet<ulong>();
+        private readonly List<ulong> stale = new List<ulong>(4);
+        private ulong tick;
+        private bool hasBest;
+        private ulong bestId;
+        private ulong bestArrival;
+        private double bestSqrDistance;
+
+        public static bool IsThrowerGraceActive(double now, double graceUntil)
+            => Ballistics.Finite(now) && Ballistics.Finite(graceUntil) && now < graceUntil;
+
+        public void Reset()
+        {
+            arrivals.Clear();
+            seen.Clear();
+            stale.Clear();
+            tick = 0;
+            hasBest = false;
+        }
+
+        public void BeginStep()
+        {
+            tick++;
+            seen.Clear();
+            hasBest = false;
+            bestId = 0;
+            bestArrival = ulong.MaxValue;
+            bestSqrDistance = double.PositiveInfinity;
+        }
+
+        public void Consider(ulong id, double sqrDistance, bool canClaim)
+        {
+            if (!Ballistics.Finite(sqrDistance) || sqrDistance < 0) return;
+            seen.Add(id);
+            if (!arrivals.TryGetValue(id, out var arrival))
+            {
+                arrival = tick;
+                arrivals[id] = arrival;
+            }
+            if (!canClaim) return;
+            if (!hasBest
+                || arrival < bestArrival
+                || arrival == bestArrival && (sqrDistance < bestSqrDistance - 1e-9
+                    || Math.Abs(sqrDistance - bestSqrDistance) <= 1e-9 && id < bestId))
+            {
+                hasBest = true;
+                bestId = id;
+                bestArrival = arrival;
+                bestSqrDistance = sqrDistance;
+            }
+        }
+
+        public bool EndStep(out ulong winnerId)
+        {
+            stale.Clear();
+            foreach (var key in arrivals.Keys)
+                if (!seen.Contains(key)) stale.Add(key);
+            for (var i = 0; i < stale.Count; i++)
+                arrivals.Remove(stale[i]);
+            winnerId = hasBest ? bestId : 0;
+            return hasBest;
         }
     }
 }

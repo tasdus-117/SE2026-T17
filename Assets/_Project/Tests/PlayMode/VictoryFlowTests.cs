@@ -164,10 +164,9 @@ namespace SmallArena.Tests.PlayMode
             botHealth.TakeDamage(3);
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(7));
             var slipper = WeaponPickup.Create(null, player.transform.position, CombatPickupKind.DamageBuff);
+            SceneManager.MoveGameObjectToScene(slipper.gameObject, arena);
             Physics.SyncTransforms();
-            SetKeys(Key.E);
-            yield return null;
-            SetKeys();
+            for (var frame = 0; frame < 10 && !slipper.IsCollected; frame++) yield return new WaitForFixedUpdate();
             Assert.That(slipper.IsCollected, Is.True);
             Assert.That(combat.EquippedKind, Is.EqualTo(WeaponKind.Slipper));
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(7));

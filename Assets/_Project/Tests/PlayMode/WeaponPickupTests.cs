@@ -41,7 +41,7 @@ namespace SmallArena.Tests.PlayMode
             player = Spawn("Player", new Vector3(1000f, 1f, 1000f));
             player.GetComponent<PlayerController>().enabled = false;
             combat = player.GetComponent<CombatController>();
-            pickupObject = Spawn("WeaponPickup", player.transform.position + Vector3.right);
+            pickupObject = Spawn("WeaponPickup", player.transform.position + Vector3.right * 3f);
             pickup = pickupObject.GetComponent<WeaponPickup>();
             bot = Spawn("Bot", player.transform.position + Vector3.forward * 1.2f);
             botHealth = bot.GetComponent<Health>();
@@ -67,34 +67,112 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator InRangeFreshE_CollectsAndBuffs_WithoutAutomaticProximityCollection()
+        public IEnumerator InRangeEmptyHands_AutoCollectsOnFixedTick_WithoutPressingE()
         {
-            yield return null;
-            Assert.That(pickup.IsCollected, Is.False);
-            Assert.That(combat.CurrentDamage, Is.EqualTo(1));
-            SetKeys(Key.E);
-            yield return null;
+            pickupObject.transform.position = player.transform.position + Vector3.right;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
             AssertCollected();
         }
 
         [UnityTest]
-        public IEnumerator OutOfRangeE_IsDropped_HoldingWhileEnteringRangeDoesNotCollect()
+        public IEnumerator OutOfRange_DoesNotAutoCollect_WalkingIntoRangeAutoCollects()
         {
             pickupObject.transform.position = player.transform.position + Vector3.right * 3f;
             Physics.SyncTransforms();
-            SetKeys(Key.E);
-            yield return null;
+            for (var frame = 0; frame < 5; frame++) yield return new WaitForFixedUpdate();
             Assert.That(pickup.IsCollected, Is.False);
             Assert.That(combat.CurrentDamage, Is.EqualTo(1));
             pickupObject.transform.position = player.transform.position + Vector3.right;
             Physics.SyncTransforms();
-            for (var frame = 0; frame < 5; frame++) yield return null;
-            Assert.That(pickup.IsCollected, Is.False, "Holding an out-of-range press must not queue collection.");
-            SetKeys();
-            yield return null;
-            SetKeys(Key.E);
-            yield return null;
+            yield return new WaitForFixedUpdate();
             AssertCollected();
+        }
+
+        [UnityTest]
+        public IEnumerator Contention_EarliestArrivalWinsOverCloserLateEntrant_AndSameTickClosestWins()
+        {
+            var contender = Spawn("Player", player.transform.position + Vector3.right * 5f);
+            contender.GetComponent<PlayerController>().enabled = false;
+            var contenderCombat = contender.GetComponent<CombatController>();
+            try
+            {
+                // 1) Earliest arrival wins: place player in range while both are temporarily gated, then bring contender closer on next tick.
+                pickupObject.transform.position = player.transform.position + Vector3.right * 1.2f;
+                combat.SetGameplayAllowed(false);
+                contenderCombat.SetGameplayAllowed(false);
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+
+                contender.transform.position = pickupObject.transform.position + Vector3.right * 0.2f;
+                combat.SetGameplayAllowed(true);
+                contenderCombat.SetGameplayAllowed(true);
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                Assert.That(pickup.IsCollected, Is.True);
+                Assert.That(combat.HasEquippedWeapon, Is.True, "Player who arrived earlier must win even though late entrant is closer.");
+                Assert.That(contenderCombat.HasEquippedWeapon, Is.False);
+
+                // 2) Same-tick arrival: closest distance wins.
+                combat.ResetForLife();
+                contenderCombat.ResetForLife();
+                var fresh = WeaponPickup.Create(null, player.transform.position + Vector3.right * 1.2f, CombatPickupKind.Broom);
+                try
+                {
+                    contender.transform.position = fresh.transform.position + Vector3.right * 0.25f;
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                    Assert.That(fresh.IsCollected, Is.True);
+                    Assert.That(contenderCombat.HasEquippedWeapon, Is.True, "Closest entrant must win same-tick contention.");
+                    Assert.That(combat.HasEquippedWeapon, Is.False);
+                }
+                finally { if (fresh != null) Object.DestroyImmediate(fresh.gameObject); }
+            }
+            finally { Object.DestroyImmediate(contender); }
+        }
+
+        [UnityTest]
+        public IEnumerator ThrowerGrace_PreventsInstantSelfRePickup_WhileAllowingOtherPlayer_AndExpiresForThrower()
+        {
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            floor.layer = 6;
+            floor.transform.position = player.transform.position + Vector3.down * 1.2f;
+            floor.transform.localScale = new Vector3(40f, 0.2f, 40f);
+            var other = Spawn("Player", player.transform.position + Vector3.right * 10f);
+            other.GetComponent<PlayerController>().enabled = false;
+            var otherCombat = other.GetComponent<CombatController>();
+            try
+            {
+                pickupObject.transform.position = player.transform.position + Vector3.left * 10f;
+                Physics.SyncTransforms();
+                Assert.That(combat.TryApplyPickup(CombatPickupKind.DamageBuff), Is.True);
+                Assert.That(combat.TryThrow(0f, -0.45f, 1f), Is.True);
+                var thrown = WeaponPickup.ActivePickups.Last(p => p.IsRuntimeSpawned && !p.IsBullet);
+                var deadline = Time.timeAsDouble + 3.0;
+                while (thrown.IsFlying && Time.timeAsDouble < deadline) yield return new WaitForFixedUpdate();
+                Assert.That(thrown.IsFlying, Is.False);
+
+                // Immediately place thrower on top of landed drop -> grace must block instant self-re-pickup.
+                player.transform.position = thrown.transform.position;
+                Physics.SyncTransforms();
+                for (var i = 0; i < 4; i++) yield return new WaitForFixedUpdate();
+                Assert.That(thrown.IsCollected, Is.False, "Thrower grace must prevent instant self-re-pickup.");
+                Assert.That(combat.HasEquippedWeapon, Is.False);
+
+                // Another player walking over the same drop collects it immediately (grace applies only to thrower).
+                other.transform.position = thrown.transform.position;
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                Assert.That(thrown.IsCollected, Is.True);
+                Assert.That(otherCombat.HasEquippedWeapon, Is.True);
+                Assert.That(combat.HasEquippedWeapon, Is.False);
+            }
+            finally
+            {
+                combat.ClearFlights();
+                Object.DestroyImmediate(other);
+                Object.DestroyImmediate(floor);
+            }
         }
 
         [TestCase(0f, true)]
@@ -118,8 +196,7 @@ namespace SmallArena.Tests.PlayMode
             Physics.SyncTransforms();
             Assert.That(Physics.OverlapSphere(player.transform.position, 1.5f, 1 << 9, QueryTriggerInteraction.Collide),
                 Does.Contain(pickupObject.GetComponent<Collider>()));
-            SetKeys(Key.E);
-            yield return null;
+            for (var frame = 0; frame < 4; frame++) yield return new WaitForFixedUpdate();
             Assert.That(pickup.IsCollected, Is.False);
             Assert.That(combat.CurrentDamage, Is.EqualTo(1));
         }
@@ -135,6 +212,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void NullCombat_IsRejectedWithoutChangingPickupOrPublishingCollection()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             var notifications = 0;
             pickup.OnCollected += _ => notifications++;
             Assert.That(pickup.TryCollect(null, player.transform.position), Is.False);
@@ -147,6 +225,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void EquippedWeapon_RejectsAnotherPickupWithoutConsumingIt()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             combat.SetDamage(2);
             Assert.That(pickup.TryCollect(combat, player.transform.position), Is.False);
             Assert.That(pickup.IsCollected, Is.False);
@@ -156,6 +235,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void DisabledCombat_RejectsCollectionWithoutConsumingPickup()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             combat.enabled = false;
             Assert.That(pickup.TryCollect(combat, player.transform.position), Is.False);
             Assert.That(pickup.IsCollected, Is.False);
@@ -164,6 +244,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void DroppedGun_RecoversRemainingAmmoAndDeadline_WithoutRefill()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             pickup.ConfigureDropped(new CombatWeaponDrop(CombatPickupKind.RangedWeapon, 3, 0, Time.timeAsDouble + 5));
             Assert.That(pickup.TryCollect(combat, player.transform.position), Is.True);
             Assert.That(combat.EquippedWeapon, Is.EqualTo(WeaponMode.Ranged));
@@ -174,6 +255,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void DroppedClub_RecoversRemainingDurability_WithoutRefill()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             pickup.ConfigureDropped(new CombatWeaponDrop(CombatPickupKind.DamageBuff, 0, 2, 0));
             Assert.That(pickup.TryCollect(combat, player.transform.position), Is.True);
             Assert.That(combat.RemainingUses, Is.EqualTo(2));
@@ -183,6 +265,7 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void AmmoPickup_IsRejectedAndPreserved()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             pickup.ConfigureKind(CombatPickupKind.Ammo);
             Assert.That(pickup.TryCollect(combat, player.transform.position), Is.False);
             Assert.That(pickup.IsCollected, Is.False);
@@ -195,6 +278,7 @@ namespace SmallArena.Tests.PlayMode
             floor.layer = 6;
             floor.transform.position = player.transform.position + Vector3.down * 1.2f;
             floor.transform.localScale = new Vector3(24, .2f, 20);
+            pickupObject.transform.position = player.transform.position + Vector3.right * 4f;
             var loot = player.AddComponent<OfflineLootRespawnController>();
             loot.Configure(floor.GetComponent<Collider>(), pickup);
             try
@@ -216,6 +300,8 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator Collection_CommitsBeforeEvent_RejectsReentryAndLaterE_AndPersistsAcrossReenable()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
+            Physics.SyncTransforms();
             var notifications = 0;
             pickup.OnCollected += collected =>
             {
@@ -247,29 +333,27 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator Collection_PermitsTriggerQueriesEvenWhenGlobalTriggerQueriesAreDisabled()
         {
             Physics.queriesHitTriggers = false;
-            SetKeys(Key.E);
-            yield return null;
+            pickupObject.transform.position = player.transform.position + Vector3.right;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
             AssertCollected();
         }
 
         [UnityTest]
-        public IEnumerator OnlyPickupLayer_IsConsideredForEInteraction()
+        public IEnumerator OnlyPickupLayer_IsConsideredForAutoPickup()
         {
+            pickupObject.transform.position = player.transform.position + Vector3.right;
             foreach (var wrongLayer in new[] { 6, 7 })
             {
                 pickupObject.layer = wrongLayer;
                 Physics.SyncTransforms();
-                SetKeys(Key.E);
-                yield return null;
+                for (var i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
                 Assert.That(pickup.IsCollected, Is.False);
                 Assert.That(combat.CurrentDamage, Is.EqualTo(1));
-                SetKeys();
-                yield return null;
             }
             pickupObject.layer = 9;
             Physics.SyncTransforms();
-            SetKeys(Key.E);
-            yield return null;
+            yield return new WaitForFixedUpdate();
             AssertCollected();
         }
 
@@ -277,9 +361,10 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator BuffedPunch_ReducesFreshBotFromTenToEight()
         {
             pickup.ConfigureKind(CombatPickupKind.Broom);
+            pickupObject.transform.position = player.transform.position + Vector3.right;
+            Physics.SyncTransforms();
             bot.transform.rotation = Quaternion.Euler(0, 90, 0);
-            SetKeys(Key.E);
-            yield return null;
+            yield return new WaitForFixedUpdate();
             AssertCollected();
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(10));
             SetKeys(Key.J);
@@ -292,13 +377,17 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator PickupDuringPunchCooldown_BuffsWithoutResettingBotHealthOrCooldown()
         {
             pickup.ConfigureKind(CombatPickupKind.Broom);
+            pickupObject.transform.position = player.transform.position + Vector3.right * 3f;
+            Physics.SyncTransforms();
             bot.transform.rotation = Quaternion.Euler(0, 90, 0);
             SetKeys(Key.J);
             yield return null;
+            SetKeys();
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(9));
             Assert.That(combat.CanPunch, Is.False);
-            SetKeys(Key.E);
-            yield return null;
+            pickupObject.transform.position = player.transform.position + Vector3.right;
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
             AssertCollected();
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(9));
             Assert.That(combat.CanPunch, Is.False);
@@ -310,14 +399,17 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator SameFrameEAndJ_UsesBuffForThatPunch()
+        public IEnumerator AutoPickupBeforePunch_UsesBuffForThatPunch()
         {
             pickup.ConfigureKind(CombatPickupKind.Broom);
+            pickupObject.transform.position = player.transform.position + Vector3.right;
+            Physics.SyncTransforms();
             bot.transform.rotation = Quaternion.Euler(0, 90, 0);
-            SetKeys(Key.E, Key.J);
-            yield return null;yield return WaitForMeleeContact(10);
+            yield return new WaitForFixedUpdate();
             AssertCollected();
-            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Same-frame pickup precedes accepted attack.");
+            SetKeys(Key.J);
+            yield return null;yield return WaitForMeleeContact(10);
+            Assert.That(combat.RemainingUses,Is.EqualTo(11),"Auto-pickup precedes accepted attack.");
             Assert.That(botHealth.CurrentHealth, Is.EqualTo(8));
         }
 
@@ -356,8 +448,7 @@ namespace SmallArena.Tests.PlayMode
                 arenaPlayer.transform.position = arenaPickupObject.transform.position + new Vector3(0f, 0.7f, -1f);
                 character.enabled = true;
                 Physics.SyncTransforms();
-                SetKeys(Key.E);
-                yield return null;
+                yield return new WaitForFixedUpdate();
                 Assert.That(arenaPickup.IsCollected, Is.True);
                 Assert.That(arenaCombat.CurrentDamage, Is.EqualTo(2));
                 Assert.That(arenaPickupObject.GetComponent<Collider>().enabled, Is.False);

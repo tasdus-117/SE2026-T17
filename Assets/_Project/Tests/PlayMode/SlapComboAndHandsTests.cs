@@ -695,6 +695,55 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(strongDisp, Is.GreaterThan(lightDisp * 2.5f));
             Assert.That(strongDisp, Is.GreaterThan(2.0f));
         }
+
+        [UnityTest]
+        public IEnumerator Online_BroomFrontArc_HitsOffCenterTarget_AndRespectsLayerSixObstacle()
+        {
+            yield return BootOnlineStageZero();
+            // Advance to Stage 4 (Mixed) where Broom pickup/attacks are enabled.
+            var advance = typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var adapter = shooter.GetComponent<NetworkShotIntentAdapter>();
+            for (var s = 0; s < 4; s++)
+            {
+                advance.Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+                yield return Until(() => shooter.StageIndex == s + 1 && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress
+                    && adapter.CanSubmit && target.CanBeDamaged);
+            }
+            var island = ArenaTerrain.Islands[4];
+            var origin = new Vector3((float)island.CenterX, (float)ArenaTerrain.Height(island.CenterX, island.CenterZ) + 1.05f, (float)island.CenterZ - 1.2f);
+            foreach (var arenaObj in Object.FindObjectsByType<ArenaObstacles>())
+                foreach (var col in arenaObj.GetComponentsInChildren<Collider>())
+                    if (col.enabled && col != arenaObj.FloorCollider && col.bounds.Intersects(new Bounds(origin, new Vector3(6, 4, 6))))
+                        col.enabled = false;
+            Place(shooter, origin, Vector3.forward);
+            Assert.That(shooter.RecoverCombatWeapon(new CombatWeaponDrop(CombatPickupKind.Broom, 0, 4, 0)), Is.True);
+            // Place target 40 deg off-center at 1.9m facing back (Body hit = 2 dmg; thin raycast along +Z would miss).
+            Place(target, shooter.transform.position + Quaternion.Euler(0f, 40f, 0f) * Vector3.forward * 1.9f, Vector3.back);
+
+            // Layer 6 obstacle between shooter and off-center target must block the Broom arc.
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.layer = 6;
+            wall.transform.position = shooter.transform.position + Quaternion.Euler(0f, 40f, 0f) * Vector3.forward * 0.9f;
+            wall.transform.localScale = new Vector3(3f, 3f, 0.2f);
+            Physics.SyncTransforms();
+            try
+            {
+                confirmedEvents.Clear();
+                adapter.SubmitAim(0f, 1f);
+                yield return Until(() => confirmedEvents.Count == 1);
+                Assert.That(confirmedEvents[0].Outcome, Is.EqualTo(HitOutcome.BlockedByObstacle));
+                Assert.That(target.CurrentHealth, Is.EqualTo(10));
+            }
+            finally { Object.Destroy(wall); }
+
+            yield return new WaitForSeconds(1.0f);
+            Physics.SyncTransforms();
+            confirmedEvents.Clear();
+            adapter.SubmitAim(0f, 1f);
+            yield return Until(() => confirmedEvents.Count == 1);
+            Assert.That(target.CurrentHealth, Is.EqualTo(8), "Online Broom front arc must hit 40 deg off-center target for 2 damage.");
+            Assert.That(confirmedEvents[0].Kind, Is.EqualTo(WeaponKind.Broom));
+        }
     }
 }
 #endif

@@ -19,6 +19,9 @@ namespace SmallArena.Pickups
         private bool isCollected;
         private CombatWeaponDrop? drop;
         private Vector3 velocity;
+        private CombatController thrower;
+        private double throwerGraceUntil;
+        private readonly PickupContentionTracker contention = new PickupContentionTracker();
         private static readonly List<WeaponPickup> activePickups = new List<WeaponPickup>();
         public static IReadOnlyList<WeaponPickup> ActivePickups => activePickups;
         public bool IsCollected => isCollected;
@@ -37,8 +40,8 @@ namespace SmallArena.Pickups
         public event Action<WeaponPickup> OnCollected;
         private void Reset() => BindComponents();
         private void Awake() => BindComponents();
-        private void OnEnable() => activePickups.Add(this);
-        private void OnDisable() => activePickups.Remove(this);
+        private void OnEnable() { contention.Reset(); activePickups.Add(this); }
+        private void OnDisable() { contention.Reset(); activePickups.Remove(this); }
         private void BindComponents()
         {
             if (pickupCollider == null) pickupCollider = GetComponent<Collider>();
@@ -49,12 +52,17 @@ namespace SmallArena.Pickups
         public void ConfigureKind(CombatPickupKind value)
         {
             kind = value; drop = null; isCollected = false; IsBullet = IsFlying = false; velocity = Vector3.zero;
+            thrower = null; throwerGraceUntil = 0; contention.Reset();
             BindComponents();
             if (pickupCollider != null) pickupCollider.enabled = true;
 #if !UNITY_SERVER
             if (pickupRenderer != null) pickupRenderer.enabled = true;
 #endif
         }
+        public void ConfigureThrower(CombatController owner) { thrower = owner; throwerGraceUntil = 0; }
+        public bool IsBlockedFor(CombatController candidate)
+            => thrower != null && candidate == thrower
+                && PickupContentionTracker.IsThrowerGraceActive(Time.timeAsDouble, throwerGraceUntil);
         public void ConfigureDropped(CombatWeaponDrop value) { ConfigureKind(value.Kind); drop = value; }
         public void SetStoredDurability(int durability)
         {
@@ -71,14 +79,47 @@ namespace SmallArena.Pickups
         }
         public void PublishFlight(Vector3 position, Vector3 nextVelocity, bool flying)
         {
+            if (IsFlying && !flying && thrower != null)
+                throwerGraceUntil = Time.timeAsDouble + PickupContentionTracker.ThrowerRePickupGraceSeconds;
+            else if (flying)
+                throwerGraceUntil = 0;
             transform.position = position; velocity = nextVelocity; IsFlying = flying;
             if (pickupCollider != null) pickupCollider.enabled = !flying && !IsBullet && !isCollected;
+        }
+        private void FixedUpdate()
+        {
+            if (isCollected || IsBullet || IsFlying || gameObject.layer != 9) return;
+            if (pickupCollider != null && !pickupCollider.enabled) return;
+            var controllers = CombatController.ActiveControllers;
+            var pos = transform.position;
+            contention.BeginStep();
+            for (var i = 0; i < controllers.Count; i++)
+            {
+                var c = controllers[i];
+                if (c == null || c.gameObject.scene != gameObject.scene || !c.isActiveAndEnabled || c.IsDead) continue;
+                if (IsBlockedFor(c) || c.HasEquippedWeapon) continue;
+                var delta = c.transform.position - pos;
+                if (Vector3.Distance(pos, c.transform.position) > interactionRadius) continue;
+                if (!c.CanAcceptPickupKind(kind)) continue;
+                contention.Consider(c.ContentionId, delta.sqrMagnitude, c.CanInteract);
+            }
+            if (!contention.EndStep(out var winnerKey)) return;
+            for (var i = 0; i < controllers.Count; i++)
+            {
+                var c = controllers[i];
+                if (c != null && c.ContentionId == winnerKey)
+                {
+                    TryCollect(c, c.transform.position);
+                    return;
+                }
+            }
         }
         public bool CanCollect(Vector3 playerPosition) => !isCollected && !IsBullet && !IsFlying
             && Vector3.Distance(transform.position, playerPosition) <= interactionRadius;
         public bool TryCollect(CombatController combatController, Vector3 playerPosition)
         {
-            if (!CanCollect(playerPosition) || combatController == null || !combatController.CanInteract) return false;
+            if (!CanCollect(playerPosition) || combatController == null || !combatController.CanInteract
+                || IsBlockedFor(combatController)) return false;
             // Reserve before invoking damage-change observers, which may reenter collection.
             isCollected = true;
             var accepted = drop.HasValue ? combatController.TryRecoverWeapon(drop.Value) : combatController.TryApplyPickup(kind);

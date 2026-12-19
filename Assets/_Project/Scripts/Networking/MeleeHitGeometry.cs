@@ -63,13 +63,21 @@ namespace SmallArena.Networking
                 || Vector3.Dot(forward, delta.normalized) >= Mathf.Cos(HalfAngle * Mathf.Deg2Rad);
         }
 
+        public static bool UsesFrontArc(WeaponKind kind, SlapComboStep step)
+            => step != SlapComboStep.None || kind == WeaponKind.Unarmed || kind == WeaponKind.Broom;
+
         /// <summary>Capsule-accurate slap arc query with Layer 6 obstruction check, shared by Online server and Offline combat.</summary>
         public static void ResolveSlapArc(Transform owner, Vector3 origin, Vector3 rayDirection, SlapComboStep step,
+            float baseRange, int targetLayerMask, List<SlapArcContact> results, out bool blockedByObstacle, out Vector3 blockedPoint)
+            => ResolveMeleeArc(owner, origin, rayDirection, WeaponKind.Unarmed, step, baseRange, targetLayerMask, results, out blockedByObstacle, out blockedPoint);
+
+        /// <summary>Capsule-accurate front melee arc query for Unarmed (combo or fallback) and Broom, with Layer 6 obstruction check.</summary>
+        public static void ResolveMeleeArc(Transform owner, Vector3 origin, Vector3 rayDirection, WeaponKind kind, SlapComboStep step,
             float baseRange, int targetLayerMask, List<SlapArcContact> results, out bool blockedByObstacle, out Vector3 blockedPoint)
         {
             results.Clear();
             blockedByObstacle = false;
-            var reach = (float)SlapComboRules.ReachFor(step, baseRange);
+            var reach = step != SlapComboStep.None ? (float)SlapComboRules.ReachFor(step, baseRange) : baseRange;
             var horizontal = new Vector3(rayDirection.x, 0f, rayDirection.z);
             if (horizontal.sqrMagnitude < 0.000001f) horizontal = owner != null ? new Vector3(owner.forward.x, 0f, owner.forward.z) : Vector3.forward;
             if (horizontal.sqrMagnitude < 0.000001f) horizontal = Vector3.forward;
@@ -81,9 +89,25 @@ namespace SmallArena.Networking
                 if (envOverlaps[i] != null && (owner == null || !envOverlaps[i].transform.IsChildOf(owner)))
                 { blockedByObstacle = true; blockedPoint = origin; return; }
 
-            var centerYaw = step == SlapComboStep.LeftSlap ? -17.5f : step == SlapComboStep.RightSlap ? 17.5f : 0f;
-            var halfAngle = step == SlapComboStep.DoubleClap ? 48f : 42.5f;
-            var sweepRadius = step == SlapComboStep.DoubleClap ? 0.75f : 0.65f;
+            float centerYaw, halfAngle, sweepRadius;
+            if (step != SlapComboStep.None)
+            {
+                centerYaw = step == SlapComboStep.LeftSlap ? -17.5f : step == SlapComboStep.RightSlap ? 17.5f : 0f;
+                halfAngle = step == SlapComboStep.DoubleClap ? 48f : 42.5f;
+                sweepRadius = step == SlapComboStep.DoubleClap ? 0.75f : 0.65f;
+            }
+            else if (kind == WeaponKind.Broom)
+            {
+                centerYaw = 0f;
+                halfAngle = 55f;
+                sweepRadius = 0.75f;
+            }
+            else
+            {
+                centerYaw = 0f;
+                halfAngle = 45f;
+                sweepRadius = 0.65f;
+            }
             var arcForward = Quaternion.AngleAxis(centerYaw, Vector3.up) * horizontal;
 
             var queryCenter = origin + arcForward * (reach * 0.5f);
@@ -104,10 +128,7 @@ namespace SmallArena.Networking
                 results.Add(new SlapArcContact(col, contactPoint, distance));
             }
             if (results.Count > 1)
-            {
                 results.Sort((a, b) => a.Distance.CompareTo(b.Distance));
-                if (step != SlapComboStep.DoubleClap) results.RemoveRange(1, results.Count - 1);
-            }
         }
 
         private static bool TryComputeCapsuleContact(Collider col, Vector3 origin, Vector3 rayDirection, Vector3 arcForward,
