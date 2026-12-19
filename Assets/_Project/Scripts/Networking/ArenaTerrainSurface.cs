@@ -24,6 +24,7 @@ namespace SmallArena.Networking
         private static Color32[] cachedCliffPixels;
         private static Color32[] cachedCliffNormalPixels;
 
+        private Mesh meadowRenderMesh;
         private Mesh tuftsMesh;
         private Mesh rimDecorMesh;
         private Material[] islandMaterials;
@@ -50,7 +51,12 @@ namespace SmallArena.Networking
             if (TryGetComponent<MeshFilter>(out var filter))
                 filter.sharedMesh = generatedMesh;
 #if !UNITY_SERVER
-            ApplyVisuals();
+            if (MeadowVisualAssets.ShouldPresent) ApplyVisuals();
+            else
+            {
+                if (TryGetComponent<MeshRenderer>(out var renderer)) renderer.enabled = false;
+                if (filter != null) filter.sharedMesh = null;
+            }
 #endif
             Physics.SyncTransforms();
         }
@@ -254,9 +260,9 @@ namespace SmallArena.Networking
             {
                 var theme = islandThemes[i];
                 if (i != 0) islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
-                var albedo = i == 0 ? Resources.Load<Texture2D>("Environment/StarterMeadowPaving") : islandTextures[i];
-                var mat = CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, albedo);
-                ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
+                var mat = i == 0 ? new Material(MeadowVisualAssets.Material("Ground")) { name = theme.Item1 }
+                    : CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
+                if (i != 0) ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
                 islandMaterials[i] = mat;
                 allMaterials[i] = mat;
             }
@@ -269,8 +275,16 @@ namespace SmallArena.Networking
             rimRockMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaRimPebbles", new Color(0.72f, 0.68f, 0.60f, 1f), 0.14f, null);
             flowerMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaMeadowFlowers", new Color(1.00f, 0.94f, 0.68f, 1f), 0.22f, null);
             meshRenderer.sharedMaterials = allMaterials;
+            // Keep the original collider mesh intact. Remove only the first island's old visible cliff.
+            meadowRenderMesh = Instantiate(generatedMesh);
+            var cliffIndices = generatedMesh.GetTriangles(islandThemes.Length);
+            var oldMeadowCount = ArenaTerrain.Islands[0].AngularSegments * 9;
+            var remainingCliffs = new int[cliffIndices.Length - oldMeadowCount];
+            System.Array.Copy(cliffIndices, oldMeadowCount, remainingCliffs, 0, remainingCliffs.Length);
+            meadowRenderMesh.SetTriangles(remainingCliffs, islandThemes.Length);
+            GetComponent<MeshFilter>().sharedMesh = meadowRenderMesh;
 
-            BuildMeadowCliffs(cliffTemplate);
+            BuildMeadowCliffs();
             tuftsMesh = BuildGrassTuftsMesh();
             var tuftsObject = new GameObject("GrassTufts", typeof(MeshFilter), typeof(MeshRenderer)) { layer = 0 };
             tuftsObject.transform.SetParent(transform, false);
@@ -747,7 +761,7 @@ namespace SmallArena.Networking
                     var w = 0.085f + (float)rng.NextDouble() * 0.04f;
                     var angle = (float)(rng.NextDouble() * System.Math.PI);
                     var root = new Vector3((float)x, baseY, (float)z);
-                    if (i == 0 && (x*x + z*z < 64 || System.Math.Abs(x) > 5 && System.Math.Abs(x) < 7 && System.Math.Abs(z) > 5 && System.Math.Abs(z) < 7)) continue;
+                    if (i == 0) continue;
                     AppendBlade(root, w, h, angle, vertices, normals, triangles);
                     AppendBlade(root, w * 0.95f, h * 0.90f, angle + 0.85f, vertices, normals, triangles);
                     AppendBlade(root, w * 0.92f, h * 0.82f, angle + 1.75f, vertices, normals, triangles);
@@ -814,7 +828,7 @@ namespace SmallArena.Networking
                     var ry = 0.07f + (float)rng.NextDouble() * 0.07f;
                     var rz = 0.14f + (float)rng.NextDouble() * 0.14f;
                     var yaw = (float)(rng.NextDouble() * System.Math.PI * 2.0);
-                    AppendStylizedPebble(new Vector3((float)px, py, (float)pz), new Vector3(rx, ry, rz), yaw, vertices, rockTriangles);
+                    if (i != 0) AppendStylizedPebble(new Vector3((float)px, py, (float)pz), new Vector3(rx, ry, rz), yaw, vertices, rockTriangles);
 
                     // Companion smaller pebble tucked beside main stone
                     if (c % 2 == 0)
@@ -824,7 +838,7 @@ namespace SmallArena.Networking
                         if (island.Contains(ox, oz, 0.40))
                         {
                             var oy = (float)island.HeightAt(ox, oz) - 0.015f;
-                            AppendStylizedPebble(new Vector3(ox, oy, oz), new Vector3(rx * 0.58f, ry * 0.65f, rz * 0.58f), yaw + 1.1f, vertices, rockTriangles);
+                            if (i != 0) AppendStylizedPebble(new Vector3(ox, oy, oz), new Vector3(rx * 0.58f, ry * 0.65f, rz * 0.58f), yaw + 1.1f, vertices, rockTriangles);
                         }
                     }
                 }
@@ -844,7 +858,7 @@ namespace SmallArena.Networking
                         var fy = (float)island.HeightAt(x, z) + 0.055f + (float)rng.NextDouble() * 0.045f;
                         var fRad = 0.075f + (float)rng.NextDouble() * 0.045f;
                         var fYaw = (float)(rng.NextDouble() * System.Math.PI * 2.0);
-                        if (i == 0 && (x*x + z*z < 64 || System.Math.Abs(x) > 5 && System.Math.Abs(x) < 7 && System.Math.Abs(z) > 5 && System.Math.Abs(z) < 7)) continue;
+                        if (i == 0) continue;
                         AppendTinyFlower(new Vector3((float)x, fy, (float)z), fRad, fYaw, vertices, flowerTriangles);
                     }
                 }
@@ -925,6 +939,7 @@ namespace SmallArena.Networking
             if (generatedMesh != null) { Destroy(generatedMesh); generatedMesh = null; }
 #if !UNITY_SERVER
             foreach (var asset in meadowAssets) Destroy(asset);
+            if (meadowRenderMesh != null) Destroy(meadowRenderMesh);
             if (tuftsMesh != null) { Destroy(tuftsMesh); tuftsMesh = null; }
             if (rimDecorMesh != null) { Destroy(rimDecorMesh); rimDecorMesh = null; }
             if (islandMaterials != null)

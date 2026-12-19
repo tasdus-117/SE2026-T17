@@ -627,11 +627,14 @@ namespace SmallArena.Tests.PlayMode
                 var mat = renderer.sharedMaterials[i];
                 Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
                 var map = mat.GetTexture("_BaseMap");
-                Assert.That(map, Is.Not.Null, $"Island {i} must have a procedural _BaseMap.");
+                Assert.That(map, Is.Not.Null, $"Island {i} must have a _BaseMap.");
                 baseMaps.Add(map);
-                Assert.That(mat.GetTexture("_DetailNormalMap"), Is.Not.Null, $"Island {i} must bind a detail normal map.");
+                if (i == 0)
+                    AssertMeadowGroundMaterial(mat);
+                else
+                    Assert.That(mat.GetTexture("_DetailNormalMap"), Is.Not.Null, $"Island {i} must bind a detail normal map.");
             }
-            Assert.That(baseMaps.Count, Is.EqualTo(5), "Each island must receive its own biome/rim procedural texture.");
+            Assert.That(baseMaps.Count, Is.EqualTo(5), "Each island must receive its own biome/rim texture.");
 
             var cliffMat = renderer.sharedMaterials[5];
             Assert.That(cliffMat.GetTexture("_BaseMap"), Is.Not.Null);
@@ -649,6 +652,7 @@ namespace SmallArena.Tests.PlayMode
         {
             var islandTemplate = Resources.Load<Material>(SmallArena.Networking.ArenaTerrainSurface.IslandTemplateResourcePath);
             var cliffTemplate = Resources.Load<Material>(SmallArena.Networking.ArenaTerrainSurface.CliffTemplateResourcePath);
+            var meadowTemplate = Resources.Load<Material>("Environment/MeadowAI/Ground");
 
             Assert.That(islandTemplate, Is.Not.Null, "ArenaTerrainIslandTemplate.mat must exist in Resources/Environment for standalone builds.");
             Assert.That(cliffTemplate, Is.Not.Null, "ArenaTerrainCliffTemplate.mat must exist in Resources/Environment for standalone builds.");
@@ -665,6 +669,11 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(cliffTemplate.IsKeywordEnabled("_NORMALMAP"), Is.True, "Cliff template must serialize _NORMALMAP so standalone builds keep normal-map variants.");
             Assert.That(cliffTemplate.GetTexture("_BumpMap"), Is.Not.Null);
 
+            // The Resources material carries the normal-map variant into standalone before any runtime clone exists.
+            AssertMeadowGroundMaterial(meadowTemplate);
+            var meadowKeywordsBefore = meadowTemplate.shaderKeywords;
+            var meadowColorBefore = meadowTemplate.GetColor("_BaseColor");
+            var meadowBumpScaleBefore = meadowTemplate.GetFloat("_BumpScale");
             var islandDetailBefore = islandTemplate.GetTexture("_DetailAlbedoMap");
             var cliffBumpBefore = cliffTemplate.GetTexture("_BumpMap");
 
@@ -672,7 +681,15 @@ namespace SmallArena.Tests.PlayMode
 
             var arenaGeometry = loadedArena.GetRootGameObjects().Single(o => o.name == "ArenaGeometry");
             var floorRenderer = arenaGeometry.transform.Find("Floor").GetComponent<MeshRenderer>();
-            for (var i = 0; i < 5; i++)
+            var meadowMat = floorRenderer.sharedMaterials[0];
+            Assert.That(meadowMat, Is.Not.SameAs(meadowTemplate), "Runtime meadow material must clone its baked template.");
+            Assert.That(meadowMat, Is.Not.SameAs(islandTemplate));
+            AssertMeadowGroundMaterial(meadowMat);
+            Assert.That(meadowMat.shaderKeywords, Is.EquivalentTo(meadowKeywordsBefore));
+            Assert.That(meadowMat.GetColor("_BaseColor"), Is.EqualTo(meadowColorBefore));
+            Assert.That(meadowMat.GetFloat("_BumpScale"), Is.EqualTo(meadowBumpScaleBefore));
+
+            for (var i = 1; i < 5; i++)
             {
                 var mat = floorRenderer.sharedMaterials[i];
                 Assert.That(mat, Is.Not.SameAs(islandTemplate), "Runtime island material must clone template rather than mutate shared asset.");
@@ -684,6 +701,33 @@ namespace SmallArena.Tests.PlayMode
 
             Assert.That(islandTemplate.GetTexture("_DetailAlbedoMap"), Is.SameAs(islandDetailBefore));
             Assert.That(cliffTemplate.GetTexture("_BumpMap"), Is.SameAs(cliffBumpBefore));
+            AssertMeadowGroundMaterial(meadowTemplate);
+            Assert.That(meadowTemplate.shaderKeywords, Is.EquivalentTo(meadowKeywordsBefore));
+            Assert.That(meadowTemplate.GetColor("_BaseColor"), Is.EqualTo(meadowColorBefore));
+            Assert.That(meadowTemplate.GetFloat("_BumpScale"), Is.EqualTo(meadowBumpScaleBefore));
+        }
+
+        private static void AssertMeadowGroundMaterial(Material mat)
+        {
+            var albedo = Resources.Load<Texture2D>("Environment/MeadowAI/Ground_Albedo");
+            var normal = Resources.Load<Texture2D>("Environment/MeadowAI/Ground_Normal");
+            Assert.That(mat, Is.Not.Null);
+            Assert.That(mat.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(albedo, Is.Not.Null);
+            Assert.That(normal, Is.Not.Null);
+            Assert.That(normal, Is.Not.SameAs(albedo));
+            Assert.That(mat.GetTexture("_BaseMap"), Is.SameAs(albedo));
+            Assert.That(mat.GetTexture("_BumpMap"), Is.SameAs(normal));
+            Assert.That(mat.IsKeywordEnabled("_NORMALMAP"), Is.True);
+            Assert.That(mat.GetFloat("_BumpScale"), Is.GreaterThan(0f));
+            Assert.That(mat.GetTag("RenderType", false), Is.EqualTo("Opaque"));
+            Assert.That(mat.GetFloat("_Surface"), Is.Zero);
+            Assert.That(mat.GetFloat("_ZWrite"), Is.EqualTo(1f));
+            // MeadowAI already contains baked grass and paving detail in its two maps.
+            Assert.That(mat.GetTexture("_DetailAlbedoMap"), Is.Null);
+            Assert.That(mat.GetTexture("_DetailNormalMap"), Is.Null);
+            Assert.That(mat.IsKeywordEnabled("_DETAIL_MULX2"), Is.False);
+            Assert.That(mat.IsKeywordEnabled("_DETAIL_SCALED"), Is.False);
         }
     }
 }
