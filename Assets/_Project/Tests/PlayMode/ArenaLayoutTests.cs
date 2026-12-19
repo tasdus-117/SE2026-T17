@@ -219,6 +219,13 @@ namespace SmallArena.Tests.PlayMode
             var decor = floor.transform.Find("StarterMeadowDecor");
             Assert.That(decor, Is.Not.Null);
             Assert.That(decor.GetComponentsInChildren<Collider>(true), Is.Empty);
+            var cliffBounds = decor.Find("MeadowCliff_LOD0").GetComponent<MeshFilter>().sharedMesh.bounds;
+            var topVertices = mesh.GetTriangles(0).Select(index => vertices[index]).ToArray();
+            Assert.That(cliffBounds.min.z, Is.EqualTo(topVertices.Min(v => v.z)).Within(.12f));
+            Assert.That(cliffBounds.max.z, Is.EqualTo(topVertices.Max(v => v.z)).Within(.12f),
+                "Imported cliff must use the authoritative Z direction.");
+            Assert.That(decor.Find("MeadowEdge").GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(0));
+
             Assert.That(decor.Find("MeadowWaterfall").GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(10));
             var waterfall = decor.Find("MeadowWaterfall").GetComponent<MeshRenderer>();
             Assert.That(decor.Find("MeadowCascade").GetComponent<MeshRenderer>().sharedMaterial, Is.SameAs(waterfall.sharedMaterial));
@@ -229,6 +236,27 @@ namespace SmallArena.Tests.PlayMode
             var lods = decor.GetComponent<LODGroup>().GetLODs();
             Assert.That(lods.Length, Is.EqualTo(3));
             Assert.That(lods[2].screenRelativeTransitionHeight, Is.Zero, "Far silhouettes remain visible.");
+            var cliffClearance = new System.Collections.Generic.List<float>();
+            var previousCliffTriangles = int.MaxValue;
+            for (int level = 0; level < lods.Length; level++)
+            {
+                var cliff = decor.Find("MeadowCliff_LOD" + level).GetComponent<MeshRenderer>();
+                Assert.That(lods[level].renderers, Does.Contain(cliff));
+                Assert.That(cliff.sharedMaterial.GetTag("RenderType", false), Is.EqualTo("Opaque"));
+                Assert.That(cliff.sharedMaterial.GetFloat("_Surface"), Is.Zero);
+                Assert.That(cliff.sharedMaterial.GetFloat("_ZWrite"), Is.EqualTo(1f));
+                Assert.That(cliff.sharedMaterial.GetFloat("_Cull"), Is.EqualTo((float)UnityEngine.Rendering.CullMode.Back));
+                var cliffFilter = cliff.GetComponent<MeshFilter>();
+                var cliffMesh = cliffFilter.sharedMesh;
+                Assert.That(cliffMesh.triangles.Length, Is.LessThan(previousCliffTriangles));
+                previousCliffTriangles = cliffMesh.triangles.Length;
+                AssertCliffExterior(cliffMesh, level, meadow);
+                cliffClearance.Add(MeasureCliffSurfacePenetration(cliffFilter, floor, meadow, "Cliff LOD" + level));
+            }
+            var edgeFilter = decor.Find("MeadowEdge").GetComponent<MeshFilter>();
+            cliffClearance.Add(MeasureCliffSurfacePenetration(edgeFilter, floor, meadow, "Cliff perimeter seam"));
+            Assert.That(cliffClearance, Has.All.LessThanOrEqualTo(-Tolerance), "Cliff geometry must stay below the playable surface.");
+            AssertCliffPerimeter(decor, edgeFilter.sharedMesh, meadow, lods.Length);
             foreach (var name in new[] { "MeadowWaterfall", "MeadowCascade" })
             {
                 var near = decor.Find(name).GetComponent<MeshFilter>();
@@ -251,7 +279,8 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(regenerated, Is.Not.Null);
             var regeneratedWater = regenerated.Find("MeadowWaterfall").GetComponent<MeshRenderer>().sharedMaterial;
             var regeneratedMesh = regenerated.Find("MeadowWaterfall").GetComponent<MeshFilter>().sharedMesh;
-            var ownedMeshes = regenerated.GetComponentsInChildren<MeshFilter>().Select(m => m.sharedMesh).ToArray();
+            var ownedMeshes = regenerated.GetComponentsInChildren<MeshFilter>()
+                .Where(m => !m.name.StartsWith("MeadowCliff_LOD") && m.name != "MeadowEdge").Select(m => m.sharedMesh).ToArray();
             try
             {
                 foreach (var filter in decor.GetComponentsInChildren<MeshFilter>())
@@ -266,7 +295,127 @@ namespace SmallArena.Tests.PlayMode
             finally { UnityEngine.Object.Destroy(duplicate); }
             yield return null;
             Assert.That(regeneratedWater == null && regeneratedMesh == null, Is.True, "Removing terrain releases waterfall resources.");
-            Assert.That(ownedMeshes.All(meshPart => meshPart == null), Is.True, "All decorative LOD meshes are released.");
+            Assert.That(ownedMeshes.All(meshPart => meshPart == null), Is.True, "Owned waterfall LOD meshes are released.");
+            Assert.That(decor.Find("MeadowCliff_LOD0").GetComponent<MeshFilter>().sharedMesh, Is.Not.Null, "Imported mesh stays valid.");
+        }
+
+        private static void AssertCliffExterior(Mesh mesh, int level, ArenaTerrain.IslandShape meadow)
+        {
+            var vertices = mesh.vertices;
+            var triangles = mesh.triangles;
+            Assert.That(mesh.uv.Length, Is.EqualTo(vertices.Length));
+            Assert.That(mesh.normals.Length, Is.EqualTo(vertices.Length));
+            foreach (float fraction in new[] { .20f, .40f, .60f, .80f, .92f })
+            {
+                float height = Mathf.Lerp(mesh.bounds.min.y, mesh.bounds.max.y, fraction);
+                for (int sample = 0; sample < 48; sample++)
+                {
+                    float angle = sample * 2f * Mathf.PI / 48f;
+                    var outward = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                    var origin = outward * 18f + Vector3.up * height;
+                    Assert.That(HasCliffFrontFace(vertices, triangles, origin, -outward), Is.True,
+                        $"Cliff LOD{level} is open at height {height:F2}, direction {sample}/48.");
+                }
+            }
+            foreach (float fraction in new[] { .35f, .70f })
+            {
+                for (int sample = 0; sample < 48; sample++)
+                {
+                    float angle = sample * 2f * Mathf.PI / 48f;
+                    float radius = (float)meadow.RadiusAt(angle) * fraction;
+                    var origin = new Vector3(Mathf.Cos(angle) * radius, -18f, Mathf.Sin(angle) * radius);
+                    Assert.That(HasCliffFrontFace(vertices, triangles, origin, Vector3.up), Is.True,
+                        $"Cliff LOD{level} underside is open at radius {fraction:F2}, direction {sample}/48.");
+                }
+            }
+        }
+
+        private static float MeasureCliffSurfacePenetration(MeshFilter filter, MeshCollider terrain,
+            ArenaTerrain.IslandShape meadow, string label)
+        {
+            var mesh = filter.sharedMesh;
+            var vertices = mesh.vertices;
+            for (int i = 0; i < vertices.Length; i++)
+                vertices[i] = filter.transform.TransformPoint(vertices[i]);
+            var triangles = mesh.triangles;
+            float maximum = float.NegativeInfinity;
+            var worst = Vector3.zero;
+            int violations = 0;
+            int samples = 0;
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                var a = vertices[triangles[i]];
+                var b = vertices[triangles[i + 1]];
+                var c = vertices[triangles[i + 2]];
+                // The meadow wave has an absolute amplitude bound.
+                if (Mathf.Max(a.y, Mathf.Max(b.y, c.y)) < -ArenaTerrain.Amplitude - Tolerance) continue;
+                float span = Mathf.Max(Vector3.Distance(a, b), Mathf.Max(Vector3.Distance(b, c), Vector3.Distance(c, a)));
+                int steps = Mathf.Max(1, Mathf.CeilToInt(span / .20f));
+                for (int j = 0; j <= steps; j++)
+                for (int k = 0; k <= steps - j; k++)
+                {
+                    var point = a + (b - a) * (j / (float)steps) + (c - a) * (k / (float)steps);
+                    if (!meadow.Contains(point.x, point.z)) continue;
+                    float surface = (float)meadow.HeightAt(point.x, point.z);
+                    if (terrain.Raycast(new Ray(new Vector3(point.x, 3f, point.z), Vector3.down), out var hit, 4f))
+                        surface = Mathf.Min(surface, hit.point.y);
+                    float penetration = point.y - surface;
+                    samples++;
+                    if (penetration > -Tolerance) violations++;
+                    if (penetration > maximum) { maximum = penetration; worst = point; }
+                }
+            }
+            Debug.Log($"{label}: {violations}/{samples} surface violations, max {maximum:F5}m at {worst}.");
+            return maximum;
+        }
+
+        private static void AssertCliffPerimeter(Transform decor, Mesh edge, ArenaTerrain.IslandShape meadow, int levels)
+        {
+            var edgeVertices = edge.vertices;
+            var edgeTriangles = edge.triangles;
+            for (int level = 0; level < levels; level++)
+            {
+                var cliff = decor.Find("MeadowCliff_LOD" + level).GetComponent<MeshFilter>().sharedMesh;
+                var vertices = cliff.vertices;
+                var triangles = cliff.triangles;
+                for (int sample = 0; sample < meadow.AngularSegments; sample++)
+                {
+                    float angle = sample * 2f * Mathf.PI / meadow.AngularSegments;
+                    float radius = (float)meadow.RadiusAt(angle);
+                    var outward = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                    var boundary = outward * radius;
+                    float height = (float)meadow.HeightAt(boundary.x, boundary.z) - .08f;
+                    var origin = outward * 18f + Vector3.up * height;
+                    float distance = 18f - radius + .40f;
+                    Assert.That(HasCliffFrontFace(edgeVertices, edgeTriangles, origin, -outward, distance)
+                        || HasCliffFrontFace(vertices, triangles, origin, -outward, distance), Is.True,
+                        $"Cliff LOD{level} perimeter is open at direction {sample}/{meadow.AngularSegments}.");
+                }
+            }
+        }
+
+        private static bool HasCliffFrontFace(Vector3[] vertices, int[] triangles, Vector3 origin, Vector3 direction,
+            float maxDistance = 18f)
+        {
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                var a = vertices[triangles[i]];
+                var edge1 = vertices[triangles[i + 1]] - a;
+                var edge2 = vertices[triangles[i + 2]] - a;
+                var p = Vector3.Cross(direction, edge2);
+                float det = Vector3.Dot(edge1, p);
+                // Cull back faces and require an intersection before reaching the island center.
+                if (det <= 1e-7f) continue;
+                var t = origin - a;
+                float u = Vector3.Dot(t, p) / det;
+                if (u < 0f || u > 1f) continue;
+                var q = Vector3.Cross(t, edge1);
+                float v = Vector3.Dot(direction, q) / det;
+                if (v < 0f || u + v > 1f) continue;
+                float distance = Vector3.Dot(edge2, q) / det;
+                if (distance > 0f && distance < maxDistance) return true;
+            }
+            return false;
         }
 
         [Test]
@@ -335,6 +484,13 @@ namespace SmallArena.Tests.PlayMode
             var filter = floor.GetComponent<MeshFilter>();
             var renderer = floor.GetComponent<MeshRenderer>();
             Assert.That(filter.sharedMesh.subMeshCount, Is.EqualTo(6));
+            var collisionMesh = floor.GetComponent<MeshCollider>().sharedMesh;
+            Assert.That(filter.sharedMesh, Is.Not.SameAs(collisionMesh));
+            CollectionAssert.AreEqual(collisionMesh.GetTriangles(0), filter.sharedMesh.GetTriangles(0),
+                "The original Starter Meadow top must remain exact.");
+            Assert.That(collisionMesh.GetTriangles(5).Length - filter.sharedMesh.GetTriangles(5).Length,
+                Is.EqualTo(ArenaTerrain.Islands[0].AngularSegments * 9), "Only the obsolete meadow cliff is hidden.");
+
             Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(6));
             var grassMat = renderer.sharedMaterials[0];
             var cliffMat = renderer.sharedMaterials[5];
@@ -353,7 +509,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(grassMat.GetColor("_BaseColor"), Is.EqualTo(Color.white), "The meadow palette is baked into the paving and grass map.");
             var meadowTexture = grassMat.GetTexture("_BaseMap") as Texture2D;
             Assert.That(meadowTexture, Is.Not.Null);
-            Assert.That(meadowTexture.width, Is.EqualTo(1024));
+            Assert.That(meadowTexture.width, Is.EqualTo(2048));
             Assert.That(meadowTexture.mipmapCount, Is.GreaterThan(1));
             Assert.That(meadowTexture.anisoLevel, Is.EqualTo(4));
 
@@ -372,15 +528,20 @@ namespace SmallArena.Tests.PlayMode
             var generator = Entity("ArenaObstacles").GetComponent<ArenaObstacles>();
             var colliders = ObstacleColliders();
             Assert.That(colliders.Length, Is.EqualTo(generator.Layout.Count), "Visual obstacle details must not add extra colliders.");
+            var vegetation = generator.transform.Find("MeadowVegetation");
+            Assert.That(vegetation, Is.Not.Null);
+            Assert.That(vegetation.GetComponentsInChildren<Collider>(true), Is.Empty);
+            Assert.That(vegetation.GetComponentsInChildren<MeshRenderer>().Length, Is.GreaterThan(0));
+
             foreach (var collider in colliders)
             {
                 if (ArenaTerrain.Islands[0].Contains(collider.bounds.center.x, collider.bounds.center.z))
                 {
-                    var visual = collider.transform.Find("MeadowPropV2");
+                    var visual = collider.transform.Find("MeadowPropAI");
                     Assert.That(visual, Is.Not.Null);
                     Assert.That(visual.GetComponentsInChildren<Collider>(), Is.Empty);
                     Assert.That(collider.GetComponent<MeshRenderer>().enabled, Is.False);
-                    float uniform = collider is CapsuleCollider ? .60f : 1f;
+                    const float uniform = 1f; // Imported meshes already have their final approved world dimensions.
                     Assert.That(Vector3.Distance(visual.lossyScale, Vector3.one * uniform), Is.LessThan(.001f));
                     var lods = visual.GetComponent<LODGroup>().GetLODs();
                     Assert.That(lods.Length, Is.EqualTo(3));
@@ -391,13 +552,13 @@ namespace SmallArena.Tests.PlayMode
                         Assert.That(lod.renderers.Length, Is.EqualTo(1));
                         var part = lod.renderers[0];
                         Assert.That(part.enabled, Is.True);
-                        Assert.That(part.sharedMaterials.Length, Is.EqualTo(collider is CapsuleCollider ? 3 : 1));
+                        Assert.That(part.sharedMaterials.Length, Is.EqualTo(1));
                         Assert.That(part.sharedMaterials.All(m => m.shader.name == "Universal Render Pipeline/Lit"), Is.True);
                         if (!(collider is CapsuleCollider))
                         {
                             var texture = part.sharedMaterial.GetTexture("_BaseMap") as Texture2D;
                             Assert.That(texture, Is.Not.Null);
-                            Assert.That(texture.width, Is.EqualTo(256));
+                            Assert.That(texture.width, Is.EqualTo(2048));
                             Assert.That(texture.mipmapCount, Is.GreaterThan(1));
                             Assert.That(texture.anisoLevel, Is.EqualTo(4));
                             Assert.That(part.sharedMaterial.GetTexture("_BumpMap"), Is.Not.Null);
@@ -580,8 +741,10 @@ namespace SmallArena.Tests.PlayMode
         {
             var obstacleRoot = Entity("ArenaObstacles");
             var previous = obstacleRoot.GetComponent<ArenaObstacles>().Layout.Select(item => item.Position).ToArray();
+            var previousFilters = obstacleRoot.GetComponentsInChildren<MeshFilter>()
+                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropAI").ToArray();
             var previousModels = obstacleRoot.GetComponentsInChildren<MeshFilter>()
-                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropV2")
+                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropAI")
                 .Select(f => f.sharedMesh).ToArray();
             Assert.That(previousModels.Length, Is.EqualTo(12));
             var referenceVertices = previousModels.ToDictionary(mesh => mesh.name, mesh => mesh.vertices);
@@ -607,9 +770,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Entity("_GameManager").GetComponent<GameManager>().CurrentState, Is.EqualTo(MatchState.Playing));
             Assert.That(Entity("Player").GetComponent<SmallArena.Server.Combat.Health>().CurrentHealth, Is.EqualTo(10));
             Assert.That(Entity("ArenaObstacles").GetComponent<ArenaObstacles>().Layout.Select(item => item.Position), Is.Not.EqualTo(previous));
-            Assert.That(previousModels.All(mesh => mesh == null), Is.True, "Scene teardown releases the V2 meshes.");
+            Assert.That(previousFilters.All(filter => filter == null), Is.True, "Scene teardown releases the old renderer objects.");
+            Assert.That(previousModels.All(mesh => mesh != null), Is.True, "Imported shared meshes remain valid.");
             var replayModels = Entity("ArenaObstacles").GetComponentsInChildren<MeshFilter>()
-                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropV2").ToArray();
+                .Where(f => f.transform.parent != null && f.transform.parent.name == "MeadowPropAI").ToArray();
             Assert.That(replayModels.Length, Is.EqualTo(12));
             foreach (var filter in replayModels)
             {
