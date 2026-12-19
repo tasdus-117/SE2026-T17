@@ -122,7 +122,7 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator F3_FailedReadinessBlocksInputAndDirectPickup()
         {
-            InstallRealActorsWithFailedReadiness(); Keys(Key.E); yield return null; yield return null;
+            InstallRealActorsWithFailedReadiness(); Keys(Key.E); yield return null; yield return new WaitForFixedUpdate();
             var item = pickup.GetComponent<WeaponPickup>(); var combat = player.GetComponent<CombatController>();
             Assert.That(item.IsCollected, Is.False); Assert.That(combat.CurrentDamage, Is.EqualTo(1));
             Assert.That(item.TryCollect(combat, player.transform.position), Is.False);
@@ -130,7 +130,10 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator F3_ReadinessRetryEnablesRealActionsWithoutReplayingBlockedPresses()
         {
-            InstallRealActorsWithFailedReadiness(); Keys(Key.J, Key.E); yield return null; yield return null;
+            InstallRealActorsWithFailedReadiness();
+            // Keep pickup outside auto-pickup range until the post-attack collection step so readiness retry verifies no blocked-input replay first.
+            pickup.transform.position = new Vector3(1002.5f, 1, 1000); Physics.SyncTransforms();
+            Keys(Key.J, Key.E); yield return null; yield return null;
             Keys(); yield return null; probe.Result = MatchReadinessResult.Success(); Assert.That(manager.TryStartMatch(), Is.True);
             yield return null; yield return null;
             Assert.That(bot.GetComponent<Health>().CurrentHealth, Is.EqualTo(10)); Assert.That(pickup.GetComponent<WeaponPickup>().IsCollected, Is.False);
@@ -145,8 +148,10 @@ namespace SmallArena.Tests.PlayMode
             camera.transform.rotation = Quaternion.LookRotation(aim);
             Keys(Key.J); yield return null; yield return null;
             Assert.That(bot.GetComponent<Health>().CurrentHealth, Is.EqualTo(9));
-            Keys(Key.E); yield return null; yield return null;
-            Assert.That(pickup.GetComponent<WeaponPickup>().IsCollected, Is.True); Assert.That(player.GetComponent<CombatController>().CurrentDamage, Is.EqualTo(2));
+            var item = pickup.GetComponent<WeaponPickup>();
+            pickup.transform.position = player.transform.position + Vector3.right * .7f; Physics.SyncTransforms();
+            for (var frame = 0; frame < 10 && !item.IsCollected; frame++) yield return new WaitForFixedUpdate();
+            Assert.That(item.IsCollected, Is.True); Assert.That(player.GetComponent<CombatController>().CurrentDamage, Is.EqualTo(2));
         }
         [UnityTest] public IEnumerator F3_DisablingMatchOwnerStopsActionsWhileInputRemainsInitialized()
         {
@@ -399,7 +404,7 @@ namespace SmallArena.Tests.PlayMode
                 if (state == MatchState.Playing)
                 {
                     // This fixture exercises reentrant terminal notification, after protection expiry.
-                    health.BeginSpawnProtection(Time.timeAsDouble - 1);
+                    health.BeginSpawnProtection(Time.timeAsDouble - 2);
                     health.TakeDamage(10);
                 }
             };
