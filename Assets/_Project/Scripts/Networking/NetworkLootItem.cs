@@ -26,13 +26,45 @@ namespace SmallArena.Networking
         }
         [SyncVar] private bool isCollected;
         public bool IsCollected => isCollected;
+        private readonly PickupContentionTracker contention = new PickupContentionTracker();
         private System.Func<NetworkPlayer, bool> serverClaim;
         [Server] public void SetServerClaim(System.Func<NetworkPlayer, bool> claim) { if (isServer) serverClaim = claim; }
+        public override void OnStartServer() => contention.Reset();
+        public override void OnStopServer() => contention.Reset();
+        private void OnDisable() => contention.Reset();
+
+        private void FixedUpdate()
+        {
+            if (!isServer || !NetworkServer.active || isCollected || IsBullet || IsFlying) return;
+            var players = NetworkPlayer.ServerPlayers;
+            var radiusSqr = InteractionRadius * InteractionRadius;
+            var pos = transform.position;
+            contention.BeginStep();
+            for (var i = 0; i < players.Count; i++)
+            {
+                var player = players[i];
+                if (player == null || !player.isServer || !player.isActiveAndEnabled) continue;
+                if (IsBlockedByThrowerGrace(player.netId)) continue;
+                var sqrDist = (player.transform.position - pos).sqrMagnitude;
+                if (sqrDist > radiusSqr) continue;
+                var health = player.CachedHealth;
+                var combat = player.CachedCombat;
+                if (health == null || combat == null || health.IsDead || health.HasEquippedWeapon) continue;
+                var canClaim = combat.CanReceivePickup(kind);
+                if (!canClaim && health.IsLifecycleBound && health.MatchPhase != MatchLifecyclePhase.Countdown) continue;
+                contention.Consider(player.netId, sqrDist, canClaim);
+            }
+            if (contention.EndStep(out var winnerId)
+                && NetworkServer.spawned.TryGetValue((uint)winnerId, out var identity)
+                && identity != null && identity.TryGetComponent<NetworkPlayer>(out var winner))
+                TryCollectServer(winner);
+        }
 
         [Server]
         public bool TryCollectServer(NetworkPlayer player)
         {
             if (!isServer || isCollected || IsFlying || IsBullet || player == null || !player.isServer
+                || IsBlockedByThrowerGrace(player.netId)
                 || !NetworkServer.spawned.TryGetValue(netId, out var registered) || registered != netIdentity
                 || !NetworkServer.spawned.TryGetValue(player.netId, out var owner) || owner != player.netIdentity
                 || !player.TryGetComponent<NetworkCombat>(out var combat) || !combat.CanReceivePickup(kind)

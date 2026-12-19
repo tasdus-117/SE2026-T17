@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Linq;
 using NUnit.Framework;
 using SmallArena.Client.Presentation;
 using SmallArena.Client.UI;
@@ -15,7 +16,7 @@ using Object = UnityEngine.Object;
 
 namespace SmallArena.Tests.PlayMode
 {
-    public sealed class PresentationCombatSource : MonoBehaviour, ICombatPresentationSource, IHealthSource, ICombatLootPresentationSource
+    public sealed class PresentationCombatSource : MonoBehaviour, ICombatPresentationSource, IHealthSource, ICombatLootPresentationSource, ISlipperChargePresentationSource
     {
         public WeaponMode EquippedWeapon { get; set; } = WeaponMode.Ranged;
         public WeaponKind EquippedKind { get; set; } = WeaponKind.FishGun;
@@ -26,6 +27,8 @@ namespace SmallArena.Tests.PlayMode
         public double CooldownRemaining => 0;
         public bool CanPresentCombat { get; set; } = true;
         public bool AttackPoseActive { get; set; }
+        public bool IsChargingSlipper { get; set; }
+        public float ChargeProgress { get; set; }
         public int CurrentHealth => 10;
         public int MaxHealth => 10;
         public event Action<int, int> OnHealthChanged { add { } remove { } }
@@ -151,7 +154,7 @@ namespace SmallArena.Tests.PlayMode
                 loot.transform.position = Vector3.right * 5; Physics.SyncTransforms(); yield return new WaitForSecondsRealtime(.15f);
                 Assert.That((string)prompt.GetValue(presenter), Is.Empty);
                 loot.transform.position = Vector3.right; Physics.SyncTransforms(); yield return new WaitForSecondsRealtime(.15f);
-                Assert.That((string)prompt.GetValue(presenter), Does.Contain("E").And.Contain("gun"));
+                Assert.That((string)prompt.GetValue(presenter), Is.Empty, "Auto-pickup removes E-key pickup prompts while unarmed.");
                 source.HasEquippedWeapon = true; yield return new WaitForSecondsRealtime(.15f);
                 Assert.That((string)prompt.GetValue(presenter), Does.Contain("G").And.Contain("full"));
                 pickup.ConfigureFlight(true, Vector3.right); Physics.SyncTransforms(); yield return new WaitForSecondsRealtime(.15f);
@@ -235,6 +238,59 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(presenter.ActiveWeaponIconKey, Is.EqualTo(WeaponIconCatalog.FistKey));
                 Assert.That(icon.enabled, Is.True); Assert.That(icon.sprite, Is.EqualTo(WeaponIconCatalog.Load(WeaponIconCatalog.FistKey)));
                 presenter.enabled = false; source.Hit(); Assert.That(presenter.LastHit, Is.Null);
+            }
+            finally { Object.Destroy(hud); Object.Destroy(actor); }
+        }
+
+        [UnityTest] public IEnumerator ProceduralReticle_AdaptsToWeaponsAndSlipperCharge_WithHighContrastOutlineAndCleanTeardown()
+        {
+            var actor = new GameObject("Reticle actor"); var source = actor.AddComponent<PresentationCombatSource>();
+            var hud = new GameObject("Reticle HUD"); var presenter = hud.AddComponent<CombatFeedbackPresenter>();
+            presenter.ConfigureOffline(source, source);
+            try
+            {
+                // FishGun: tight precision 4-tick + dot reticle with dark outline, zero raycast targets.
+                source.HasEquippedWeapon = true; source.EquippedWeapon = WeaponMode.Ranged; source.EquippedKind = WeaponKind.FishGun;
+                yield return null;
+                var crosshair = (RectTransform)hud.transform.Find("Combat feedback/Crosshair");
+                Assert.That(crosshair, Is.Not.Null);
+                Assert.That(crosshair.anchorMin, Is.EqualTo(new Vector2(.5f, .5f)));
+                Assert.That(crosshair.anchoredPosition, Is.EqualTo(Vector2.zero));
+                Assert.That(crosshair.GetComponent<TMP_Text>(), Is.Null);
+                Assert.That(crosshair.GetComponentsInChildren<Outline>(true).Length, Is.EqualTo(5));
+                Assert.That(crosshair.GetComponentsInChildren<Image>(true).All(i => !i.raycastTarget), Is.True);
+                Assert.That(presenter.CrosshairVisible, Is.True);
+                Assert.That(presenter.CrosshairTicksVisible, Is.True);
+                var fishGap = presenter.CrosshairTickGap;
+
+                // Broom: wider clear throw/aim reticle distinct from FishGun.
+                source.EquippedWeapon = WeaponMode.Melee; source.EquippedKind = WeaponKind.Broom;
+                yield return null;
+                Assert.That(presenter.CrosshairTicksVisible, Is.True);
+                Assert.That(presenter.CrosshairTickGap, Is.GreaterThan(fishGap));
+
+                // Slipper: tightens and shifts highlight color as RMB charge increases.
+                source.EquippedKind = WeaponKind.Slipper; source.IsChargingSlipper = false; source.ChargeProgress = 0f;
+                yield return null;
+                var slipperUnchargedGap = presenter.CrosshairTickGap;
+                var slipperUnchargedColor = presenter.CrosshairColor;
+                source.IsChargingSlipper = true; source.ChargeProgress = 1f;
+                yield return null;
+                Assert.That(presenter.CrosshairTickGap, Is.LessThan(slipperUnchargedGap - 4f), "Charged Slipper reticle must visibly tighten.");
+                Assert.That(presenter.CrosshairColor, Is.Not.EqualTo(slipperUnchargedColor), "Charged Slipper reticle must shift highlight color.");
+
+                // Unarmed: subtle minimal center indicator (4 outer ticks hidden, center dot stays visible).
+                source.IsChargingSlipper = false; source.ChargeProgress = 0f;
+                source.HasEquippedWeapon = false; source.EquippedKind = WeaponKind.Unarmed;
+                yield return null;
+                Assert.That(presenter.CrosshairVisible, Is.True);
+                Assert.That(presenter.CrosshairTicksVisible, Is.False);
+                Assert.That(crosshair.Find("CenterDot").gameObject.activeSelf, Is.True);
+
+                // Symmetric OnDisable cleanup destroys canvas cleanly.
+                presenter.enabled = false;
+                yield return null;
+                Assert.That(hud.transform.Find("Combat feedback"), Is.Null);
             }
             finally { Object.Destroy(hud); Object.Destroy(actor); }
         }

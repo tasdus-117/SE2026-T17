@@ -237,7 +237,12 @@ namespace SmallArena.Tests.PlayMode
                 presenter.enabled = false; yield return null; presenter.enabled = true; yield return null;
                 Assert.That(hud.transform.Cast<Transform>().Count(t => t.name == "Combat feedback"), Is.EqualTo(1));
                 var crosshair = (RectTransform)hud.transform.Find("Combat feedback/Crosshair");
-                Assert.That(crosshair.GetComponent<TMP_Text>().fontMaterial.IsKeywordEnabled("OUTLINE_ON"), Is.True);
+                Assert.That(crosshair, Is.Not.Null);
+                var dot = crosshair.Find("CenterDot");
+                Assert.That(dot, Is.Not.Null);
+                Assert.That(dot.GetComponent<Image>(), Is.Not.Null);
+                Assert.That(dot.GetComponent<Outline>(), Is.Not.Null);
+                Assert.That(crosshair.GetComponentsInChildren<Image>(true).All(img => !img.raycastTarget), Is.True);
                 Assert.That(hud.transform.Find("ClockPlate/MatchClock").GetComponent<TMP_Text>().fontMaterial.IsKeywordEnabled("OUTLINE_ON"), Is.True);
                 Assert.That(crosshair.anchorMin, Is.EqualTo(new Vector2(.5f, .5f))); Assert.That(crosshair.anchoredPosition, Is.EqualTo(Vector2.zero));
                 var view = Object.FindAnyObjectByType<InGameMenuView>(); view.EnsureDesignSystem();

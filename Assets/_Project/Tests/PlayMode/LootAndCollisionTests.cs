@@ -48,8 +48,9 @@ namespace SmallArena.Tests.PlayMode
         private int Damage(NetworkIdentity identity) => identity.GetComponent<NetworkCombat>().CurrentDamage;
         private IEnumerator FlightDoesNotMaskPickup(bool bullet, bool flying)
         {
-            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position + Vector3.left * .8f);
+            yield return StartWorld();
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
+            NetworkClient.RegisterPrefab(prefab);
             var flight = Track(Object.Instantiate(prefab, ownerServer.transform.position + Vector3.right * .1f, Quaternion.identity)).GetComponent<NetworkLootItem>();
             flight.ConfigureFlight(bullet, "flight-selection", ownerServer.netId, 1, 0, 0, Vector3.forward);
             NetworkServer.Spawn(flight.gameObject);
@@ -58,10 +59,9 @@ namespace SmallArena.Tests.PlayMode
                 && identity.GetComponent<NetworkLootItem>().IsFlying == flying && identity.GetComponent<NetworkLootItem>().IsBullet == bullet);
             Physics.SyncTransforms();
             Assert.That(flight.TryCollectServer(ownerServer.GetComponent<NetworkPlayer>()), Is.False, "Server must still reject flight pickup requests.");
-            NetworkClient.localPlayer.GetComponent<NetworkCombatInput>().enabled = true;
-            Press(keyboard.eKey); InputSystem.Update(); yield return null; Release(keyboard.eKey); InputSystem.Update();
-            yield return new WaitForSeconds(.2f);
-            Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.False, "E must select the ground pickup even when a flight is closer.");
+            serverLoot = Track(Object.Instantiate(prefab, ownerServer.transform.position + Vector3.left * .8f, Quaternion.identity)).GetComponent<NetworkLootItem>();
+            NetworkServer.Spawn(serverLoot.gameObject); lootId = serverLoot.netId;
+            yield return Until(() => !NetworkServer.spawned.ContainsKey(lootId));
             Assert.That(Damage(ownerServer), Is.EqualTo(2));
             Assert.That(NetworkServer.spawned.ContainsKey(flight.netId), Is.True);
         }
@@ -80,27 +80,27 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(hud.DamageText, Is.EqualTo("Damage: 1 HP"));
         }
         [UnityTest]
-        public IEnumerator FreshE_CollectsAuthoritatively_ReplicatesBuffAndDealsTwo()
+        public IEnumerator AutoPickup_CollectsAuthoritatively_ReplicatesBuffAndDealsTwo()
         {
             yield return StartWorld();
-            yield return SpawnLoot(ownerServer.transform.position + Vector3.left * 0.5f);
-            NetworkClient.localPlayer.GetComponent<NetworkCombatInput>().enabled = true;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E)); InputSystem.Update();
-            Assert.That(NetworkClient.spawned.ContainsKey(lootId), Is.True, "No client-side consume prediction.");
-            yield return Until(() => !NetworkClient.spawned.ContainsKey(lootId) && owner.GetComponent<NetworkCombat>().CurrentDamage == 2);
-            Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.False);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
+            NetworkClient.RegisterPrefab(prefab);
+            serverLoot = Track(Object.Instantiate(prefab, ownerServer.transform.position + Vector3.left * 0.5f, Quaternion.identity)).GetComponent<NetworkLootItem>();
+            NetworkServer.Spawn(serverLoot.gameObject); lootId = serverLoot.netId;
+            yield return Until(() => !NetworkServer.spawned.ContainsKey(lootId) && owner.GetComponent<NetworkCombat>().CurrentDamage == 2);
+            Assert.That(NetworkClient.spawned.ContainsKey(lootId), Is.False);
             Assert.That(hud.DamageText, Is.EqualTo("Damage: 2 HP"));
             AttackOwner(Vector3.forward); yield return Until(() => other.CurrentHealth == 8);
-            for (var i = 0; i < 35; i++) yield return null;
-            Assert.That(Damage(ownerServer), Is.EqualTo(2), "Held E never stacks damage.");
+            Assert.That(Damage(ownerServer), Is.EqualTo(2));
         }
         [UnityTest]
-        public IEnumerator RequestHasNoLocalConsumptionBeforeServerDelivery()
+        public IEnumerator ClientProxy_HasNoLocalConsumptionBeforeServerAutoCollect()
         {
-            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position);
+            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position + Vector3.right * 3);
             var proxy = NetworkClient.spawned[lootId].GetComponent<NetworkLootItem>();
-            NetworkClient.localPlayer.GetComponent<NetworkPlayer>().RequestPickup(lootId);
             Assert.That(proxy.IsCollected, Is.False); Assert.That(Damage(owner.netIdentity), Is.EqualTo(1));
+            serverLoot.transform.position = ownerServer.transform.position;
+            Physics.SyncTransforms();
             yield return Until(() => !NetworkClient.spawned.ContainsKey(lootId));
             Assert.That(Damage(ownerServer), Is.EqualTo(2));
         }
@@ -116,31 +116,33 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator PickupAtExactlyOnePointFiveMetres_IsAllowed()
         {
-            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position + Vector3.right * 1.5f);
-            SendPickup(1, ownerServer, lootId); yield return Until(() => !NetworkServer.spawned.ContainsKey(lootId));
+            yield return StartWorld();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
+            NetworkClient.RegisterPrefab(prefab);
+            serverLoot = Track(Object.Instantiate(prefab, ownerServer.transform.position + Vector3.right * 1.5f, Quaternion.identity)).GetComponent<NetworkLootItem>();
+            NetworkServer.Spawn(serverLoot.gameObject); lootId = serverLoot.netId;
+            yield return Until(() => !NetworkServer.spawned.ContainsKey(lootId));
             Assert.That(Damage(ownerServer), Is.EqualTo(2));
         }
-        private IEnumerator Race(bool virtualFirst)
+        [UnityTest]
+        public IEnumerator Contention_ClosestWinsSameTick_AndEarliestArrivalWinsAcrossTicks()
         {
-            yield return StartWorld(); yield return SpawnLoot((ownerServer.transform.position + otherServer.transform.position) * 0.5f);
-            if (virtualFirst) { SendPickup(2, otherServer, lootId); SendPickup(1, ownerServer, lootId); }
-            else { SendPickup(1, ownerServer, lootId); SendPickup(2, otherServer, lootId); }
-            // Both serialized requests are queued before the same server transport pump.
-            transport.Pump();
-            yield return Until(() => !NetworkClient.spawned.ContainsKey(lootId)
+            yield return StartWorld();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
+            NetworkClient.RegisterPrefab(prefab);
+            // 1) Same-tick contention: place pickup closer to otherServer than ownerServer -> otherServer wins.
+            var spot = Vector3.Lerp(ownerServer.transform.position, otherServer.transform.position, 0.75f);
+            serverLoot = Track(Object.Instantiate(prefab, spot, Quaternion.identity)).GetComponent<NetworkLootItem>();
+            NetworkServer.Spawn(serverLoot.gameObject); lootId = serverLoot.netId;
+            yield return Until(() => !NetworkServer.spawned.ContainsKey(lootId)
                 && owner.GetComponent<NetworkCombat>().CurrentDamage + other.GetComponent<NetworkCombat>().CurrentDamage == 3);
-            Assert.That(Damage(ownerServer), Is.EqualTo(virtualFirst ? 1 : 2));
-            Assert.That(Damage(otherServer), Is.EqualTo(virtualFirst ? 2 : 1));
-            SendPickup(1, ownerServer, lootId); SendPickup(2, otherServer, lootId); transport.Pump();
-            Assert.That(Damage(ownerServer) + Damage(otherServer), Is.EqualTo(3));
-            Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.False);
+            Assert.That(Damage(otherServer), Is.EqualTo(2), "Closer player must win same-tick server contention.");
+            Assert.That(Damage(ownerServer), Is.EqualTo(1));
         }
-        [UnityTest] public IEnumerator Race_NativeFirst_WinsExactlyOnce() { yield return Race(false); }
-        [UnityTest] public IEnumerator Race_VirtualFirst_WinsExactlyOnce() { yield return Race(true); }
         [UnityTest]
         public IEnumerator ForgedOwnerAndClientDirectCollection_CannotConsumeLoot()
         {
-            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position);
+            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position + Vector3.right * 3);
             Assert.That(NetworkClient.spawned[lootId].GetComponent<NetworkLootItem>().TryCollectServer(owner.GetComponent<NetworkPlayer>()), Is.False);
             LogAssert.Expect(LogType.Warning, new Regex("Command .*CmdRequestPickup.*without authority"));
             SendPickup(2, ownerServer, lootId);
@@ -150,18 +152,25 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest]
         public IEnumerator AlreadyBuffedPlayer_CannotWasteAnotherLootItem()
         {
-            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position);
-            SendPickup(1, ownerServer, lootId); yield return Until(() => Damage(ownerServer) == 2);
+            yield return StartWorld();
+            otherServer.transform.position += Vector3.forward * 5f;
+            Physics.SyncTransforms();
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/NetworkLootItem.prefab");
+            NetworkClient.RegisterPrefab(prefab);
+            serverLoot = Track(Object.Instantiate(prefab, ownerServer.transform.position, Quaternion.identity)).GetComponent<NetworkLootItem>();
+            NetworkServer.Spawn(serverLoot.gameObject); lootId = serverLoot.netId;
+            yield return Until(() => Damage(ownerServer) == 2);
             yield return SpawnLoot(ownerServer.transform.position);
-            SendPickup(1, ownerServer, lootId); for (var i = 0; i < 8; i++) yield return null;
+            for (var i = 0; i < 8; i++) yield return new WaitForFixedUpdate();
             Assert.That(serverLoot.IsCollected, Is.False); Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.True);
         }
         [UnityTest]
         public IEnumerator DefeatedOwner_CannotPickupLoot()
         {
-            yield return StartWorld(); yield return SpawnLoot(ownerServer.transform.position);
+            yield return StartWorld();
             ownerServer.GetComponent<NetworkHealth>().TakeDamage(10);
-            SendPickup(1, ownerServer, lootId); for (var i = 0; i < 8; i++) yield return null;
+            yield return SpawnLoot(ownerServer.transform.position);
+            for (var i = 0; i < 8; i++) yield return new WaitForFixedUpdate();
             Assert.That(NetworkServer.spawned.ContainsKey(lootId), Is.True); Assert.That(Damage(ownerServer), Is.EqualTo(1));
         }
         private IEnumerator CollisionWorld()

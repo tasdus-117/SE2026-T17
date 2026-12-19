@@ -120,6 +120,63 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OfflineUnarmedAndBroom_HitOffCenterFrontArc_RejectRear_AndRespectLayerSixWalls()
+        {
+            var player = Track(OfflinePlayerFixture.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_Project/Prefabs/Characters/Player.prefab"), new Vector3(1000, 1, 1000), Quaternion.identity));
+            player.GetComponent<PlayerController>().enabled = false;
+            var bot = Track(Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_Project/Prefabs/Characters/Bot.prefab"), player.transform.position
+                + Quaternion.Euler(0, 35, 0) * Vector3.forward * 1.4f, Quaternion.Euler(0, 90, 0)));
+            var botHealth = bot.GetComponent<Health>();
+            var combat = player.GetComponent<CombatController>();
+            yield return null;
+            Physics.SyncTransforms();
+
+            // Verify non-combo Unarmed front-arc helper hits a 35 deg off-center target directly (thin raycast would miss).
+            var arcContacts = new System.Collections.Generic.List<MeleeHitGeometry.SlapArcContact>(4);
+            MeleeHitGeometry.ResolveMeleeArc(player.transform, player.transform.position + NetworkCombat.ShotMuzzleOffset,
+                Vector3.forward, SmallArena.Domain.WeaponKind.Unarmed, SmallArena.Domain.SlapComboStep.None, 1.8f, 1 << 8,
+                arcContacts, out _, out _);
+            Assert.That(arcContacts.Count, Is.EqualTo(1), "Non-combo Unarmed front arc must hit 35 deg off-center target.");
+
+            // Aim straight +Z while target is 35 deg off-center -> Unarmed front arc hits cleanly.
+            combat.SubmitAim(0f, 1f);
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(9), "Unarmed front arc must hit 35 deg off-center target.");
+
+            // Broom front arc hits 45 deg off-center after windup and rejects rear targets.
+            combat.ResetForLife();
+            Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.Broom), Is.True);
+            bot.transform.position = player.transform.position + Quaternion.Euler(0, -45, 0) * Vector3.forward * 2.0f;
+            Physics.SyncTransforms();
+            combat.SubmitAim(0f, 1f);
+            for (var i = 0; i < 16; i++) yield return new WaitForFixedUpdate();
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(7), "Broom front arc must hit 45 deg off-center target within 2.4m reach.");
+
+            // Rear target must not be hit by Broom front arc.
+            combat.ResetForLife();
+            Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.Broom), Is.True);
+            bot.transform.position = player.transform.position - Vector3.forward * 1.2f;
+            Physics.SyncTransforms();
+            combat.SubmitAim(0f, 1f);
+            for (var i = 0; i < 16; i++) yield return new WaitForFixedUpdate();
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(7), "Broom front arc must reject targets behind the attacker.");
+
+            // Layer 6 obstacle blocks Broom front arc.
+            combat.ResetForLife();
+            Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.Broom), Is.True);
+            bot.transform.position = player.transform.position + Quaternion.Euler(0, 30, 0) * Vector3.forward * 1.6f;
+            var wall = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            wall.layer = 6;
+            wall.transform.position = player.transform.position + Quaternion.Euler(0, 30, 0) * Vector3.forward * 0.8f;
+            wall.transform.localScale = new Vector3(3f, 3f, 0.2f);
+            Physics.SyncTransforms();
+            combat.SubmitAim(0f, 1f);
+            for (var i = 0; i < 16; i++) yield return new WaitForFixedUpdate();
+            Assert.That(botHealth.CurrentHealth, Is.EqualTo(7), "Layer 6 obstacle must block Broom front arc.");
+        }
+
+        [UnityTest]
         public IEnumerator F11_RequestsComfortableWindow_ThenNativeBorderless_WithoutChangingCursor()
         {
             var display = Object.FindAnyObjectByType<ScreenDisplayController>();

@@ -74,7 +74,7 @@ namespace SmallArena.Client.UI
         {
             arena.Prepare(island);
             weapon = WeaponKind.Unarmed;
-            goal = arena.PickupPoint + Vector3.forward * .5f;
+            goal = arena.Spawn + Vector3.forward * 1.5f;
             initialLook = view.rotation;
             looked = false;
             var center = arena.Spawn + Vector3.forward * 2;
@@ -189,7 +189,6 @@ namespace SmallArena.Client.UI
             var controls = Playing ? LessonInput.Look : 0;
             if (Playing && next != Step.Look) controls |= LessonInput.Move;
             if (next == Step.Jump) controls |= LessonInput.Jump;
-            if (next == Step.Pickup) controls |= LessonInput.Pickup;
             if (next == Step.Hit) controls |= weapon == WeaponKind.Slipper ? LessonInput.Charge : LessonInput.Attack;
             input.SetLessonInput(controls);
             input.SetGameplayAllowed(Playing);
@@ -224,7 +223,7 @@ namespace SmallArena.Client.UI
                 Step.Look => "Move the mouse to look around.",
                 Step.Move => $"Walk to the yellow ring ({Key("move_up")} / {Key("move_left")} / {Key("move_down")} / {Key("move_right")}).",
                 Step.Jump => $"Press {Key("jump")} to jump.",
-                Step.Pickup => $"Press {Key("pickup")} to pick up " + (island == 4 ? "a weapon of your choice." : "the " + (island == 1 ? "Slipper." : island == 2 ? "Broom." : "FishGun.")),
+                Step.Pickup => "Walk over to pick up " + (island == 4 ? "a weapon of your choice." : "the " + (island == 1 ? "Slipper." : island == 2 ? "Broom." : "FishGun.")),
                 Step.Approach => "Walk up to the practice target.",
                 Step.Hit when weapon == WeaponKind.Slipper => $"Aim at the target. Hold {Key("charge")} for a second, then release.",
                 Step.Hit => $"Aim at the target and press {Key("attack")} to " + (weapon == WeaponKind.FishGun ? "shoot." : "hit it."),

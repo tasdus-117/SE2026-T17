@@ -799,6 +799,29 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(simulation.VerticalVelocity, Is.EqualTo(walkJumpSpeed).Within(0.01f));
             Assert.That(simulation.VerticalVelocity, Is.LessThan(sprintJumpSpeed - 0.5f));
         }
+
+        [UnityTest]
+        public IEnumerator MovementFacing_RotatesAuthoritativeHeadingToTravelDirection_IndependentOfCameraOrbit()
+        {
+            yield return StartHost(true);
+            var cameraObj = Track(new GameObject("Online orbit camera", typeof(Camera)));
+            cameraObj.tag = "MainCamera";
+            cameraObj.transform.rotation = Quaternion.Euler(20f, 90f, 0f);
+            var combat = player.GetComponent<NetworkCombat>();
+            // Moving right relative to camera (yaw 90 -> camera right is world -Z) must face world -Z, not camera +X.
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.D));
+            InputSystem.Update();
+            yield return Until(() => Vector2.Distance(simulation.AcceptedMove, Vector2.down) < 0.01f);
+            for (var i = 0; i < 6; i++) yield return new WaitForFixedUpdate();
+            Assert.That(Vector3.Angle(player.transform.forward, Vector3.back), Is.LessThan(0.5f));
+            Assert.That(Vector3.Angle(combat.FacingDirection, Vector3.back), Is.LessThan(0.5f));
+            // Stopping and orbiting the camera must preserve the last movement heading.
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            InputSystem.Update();
+            cameraObj.transform.rotation = Quaternion.Euler(20f, -45f, 0f);
+            for (var i = 0; i < 6; i++) yield return new WaitForFixedUpdate();
+            Assert.That(Vector3.Angle(combat.FacingDirection, Vector3.back), Is.LessThan(0.5f));
+        }
     }
 }
 #endif

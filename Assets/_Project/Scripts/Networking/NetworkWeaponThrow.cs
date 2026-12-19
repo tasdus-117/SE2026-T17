@@ -10,10 +10,6 @@ namespace SmallArena.Networking
     {
         [SyncVar] private Vector3 facingDirection = Vector3.forward;
         public Vector3 FacingDirection => facingDirection;
-        private long facingLife;
-        private uint facingBinding;
-        private bool hasViewFacing;
-        private bool HasViewFacing => hasViewFacing && facingLife == health.LifeId && facingBinding == health.BindingGeneration;
         private Vector3 lastRequestedFacing;
         private double lastFacingRequest = double.NegativeInfinity;
         private long requestedFacingLife;
@@ -22,13 +18,12 @@ namespace SmallArena.Networking
         public const float MaximumAimSlope = 32f;
         private void SetAttackFacing(Vector3 direction)
         {
-            if (HasViewFacing) return;
             facingDirection = direction;
             transform.rotation = Quaternion.LookRotation(direction);
         }
         [Server] public void PublishMovementFacing(Vector3 direction)
         {
-            if (HasViewFacing || AttackPoseActive || direction.sqrMagnitude < .0001f) return;
+            if (AttackPoseActive || direction.sqrMagnitude < .0001f) return;
             facingDirection = new Vector3(direction.x, 0, direction.z).normalized;
             transform.rotation = Quaternion.LookRotation(facingDirection);
         }
@@ -87,7 +82,6 @@ namespace SmallArena.Networking
         {
             if (ValidAction(intent, sender, facingGate) && CombatAim.TryNormalizeHorizontal(intent.AimX, intent.AimZ, out var x, out var z))
             {
-                hasViewFacing = true; facingLife = health.LifeId; facingBinding = health.BindingGeneration;
                 facingDirection = new Vector3(x, 0, z); transform.rotation = Quaternion.LookRotation(facingDirection);
             }
         }

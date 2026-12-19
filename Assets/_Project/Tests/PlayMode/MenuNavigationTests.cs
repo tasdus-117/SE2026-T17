@@ -277,7 +277,8 @@ namespace SmallArena.Tests.PlayMode
                         }
                         var pickup = WeaponPickup.ActivePickups.First(item => !item.IsCollected && (stage != 4 || item.Kind == CombatPickupKind.Broom));
                         PlaceTrainingPlayer(arena, pickup.transform.position + (stage == 4 ? Vector3.left * .65f : Vector3.zero));
-                        Assert.That(combat.TryPickupNearby(), Is.True);
+                        for (var f = 0; f < 10 && arena.Equipped == WeaponKind.Unarmed; f++) yield return new WaitForFixedUpdate();
+                        Assert.That(arena.Equipped, Is.Not.EqualTo(WeaponKind.Unarmed), "Tutorial must auto-pickup when walking onto a weapon.");
                         yield return Frames(4);
                     }
                     if (stage == 2)
