@@ -44,11 +44,23 @@ namespace SmallArena.Client
                     _ = SceneManager.LoadSceneAsync("AuthMenu");
             }
         }
-        public void CompleteAccountSelection()
+        public bool CompleteAccountSelection(long generation)
         {
-            if (CanCreateAccountView && OnlineAuthorized
-                && SceneManager.GetActiveScene().name == "AuthMenu") SceneManager.LoadSceneAsync("MainMenu");
+            var selection = Store.CurrentAtGeneration(generation);
+            if (selection == null || !CanCreateAccountView || !OnlineAuthorized
+                || NetworkClient.active || NetworkServer.active || SceneManager.GetActiveScene().name != "AuthMenu") return false;
+            if (routedSelection == generation) return true;
+            if (selection.TutorialStatus == FirstRunTutorialStatus.Unknown)
+                throw new ClientServiceException(503, "tutorial_status_unavailable");
+            if (selection.TutorialStatus == FirstRunTutorialStatus.Pending)
+            {
+                if (!SceneNavigation.TryLoadTutorial(generation)) return false;
+            }
+            else if (SceneManager.LoadSceneAsync("MainMenu") == null) return false;
+            routedSelection = generation;
+            return true;
         }
+        private long? routedSelection;
         private RoomDirectoryClient rooms;
         private ArenaNetworkManager manager;
         private string configuredUrl = "";

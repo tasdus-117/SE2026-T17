@@ -26,6 +26,7 @@ var (
 type User = identity.User
 type Tokens struct {
 	SettingsRevision int64  `json:"settingsRevision"`
+	TutorialStatus   string `json:"tutorialStatus"`
 	AccessToken      string `json:"accessToken"`
 	RefreshToken     string `json:"refreshToken"`
 	ExpiresInSeconds int    `json:"expiresInSeconds"`
@@ -79,7 +80,7 @@ func (s *Service) Register(ctx context.Context, username, displayName, password 
 	}
 	u := User{ID: id, Username: username, DisplayName: displayName}
 	now := s.now().Unix()
-	_, err = s.store.db.ExecContext(ctx, `INSERT INTO users(id,username,display_name,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)`, id, username, displayName, hash, now, now)
+	_, err = s.store.db.ExecContext(ctx, `INSERT INTO users(id,username,display_name,password_hash,created_at,updated_at,tutorial_status) VALUES (?,?,?,?,?,?,'pending')`, id, username, displayName, hash, now, now)
 	var constraint *sqlite.Error
 	if errors.As(err, &constraint) && constraint.Code() == 2067 {
 		return User{}, ErrConflict
@@ -130,7 +131,7 @@ func (s *Service) Login(ctx context.Context, username, password, fingerprint str
 	if err != nil {
 		return Tokens{}, err
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM user_settings WHERE user_id=?),0)`, u.ID).Scan(&tokens.SettingsRevision); err != nil {
+	if err = readAccountState(ctx, tx, &tokens); err != nil {
 		return Tokens{}, err
 	}
 	if err = insertTokens(ctx, tx, tokens, accessHash, refreshHash, session, family, now, now+3600); err != nil {
@@ -155,7 +156,12 @@ func newTokens(user User) (Tokens, string, string, error) {
 	if err != nil {
 		return Tokens{}, "", "", err
 	}
-	return Tokens{0, a, r, 900, user}, tokenHash(a), tokenHash(r), nil
+	return Tokens{AccessToken: a, RefreshToken: r, ExpiresInSeconds: 900, User: user}, tokenHash(a), tokenHash(r), nil
+}
+func readAccountState(ctx context.Context, tx *sql.Tx, tokens *Tokens) error {
+	return tx.QueryRowContext(ctx, `SELECT COALESCE(s.revision,0), u.tutorial_status
+		FROM users u LEFT JOIN user_settings s ON s.user_id=u.id WHERE u.id=?`, tokens.User.ID).
+		Scan(&tokens.SettingsRevision, &tokens.TutorialStatus)
 }
 func insertTokens(ctx context.Context, tx *sql.Tx, t Tokens, ah, rh, session, family string, now, refreshExpiry int64) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO access_tokens(token_hash,session_id,user_id,issued_at,expires_at) VALUES (?,?,?,?,?)`, ah, session, t.User.ID, now, now+900); err != nil {
@@ -217,7 +223,7 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 	if _, err = tx.ExecContext(ctx, `UPDATE auth_sessions SET last_active_at = ? WHERE id = ?`, now, session); err != nil {
 		return Tokens{}, err
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM user_settings WHERE user_id=?),0)`, u.ID).Scan(&tokens.SettingsRevision); err != nil {
+	if err = readAccountState(ctx, tx, &tokens); err != nil {
 		return Tokens{}, err
 	}
 	if err = insertTokens(ctx, tx, tokens, ah, rh, session, family, now, min(now+3600, absolute)); err != nil {

@@ -90,6 +90,7 @@ func (s *Service) limited(w http.ResponseWriter, r *http.Request, username strin
 func (s *Service) Mount(m *http.ServeMux) {
 	m.HandleFunc("GET /me/settings", s.settings)
 	m.HandleFunc("PUT /me/settings", s.settings)
+	m.HandleFunc("PUT /me/tutorial-completion", s.completeTutorial)
 	m.HandleFunc("POST /v1/auth/lan-proof", s.lanProof)
 	m.HandleFunc("POST /v1/auth/lan-consume", s.lanProof)
 	m.HandleFunc("PATCH /v1/auth/display-name", func(w http.ResponseWriter, r *http.Request) {

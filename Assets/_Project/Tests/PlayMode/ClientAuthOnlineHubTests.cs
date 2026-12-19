@@ -295,6 +295,7 @@ namespace SmallArena.Tests.PlayMode
             private int profileUpdates;
             private int logoutRequests;
             public bool RejectAllocations;
+            public string TutorialStatus { get; set; } = "legacy";
             public int ProfileUpdates => Volatile.Read(ref profileUpdates);
             public int LogoutRequests => Volatile.Read(ref logoutRequests);
             private string Profile => JsonUtility.ToJson(new AuthProfileDto { id = new string('u', 43), username = "player", displayName = Volatile.Read(ref displayName) });
@@ -329,7 +330,10 @@ namespace SmallArena.Tests.PlayMode
                             if (path == "/v1/auth/login" && Volatile.Read(ref rejectLogin) != 0) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
                             else if (path == "/v1/auth/register") { status = 201; json = Profile; }
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
-                                json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900,\"user\":" + Profile + "}";
+                            {
+                                var tutorial = TutorialStatus == null ? "" : "\"tutorialStatus\":\"" + TutorialStatus + "\",";
+                                json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900," + tutorial + "\"user\":" + Profile + "}";
+                            }
                             else if (path == "/me/settings") json = M6AccountSettingsTests.DirectoryStub.Snapshot(0).Body;
                             else if (path == "/v1/auth/logout")
                             {
@@ -420,13 +424,60 @@ namespace SmallArena.Tests.PlayMode
             }
             Assert.That(runtime.Store.IsAuthenticated, Is.False);
             Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
-            TestAccount.Login(runtime); runtime.CompleteAccountSelection();
+            TestAccount.Login(runtime); runtime.CompleteAccountSelection(runtime.Store.Generation);
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
             Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.False, "Authenticated selection is valid for this session.");
             runtime.Store.Clear();
             Assert.That(AuthMenuController.RedirectUnsignedMainMenu(true), Is.False, "Automated tests retain caller-owned scene routing.");
             Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.True, "Interactive editor Play from unsigned MainMenu must enter AuthMenu.");
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "AuthMenu");
+        }
+
+        [UnityTest]
+        public IEnumerator FirstRunTutorial_RejectsUnknownStatusThenRoutesOnePendingSelectionDirectly()
+        {
+            if (!ClientAccountRuntime.CanCreateAccountView) yield break;
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend { TutorialStatus = null })
+            {
+                var previousUrl = Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+                Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                var scenes = new System.Collections.Generic.List<string>();
+                void OnLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode _) => scenes.Add(scene.name);
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnLoaded;
+                try
+                {
+                    manager.ConfigureOnlineDirectory(backend.Url);
+                    var runtime = ClientAccountRuntime.Ensure(manager);
+                    runtime.ShowLogin();
+                    yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
+                    var accountView = Object.FindAnyObjectByType<ClientAccountView>();
+                    var root = accountView.GetComponent<UIDocument>().rootVisualElement;
+                    var password = root.Q<TextField>("AuthPassword");
+                    root.Q<TextField>("AuthUsername").value = "player";
+                    password.value = "a long test passphrase";
+                    using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) password.SendEvent(enter);
+                    yield return Until(() => root.Q<Label>("AuthFeedback").text.Contains("Tutorial status"));
+                    Assert.That(runtime.Store.Current, Is.Null);
+                    Assert.That(scenes, Is.EqualTo(new[] { "AuthMenu" }));
+
+                    backend.TutorialStatus = "pending";
+                    var login = runtime.Auth.LoginAsync("player", "a long test passphrase");
+                    yield return Until(() => login.IsCompleted);
+                    var selected = login.GetAwaiter().GetResult();
+                    Assert.That(runtime.CompleteAccountSelection(selected - 1), Is.False);
+                    Assert.That(runtime.CompleteAccountSelection(selected), Is.True);
+                    Assert.That(runtime.CompleteAccountSelection(selected), Is.True);
+                    yield return Until(() => Object.FindAnyObjectByType<TutorialView>() != null);
+                    Assert.That(scenes, Is.EqualTo(new[] { "AuthMenu", "Arena_MVP" }));
+                    Assert.That(Object.FindObjectsByType<TutorialView>().Length, Is.EqualTo(1));
+                    Assert.That(runtime.Store.Current.UserId, Is.EqualTo(new string('u', 43)));
+                }
+                finally
+                {
+                    UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnLoaded;
+                    Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl);
+                }
+            }
         }
 
         [UnityTest]
@@ -513,7 +564,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
             Assert.That(NetworkManager.singleton == null, Is.True);
             Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
-            TestAccount.Login(runtime); runtime.CompleteAccountSelection();
+            TestAccount.Login(runtime); runtime.CompleteAccountSelection(runtime.Store.Generation);
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
             Assert.That(runtime.Store.IsAuthenticated, Is.True);
             Assert.That(Object.FindAnyObjectByType<ClientAccountView>(), Is.Null);
@@ -574,7 +625,7 @@ namespace SmallArena.Tests.PlayMode
                     for (var attempt = 0; attempt < 2; attempt++)
                     {
                         Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
-                        TestAccount.Login(runtime); runtime.CompleteAccountSelection();
+                        TestAccount.Login(runtime); runtime.CompleteAccountSelection(runtime.Store.Generation);
                         yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
                         manager = (ArenaNetworkManager)NetworkManager.singleton;
                         manager.SetRoomDirectoryService(new InMemoryRoomDirectoryService());
