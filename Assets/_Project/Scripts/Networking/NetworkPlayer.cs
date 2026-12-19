@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Mirror;
 using UnityEngine;
 
@@ -14,7 +15,17 @@ namespace SmallArena.Networking
 
         public static event Action<NetworkPlayer> OnLocalPlayerSpawned;
         public static event Action<NetworkPlayer> OnLocalPlayerDespawned;
+        private static readonly List<NetworkPlayer> serverPlayers = new List<NetworkPlayer>(4);
+        internal static IReadOnlyList<NetworkPlayer> ServerPlayers => serverPlayers;
+        internal NetworkHealth CachedHealth { get; private set; }
+        internal NetworkCombat CachedCombat { get; private set; }
         private bool localLifecycleStarted;
+
+        private void Awake()
+        {
+            CachedHealth = GetComponent<NetworkHealth>();
+            CachedCombat = GetComponent<NetworkCombat>();
+        }
 
         public void RequestAttack(Vector3 aimDirection)
         {
@@ -75,6 +86,15 @@ namespace SmallArena.Networking
             if (NetworkServer.spawned.TryGetValue(itemNetId, out var item)
                 && item != null && item.TryGetComponent<NetworkLootItem>(out var loot)) loot.TryCollectServer(this);
         }
+
+        public override void OnStartServer()
+        {
+            if (!serverPlayers.Contains(this)) serverPlayers.Add(this);
+        }
+
+        public override void OnStopServer() => serverPlayers.Remove(this);
+
+        private void OnDisable() => serverPlayers.Remove(this);
 
         public override void OnStartLocalPlayer()
         {

@@ -591,18 +591,22 @@ namespace SmallArena.Tests.PlayMode
                 camera.transform.rotation = Quaternion.Euler(30, -90, 0);
                 typeof(PlayerInputHandler).GetField("aimCamera", BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(shooter.GetComponent<PlayerInputHandler>(), camera);
-                yield return null; yield return null;
-                yield return Until(() => combat.FacingDirection.x < -.99f);
                 combat.PublishMovementFacing(Vector3.back);
-                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f));
+                for (var frame = 0; frame < 6; frame++) yield return null;
+                Assert.That(combat.FacingDirection.z, Is.LessThan(-.99f), "Idle camera orbit must not override movement facing.");
                 Press(keyboard.jKey); InputSystem.Update(); yield return null; Release(keyboard.jKey); InputSystem.Update();
                 // LastExecution describes the latest attempt and can be cleared by a rejected request.
                 yield return Until(() => execution.HasValue);
                 Assert.That(execution.Value.Sequence, Is.GreaterThan(0));
-                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f));
+                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f), "Attack must turn the character toward camera aim.");
+                combat.PublishMovementFacing(Vector3.back);
+                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f), "Movement must not override facing while attack pose is active.");
                 yield return new WaitForSeconds(1.05f);
+                combat.PublishMovementFacing(Vector3.back);
+                Assert.That(combat.FacingDirection.z, Is.LessThan(-.99f), "Movement must resume driving facing once attack pose ends.");
                 Press(keyboard.gKey); InputSystem.Update(); yield return null; Release(keyboard.gKey); InputSystem.Update();
                 yield return Until(() => Dropped() != null);
+                Assert.That(combat.FacingDirection.x, Is.LessThan(-.99f), "Throw must turn the character toward camera aim.");
                 Assert.That(Dropped().FlightVelocity.x, Is.LessThan(-9));
             }
             finally { combat.AttackExecuted -= observe; Object.Destroy(camera.gameObject); }
@@ -808,24 +812,25 @@ namespace SmallArena.Tests.PlayMode
             yield break;
         }
         private static NetworkLootItem Dropped() => NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>()).FirstOrDefault(i => i != null && i.IsDroppedWeapon);
-        [UnityTest] public IEnumerator SameFrameThrowAndPickup_UnarmedKeepsFullClubWithoutLaunching()
+        [UnityTest] public IEnumerator AutoPickupWithUnarmedThrowKey_KeepsFullSlipperWithoutLaunching()
         {
             yield return Live();
             InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
             var item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
                 .FirstOrDefault(i => i != null && i.Kind == CombatPickupKind.DamageBuff && !i.IsFlying)
-                ?? CreatePickup(CombatPickupKind.DamageBuff, shooter.transform.position);
-            Place(shooter, item.transform.position + Vector3.up * .74f);
-            yield return null; yield return null;
+                ?? CreatePickup(CombatPickupKind.DamageBuff, shooter.transform.position + Vector3.right * 4f);
             Assert.That(shooter.HasEquippedWeapon, Is.False);
             Assert.That(shooter.GetComponent<PlayerInputHandler>().CanCollectGameplayInput, Is.True);
             try
             {
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E, Key.G)); InputSystem.Update();
-                yield return Until(() => item == null);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.G)); InputSystem.Update();
+                yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
                 yield return null;
-                Assert.That(shooter.HasEquippedWeapon, Is.True, "Same G-before-E contract as offline: keep the pickup.");
+                Place(shooter, item.transform.position + Vector3.up * .74f);
+                yield return Until(() => item == null);
+                yield return null;
+                Assert.That(shooter.HasEquippedWeapon, Is.True, "Auto-pickup equips nearby loot without pressing E.");
                 Assert.That(shooter.GetComponent<NetworkCombat>().CurrentDamage, Is.EqualTo(2));
                 Assert.That(shooter.Durability, Is.EqualTo(4));
                 Assert.That(shooter.GetComponent<NetworkCombat>().CooldownRemaining, Is.Zero);
@@ -833,6 +838,52 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(Dropped(), Is.Null, "An empty throw must not create a flight.");
             }
             finally { InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update(); }
+        }
+        [UnityTest] public IEnumerator OnlineAutoPickup_EarliestArrivalDuringCountdownWins_AndThrowerGraceBlocksInstantSelfRePickup()
+        {
+            // 1) Earliest arrival during Stage 1 (Slipper) Countdown beats a closer late entrant once live.
+            confirmed = null; baseline = null; credential = default; covers.Clear(); transport.MessageToVirtual += Observe;
+            yield return Host(); lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
+            lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
+                countdownDurationSeconds: .4, matchDurationSeconds: 60, respawnDelaySeconds: 3, spawnProtectionSeconds: .01,
+                enableRangedWeapons: true, stageCount: MatchStageRules.TotalStages),
+                AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
+            Connect(2); yield return Until(() => server.Room.Count == 2);
+            ReadyRemote(2, true); view.ReadyButton.onClick.Invoke(); yield return Until(() => view.StartButton.interactable);
+            manager.RequestRoomStart(); yield return Until(() => NetworkClient.localPlayer != null);
+            transport.SendFromVirtual(2, new ReadyMessage()); transport.SendFromVirtual(2, new AddPlayerMessage());
+            yield return Until(() => lifecycle.Session != null && lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
+            shooter = NetworkClient.localPlayer.GetComponent<NetworkHealth>();
+            target = NetworkServer.connections[2].identity.GetComponent<NetworkHealth>();
+            typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
+            yield return Until(() => lifecycle.Session.StageIndex == 1 && lifecycle.Session.Phase == MatchLifecyclePhase.Countdown);
+            var island = ArenaTerrain.Islands[1];
+            var spot = new Vector3((float)island.CenterX, (float)ArenaTerrain.Height(island.CenterX, island.CenterZ) + 1.05f, (float)island.CenterZ);
+            var item = CreatePickup(CombatPickupKind.DamageBuff, spot);
+            Place(shooter, spot + Vector3.right * 1.1f);
+            Place(target, spot + Vector3.right * 5f);
+            for (var i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+            Assert.That(item != null && !item.IsCollected, Is.True, "Countdown must not collect loot early.");
+            Place(target, spot + Vector3.left * 0.2f);
+            yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && item == null);
+            Assert.That(shooter.HasEquippedWeapon, Is.True, "Earliest arrival in radius must win over closer late entrant.");
+            Assert.That(target.HasEquippedWeapon, Is.False);
+
+            // 2) Thrower grace blocks instant self-re-pickup when thrown drop settles, then expires so thrower can recover it.
+            Place(target, spot + Vector3.right * 8f);
+            var combat = shooter.GetComponent<NetworkCombat>();
+            combat.RequestFacing(Vector3.left);
+            combat.RequestThrow();
+            yield return Until(() => !shooter.HasEquippedWeapon && Dropped() != null);
+            var drop = Dropped();
+            yield return Until(() => !drop.IsFlying);
+            Place(shooter, drop.transform.position + Vector3.up * .5f);
+            for (var i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            Assert.That(drop != null && !drop.IsCollected, Is.True, "Thrower grace must block instant self-re-pickup.");
+            Assert.That(shooter.HasEquippedWeapon, Is.False);
+            yield return Until(() => drop == null && shooter.HasEquippedWeapon);
+            Assert.That(shooter.WeaponKind, Is.EqualTo(WeaponKind.Slipper));
         }
         [UnityTest] public IEnumerator ThrowFollowsStationaryFacingRemovesGunOnceAndRecoversOriginalAmmo()
         {
@@ -853,7 +904,8 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator ThrowHitsOnceThenGroundItemNeverDealsContactDamage()
         {
-            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon); Arrange();
+            yield return Live(); yield return Equip(shooter, CombatPickupKind.RangedWeapon);
+            Assert.That(target.ApplyCombatPickup(CombatPickupKind.Broom), Is.True); Arrange();
             var combat = shooter.GetComponent<NetworkCombat>(); combat.RequestFacing(Vector3.forward); combat.RequestThrow();
             yield return Until(() => Dropped() != null && target.CurrentHealth == 9);
             Assert.That(shooter.OwnsRangedWeapon, Is.False); var drop = Dropped();

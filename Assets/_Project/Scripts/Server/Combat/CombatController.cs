@@ -66,6 +66,16 @@ namespace SmallArena.Player
         private readonly HashSet<Health> damagedTargets = new HashSet<Health>();
         private readonly SlapComboState standaloneSlapCombo = new SlapComboState();
         private readonly List<MeleeHitGeometry.SlapArcContact> slapContacts = new List<MeleeHitGeometry.SlapArcContact>(8);
+        private static readonly List<CombatController> activeControllers = new List<CombatController>(4);
+        private static ulong nextContentionId;
+        internal readonly ulong ContentionId = ++nextContentionId;
+        internal static IReadOnlyList<CombatController> ActiveControllers => activeControllers;
+        internal bool IsDead => health != null && health.IsDead;
+        internal bool CanAcceptPickupKind(CombatPickupKind kind)
+        {
+            if (kind == CombatPickupKind.Ammo || HasEquippedWeapon) return false;
+            return session == null || MatchStageRules.AllowsPickup(StageIndex, kind);
+        }
         internal Health TrainingTarget { get; set; }
         internal long TrainingAttempt { get; set; } = 1;
         internal int TrainingStage { get; set; } = 4;
@@ -173,11 +183,13 @@ namespace SmallArena.Player
         private void Awake() { BindInput(); flights = new OfflineCombatFlights(this); }
         private void OnEnable()
         {
+            if (netIdentity == null && !activeControllers.Contains(this)) activeControllers.Add(this);
             if (health != null) health.OnDeath += StopActions;
             if (inputSource is IWeaponInputSource input) input.GameplayInvalidated += ResetSlapCombo;
         }
         private void OnDisable()
         {
+            activeControllers.Remove(this);
             if (health != null) health.OnDeath -= StopActions;
             if (inputSource is IWeaponInputSource input) input.GameplayInvalidated -= ResetSlapCombo;
             StopActions();
@@ -201,7 +213,6 @@ namespace SmallArena.Player
         private void Update()
         {
             if (netIdentity != null || IsBotControlled || inputHandler == null || inputSource == null) return;
-            var interact = inputSource.ConsumeInteractPressed();
             var weaponInput = inputSource as IWeaponInputSource;
             var slipperInput = inputSource as ISlipperInputSource;
             var holdingSlipper = loadout.Kind == WeaponKind.Slipper;
@@ -215,10 +226,7 @@ namespace SmallArena.Player
                 return;
             }
             if (!throwPressed && !mouseThrowPressed && !secondaryPressed && !attack && !chargingSlipper && !holdingSlipper)
-            {
-                if (interact) TryCollectNearbyPickup();
                 return;
-            }
             var aim = transform.forward;
             var aimY = 0f;
             var rmbHeld = slipperInput != null && slipperInput.TryReadSecondaryHeld(out var held) && held;
@@ -242,9 +250,7 @@ namespace SmallArena.Player
                     aimDistance = Mathf.Min(delta.magnitude, (float)WeaponProfile.Ranged.Range);
                 }
             }
-            // G then E: an unarmed same-frame press keeps the pickup, matching reliable online Commands.
             if (throwPressed) TryThrow(aim.x, aimY, aim.z, aimDistance);
-            if (interact && CanInteract) TryCollectNearbyPickup();
             if (holdingSlipper && slipperInput != null)
             {
                 if (rmbHeld && !chargingSlipper) BeginSlipperCharge();
@@ -346,13 +352,14 @@ namespace SmallArena.Player
             var origin = transform.position + new Vector3(0, .25f, 0); var damage = action.Damage;
             var horizontal = new Vector3(rayDirection.x, 0f, rayDirection.z).normalized;
             if (horizontal.sqrMagnitude < .000001f) horizontal = transform.forward;
-            if (!legacyMelee && action.ComboStep != SlapComboStep.None)
+            if (!legacyMelee && MeleeHitGeometry.UsesFrontArc(action.Kind, action.ComboStep))
             {
-                MeleeHitGeometry.ResolveSlapArc(transform, origin, rayDirection, action.ComboStep, range, targetLayerMask,
+                MeleeHitGeometry.ResolveMeleeArc(transform, origin, rayDirection, action.Kind, action.ComboStep, range, targetLayerMask,
                     slapContacts, out var blocked, out var blockedPoint);
                 var result = ResolveImpact(action, blocked ? blockedPoint : origin + rayDirection * range, null, blocked, rayDirection);
                 damagedTargets.Clear();
                 var anyHit = false;
+                var multiTarget = action.ComboStep == SlapComboStep.DoubleClap;
                 for (var i = 0; i < slapContacts.Count; i++)
                 {
                     if (!CanInteract) break;
@@ -365,7 +372,11 @@ namespace SmallArena.Player
                     if (push.sqrMagnitude < .000001f) push = horizontal;
                     var candidate = action; candidate.Damage = damage;
                     var resolved = ResolveImpact(candidate, contact.Point, target, false, push);
-                    if (resolved.Damage > 0 && !anyHit) { result = resolved; anyHit = true; }
+                    if (resolved.Damage > 0)
+                    {
+                        if (!anyHit) { result = resolved; anyHit = true; }
+                        if (!multiTarget) break;
+                    }
                 }
                 return result;
             }

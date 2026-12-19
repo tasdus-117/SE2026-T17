@@ -38,8 +38,17 @@ namespace SmallArena.Client.UI
         public string PickupText => pickupPrompt != null ? pickupPrompt.text : "";
         private Image injury, remaining, weaponIcon, chargeFill;
         private Sprite usageSprite;
-        private GameObject usageBar, chargeBar;
+        private GameObject usageBar, chargeBar, crosshairRoot;
+        private Image reticleDot;
+        private Image[] reticleTicks;
+        private bool lastReticleEquipped, lastReticleCharging;
+        private WeaponKind lastReticleKind = (WeaponKind)255;
+        private int lastReticleChargeStep = -1;
         public string ActiveWeaponIconKey { get; private set; } = WeaponIconCatalog.FistKey;
+        public bool CrosshairVisible => crosshairRoot != null && crosshairRoot.activeInHierarchy;
+        public bool CrosshairTicksVisible => reticleTicks != null && reticleTicks.Length > 0 && reticleTicks[0] != null && reticleTicks[0].gameObject.activeSelf;
+        public float CrosshairTickGap { get; private set; }
+        public Color CrosshairColor => reticleDot != null ? reticleDot.color : Color.clear;
         private NetworkHealth health;
         private NetworkCombat networkCombat;
         private ISlipperChargePresentationSource chargeSource;
@@ -115,6 +124,7 @@ namespace SmallArena.Client.UI
         {
             markerUntil = injuryUntil = damagePopupUntil = damagePopupStarted = 0; LastHit = null; LastHitZone = HitZone.Body;
             lastUses = lastMaximum = lastTenth = -1; lastMode = (WeaponMode)255; lastKind = (WeaponKind)255;
+            lastReticleKind = (WeaponKind)255; lastReticleChargeStep = -1; lastReticleEquipped = lastReticleCharging = false;
             if (marker != null) marker.enabled = false;
             if (injury != null) injury.enabled = false;
             if (damagePopup != null) damagePopup.enabled = false;
@@ -226,6 +236,7 @@ namespace SmallArena.Client.UI
                 }
             }
             weaponLabel.enabled = cooldown.enabled = allowed;
+            if (crosshairRoot != null) crosshairRoot.SetActive(allowed);
             if (!allowed)
             {
                 marker.enabled = injury.enabled = false;
@@ -239,18 +250,19 @@ namespace SmallArena.Client.UI
                 UpdatePickupPrompt();
             }
             marker.enabled = now < markerUntil; injury.enabled = now < injuryUntil;
+            var charging = chargeSource != null && chargeSource.IsChargingSlipper;
+            var chargeProgress = charging ? chargeSource.ChargeProgress : 0f;
             if (chargeBar != null)
             {
-                var charging = chargeSource != null && chargeSource.IsChargingSlipper;
                 chargeBar.SetActive(charging);
                 if (charging)
                 {
-                    var progress = chargeSource.ChargeProgress;
-                    chargeFill.fillAmount = progress;
-                    chargeFill.color = Color.Lerp(PartyUiTheme.GoldenAmber, PartyUiTheme.SoftCoral, progress);
-                    chargeLabel.SetText(progress >= 0.95f ? "MAX CHARGE!" : "CHARGING...");
+                    chargeFill.fillAmount = chargeProgress;
+                    chargeFill.color = Color.Lerp(PartyUiTheme.GoldenAmber, PartyUiTheme.SoftCoral, chargeProgress);
+                    chargeLabel.SetText(chargeProgress >= 0.95f ? "MAX CHARGE!" : "CHARGING...");
                 }
             }
+            UpdateReticle(combat.HasEquippedWeapon, combat.EquippedKind, charging, chargeProgress);
             if (lastMode != combat.EquippedWeapon || lastKind != combat.EquippedKind || lastUses != combat.RemainingUses
                 || lastMaximum != combat.MaximumUses || lastEquipped != combat.HasEquippedWeapon)
             {
@@ -281,23 +293,21 @@ namespace SmallArena.Client.UI
         {
             pickupPrompt.text = "";
             pickupPlate.SetActive(false);
-            if (observedActor == null) return;
+            if (observedActor == null || !combat.HasEquippedWeapon) return;
             var radius = NetworkLootItem.InteractionRadius;
             var count = Physics.OverlapSphereNonAlloc(observedActor.position, radius, nearbyLoot, 1 << 9, QueryTriggerInteraction.Collide);
-            ICombatLootPresentationSource nearest = null; var best = radius * radius;
+            var found = false; var best = radius * radius;
             for (var i = 0; i < count; i++)
             {
                 var collider = nearbyLoot[i]; nearbyLoot[i] = null;
                 var item = collider.GetComponentInParent<ICombatLootPresentationSource>();
                 if (item == null || item.IsBullet || item.IsFlying || item.IsCollected || item is NetworkLootItem replica && !replica.isClient) continue;
                 var component = item as Component; if (component == null) continue;
-                var distance = (component.transform.position - observedActor.position).sqrMagnitude;
-                if (distance <= best) { nearest = item; best = distance; }
+                if ((component.transform.position - observedActor.position).sqrMagnitude <= best) { found = true; break; }
             }
-            if (nearest == null) return;
+            if (!found) return;
             pickupPlate.SetActive(true);
-            pickupPrompt.text = combat.HasEquippedWeapon ? "Hands full  |  G: throw first"
-                : nearest.Kind == CombatPickupKind.RangedWeapon ? "E: pick up fish gun" : nearest.Kind == CombatPickupKind.Broom ? "E: pick up broom" : "E: pick up slipper";
+            pickupPrompt.text = "Hands full  |  G: throw first";
         }
         private TMP_Text Label(string name, Vector2 anchor, Vector2 offset, Vector2 size)
         {
@@ -340,15 +350,12 @@ namespace SmallArena.Client.UI
             var initialSprite = WeaponIconCatalog.Load(WeaponIconCatalog.FistKey);
             weaponIcon.sprite = initialSprite; weaponIcon.enabled = initialSprite != null;
 
+            usageSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(.5f, .5f));
             marker = Label("Confirmed hit", new Vector2(.5f, .5f), Vector2.zero, new Vector2(280, 56)); marker.alignment = TextAlignmentOptions.Center;
             marker.fontStyle = FontStyles.Bold;
-            var crosshair = Label("Crosshair", new Vector2(.5f, .5f), Vector2.zero, new Vector2(30, 30));
-            crosshair.SetText("+"); crosshair.alignment = TextAlignmentOptions.Center; crosshair.color = PartyUiTheme.SurfaceHighlight;
-            foreach (var label in new[] { crosshair, marker })
-            {
-                var shadow = label.gameObject.AddComponent<Shadow>(); shadow.effectColor = PartyUiTheme.DeepOcean; shadow.effectDistance = new Vector2(1, -1);
-                label.outlineColor = PartyUiTheme.DeepOcean; label.outlineWidth = .14f; label.fontMaterial.EnableKeyword("OUTLINE_ON");
-            }
+            var markerShadow = marker.gameObject.AddComponent<Shadow>(); markerShadow.effectColor = PartyUiTheme.DeepOcean; markerShadow.effectDistance = new Vector2(1, -1);
+            marker.outlineColor = PartyUiTheme.DeepOcean; marker.outlineWidth = .14f; marker.fontMaterial.EnableKeyword("OUTLINE_ON");
+            CreateReticle();
             damagePopup = Label("Damage popup", new Vector2(.5f, .5f), new Vector2(0, -80), new Vector2(220, 48));
             damagePopup.alignment = TextAlignmentOptions.Center; damagePopup.fontSize = 30;
             PocketArenaStyle.ApplyPlayfulStyle(damagePopup); damagePopup.color = PartyUiTheme.SoftCoral; damagePopup.enabled = false;
@@ -380,7 +387,6 @@ namespace SmallArena.Client.UI
             var fillRect = fill.GetComponent<RectTransform>(); fillRect.anchorMin = Vector2.zero; fillRect.anchorMax = Vector2.one;
             fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
             remaining = fill.GetComponent<Image>(); remaining.type = Image.Type.Filled; remaining.fillMethod = Image.FillMethod.Horizontal;
-            usageSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), new Vector2(.5f, .5f));
             remaining.sprite = usageSprite;
             if (chargeFill != null) chargeFill.sprite = usageSprite;
             remaining.color = PartyUiTheme.MeadowGreen; remaining.raycastTarget = false;
@@ -399,6 +405,106 @@ namespace SmallArena.Client.UI
                 effects[i] = new Effect { Line = line, Impact = impact, Renderer = renderer };
             }
         }
+        private void CreateReticle()
+        {
+            crosshairRoot = new GameObject("Crosshair", typeof(RectTransform));
+            crosshairRoot.transform.SetParent(canvas.transform, false);
+            var rootRect = crosshairRoot.GetComponent<RectTransform>();
+            rootRect.anchorMin = rootRect.anchorMax = rootRect.pivot = new Vector2(.5f, .5f);
+            rootRect.anchoredPosition = Vector2.zero;
+            rootRect.sizeDelta = new Vector2(48f, 48f);
+
+            reticleDot = CreateReticlePiece("CenterDot", rootRect);
+            reticleTicks = new[]
+            {
+                CreateReticlePiece("TickTop", rootRect),
+                CreateReticlePiece("TickBottom", rootRect),
+                CreateReticlePiece("TickLeft", rootRect),
+                CreateReticlePiece("TickRight", rootRect)
+            };
+            UpdateReticle(false, WeaponKind.Unarmed, false, 0f);
+        }
+
+        private Image CreateReticlePiece(string pieceName, RectTransform parent)
+        {
+            var go = new GameObject(pieceName, typeof(RectTransform), typeof(Image), typeof(Outline));
+            go.transform.SetParent(parent, false);
+            var rect = go.GetComponent<RectTransform>();
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
+            var img = go.GetComponent<Image>();
+            img.sprite = usageSprite;
+            img.raycastTarget = false;
+            var outline = go.GetComponent<Outline>();
+            outline.effectColor = new Color(0.05f, 0.08f, 0.14f, 0.95f);
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+            outline.useGraphicAlpha = true;
+            return img;
+        }
+
+        private void UpdateReticle(bool equipped, WeaponKind kind, bool charging, float chargeProgress)
+        {
+            if (crosshairRoot == null || reticleDot == null || reticleTicks == null) return;
+            var chargeStep = charging ? Mathf.RoundToInt(Mathf.Clamp01(chargeProgress) * 100f) : 0;
+            if (lastReticleEquipped == equipped && lastReticleKind == kind
+                && lastReticleCharging == charging && lastReticleChargeStep == chargeStep) return;
+            lastReticleEquipped = equipped;
+            lastReticleKind = kind;
+            lastReticleCharging = charging;
+            lastReticleChargeStep = chargeStep;
+
+            bool showTicks;
+            float gap, length, thickness, dotSize;
+            Color color;
+            if (!equipped)
+            {
+                showTicks = false;
+                gap = 0f; length = 0f; thickness = 2f; dotSize = 5f;
+                color = new Color(PartyUiTheme.SurfaceHighlight.r, PartyUiTheme.SurfaceHighlight.g, PartyUiTheme.SurfaceHighlight.b, 0.85f);
+            }
+            else if (kind == WeaponKind.FishGun)
+            {
+                showTicks = true;
+                gap = 6f; length = 9f; thickness = 2.5f; dotSize = 4f;
+                color = PartyUiTheme.SurfaceHighlight;
+            }
+            else if (kind == WeaponKind.Slipper)
+            {
+                var c = charging ? Mathf.Clamp01(chargeProgress) : 0f;
+                showTicks = true;
+                gap = Mathf.Lerp(13f, 5f, c);
+                length = Mathf.Lerp(9f, 11f, c);
+                thickness = 3f;
+                dotSize = Mathf.Lerp(4.5f, 5.5f, c);
+                color = charging ? Color.Lerp(PartyUiTheme.GoldenAmber, PartyUiTheme.SoftCoral, c) : PartyUiTheme.GoldenAmber;
+            }
+            else
+            {
+                showTicks = true;
+                gap = 11f; length = 10f; thickness = 3f; dotSize = 4.5f;
+                color = PartyUiTheme.WarmCream;
+            }
+
+            CrosshairTickGap = gap;
+            reticleDot.color = color;
+            reticleDot.rectTransform.anchoredPosition = Vector2.zero;
+            reticleDot.rectTransform.sizeDelta = new Vector2(dotSize, dotSize);
+
+            var offset = gap + length * 0.5f;
+            for (var i = 0; i < reticleTicks.Length; i++)
+            {
+                var tick = reticleTicks[i];
+                tick.gameObject.SetActive(showTicks);
+                if (!showTicks) continue;
+                tick.color = color;
+                var horizontal = i >= 2;
+                tick.rectTransform.sizeDelta = horizontal ? new Vector2(length, thickness) : new Vector2(thickness, length);
+                tick.rectTransform.anchoredPosition = i == 0 ? new Vector2(0f, offset)
+                    : i == 1 ? new Vector2(0f, -offset)
+                    : i == 2 ? new Vector2(-offset, 0f)
+                    : new Vector2(offset, 0f);
+            }
+        }
+
         private void OnDisable()
         {
             NetworkPlayer.OnLocalPlayerSpawned -= Spawned; NetworkPlayer.OnLocalPlayerDespawned -= Despawned;
@@ -407,6 +513,7 @@ namespace SmallArena.Client.UI
             foreach (var effect in effects) if (effect != null) { Destroy(effect.Line.gameObject); Destroy(effect.Impact); }
             if (usageSprite != null) Destroy(usageSprite);
             if (canvas != null) Destroy(canvas); if (material != null) Destroy(material);
+            crosshairRoot = null; reticleDot = null; reticleTicks = null;
         }
     }
 }

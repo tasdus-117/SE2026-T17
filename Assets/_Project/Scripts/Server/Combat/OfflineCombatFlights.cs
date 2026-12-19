@@ -70,6 +70,7 @@ namespace SmallArena.Server.Combat
             var isSlipperThrow = action.IsThrow && action.Kind == WeaponKind.Slipper;
             var velocity = ServerCombatFlights.LaunchVelocity(action, sprinting, aimedThrow);
             item.ConfigureFlight(!action.IsThrow, velocity);
+            if (action.IsThrow) item.ConfigureThrower(owner);
             var flightLifetime = isSlipperThrow ? SlipperChargeRules.FlightLifetimeSeconds(action.ChargeFraction) : 4.0;
             var flight = new Flight { Item = item, Action = action, Velocity = velocity,
                 Expires = Time.timeAsDouble + (action.IsThrow ? 30 : WeaponProfile.Ranged.Range / WeaponProfile.Ranged.ProjectileSpeed),

@@ -26,7 +26,7 @@ namespace SmallArena.Server.Simulation
         public Transform Player => combat.transform;
         public Vector3 Spawn { get; private set; }
         public Vector3 Target => dummy.transform.position;
-        public Vector3 PickupPoint => Spawn + Vector3.forward;
+        public Vector3 PickupPoint => Spawn + Vector3.forward * 1.8f;
         public WeaponKind Equipped => combat.EquippedKind;
         public event Action<AttackExecutedEvent> Hit;
 

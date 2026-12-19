@@ -81,7 +81,7 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(Vector3.Distance(displacement, directions[index] * (5f * elapsed)), Is.LessThan(0.025f));
                 Assert.That(displacement.magnitude / elapsed, Is.LessThanOrEqualTo(5.05f));
                 Assert.That(Vector3.Distance(player.transform.forward, directions[index]), Is.LessThan(0.0001f));
-                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), directions[index]), Is.LessThan(0.1f));
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), directions[index]), Is.LessThan(1.5f));
             }
             SetKeys();
         }
@@ -104,17 +104,39 @@ namespace SmallArena.Tests.PlayMode
                 var displacement = player.transform.position - start;
                 displacement.y = 0;
                 Assert.That(Vector3.Distance(displacement, new Vector3(1, 0, -1).normalized * 5 * elapsed), Is.LessThan(.025f));
-                Assert.That(Vector3.Dot(player.transform.forward, Vector3.right), Is.GreaterThan(.999f));
-                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), Vector3.right), Is.LessThan(.1f));
-                foreach (var (key, yaw) in new[] { (Key.None, -35f), (Key.S, -35f), (Key.A, 145f), (Key.D, -120f) })
+                var diagonalForward = new Vector3(1, 0, -1).normalized;
+                Assert.That(Vector3.Angle(player.transform.forward, diagonalForward), Is.LessThan(.01f));
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), diagonalForward), Is.LessThan(1.5f));
+                // Rotating the orbit camera while idle must not turn the character away from its movement heading.
+                SetKeys();
+                cameraOwner.transform.rotation = Quaternion.Euler(45, -35f, 0);
+                for (var frame = 0; frame < 10; frame++) yield return null;
+                Assert.That(Vector3.Angle(player.transform.forward, diagonalForward), Is.LessThan(.01f), "Idle orbit must preserve heading");
+                foreach (var (key, yaw, localMove) in new[] { (Key.S, -35f, Vector2.down), (Key.A, 145f, Vector2.left), (Key.D, -120f, Vector2.right) })
                 {
-                    if (key == Key.None) SetKeys(); else SetKeys(key);
+                    SetKeys(key);
                     cameraOwner.transform.rotation = Quaternion.Euler(45, yaw, 0);
-                    var expectedForward = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
-                    for (var frame = 0; frame < 10; frame++) yield return null;
+                    var move = CameraAim.Move(localMove, cameraOwner.GetComponent<Camera>());
+                    var expectedForward = new Vector3(move.x, 0, move.y).normalized;
+                    for (var frame = 0; frame < 14; frame++) yield return null;
                     Assert.That(Vector3.Angle(player.transform.forward, expectedForward), Is.LessThan(.01f), "Root heading for " + key);
-                    Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), expectedForward), Is.LessThan(.1f), "Visual heading for " + key);
+                    Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), expectedForward), Is.LessThan(1.5f), "Visual heading for " + key);
                 }
+                // Attacking turns the character toward camera aim, then locomotion resumes movement facing after the pose ends.
+                SetKeys();
+                cameraOwner.transform.rotation = Quaternion.Euler(20, 30f, 0);
+                var cameraForward = Quaternion.Euler(0, 30f, 0) * Vector3.forward;
+                SetKeys(Key.J);
+                yield return null;
+                SetKeys();
+                Assert.That(Vector3.Angle(player.transform.forward, cameraForward), Is.LessThan(.1f), "Attack must turn toward camera aim.");
+                Assert.That(Vector3.Angle(Vector3.ProjectOnPlane(visual.transform.forward, Vector3.up), cameraForward), Is.LessThan(.5f), "Attack visual must align with aim.");
+                for (var frame = 0; frame < 30; frame++) yield return null;
+                SetKeys(Key.A);
+                var postAttackMove = CameraAim.Move(Vector2.left, cameraOwner.GetComponent<Camera>());
+                var postAttackForward = new Vector3(postAttackMove.x, 0, postAttackMove.y).normalized;
+                for (var frame = 0; frame < 14; frame++) yield return null;
+                Assert.That(Vector3.Angle(player.transform.forward, postAttackForward), Is.LessThan(.01f), "Locomotion must resume movement facing after attack pose.");
                 SetKeys();
             }
             finally { Object.DestroyImmediate(cameraOwner); }

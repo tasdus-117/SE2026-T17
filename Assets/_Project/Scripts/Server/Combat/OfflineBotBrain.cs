@@ -187,12 +187,9 @@ namespace SmallArena.Server.Combat
                 {
                     var toPickup = HorizontalDelta(transform.position, pickup.transform.position);
                     var dist = toPickup.magnitude;
-                    if (!pickup.CanCollect(transform.position) || !combat.TryPickupNearby())
-                    {
-                        moveDir = dist > 0.001f ? toPickup / dist : Vector3.zero;
-                        wantsSprint = dist > 2.2f;
-                        return;
-                    }
+                    moveDir = dist > 0.001f ? toPickup / dist : Vector3.zero;
+                    wantsSprint = dist > 2.2f;
+                    return;
                 }
             }
 
@@ -483,7 +480,7 @@ namespace SmallArena.Server.Combat
             {
                 var item = pickups[i];
                 if (item == null || item.gameObject.scene != gameObject.scene || !item.isActiveAndEnabled
-                    || item.IsCollected || item.IsBullet || item.IsFlying) continue;
+                    || item.IsCollected || item.IsBullet || item.IsFlying || item.IsBlockedFor(combat)) continue;
                 if (!MatchesPolicy(item.Kind, policy)) continue;
                 var pos = item.transform.position;
                 if (!island.Contains(pos.x, pos.z, 0.2)) continue;

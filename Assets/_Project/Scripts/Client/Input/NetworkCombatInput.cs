@@ -46,7 +46,6 @@ namespace SmallArena.Client
             var mouseThrowPressed = holdingSlipper && input.ConsumeMousePunchPressed();
             var secondaryPressed = input.ConsumeSecondaryPressed();
             var attackPressed = input.ConsumePunchPressed(health != null && !health.IsLifecycleBound);
-            var interactPressed = input.ConsumeInteractPressed();
             if (health == null || !health.CanAct || !input.CanCollectGameplayInput)
             {
                 ResetRequest();
@@ -55,21 +54,17 @@ namespace SmallArena.Client
             var aim = transform.forward;
             var aimY = 0f;
             if (input.TryReadAim(out var x, out var z)) aim = new Vector3(x, 0, z);
-            combat?.RequestFacing(aim, true);
             var canReadSecondary = input.TryReadSecondaryHeld(out var rmbHeld);
             var shotAim = aim;
             var distance = 0f;
             if ((throwPressed || mouseThrowPressed || chargingSlipper && !rmbHeld || attackPressed && health.WeaponMode == WeaponMode.Ranged)
                 && input.TryReadAim3D(out var aim3D, out distance)) { shotAim = new Vector3(aim3D.x, 0, aim3D.z); aimY = aim3D.y; }
             var throwAim = new Vector3(shotAim.x, aimY, shotAim.z);
-            // G then E: an unarmed same-frame press keeps the pickup, matching the offline loop.
             if (throwPressed && combat != null)
             {
                 chargingSlipper = false; chargeStartedAt = 0;
                 combat.RequestThrow(throwAim, distance);
             }
-            // Both reliable Commands preserve E-before-attack ordering, matching the offline loop.
-            if (interactPressed) RequestNearbyLoot();
             if (holdingSlipper && combat != null)
             {
                 if (!canReadSecondary) { CancelCharge(); return; }
@@ -111,21 +106,6 @@ namespace SmallArena.Client
                 else if (health.IsLifecycleBound) shots?.SubmitAim(aim.x, aim.z);
                 else player.RequestAttack(aim);
             }
-        }
-        private void RequestNearbyLoot()
-        {
-            NetworkLootItem closest = null;
-            var best = NetworkLootItem.InteractionRadius * NetworkLootItem.InteractionRadius;
-            foreach (var collider in Physics.OverlapSphere(transform.position, NetworkLootItem.InteractionRadius, 1 << 9, QueryTriggerInteraction.Collide))
-            {
-                var item = collider.GetComponentInParent<NetworkLootItem>();
-                if (item == null || !item.isClient || item.IsCollected || item.IsFlying || item.IsBullet) continue;
-                var distance = (item.transform.position - transform.position).sqrMagnitude;
-                if (distance <= best && (closest == null || distance < best || item.netId < closest.netId))
-                { closest = item; best = distance; }
-            }
-            // Only request: replicas remain visible until the server's destroy message.
-            if (closest != null) player.RequestPickup(closest.netId);
         }
     }
 }

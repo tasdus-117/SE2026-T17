@@ -164,9 +164,9 @@ namespace SmallArena.Networking
                 pendingLegacy = false;
                 outcome = ShotOutcome.None; return ShotRejection.None;
             }
-            if (executingComboStep != SlapComboStep.None)
+            if (MeleeHitGeometry.UsesFrontArc(executingKind, executingComboStep))
             {
-                LastExecution = ResolveSlapArcExecution(origin, rayDirection, executingComboStep, executingRange, executingDamage, health.ServerStageIndex, false, default);
+                LastExecution = ResolveMeleeArcExecution(origin, rayDirection, executingKind, executingComboStep, executingRange, executingDamage, health.ServerStageIndex, false, default);
                 outcome = ToShotOutcome(LastExecution.Outcome);
                 return ShotRejection.None;
             }
@@ -180,15 +180,16 @@ namespace SmallArena.Networking
             return ShotRejection.None;
         }
 
-        private AttackExecutedEvent ResolveSlapArcExecution(Vector3 origin, Vector3 rayDirection, SlapComboStep step, float range,
+        private AttackExecutedEvent ResolveMeleeArcExecution(Vector3 origin, Vector3 rayDirection, WeaponKind kind, SlapComboStep step, float range,
             int damage, int stageIndex, bool checkPendingLives, AttackExecutedEvent scheduled)
         {
-            MeleeHitGeometry.ResolveSlapArc(transform, origin, rayDirection, step, range, (1 << 7) | (1 << 8),
+            MeleeHitGeometry.ResolveMeleeArc(transform, origin, rayDirection, kind, step, range, (1 << 7) | (1 << 8),
                 slapContacts, out var blocked, out var blockedPoint);
             var result = ResolveExecution(origin, blocked ? blockedPoint : origin + rayDirection * range, null,
-                blocked ? ShotOutcome.Blocked : ShotOutcome.Missed, 0, rayDirection, WeaponKind.Unarmed, false, stageIndex, step);
+                blocked ? ShotOutcome.Blocked : ShotOutcome.Missed, 0, rayDirection, kind, false, stageIndex, step);
             damaged.Clear();
             var anyHit = false;
+            var multiTarget = step == SlapComboStep.DoubleClap;
             for (var i = 0; i < slapContacts.Count; i++)
             {
                 if (!health.CanAct) break;
@@ -201,10 +202,11 @@ namespace SmallArena.Networking
                 var push = victim.transform.position - transform.position; push.y = 0f;
                 if (push.sqrMagnitude < 0.000001f) push = new Vector3(rayDirection.x, 0f, rayDirection.z);
                 var hitResult = ResolveExecution(origin, contact.Point, victim, ShotOutcome.Hit, damage, push,
-                    WeaponKind.Unarmed, false, stageIndex, step);
+                    kind, false, stageIndex, step);
                 if (hitResult.Damage > 0)
                 {
                     if (!anyHit) { result = hitResult; anyHit = true; }
+                    if (!multiTarget) break;
                 }
             }
             return result;
@@ -287,14 +289,14 @@ namespace SmallArena.Networking
                 if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = result });
                 return;
             }
-            if (value.ComboStep != SlapComboStep.None)
+            if (MeleeHitGeometry.UsesFrontArc(value.Kind, value.ComboStep))
             {
-                var slapResult = ResolveSlapArcExecution(origin, rayDirection, value.ComboStep, pendingRange, pendingDamage, value.StageIndex, true, value);
-                slapResult.Sequence = value.Sequence; slapResult.BindingGeneration = value.BindingGeneration;
-                slapResult.Kind = value.Kind; slapResult.ComboStep = value.ComboStep;
-                slapResult.ServerTime = NetworkTime.time; slapResult.ContactAt = value.ContactAt;
-                RpcImpact(slapResult);
-                if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = slapResult });
+                var arcResult = ResolveMeleeArcExecution(origin, rayDirection, value.Kind, value.ComboStep, pendingRange, pendingDamage, value.StageIndex, true, value);
+                arcResult.Sequence = value.Sequence; arcResult.BindingGeneration = value.BindingGeneration;
+                arcResult.Kind = value.Kind; arcResult.ComboStep = value.ComboStep;
+                arcResult.ServerTime = NetworkTime.time; arcResult.ContactAt = value.ContactAt;
+                RpcImpact(arcResult);
+                if (connectionToClient != null) TargetHitConfirmed(connectionToClient, new HitConfirmedMessage { Attack = arcResult });
                 return;
             }
             var hit = CombatRaycastTrace.Trace(transform, origin, rayDirection, pendingRange);

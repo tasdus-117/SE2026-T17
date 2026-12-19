@@ -239,11 +239,13 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(landed, Is.Not.Null, "Missed Slipper must land cleanly on the island.");
             Assert.That(landed.StoredDurability, Is.EqualTo(4), "Missing a Slipper throw must preserve full durability (4).");
 
-            // Re-collect and charge throw (RMB charge bar visible!) to hit Bot 1.
+            // Re-collect after thrower grace expires and charge throw (RMB charge bar visible!) to hit Bot 1.
             Teleport(player, landed.transform.position);
-            Assert.That(landed.TryCollect(playerCombat, player.transform.position), Is.True);
+            yield return new WaitForSeconds((float)PickupContentionTracker.ThrowerRePickupGraceSeconds + 0.08f);
+            for (var i = 0; i < 6 && !playerCombat.HasEquippedWeapon; i++) yield return new WaitForFixedUpdate();
+            Assert.That(playerCombat.HasEquippedWeapon, Is.True);
             Assert.That(playerCombat.RemainingUses, Is.EqualTo(4));
-            yield return new WaitForSeconds(1.05f);
+            yield return new WaitForSeconds(0.45f);
 
             Teleport(player, new Vector3(0f, centerY, -3f));
             Teleport(bot1, new Vector3(0f, (float)ArenaTerrain.Height(0, 0) + 1.05f, 0f));
@@ -511,7 +513,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(pickup.IsCollected, Is.False);
             Teleport(bot.Root, pickup.transform.position + Vector3.up);
             Physics.SyncTransforms();
-            decide.Invoke(bot.BotBrain, decision);
+            yield return new WaitForFixedUpdate();
             Assert.That(pickup.IsCollected, Is.True);
             Assert.That(bot.Combat.EquippedKind, Is.EqualTo(WeaponKind.Slipper));
         }

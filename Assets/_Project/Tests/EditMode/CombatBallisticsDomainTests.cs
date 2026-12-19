@@ -729,5 +729,58 @@ namespace SmallArena.Tests.EditMode
             Assert.That(strongDist, Is.GreaterThan(2.5), "Strong clap knockback must easily push targets off island edges.");
             Assert.That(lightDist, Is.InRange(0.4, 0.8), "Light slap knockback must stay crisp and modest.");
         }
+
+        [Test]
+        public void PickupContention_PrioritizesEarliestArrivalThenClosestThenLowestId_AndResetsOnExit()
+        {
+            var tracker = new PickupContentionTracker();
+
+            // Tick 1: player 20 arrives while not yet able to claim (e.g. countdown).
+            tracker.BeginStep();
+            tracker.Consider(20, 1.2, canClaim: false);
+            Assert.That(tracker.EndStep(out _), Is.False);
+
+            // Tick 2: player 10 arrives closer, both can claim -> player 20 (earlier arrival) MUST win.
+            tracker.BeginStep();
+            tracker.Consider(10, 0.1, canClaim: true);
+            tracker.Consider(20, 1.2, canClaim: true);
+            Assert.That(tracker.EndStep(out var winner), Is.True);
+            Assert.That(winner, Is.EqualTo(20UL));
+
+            // Tick 3: player 20 leaves radius while player 10 stays.
+            tracker.BeginStep();
+            tracker.Consider(10, 0.8, canClaim: false);
+            Assert.That(tracker.EndStep(out _), Is.False);
+
+            // Tick 4: player 20 re-enters closer -> arrival reset, so player 10 (still inside since tick 2) wins.
+            tracker.BeginStep();
+            tracker.Consider(20, 0.05, canClaim: true);
+            tracker.Consider(10, 0.8, canClaim: true);
+            Assert.That(tracker.EndStep(out winner), Is.True);
+            Assert.That(winner, Is.EqualTo(10UL));
+
+            // Fresh tracker: same-tick arrivals -> closest distance wins.
+            tracker.Reset();
+            tracker.BeginStep();
+            tracker.Consider(1, 0.9, canClaim: true);
+            tracker.Consider(2, 0.25, canClaim: true);
+            Assert.That(tracker.EndStep(out winner), Is.True);
+            Assert.That(winner, Is.EqualTo(2UL));
+
+            // Same-tick + equal distance -> deterministic smallest ID wins regardless of consideration order.
+            tracker.Reset();
+            tracker.BeginStep();
+            tracker.Consider(9, 0.5, canClaim: true);
+            tracker.Consider(4, 0.5, canClaim: true);
+            Assert.That(tracker.EndStep(out winner), Is.True);
+            Assert.That(winner, Is.EqualTo(4UL));
+
+            // Thrower grace boundary checks.
+            Assert.That(PickupContentionTracker.ThrowerRePickupGraceSeconds, Is.GreaterThan(0));
+            Assert.That(PickupContentionTracker.IsThrowerGraceActive(10.0, 10.6), Is.True);
+            Assert.That(PickupContentionTracker.IsThrowerGraceActive(10.6, 10.6), Is.False);
+            Assert.That(PickupContentionTracker.IsThrowerGraceActive(10.7, 10.6), Is.False);
+            Assert.That(PickupContentionTracker.IsThrowerGraceActive(double.NaN, 10.6), Is.False);
+        }
     }
 }
