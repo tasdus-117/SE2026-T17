@@ -679,6 +679,8 @@
                      "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests.WindowedSize_UsesThreeQuarterWorkAreaWithSafeMinimumAndMonitorClamp(2560,1440,1920,1080)",
                      "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.AuthMenu_GuestAndAccountSwitch_KeepTokensOnlyInRam_WithoutNetworkSingletons",
                      "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.AuthMenu_LoginAndRegister_UseReadableInputs_AndReturnToMainMenu",
+                     "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.FirstRunTutorial_LegacyReplayAndReplacedSelectionDoNotWriteCompletion",
+                     "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.FirstRunTutorial_MainMenuReentrySavesCompletionAndRoutesLaterSignInToMenu",
                      "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.FirstRunTutorial_RejectsUnknownStatusThenRoutesOnePendingSelectionDirectly",
                      "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.HubHasNoAuthButtons_AndMainMenuLogoutClearsGuestAndAuthenticatedSessionsWithoutQuit",
                      "SmallArena.Tests.PlayMode.ClientAuthOnlineHubTests_SceneFlows.LiveFields_TogglePrimaryColorsAndInlineErrors_WithoutFocusLoss",

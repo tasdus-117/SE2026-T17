@@ -188,6 +188,7 @@ namespace SmallArena.Domain
         {
             var response = await SendAtGenerationAsync(generation, "PUT", "/me/tutorial-completion", null, null, CancellationToken.None);
             if (response.Status != 204) throw new ClientServiceException(503, "invalid_auth_response");
+            if (!Store.TryMarkTutorialCompleted(generation)) throw new OperationCanceledException();
         }
         public async Task UpdateDisplayNameAsync(string newDisplayName, CancellationToken cancellation = default)
         {

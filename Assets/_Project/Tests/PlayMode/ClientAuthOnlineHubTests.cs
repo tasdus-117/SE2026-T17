@@ -16,7 +16,10 @@ using SmallArena.Client;
 using SmallArena.Client.UI;
 using SmallArena.Domain;
 using SmallArena.Networking;
+using SmallArena.Protocol;
+using TMPro;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using UnityEngine.TextCore.Text;
@@ -295,10 +298,19 @@ namespace SmallArena.Tests.PlayMode
             private int profileUpdates;
             private int logoutRequests;
             public bool RejectAllocations;
-            public string TutorialStatus { get; set; } = "legacy";
+            private string tutorialStatus = "legacy";
+            private int tutorialCompletionRequests;
+            private const char PlayerIdCharacter = 'u';
+            public string TutorialStatus
+            {
+                get => Volatile.Read(ref tutorialStatus);
+                set => Volatile.Write(ref tutorialStatus, value);
+            }
+            public int TutorialCompletionRequests => Volatile.Read(ref tutorialCompletionRequests);
+            public string TutorialCompletedUserId { get; private set; }
             public int ProfileUpdates => Volatile.Read(ref profileUpdates);
             public int LogoutRequests => Volatile.Read(ref logoutRequests);
-            private string Profile => JsonUtility.ToJson(new AuthProfileDto { id = new string('u', 43), username = "player", displayName = Volatile.Read(ref displayName) });
+            private string Profile => JsonUtility.ToJson(new AuthProfileDto { id = new string(PlayerIdCharacter, 43), username = "player", displayName = Volatile.Read(ref displayName) });
             public LoopbackAuthBackend()
             {
                 listener.Start(); Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -329,6 +341,18 @@ namespace SmallArena.Tests.PlayMode
                             var status = 200; string json;
                             if (path == "/v1/auth/login" && Volatile.Read(ref rejectLogin) != 0) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
                             else if (path == "/v1/auth/register") { status = 201; json = Profile; }
+                            else if (path == "/me/tutorial-completion")
+                            {
+                                if (first.StartsWith("PUT ", StringComparison.Ordinal) && length == 0 &&
+                                    (bearer == "Bearer " + new string('a', 43) || bearer == "Bearer " + new string('b', 43)))
+                                {
+                                    TutorialCompletedUserId = new string(PlayerIdCharacter, 43);
+                                    if (TutorialStatus == "pending") TutorialStatus = "completed";
+                                    status = 204; json = "";
+                                }
+                                else { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }
+                                Interlocked.Increment(ref tutorialCompletionRequests);
+                            }
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
                             {
                                 var tutorial = TutorialStatus == null ? "" : "\"tutorialStatus\":\"" + TutorialStatus + "\",";
@@ -478,6 +502,146 @@ namespace SmallArena.Tests.PlayMode
                     Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl);
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator FirstRunTutorial_MainMenuReentrySavesCompletionAndRoutesLaterSignInToMenu()
+        {
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend { TutorialStatus = "pending" })
+            {
+                var previousUrl = Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+                Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                try
+                {
+                    manager.ConfigureOnlineDirectory(backend.Url);
+                    var runtime = ClientAccountRuntime.Ensure(manager);
+                    yield return SignIn(runtime);
+                    yield return EnterPendingTutorial(runtime);
+                    yield return LeaveTutorial();
+                    Assert.That(backend.TutorialCompletionRequests, Is.Zero, "Leaving early must not count.");
+                    Assert.That(runtime.Store.Current.TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Pending));
+
+                    yield return SignIn(runtime);
+                    yield return EnterPendingTutorial(runtime);
+                    yield return LeaveTutorial();
+                    var generation = runtime.Store.Generation;
+                    var selectedUser = runtime.Store.CurrentAtGeneration(generation).UserId;
+                    Object.FindAnyObjectByType<MainMenuController>().OnTutorialClicked();
+                    yield return FinishTutorialDrills();
+                    var coach = Object.FindAnyObjectByType<TutorialView>();
+                    Assert.That(coach.GetComponentInChildren<TMP_Text>().text,
+                        Does.Match("Saving progress|Progress saved"), "A pending account reentering from MainMenu must save completion.");
+                    yield return Until(() => runtime.Store.CurrentAtGeneration(generation)?.TutorialStatus == FirstRunTutorialStatus.Completed);
+                    Assert.That(backend.TutorialCompletionRequests, Is.EqualTo(1));
+                    Assert.That(backend.TutorialCompletedUserId, Is.EqualTo(selectedUser));
+                    yield return LeaveTutorial();
+
+                    // Replay in the same completed session must not send another write.
+                    Object.FindAnyObjectByType<MainMenuController>().OnTutorialClicked();
+                    yield return FinishTutorialDrills();
+                    yield return LeaveTutorial();
+                    Assert.That(backend.TutorialCompletionRequests, Is.EqualTo(1));
+
+                    yield return SignIn(runtime);
+                    Assert.That(runtime.Store.Current.TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Completed));
+                    if (ClientAccountRuntime.CanCreateAccountView)
+                    {
+                        Assert.That(runtime.CompleteAccountSelection(runtime.Store.Generation), Is.True);
+                        yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu");
+                        Assert.That(Object.FindAnyObjectByType<TutorialView>(), Is.Null);
+                    }
+                }
+                finally { Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FirstRunTutorial_LegacyReplayAndReplacedSelectionDoNotWriteCompletion()
+        {
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
+            {
+                var previousUrl = Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+                Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                try
+                {
+                    manager.ConfigureOnlineDirectory(backend.Url);
+                    var runtime = ClientAccountRuntime.Ensure(manager);
+                    var login = runtime.Auth.LoginAsync("player", "a long test passphrase");
+                    yield return Until(() => login.IsCompleted);
+                    login.GetAwaiter().GetResult();
+                    Assert.That(runtime.Store.Current.TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Legacy));
+
+                    Object.FindAnyObjectByType<MainMenuController>().OnTutorialClicked();
+                    yield return FinishTutorialDrills();
+                    yield return LeaveTutorial();
+                    Assert.That(backend.TutorialCompletionRequests, Is.Zero);
+
+                    backend.TutorialStatus = "pending";
+                    login = runtime.Auth.LoginAsync("player", "a long test passphrase");
+                    yield return Until(() => login.IsCompleted);
+                    var selected = login.GetAwaiter().GetResult();
+                    Assert.That(runtime.Store.CurrentAtGeneration(selected).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Pending));
+                    Object.FindAnyObjectByType<MainMenuController>().OnTutorialClicked();
+                    TestAccount.Login(runtime); // Replaces the generation before the queued scene load completes.
+                    yield return Until(() => SceneManager.GetActiveScene().name == "Arena_MVP");
+                    Assert.That(Object.FindAnyObjectByType<TutorialView>(), Is.Null);
+                    Assert.That(runtime.Store.CurrentAtGeneration(selected), Is.Null);
+                    Assert.That(backend.TutorialCompletionRequests, Is.Zero);
+                }
+                finally { Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
+            }
+        }
+
+        private static IEnumerator SignIn(ClientAccountRuntime runtime)
+        {
+            yield return SceneManager.LoadSceneAsync("AuthMenu");
+            var login = runtime.Auth.LoginAsync("player", "a long test passphrase");
+            yield return Until(() => login.IsCompleted);
+            login.GetAwaiter().GetResult();
+        }
+
+        private static IEnumerator EnterPendingTutorial(ClientAccountRuntime runtime)
+        {
+            var generation = runtime.Store.Generation;
+            var started = ClientAccountRuntime.CanCreateAccountView
+                ? runtime.CompleteAccountSelection(generation)
+                : (bool)typeof(SceneNavigation).GetMethod("TryLoadTutorial", BindingFlags.Static | BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { generation });
+            Assert.That(started, Is.True);
+            yield return Until(() => Object.FindAnyObjectByType<TutorialView>() != null);
+        }
+
+        private static IEnumerator LeaveTutorial()
+        {
+            Object.FindAnyObjectByType<InGameMenuController>().LeaveMatch();
+            yield return Until(() => SceneManager.GetActiveScene().name == "MainMenu");
+            yield return null;
+        }
+
+        private static IEnumerator FinishTutorialDrills()
+        {
+            yield return Until(() => Object.FindAnyObjectByType<TutorialView>() != null);
+            var coach = Object.FindAnyObjectByType<TutorialView>();
+            yield return Until(() => coach.GetComponentInChildren<TMP_Text>() != null);
+            var prompt = coach.GetComponentInChildren<TMP_Text>();
+            var setStep = typeof(TutorialView).GetMethod("SetStep", BindingFlags.Instance | BindingFlags.NonPublic);
+            var onHit = typeof(TutorialView).GetMethod("OnHit", BindingFlags.Instance | BindingFlags.NonPublic);
+            var weapon = typeof(TutorialView).GetField("weapon", BindingFlags.Instance | BindingFlags.NonPublic);
+            var hitStep = Enum.Parse(setStep.GetParameters()[0].ParameterType, "Hit");
+            var weapons = new[] { WeaponKind.Unarmed, WeaponKind.Slipper, WeaponKind.Broom, WeaponKind.FishGun, WeaponKind.Broom };
+            // Inject the confirmed hit for each drill and let the real Tutorial advance and complete.
+            for (var island = 0; island < weapons.Length; island++)
+            {
+                yield return Until(() => prompt.text.Contains($"Island {island + 1}/5"));
+                var kind = weapons[island];
+                weapon.SetValue(coach, kind);
+                setStep.Invoke(coach, new[] { hitStep });
+                onHit.Invoke(coach, new object[] { new AttackExecutedEvent
+                {
+                    StageIndex = island, Kind = kind, IsThrow = kind == WeaponKind.Slipper, ChargeFraction = 1f
+                } });
+            }
+            yield return Until(() => prompt.text.Contains("Tutorial Complete"));
         }
 
         [UnityTest]

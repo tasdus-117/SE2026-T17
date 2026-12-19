@@ -1,4 +1,5 @@
 using Mirror;
+using SmallArena.Domain;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using SmallArena.Networking;
@@ -25,7 +26,18 @@ namespace SmallArena.Client.UI
             SceneManager.LoadScene(OfflineArenaScene, LoadSceneMode.Single);
         }
 
-        internal static void LoadTutorial() => TryLoadTutorial(null);
+        internal static void LoadTutorial()
+        {
+            var account = ClientAccountRuntime.Instance;
+            long? pendingGeneration = null;
+            if (account != null && account.OnlineAuthorized)
+            {
+                var generation = account.Store.Generation;
+                if (account.Store.CurrentAtGeneration(generation)?.TutorialStatus == FirstRunTutorialStatus.Pending)
+                    pendingGeneration = generation;
+            }
+            TryLoadTutorial(pendingGeneration);
+        }
 
         internal static bool TryLoadTutorial(long? accountGeneration)
         {

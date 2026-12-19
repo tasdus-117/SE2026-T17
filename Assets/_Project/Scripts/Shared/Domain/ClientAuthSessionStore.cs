@@ -8,7 +8,7 @@ namespace SmallArena.Domain
     {
         public string UserId { get; }
         public long SettingsRevision { get; }
-        public FirstRunTutorialStatus TutorialStatus { get; }
+        public FirstRunTutorialStatus TutorialStatus { get; internal set; }
         public string Username { get; }
         public string DisplayName { get; private set; }
         public string AccessToken { get; private set; }
@@ -77,9 +77,22 @@ namespace SmallArena.Domain
             {
                 if (generation != expectedGeneration || current == null || current.UserId != session.UserId) { session.ClearSecrets(); return false; }
                 if (expectedProfileRevision.HasValue && profileRevision != expectedProfileRevision.Value) session.SetDisplayName(current.DisplayName);
+                // A refresh started before the completion write may still return Pending.
+                if (current.TutorialStatus == FirstRunTutorialStatus.Completed) session.TutorialStatus = FirstRunTutorialStatus.Completed;
                 current.ClearSecrets(); current = session;
             }
             Changed?.Invoke(); return true;
+        }
+        internal bool TryMarkTutorialCompleted(long expectedGeneration)
+        {
+            lock (sync)
+            {
+                if (generation != expectedGeneration || current == null) return false;
+                if (current.TutorialStatus != FirstRunTutorialStatus.Pending) return true;
+                current.TutorialStatus = FirstRunTutorialStatus.Completed;
+            }
+            Changed?.Invoke();
+            return true;
         }
         public bool TryUpdateProfile(long expectedGeneration, string userId, string username, string displayName)
         {

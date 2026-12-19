@@ -95,12 +95,14 @@ namespace SmallArena.Tests.EditMode
             http.Reply(1, 503);
             try { await save; Assert.Fail("Write failure must remain retryable."); }
             catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(503)); }
+            Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Pending));
             save = auth.CompleteFirstRunTutorialAsync(generation);
+            var refresh = auth.RefreshAsync();
             http.Reply(2, 204);
             await save;
+            Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Completed));
 
-            var refresh = auth.RefreshAsync();
-            payload = Tokens(); payload.tutorialStatus = "completed";
+            payload = Tokens(); payload.tutorialStatus = "pending"; // Snapshot issued before the completion acknowledgment.
             http.Reply(3, 200, payload);
             await refresh;
             Assert.That(store.CurrentAtGeneration(generation).TutorialStatus, Is.EqualTo(FirstRunTutorialStatus.Completed));
