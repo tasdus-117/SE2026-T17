@@ -39,6 +39,7 @@ namespace SmallArena.Client.UI
             document = host.AddComponent<UIDocument>(); document.panelSettings = resources.Settings;
             var root = document.rootVisualElement; root.name = "SettingsOverlay"; root.AddToClassList("sa-modal-root"); root.AddToClassList("party-settings");
             root.style.unityFontDefinition = FontDefinition.FromSDFFont(resources.Font);
+            root.RegisterCallback<ClickEvent>(OnOverlayClick, TrickleDown.TrickleDown);
             var sheet = new VisualElement { name = "SettingsSheet" }; sheet.AddToClassList("sa-tabbed-sheet"); sheet.AddToClassList("sa-panel"); root.Add(sheet);
             var heading = new Label("SETTINGS"); heading.AddToClassList("sa-sheet-title"); sheet.Add(heading);
             var tabs = new VisualElement(); tabs.AddToClassList("sa-tab-bar"); sheet.Add(tabs);
@@ -110,7 +111,9 @@ namespace SmallArena.Client.UI
             Describe(tab == "Keybind" ? "KEYBIND" : tab,
                 tab == "Keybind"
                     ? "Select EDIT on any action and press a keyboard key or mouse button. Press Esc to cancel rebinding. Escape, Tab, and F11 are reserved."
-                    : "Controls, audio and gameplay follow your account. Display mode, resolution and VSync stay on this device.");
+                    : tab == "Audio"
+                        ? "Master, SFX, and UI volumes follow your account. Music volume stays on this device (reset via Video -> Reset Device)."
+                        : "Controls, audio and gameplay follow your account. Display mode, resolution and VSync stay on this device.");
             switch (tab)
             {
                 case "Gameplay":
@@ -135,9 +138,10 @@ namespace SmallArena.Client.UI
                     showPingToggle = Toggle("Display Ping (account)", "ShowPing", settings.ShowPing, v => settings.SetToggle(ClientToggle.ShowPing, v), "Show network round-trip latency (ms) in multiplayer matches.");
                     break;
                 case "Audio":
-                    Slider("Master Volume %", "Master", settings.MasterVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.MasterVolume, v / 100), "Overall listening volume, including both UI and sound effects.");
-                    Slider("SFX Volume %", "Sfx", settings.SfxVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.SfxVolume, v / 100), "Gain for world AudioSources through ClientAudioChannel. No new sounds are added.");
-                    Slider("UI Volume %", "Ui", settings.UiVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.UiVolume, v / 100), "Gain for UI AudioSources through ClientAudioChannel.");
+                    Slider("Master Volume %", "Master", settings.MasterVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.MasterVolume, v / 100), "Overall listening volume, including music, UI, and sound effects.");
+                    Slider("Music Volume % (this device)", "Music", settings.MusicVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.MusicVolume, v / 100), "Background music volume. Stays on this device and is not synced to your account; reset via Video -> Reset Device.");
+                    Slider("SFX Volume %", "Sfx", settings.SfxVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.SfxVolume, v / 100), "Gain for combat and world sound effects through ClientAudioChannel.");
+                    Slider("UI Volume %", "Ui", settings.UiVolume * 100, 0, 100, v => settings.SetFloat(ClientSetting.UiVolume, v / 100), "Gain for UI click and match stinger AudioSources through ClientAudioChannel.");
                     break;
             }
         }
@@ -313,8 +317,23 @@ namespace SmallArena.Client.UI
                 if (!restored) UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(null);
             }
             previousSelection = null;
-            if (document != null) { document.rootVisualElement.Clear(); document.enabled = false; Destroy(document.gameObject); document = null; }
+            if (document != null)
+            {
+                document.rootVisualElement?.UnregisterCallback<ClickEvent>(OnOverlayClick, TrickleDown.TrickleDown);
+                document.rootVisualElement.Clear(); document.enabled = false; Destroy(document.gameObject); document = null;
+            }
             resources?.Dispose(); resources = null; list = null; keybindStatus = null;
+        }
+        private static void OnOverlayClick(ClickEvent evt)
+        {
+            for (var element = evt.target as VisualElement; element != null; element = element.parent)
+            {
+                if (element is Button || element is Toggle || element is DropdownField)
+                {
+                    ClientAudioController.PlayUiClick();
+                    return;
+                }
+            }
         }
         private void OnDisable() => Close();
         private void OnDestroy() => Close();

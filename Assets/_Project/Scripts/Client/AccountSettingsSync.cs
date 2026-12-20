@@ -16,6 +16,8 @@ namespace SmallArena.Client
         {
             public int schemaVersion, width;
             public bool fullscreen, vsync;
+            public bool hasMusic;
+            public float music;
         }
         [Serializable] private sealed class AccountValues
         {
@@ -169,7 +171,12 @@ namespace SmallArena.Client
             var owned = AcquireCacheOwnership();
             if (owned)
             {
-                try { device = Load<Device>(Path.Combine(root, "device.json"), x => x.schemaVersion == 1 && (x.width == 1280 || x.width == 1600 || x.width == 1920)); }
+                try
+                {
+                    device = Load<Device>(Path.Combine(root, "device.json"),
+                        x => x.schemaVersion == 1 && (x.width == 1280 || x.width == 1600 || x.width == 1920)
+                            && (!x.hasMusic || (!float.IsNaN(x.music) && !float.IsInfinity(x.music) && x.music >= 0f && x.music <= 1f)));
+                }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Status("Sync failed", "Unable to read local display settings."); }
             }
             hasDevice = device != null || PlayerPrefs.HasKey(prefix + "Width");
@@ -177,6 +184,7 @@ namespace SmallArena.Client
             Resolution = width == 1920 ? new Vector2Int(1920,1080) : width == 1600 ? new Vector2Int(1600,900) : new Vector2Int(1280,720);
             VSync = device?.vsync ?? Flag("VSync", true);
             Fullscreen = device?.fullscreen ?? Flag("Fullscreen", Screen.fullScreen);
+            MusicVolume = device != null && device.hasMusic ? Clamp(device.music, 0f, 1f, DefaultMusicVolume) : Read("Music", DefaultMusicVolume, 0f, 1f);
             if (owned && device == null) { deviceDirty = true; SaveLocal(); }
         }
 
@@ -187,7 +195,7 @@ namespace SmallArena.Client
             {
                 if (deviceDirty)
                 {
-                    Save(Path.Combine(root, "device.json"), new Device { schemaVersion = 1, width = Resolution.x, fullscreen = Fullscreen, vsync = VSync });
+                    Save(Path.Combine(root, "device.json"), new Device { schemaVersion = 1, width = Resolution.x, fullscreen = Fullscreen, vsync = VSync, hasMusic = true, music = MusicVolume });
                     deviceDirty = false;
                 }
                 if (profile != null && localDirty)
