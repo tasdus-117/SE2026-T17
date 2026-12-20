@@ -39,7 +39,7 @@ namespace SmallArena.Client.UI
             document = host.AddComponent<UIDocument>(); document.panelSettings = resources.Settings;
             var root = document.rootVisualElement; root.name = "SettingsOverlay"; root.AddToClassList("sa-modal-root"); root.AddToClassList("party-settings");
             root.style.unityFontDefinition = FontDefinition.FromSDFFont(resources.Font);
-            root.RegisterCallback<ClickEvent>(OnOverlayClick, TrickleDown.TrickleDown);
+            ClientAudioController.RegisterDocument(document);
             var sheet = new VisualElement { name = "SettingsSheet" }; sheet.AddToClassList("sa-tabbed-sheet"); sheet.AddToClassList("sa-panel"); root.Add(sheet);
             var heading = new Label("SETTINGS"); heading.AddToClassList("sa-sheet-title"); sheet.Add(heading);
             var tabs = new VisualElement(); tabs.AddToClassList("sa-tab-bar"); sheet.Add(tabs);
@@ -319,21 +319,10 @@ namespace SmallArena.Client.UI
             previousSelection = null;
             if (document != null)
             {
-                document.rootVisualElement?.UnregisterCallback<ClickEvent>(OnOverlayClick, TrickleDown.TrickleDown);
+                ClientAudioController.UnregisterDocument(document);
                 document.rootVisualElement.Clear(); document.enabled = false; Destroy(document.gameObject); document = null;
             }
             resources?.Dispose(); resources = null; list = null; keybindStatus = null;
-        }
-        private static void OnOverlayClick(ClickEvent evt)
-        {
-            for (var element = evt.target as VisualElement; element != null; element = element.parent)
-            {
-                if (element is Button || element is Toggle || element is DropdownField)
-                {
-                    ClientAudioController.PlayUiClick();
-                    return;
-                }
-            }
         }
         private void OnDisable() => Close();
         private void OnDestroy() => Close();

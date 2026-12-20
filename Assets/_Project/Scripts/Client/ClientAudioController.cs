@@ -114,6 +114,9 @@ namespace SmallArena.Client
         public static ClientAudioController Instance => null;
         public static void PlayUiClick() { }
         public static void PlayCue(AudioCue cue) { }
+        public static void RegisterButton(UiButton button) { }
+        public static void RegisterDocument(UIDocument document) { }
+        public static void UnregisterDocument(UIDocument document) { }
 #else
         private struct EventStamp
         {
@@ -146,8 +149,8 @@ namespace SmallArena.Client
         private readonly float[] slotWeights = new float[2];
         private readonly float[] lastAppliedVolume = { -1f, -1f };
         private readonly EventStamp[] recentEvents = new EventStamp[16];
-        private readonly List<UiButton> hookedButtons = new List<UiButton>(32);
-        private readonly List<VisualElement> hookedRoots = new List<VisualElement>(4);
+        private readonly HashSet<UiButton> hookedButtons = new HashSet<UiButton>();
+        private readonly HashSet<VisualElement> hookedRoots = new HashSet<VisualElement>();
         private readonly List<OfflineBotBinding> offlineBotCombats = new List<OfflineBotBinding>(4);
 
         private AudioListener fallbackListener;
@@ -192,6 +195,8 @@ namespace SmallArena.Client
 
         public static ClientAudioController Instance => instance;
         public bool FallbackAudioListenerEnabled => fallbackListener != null && fallbackListener.enabled;
+        public int HookedButtonCount => hookedButtons.Count;
+        public int HookedDocumentCount => hookedRoots.Count;
         public event Action<AudioCue> CuePlayed;
         public void BindCombatSource(ICombatPresentationSource source) => BindLocalCombat(source, null);
 
@@ -224,6 +229,21 @@ namespace SmallArena.Client
         public static void PlayCue(AudioCue cue)
         {
             if (instance != null) instance.PlayCueInternal(cue);
+        }
+
+        public static void RegisterButton(UiButton button)
+        {
+            if (instance != null) instance.BindButton(button);
+        }
+
+        public static void RegisterDocument(UIDocument document)
+        {
+            if (instance != null) instance.BindDocument(document);
+        }
+
+        public static void UnregisterDocument(UIDocument document)
+        {
+            if (instance != null) instance.UnbindDocument(document);
         }
 
         private void Awake()
@@ -706,6 +726,7 @@ namespace SmallArena.Client
             recentEventCursor = 0;
             lastHitAt = 0;
             lastHitSourceId = 0;
+            lastUiClickAt = 0;
         }
 
         private void ObserveLocalPickup(IMatchHudState state)
@@ -773,35 +794,48 @@ namespace SmallArena.Client
             return false;
         }
 
+        private void BindButton(UiButton button)
+        {
+            if (button == null) return;
+            hookedButtons.RemoveWhere(b => b == null);
+            if (!hookedButtons.Add(button)) return;
+            button.onClick.AddListener(PlayUiClickInternal);
+        }
+
+        private void BindDocument(UIDocument document)
+        {
+            var root = document != null ? document.rootVisualElement : null;
+            if (root == null) return;
+            hookedRoots.RemoveWhere(r => r == null);
+            if (!hookedRoots.Add(root)) return;
+            root.RegisterCallback<ClickEvent>(OnToolkitClick, TrickleDown.TrickleDown);
+        }
+
+        private void UnbindDocument(UIDocument document)
+        {
+            var root = document != null ? document.rootVisualElement : null;
+            if (root == null) return;
+            if (hookedRoots.Remove(root))
+                root.UnregisterCallback<ClickEvent>(OnToolkitClick, TrickleDown.TrickleDown);
+        }
+
         private void HookUiClicks()
         {
             UnhookUiClicks();
             var buttons = FindObjectsByType<UiButton>(FindObjectsInactive.Include);
-            for (var i = 0; i < buttons.Length; i++)
-            {
-                var button = buttons[i];
-                if (button == null) continue;
-                button.onClick.AddListener(PlayUiClickInternal);
-                hookedButtons.Add(button);
-            }
+            for (var i = 0; i < buttons.Length; i++) BindButton(buttons[i]);
             var documents = FindObjectsByType<UIDocument>(FindObjectsInactive.Include);
-            for (var i = 0; i < documents.Length; i++)
-            {
-                var root = documents[i] != null ? documents[i].rootVisualElement : null;
-                if (root == null) continue;
-                root.RegisterCallback<ClickEvent>(OnToolkitClick, TrickleDown.TrickleDown);
-                hookedRoots.Add(root);
-            }
+            for (var i = 0; i < documents.Length; i++) BindDocument(documents[i]);
         }
 
         private void UnhookUiClicks()
         {
-            for (var i = 0; i < hookedButtons.Count; i++)
-                if (hookedButtons[i] != null) hookedButtons[i].onClick.RemoveListener(PlayUiClickInternal);
+            foreach (var button in hookedButtons)
+                if (button != null) button.onClick.RemoveListener(PlayUiClickInternal);
             hookedButtons.Clear();
 
-            for (var i = 0; i < hookedRoots.Count; i++)
-                hookedRoots[i]?.UnregisterCallback<ClickEvent>(OnToolkitClick, TrickleDown.TrickleDown);
+            foreach (var root in hookedRoots)
+                root?.UnregisterCallback<ClickEvent>(OnToolkitClick, TrickleDown.TrickleDown);
             hookedRoots.Clear();
         }
 

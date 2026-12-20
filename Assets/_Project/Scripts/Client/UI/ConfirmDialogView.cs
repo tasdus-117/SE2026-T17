@@ -192,6 +192,7 @@ namespace SmallArena.Client.UI
             label.alignment = TextAlignmentOptions.Center;
             label.margin = Vector4.zero;
             (button.GetComponent<SaRoomCard>() ?? button.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
+            ClientAudioController.RegisterButton(button);
             return button;
         }
 

@@ -212,6 +212,7 @@ namespace SmallArena.Tests.PlayMode
             VerifyOfflineCombatDedupReset();
             VerifyFallbackAudioListenerToggle();
             VerifyOfflineBotCombatAudioAndCleanup();
+            VerifyDynamicUiClickAudioRegistration();
         }
 
         private sealed class FakeMatchHudState : IMatchHudState
@@ -285,6 +286,84 @@ namespace SmallArena.Tests.PlayMode
             public int ImpactSubscriberCount => ImpactConfirmed != null ? ImpactConfirmed.GetInvocationList().Length : 0;
             public void EmitAttack(AttackExecutedEvent attack) => AttackExecuted?.Invoke(attack);
             public void EmitImpact(AttackExecutedEvent impact) => ImpactConfirmed?.Invoke(impact);
+        }
+
+        private static void VerifyDynamicUiClickAudioRegistration()
+        {
+            // Safe no-op when no controller instance exists.
+            Assert.DoesNotThrow(() => ClientAudioController.RegisterButton(null));
+            Assert.DoesNotThrow(() => ClientAudioController.RegisterDocument(null));
+
+            var host = new GameObject("ClientAudioDynamicUiTest");
+            GameObject extraButtonHost = null;
+            var docHost = new GameObject("LazyUiDocHost");
+            var panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            var played = new List<AudioCue>();
+            try
+            {
+                ConfirmDialogView.DismissActive();
+                var controller = host.AddComponent<ClientAudioController>();
+                controller.CuePlayed += played.Add;
+                // Complete initial deferred HookUiClicks before any dynamic UI is created.
+                controller.SendMessage("Update");
+                var baseButtons = controller.HookedButtonCount;
+                var baseDocs = controller.HookedDocumentCount;
+
+                // Open ConfirmDialogView AFTER initial HookUiClicks: both Confirm & Cancel must register automatically.
+                var dialog = ConfirmDialogView.Show("LEAVE MATCH", "Confirm leave?", "LEAVE", "CANCEL", () => { });
+                Assert.That(dialog, Is.Not.Null);
+                var dialog1Obj = dialog.gameObject;
+                Assert.That(controller.HookedButtonCount, Is.EqualTo(baseButtons + 2));
+
+                // Re-registering the same button must be idempotent and never double-subscribe.
+                ClientAudioController.RegisterButton(dialog.ConfirmButton);
+                Assert.That(controller.HookedButtonCount, Is.EqualTo(baseButtons + 2));
+
+                dialog.ConfirmButton.onClick.Invoke();
+                Assert.That(played.FindAll(c => c == AudioCue.UiClick).Count, Is.EqualTo(1));
+
+                // Verify CancelButton on a fresh dialog also fires AudioCue.UiClick cleanly.
+                ConfirmDialogView.DismissActive();
+                if (dialog1Obj != null) Object.DestroyImmediate(dialog1Obj);
+                controller.SendMessage("ClearRecentEvents");
+                var dialog2 = ConfirmDialogView.Show("LOG OUT", "Confirm logout?", "LOG OUT", "CANCEL", () => { });
+                Assert.That(dialog2, Is.Not.Null);
+                var dialog2Obj = dialog2.gameObject;
+                dialog2.CancelButton.onClick.Invoke();
+                Assert.That(played.FindAll(c => c == AudioCue.UiClick).Count, Is.EqualTo(2));
+
+                // Destroy dialog immediately, then register a new dynamic button to verify destroyed entries are pruned.
+                ConfirmDialogView.DismissActive();
+                if (dialog2Obj != null) Object.DestroyImmediate(dialog2Obj);
+                extraButtonHost = new GameObject("DynamicTempButton", typeof(RectTransform), typeof(UnityEngine.UI.Button));
+                var extraButton = extraButtonHost.GetComponent<UnityEngine.UI.Button>();
+                ClientAudioController.RegisterButton(extraButton);
+                ClientAudioController.RegisterButton(extraButton);
+                Assert.That(controller.HookedButtonCount, Is.EqualTo(baseButtons + 1));
+
+                // Lazily created UIDocument registers idempotently and unregisters without leaks.
+                var doc = docHost.AddComponent<UIDocument>();
+                doc.panelSettings = panelSettings;
+                ClientAudioController.RegisterDocument(doc);
+                Assert.That(controller.HookedDocumentCount, Is.EqualTo(baseDocs + 1));
+                ClientAudioController.RegisterDocument(doc);
+                Assert.That(controller.HookedDocumentCount, Is.EqualTo(baseDocs + 1));
+                ClientAudioController.UnregisterDocument(doc);
+                Assert.That(controller.HookedDocumentCount, Is.EqualTo(baseDocs));
+
+                // Disabling controller clears all tracked UI hooks cleanly.
+                controller.enabled = false;
+                Assert.That(controller.HookedButtonCount, Is.Zero);
+                Assert.That(controller.HookedDocumentCount, Is.Zero);
+            }
+            finally
+            {
+                ConfirmDialogView.DismissActive();
+                Object.DestroyImmediate(host);
+                if (extraButtonHost != null) Object.DestroyImmediate(extraButtonHost);
+                Object.DestroyImmediate(docHost);
+                Object.DestroyImmediate(panelSettings);
+            }
         }
 
         private static void VerifyFallbackAudioListenerToggle()

@@ -92,6 +92,7 @@ namespace SmallArena.Client.UI
             SignInButton = Instantiate(hostButton, accountGatePanel.transform);
             SignInButton.name = "Sign In / Register";
             SignInButton.onClick = new Button.ButtonClickedEvent();
+            ClientAudioController.RegisterButton(SignInButton);
             SignInButton.interactable = true;
             SaMenuLayout.Anchor(SignInButton.transform, 0.10f, 0.62f, 0.48f, 0.84f);
             var signLabel = SignInButton.GetComponentInChildren<TMP_Text>(true);
@@ -102,6 +103,7 @@ namespace SmallArena.Client.UI
             SwitchToLanButton = Instantiate(hostButton, accountGatePanel.transform);
             SwitchToLanButton.name = "SwitchToLanButton";
             SwitchToLanButton.onClick = new Button.ButtonClickedEvent();
+            ClientAudioController.RegisterButton(SwitchToLanButton);
             SwitchToLanButton.interactable = true;
             SaMenuLayout.Anchor(SwitchToLanButton.transform, 0.52f, 0.62f, 0.90f, 0.84f);
             var lanLabel = SwitchToLanButton.GetComponentInChildren<TMP_Text>(true);
@@ -426,6 +428,7 @@ namespace SmallArena.Client.UI
             }
             var row = new RoomRow { Root = instance, Label = label, PlayersLabel = playersLabel, StatusLabel = statusLabel, Segments = segs, Button = btn, ButtonLabel = btnLabel };
             btn.onClick.AddListener(() => joinRoom?.Invoke(row.Code));
+            ClientAudioController.RegisterButton(btn);
             PartyFocus(btn);
             return row;
         }
