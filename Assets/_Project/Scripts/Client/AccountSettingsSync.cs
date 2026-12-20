@@ -79,11 +79,13 @@ namespace SmallArena.Client
         private FileStream cacheLock;
         private string root, profilePath;
         private bool hasDevice, deviceDirty, applying, writing, needsRead, localDirty;
+        private Device deviceBaseline;
         private Profile profile;
         private ClientKeybindService keys;
         private AuthSessionCoordinator auth;
         private long generation;
         private CancellationTokenSource lifetime, debounce;
+        private int recoveryDelayMs = 2000;
         public string SyncStatus { get; private set; } = "Sign in to sync";
         public string SyncDetail { get; private set; } = "";
         public bool HasKeybindConflict => SyncStatus == "Keybind conflict";
@@ -102,17 +104,17 @@ namespace SmallArena.Client
         private bool AcquireCacheOwnership()
         {
             if (cacheLock != null) return true;
-            if (string.IsNullOrEmpty(root)) return false;
+            if (string.IsNullOrEmpty(profilePath)) return false;
             try
             {
-                Directory.CreateDirectory(root);
-                // OS-enforced exclusive handle: auto-releases on process exit/crash, prevents cross-process corruption.
-                cacheLock = new FileStream(Path.Combine(root, ".cache.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                Directory.CreateDirectory(Path.GetDirectoryName(profilePath));
+                // Different accounts have independent journals. Only one writer may own a user's profile.
+                cacheLock = new FileStream(profilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                Status("Cache locked", "Another Small Arena instance owns this settings folder. Close it or set SMALLARENA_SETTINGS_DIR.");
+                Status("Cache locked", "Another Small Arena instance owns this account's settings. Close it or set SMALLARENA_SETTINGS_DIR.");
                 return false;
             }
         }
@@ -168,41 +170,83 @@ namespace SmallArena.Client
         private void LoadDevice()
         {
             Device device = null;
-            var owned = AcquireCacheOwnership();
-            if (owned)
+            FileStream deviceLock = null;
+            bool read = false;
+            try
             {
-                try
-                {
-                    device = Load<Device>(Path.Combine(root, "device.json"),
-                        x => x.schemaVersion == 1 && (x.width == 1280 || x.width == 1600 || x.width == 1920)
-                            && (!x.hasMusic || (!float.IsNaN(x.music) && !float.IsInfinity(x.music) && x.music >= 0f && x.music <= 1f)));
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Status("Sync failed", "Unable to read local display settings."); }
+                deviceLock = LockDevice();
+                device = ReadDevice();
+                read = true;
             }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Status("Sync failed", "Unable to read local display settings."); }
             hasDevice = device != null || PlayerPrefs.HasKey(prefix + "Width");
             var width = device?.width ?? PlayerPrefs.GetInt(prefix + "Width", 1280);
             Resolution = width == 1920 ? new Vector2Int(1920,1080) : width == 1600 ? new Vector2Int(1600,900) : new Vector2Int(1280,720);
             VSync = device?.vsync ?? Flag("VSync", true);
             Fullscreen = device?.fullscreen ?? Flag("Fullscreen", Screen.fullScreen);
             MusicVolume = device != null && device.hasMusic ? Clamp(device.music, 0f, 1f, DefaultMusicVolume) : Read("Music", DefaultMusicVolume, 0f, 1f);
-            if (owned && device == null) { deviceDirty = true; SaveLocal(); }
+            deviceBaseline = DeviceSnapshot();
+            try
+            {
+                if (read && device == null)
+                    Save(Path.Combine(root, "device.json"), deviceBaseline);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                deviceDirty = true;
+                Status("Sync failed", "Unable to write local display settings.");
+            }
+            finally { deviceLock?.Dispose(); }
+        }
+
+        private FileStream LockDevice()
+        {
+            Directory.CreateDirectory(root);
+            return new FileStream(Path.Combine(root, ".cache.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+
+        private Device DeviceSnapshot() => new Device { schemaVersion = 1, width = Resolution.x, fullscreen = Fullscreen,
+            vsync = VSync, hasMusic = true, music = MusicVolume };
+
+        private Device ReadDevice() => Load<Device>(Path.Combine(root, "device.json"),
+            x => x.schemaVersion == 1 && (x.width == 1280 || x.width == 1600 || x.width == 1920)
+                && (!x.hasMusic || (!float.IsNaN(x.music) && !float.IsInfinity(x.music) && x.music >= 0f && x.music <= 1f)));
+
+        private void SaveDevice()
+        {
+            using (LockDevice())
+            {
+                var current = DeviceSnapshot();
+                var persisted = ReadDevice();
+                // Merge only this client's changed device fields under the short write lease.
+                var merged = DeviceSnapshot();
+                if (persisted != null && deviceBaseline != null)
+                {
+                    if (current.width == deviceBaseline.width) merged.width = persisted.width;
+                    if (current.fullscreen == deviceBaseline.fullscreen) merged.fullscreen = persisted.fullscreen;
+                    if (current.vsync == deviceBaseline.vsync) merged.vsync = persisted.vsync;
+                    if (current.music == deviceBaseline.music && persisted.hasMusic) merged.music = persisted.music;
+                }
+                Save(Path.Combine(root, "device.json"), merged);
+                deviceBaseline = current;
+            }
         }
 
         private bool SaveLocal()
         {
-            if (!AcquireCacheOwnership()) return false;
             try
             {
-                if (deviceDirty)
-                {
-                    Save(Path.Combine(root, "device.json"), new Device { schemaVersion = 1, width = Resolution.x, fullscreen = Fullscreen, vsync = VSync, hasMusic = true, music = MusicVolume });
-                    deviceDirty = false;
-                }
                 if (profile != null && localDirty)
                 {
+                    if (cacheLock == null) return false;
                     Save(profilePath, profile);
                     localDirty = false;
                     unsavedProfiles.Remove(profile.owner);
+                }
+                if (deviceDirty)
+                {
+                    SaveDevice();
+                    deviceDirty = false;
                 }
                 return true;
             }
@@ -234,6 +278,7 @@ namespace SmallArena.Client
                 localDirty = true;
             }
             RecordEdits();
+            SaveLocal();
             Schedule();
         }
         private void RecordEdits()
@@ -251,12 +296,12 @@ namespace SmallArena.Client
             localDirty = true;
             Status("Pending");
         }
-        private async void Schedule()
+        private async void Schedule(int delayMs = 500)
         {
             debounce?.Cancel();
             using (var timer = debounce = new CancellationTokenSource())
             {
-                try { await Task.Delay(500, timer.Token); }
+                try { await Task.Delay(delayMs, timer.Token); }
                 catch (OperationCanceledException) { return; }
                 if (debounce != timer) return;
                 debounce = null;
@@ -275,9 +320,14 @@ namespace SmallArena.Client
                 unsavedProfiles[profile.owner] = profile;
                 retainedUnsaved = true;
             }
-            auth = null; profile = null; writing = needsRead = localDirty = false;
+            ReleaseCacheOwnership();
+            profilePath = null;
+            auth = null; profile = null; writing = needsRead = localDirty = false; recoveryDelayMs = 2000;
             if (!retainedUnsaved && saved) Status("Sign in to sync");
         }
+        // Unity serializes a null inline Document as a zero-version object. Treat only that marker as unconfirmed.
+        private static bool Unconfirmed(Document value) => value == null || value.schemaVersion == 0 && value.revision == 0;
+
         public void Activate(AuthSessionCoordinator service)
         {
             var session = service?.Store.Current;
@@ -290,28 +340,29 @@ namespace SmallArena.Client
             var id = session.UserId;
             var safe = BitConverter.ToString(System.Text.Encoding.UTF8.GetBytes(id)).Replace("-", "");
             profilePath = Path.Combine(root, "users", safe + ".json");
+            if (!AcquireCacheOwnership())
+            {
+                ApplyAccount(new AccountValues());
+                return;
+            }
             if (unsavedProfiles.TryGetValue(id, out var buffered))
             {
                 profile = buffered;
                 localDirty = true;
             }
-            else if (AcquireCacheOwnership())
+            else
             {
                 try
                 {
                     profile = Load<Profile>(profilePath, x => x.schemaVersion == 1 && x.owner == id && x.current?.Valid == true
-                        && x.pending >= 0 && x.pending < (1 << 20) && (x.confirmed == null ? x.pending != 0 :
+                        && x.pending >= 0 && x.pending < (1 << 20) && (Unconfirmed(x.confirmed) ? x.pending != 0 :
                             x.confirmed.Valid && (x.current.Differences(x.confirmed.settings) & ~x.pending) == 0));
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                { ApplyAccount(new AccountValues()); Status("Sync failed", "Unable to read local settings cache."); return; }
-            }
-            else
-            {
-                ApplyAccount(new AccountValues());
-                return;
+                { ReleaseCacheOwnership(); ApplyAccount(new AccountValues()); Status("Sync failed", "Unable to read local settings cache."); return; }
             }
             profile = profile ?? new Profile { owner = id };
+            if (Unconfirmed(profile.confirmed)) profile.confirmed = null;
             needsRead = profile.confirmed?.revision != session.SettingsRevision || profile.pending != 0;
             ApplyAccount(profile.current);
             if (localDirty) SaveLocal();
@@ -385,6 +436,12 @@ namespace SmallArena.Client
                     var doc = JsonUtility.FromJson<Document>(response.Body);
                     if (doc?.Valid != true || !fetch && (doc.revision != payload.revision + 1 || doc.settings.Differences(sent) != 0))
                         throw new InvalidDataException();
+                    if (fetch && owner.confirmed != null && doc.revision < owner.confirmed.revision)
+                    {
+                        // A replaced/restored database must not silently overwrite a newer valid local snapshot.
+                        Status("Sync failed", "Server settings revision is older than the confirmed local revision. Local settings retained; verify the server database path and retry.");
+                        return;
+                    }
                     var pending = fetch ? owner.pending : owner.pending & owner.current.Differences(sent);
                     var merged = doc.settings.Merge(owner.current, pending);
                     if (!merged.Valid)
@@ -396,7 +453,7 @@ namespace SmallArena.Client
                     }
                     var changed = owner.current.Differences(merged) != 0;
                     owner.pending = pending; owner.current = merged; owner.confirmed = doc;
-                    needsRead = false; localDirty = true;
+                    needsRead = false; localDirty = true; recoveryDelayMs = 2000;
                     if (changed) ApplyAccount(merged);
                     if (!SaveLocal()) return;
                     if (pending == 0)
@@ -412,7 +469,18 @@ namespace SmallArena.Client
             catch (Exception ex) when (ex is ClientServiceException || ex is System.Net.Http.HttpRequestException ||
                 ex is OperationCanceledException || ex is ArgumentException || ex is InvalidDataException)
             {
-                if (!token.IsCancellationRequested && profile == owner) Status("Sync failed", "Settings service unreachable or rejected the update.");
+                if (!token.IsCancellationRequested && profile == owner)
+                {
+                    Status("Sync failed", "Settings service unreachable or rejected the update.");
+                    var transient = ex is System.Net.Http.HttpRequestException || ex is OperationCanceledException
+                        || ex is ClientServiceException failure && (failure.Status == 408 || failure.Status == 429 || failure.Status >= 500);
+                    if (transient && debounce == null && (needsRead || owner.pending != 0))
+                    {
+                        // A service restart need not change the OS reachability status. Retry only unresolved work.
+                        Schedule(recoveryDelayMs);
+                        recoveryDelayMs = Math.Min(recoveryDelayMs * 2, 30000);
+                    }
+                }
             }
             finally { if (profile == owner) writing = false; }
         }

@@ -133,6 +133,8 @@ namespace SmallArena.Client
             {
                 if (device) deviceDirty = true;
                 else RecordEdits();
+                // Persist the edit journal before the cloud debounce, including device-only settings.
+                SaveLocal();
                 Schedule();
                 if (applyRuntime) ApplyAudioVideo();
                 Changed?.Invoke(); return;
@@ -164,8 +166,8 @@ namespace SmallArena.Client
         public void Flush()
         {
             if (root == null) { PlayerPrefs.Save(); return; }
-            SaveLocal();
-            if (profile != null && profile.pending != 0) Retry();
+            if (!SaveLocal()) return;
+            if (profile != null && (profile.pending != 0 || needsRead)) Retry();
         }
         public void Dispose()
         {
@@ -178,7 +180,6 @@ namespace SmallArena.Client
             {
                 keys.Changed -= KeysChanged;
                 Detach();
-                ReleaseCacheOwnership();
             }
             else Flush();
             if (ReferenceEquals(shared, this)) shared = null;

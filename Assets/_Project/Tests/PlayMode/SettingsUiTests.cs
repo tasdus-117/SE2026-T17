@@ -19,15 +19,300 @@ namespace SmallArena.Tests.PlayMode
         public IEnumerator CleanupSceneServices()
         {
             if (ClientAccountRuntime.Instance != null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
-            if (Mirror.NetworkManager.singleton != null) Object.Destroy(Mirror.NetworkManager.singleton.gameObject);
+            if (Mirror.NetworkManager.singleton != null)
+            {
+                var manager = Mirror.NetworkManager.singleton;
+                manager.offlineScene = manager.onlineScene = "";
+                if (Mirror.NetworkClient.activeHost) manager.StopHost();
+                else if (Mirror.NetworkClient.active) manager.StopClient();
+                else if (Mirror.NetworkServer.active) manager.StopServer();
+                Object.Destroy(manager.gameObject);
+            }
             yield return null;
             Mirror.NetworkManager.ResetStatics(); Mirror.Transport.active = null;
             var scene = SceneManager.GetActiveScene();
-            if (scene.name == "MainMenu")
+            if (scene.name == "MainMenu" || scene.name == "Arena_MVP" || scene.name == "AuthMenu")
             {
                 SceneManager.SetActiveScene(SceneManager.CreateScene("SettingsUiTests Cleanup"));
                 yield return SceneManager.UnloadSceneAsync(scene);
             }
+        }
+        [UnityTest]
+        public IEnumerator AuthenticatedSettings_SurviveMatchResultEarlyLeaveAndNextMatch()
+        {
+            var previousUrl = Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+            var previousRoot = Environment.GetEnvironmentVariable("SMALLARENA_SETTINGS_DIR");
+            var root = System.IO.Path.Combine(Application.temporaryCachePath, "SettingsScene." + Guid.NewGuid().ToString("N"));
+            var originalVolume = AudioListener.volume;
+            var originalVsync = QualitySettings.vSyncCount;
+            var snapshot = M6AccountSettingsTests.DirectoryStub.Snapshot(0).Body;
+            var revision = 0;
+            var writes = 0;
+            var offline = false;
+            ClientSettingsService otherClient = null;
+            ClientKeybindService otherKeys = null;
+            var otherStore = new SmallArena.Domain.ClientAuthSessionStore();
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
+            {
+                backend.SettingsRevision = () => revision;
+                backend.SettingsResponse = (method, body) =>
+                {
+                    if (System.Threading.Volatile.Read(ref offline)) return new SmallArena.Domain.ClientHttpResponse { Status = 503, Body = "{}" };
+                    if (method == "PUT")
+                    {
+                        System.Threading.Interlocked.Increment(ref writes);
+                        var old = revision++;
+                        snapshot = body.Replace("\"revision\":" + old, "\"revision\":" + revision);
+                    }
+                    return new SmallArena.Domain.ClientHttpResponse { Status = 200, Body = snapshot };
+                };
+                try
+                {
+                    if (ClientAccountRuntime.Instance != null) Object.Destroy(ClientAccountRuntime.Instance.gameObject);
+                    if (Mirror.NetworkManager.singleton != null) Object.Destroy(Mirror.NetworkManager.singleton.gameObject);
+                    yield return null;
+                    ClientSettingsService.Shared.Dispose();
+                    Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                    Environment.SetEnvironmentVariable("SMALLARENA_SETTINGS_DIR", root);
+                    // A different authenticated client already owns a profile in the same install.
+                    otherKeys = new ClientKeybindService("SettingsScene.Other." + Guid.NewGuid().ToString("N"));
+                    otherClient = new ClientSettingsService("SettingsScene.Other.", false, root, otherKeys);
+                    var now = DateTimeOffset.UtcNow;
+                    otherStore.SetAuthenticatedSession(new SmallArena.Domain.AuthenticatedUserSession(new string('x',43),
+                        "other", "Other", new string('a',43), new string('r',43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+                    otherClient.Activate(new SmallArena.Domain.AuthSessionCoordinator(otherStore, new M6AccountSettingsTests.DirectoryStub()));
+                    otherClient.SetFloat(ClientSetting.FieldOfView, 78); otherClient.Flush();
+                    Assert.That(otherClient.HasCacheOwnership, Is.True);
+                    yield return SceneManager.LoadSceneAsync("AuthMenu");
+                    var account = ClientAccountRuntime.EnsureForMenu();
+                    var login = account.Auth.LoginAsync("player", "a long test passphrase");
+                    yield return WaitFor(() => login.IsCompleted);
+                    login.GetAwaiter().GetResult();
+                    var settings = ClientSettingsService.Shared;
+                    foreach (var channel in Object.FindObjectsByType<ClientAudioChannel>(FindObjectsInactive.Include))
+                        channel.Bind(settings, channel.Channel);
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    var user = account.Store.Current.UserId;
+                    var generation = account.Store.Generation;
+                    yield return SceneManager.LoadSceneAsync("MainMenu");
+                    yield return null;
+                    var menu = Object.FindAnyObjectByType<MainMenuController>();
+                    menu.OnSettingsClicked();
+                    var overlay = menu.GetComponent<SettingsOverlayView>();
+                    Edit(overlay, 80, 1.6f, .4f, true, true);
+                    overlay.Close();
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    Trace("menu edited");
+                    menu.OnSinglePlayerClicked();
+                    yield return WaitFor(() => SceneManager.GetActiveScene().name == "Arena_MVP");
+                    yield return null;
+                    Check(80, 1.6f, .4f, true, true);
+                    Trace("arena entry");
+                    var match = Object.FindAnyObjectByType<InGameMenuController>();
+                    Assert.That(match, Is.Not.Null);
+                    match.OpenMenu(); match.OpenSettings();
+                    overlay = match.GetComponent<SettingsOverlayView>();
+                    var savedWrites = writes;
+                    Edit(overlay, 87, 2.2f, .6f, false, true);
+                    Trace("arena pending");
+                    Assert.That(writes, Is.EqualTo(savedWrites));
+                    var journal = Array.Find(System.IO.Directory.GetFiles(System.IO.Path.Combine(root, "users"), "*.json"),
+                        path => System.IO.File.ReadAllText(path).Contains(user));
+                    Assert.That(System.IO.File.ReadAllText(journal), Does.Contain("\"fov\":87").And.Contain("\"pending\":263"));
+                    match.ShowMatchEnded();
+                    match.GetComponent<InGameMenuView>().ResultReturnButton.onClick.Invoke();
+                    yield return WaitFor(() => SceneManager.GetActiveScene().name == "MainMenu" && !SmallArena.Networking.MatchSessionNavigation.IsReturning);
+                    yield return null;
+                    Trace("result return");
+                    Check(87, 2.2f, .6f, false, true);
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    menu = Object.FindAnyObjectByType<MainMenuController>();
+                    savedWrites = writes;
+                    menu.OnSettingsClicked();
+                    overlay = menu.GetComponent<SettingsOverlayView>();
+                    if (overlay.IsVisible)
+                    {
+                        overlay.SelectTab("Gameplay");
+                        Assert.That(overlay.Root.Q<Slider>("Fov").value, Is.EqualTo(87));
+                    }
+                    overlay.Close();
+                    Assert.That(writes, Is.EqualTo(savedWrites), "Opening and closing settings must not write defaults.");
+                    menu.OnSinglePlayerClicked();
+                    yield return WaitFor(() => SceneManager.GetActiveScene().name == "Arena_MVP");
+                    yield return null;
+                    Check(87, 2.2f, .6f, false, true);
+                    match = Object.FindAnyObjectByType<InGameMenuController>();
+                    match.OpenMenu(); match.OpenSettings();
+                    overlay = match.GetComponent<SettingsOverlayView>();
+                    System.Threading.Volatile.Write(ref offline, true);
+                    Edit(overlay, 92, 2.6f, .3f, true, false);
+                    match.LeaveMatch();
+                    yield return WaitFor(() => SceneManager.GetActiveScene().name == "MainMenu" && !SmallArena.Networking.MatchSessionNavigation.IsReturning);
+                    yield return null;
+                    Trace("outage early leave");
+                    Check(92, 2.6f, .3f, true, false);
+                    System.Threading.Volatile.Write(ref offline, false);
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+
+                    // Exercise the actual LAN host match and result-driven Mirror teardown.
+                    var manager = (SmallArena.Networking.ArenaNetworkManager)Mirror.NetworkManager.singleton;
+                    manager.FixtureAdmission = TestAccount.Identity;
+                    manager.SetRoomDirectoryService(new SmallArena.Domain.InMemoryRoomDirectoryService());
+                    manager.transport.enabled = false;
+                    var transport = manager.gameObject.AddComponent<M1LoopbackTransport>();
+                    manager.transport = transport; Mirror.Transport.active = transport;
+                    Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+                    Object.FindAnyObjectByType<MultiplayerHubController>().SelectLan();
+                    Object.FindAnyObjectByType<LobbyRoomView>().HostButton.onClick.Invoke();
+                    Object.FindAnyObjectByType<MultiplayerHubView>().HostRoom.Create.onClick.Invoke();
+                    yield return WaitFor(() => manager.CurrentRoom.Members?.Length == 1);
+                    transport.ConnectVirtual(2);
+                    var server = manager.GetComponent<SmallArena.Server.Sessions.ServerLobbyController>();
+                    yield return WaitFor(() => server.Room.Count == 2);
+                    var lifecycle = manager.GetComponent<SmallArena.Server.Sessions.ServerMatchLifecycleController>();
+                    lifecycle.Configure(new SmallArena.Domain.GameplayConfiguration(countdownDurationSeconds: .05,
+                        matchDurationSeconds: 5, postMatchDurationSeconds: 30, stageCount: 1),
+                        AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
+                    transport.SendFromVirtual(2, new SmallArena.Networking.LobbyReadyRequest { IsReady = true });
+                    var lobby = Object.FindAnyObjectByType<LobbyRoomView>();
+                    lobby.ReadyButton.onClick.Invoke();
+                    yield return WaitFor(() => lobby.StartButton.interactable);
+                    manager.RequestRoomStart();
+                    yield return WaitFor(() => Mirror.NetworkClient.localPlayer != null);
+                    transport.SendFromVirtual(2, new Mirror.ReadyMessage());
+                    transport.SendFromVirtual(2, new Mirror.AddPlayerMessage());
+                    yield return WaitFor(() => manager.ClientBaselineReady && Object.FindAnyObjectByType<InGameMenuController>() != null);
+                    Check(92, 2.6f, .3f, true, false);
+                    match = Object.FindAnyObjectByType<InGameMenuController>();
+                    match.OpenMenu(); match.OpenSettings();
+                    Edit(match.GetComponent<SettingsOverlayView>(), 96, 2.8f, .5f, true, true);
+                    Trace("LAN match edited");
+                    yield return WaitFor(() => lifecycle.Session.Phase == SmallArena.Domain.MatchLifecyclePhase.Ended);
+                    yield return WaitFor(() => match.CompetitiveResultVisible);
+                    Object.FindAnyObjectByType<MatchResultHudView>().ReturnButton.onClick.Invoke();
+                    yield return WaitFor(() => SceneManager.GetActiveScene().name == "MainMenu" &&
+                        server.Room.Phase == SmallArena.Networking.LobbyPhase.Waiting);
+                    yield return null;
+                    Trace("LAN return to lobby");
+                    Check(96, 2.8f, .5f, true, true);
+                    Assert.That(Mirror.NetworkClient.activeHost, Is.True);
+                    manager.LeaveMatch();
+                    yield return WaitFor(() => SceneManager.GetActiveScene().name == "MainMenu" && !SmallArena.Networking.MatchSessionNavigation.IsReturning);
+                    yield return null;
+                    Trace("LAN result return");
+                    account.SendMessage("OnApplicationFocus", true);
+                    Check(96, 2.8f, .5f, true, true);
+                    Assert.That(otherClient.FieldOfView, Is.EqualTo(78));
+                    Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+
+                    settings.ResetScope(false);
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    Assert.That(settings.FieldOfView, Is.EqualTo(60));
+                    Assert.That(settings.LookSensitivity, Is.EqualTo(1));
+                    Assert.That(settings.MasterVolume, Is.EqualTo(1));
+                    Assert.That(settings.ShowFps || settings.ShowPing, Is.False);
+                    Assert.That(settings.Resolution.x, Is.EqualTo(1600));
+
+                    settings.SetFloat(ClientSetting.FieldOfView, 85);
+                    settings.Flush();
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    var aSnapshot = snapshot; var aRevision = revision;
+                    backend.PlayerIdCharacter = 'v'; snapshot = M6AccountSettingsTests.DirectoryStub.Snapshot(0).Body; revision = 0;
+                    var switchAccount = account.Auth.LoginAsync("player", "a long test passphrase");
+                    yield return WaitFor(() => switchAccount.IsCompleted);
+                    switchAccount.GetAwaiter().GetResult();
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    Assert.That(account.Store.Current.UserId, Is.Not.EqualTo(user));
+                    Assert.That(settings.FieldOfView, Is.EqualTo(60));
+                    Assert.That(settings.Resolution.x, Is.EqualTo(1600));
+                    settings.SetFloat(ClientSetting.FieldOfView, 91); settings.Flush();
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    backend.PlayerIdCharacter = 'u'; snapshot = aSnapshot; revision = aRevision;
+                    var restoreAccount = account.Auth.LoginAsync("player", "a long test passphrase");
+                    yield return WaitFor(() => restoreAccount.IsCompleted);
+                    restoreAccount.GetAwaiter().GetResult();
+                    yield return WaitFor(() => settings.SyncStatus == "Synced");
+                    Assert.That(account.Store.Current.UserId, Is.EqualTo(user));
+                    Assert.That(settings.FieldOfView, Is.EqualTo(85));
+
+                    void Edit(SettingsOverlayView view, float fov, float sensitivity, float volume, bool fps, bool ping)
+                    {
+                        if (view.IsVisible)
+                        {
+                            view.SelectTab("Gameplay"); view.Root.Q<Slider>("Fov").value = fov;
+                            view.SelectTab("Controls"); view.Root.Q<Slider>("Sensitivity").value = sensitivity;
+                            view.SelectTab("Audio"); view.Root.Q<Slider>("Master").value = volume * 100;
+                            view.SelectTab("Video"); view.Root.Q<Toggle>("ShowFps").value = fps;
+                            view.Root.Q<Toggle>("ShowPing").value = ping;
+                            view.Root.Q<Toggle>("VSync").value = false;
+                            view.Root.Q<DropdownField>("Display").value = "Windowed";
+                            view.Root.Q<DropdownField>("Resolution").value = "1600x900";
+                        }
+                        else
+                        {
+                            settings.SetFloat(ClientSetting.FieldOfView, fov);
+                            settings.SetFloat(ClientSetting.LookSensitivity, sensitivity);
+                            settings.SetFloat(ClientSetting.MasterVolume, volume);
+                            settings.SetToggle(ClientToggle.ShowFps, fps);
+                            settings.SetToggle(ClientToggle.ShowPing, ping);
+                            settings.SetToggle(ClientToggle.VSync, false);
+                            settings.SetDisplay(false, new Vector2Int(1600, 900));
+                        }
+                    }
+                    void Check(float fov, float sensitivity, float volume, bool fps, bool ping)
+                    {
+                        Assert.That(ClientSettingsService.Shared, Is.SameAs(settings));
+                        Assert.That(ClientAccountRuntime.Instance, Is.SameAs(account));
+                        Assert.That(account.Store.Current?.UserId, Is.EqualTo(user));
+                        Assert.That(account.Store.Generation, Is.EqualTo(generation));
+                        Assert.That(settings.FieldOfView, Is.EqualTo(fov));
+                        Assert.That(settings.LookSensitivity, Is.EqualTo(sensitivity).Within(.001f));
+                        Assert.That(settings.MasterVolume, Is.EqualTo(volume).Within(.001f));
+                        Assert.That(AudioListener.volume, Is.EqualTo(volume).Within(.001f));
+                        Assert.That(settings.ShowFps, Is.EqualTo(fps));
+                        Assert.That(settings.ShowPing, Is.EqualTo(ping));
+                        Assert.That(settings.VSync, Is.False);
+                        Assert.That(QualitySettings.vSyncCount, Is.Zero);
+                        Assert.That(settings.Fullscreen, Is.False);
+                        Assert.That(settings.Resolution.x, Is.EqualTo(1600));
+                        var camera = Object.FindAnyObjectByType<SmallArena.Client.Presentation.ThirdPersonCameraController>();
+                        if (camera != null)
+                        {
+                            Assert.That(camera.GetComponent<Camera>().fieldOfView, Is.EqualTo(fov).Within(.1f));
+                            var performance = Object.FindAnyObjectByType<PerformanceHudView>();
+                            Assert.That(performance, Is.Not.Null);
+                            Assert.That(performance.FpsVisible, Is.EqualTo(fps));
+                            Assert.That(performance.PingVisible, Is.EqualTo(ping && Mirror.NetworkClient.active));
+                        }
+                    }
+                    void Trace(string step)
+                    {
+                        var cache = System.IO.Directory.GetFiles(System.IO.Path.Combine(root, "users"), "*.json");
+                        var journal = Array.Find(cache, path => System.IO.File.ReadAllText(path).Contains(user));
+                        Debug.Log($"Settings scene {step}: instance={System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(settings)} user={account.Store.Current?.UserId} gen={account.Store.Generation} fov={settings.FieldOfView} sensitivity={settings.LookSensitivity} master={settings.MasterVolume} status={settings.SyncStatus} serverRevision={revision} local={System.IO.File.ReadAllText(journal)}");
+                    }
+                }
+                finally
+                {
+                    if (ClientAccountRuntime.Instance != null) Object.DestroyImmediate(ClientAccountRuntime.Instance.gameObject);
+                    ClientSettingsService.Shared.Dispose();
+                    otherClient?.Dispose(); otherKeys?.Dispose(); otherStore.Clear();
+                    Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl);
+                    Environment.SetEnvironmentVariable("SMALLARENA_SETTINGS_DIR", previousRoot);
+                    var restored = ClientSettingsService.Shared;
+                    foreach (var channel in Object.FindObjectsByType<ClientAudioChannel>(FindObjectsInactive.Include)) channel.Bind(restored, channel.Channel);
+                    AudioListener.volume = originalVolume; QualitySettings.vSyncCount = originalVsync;
+                    if (System.IO.Directory.Exists(root)) System.IO.Directory.Delete(root, true);
+                }
+            }
+        }
+
+        private static IEnumerator WaitFor(Func<bool> condition)
+        {
+            var deadline = Time.realtimeSinceStartup + 20;
+            while (!condition() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(condition(), Is.True, "Settings scene transition or sync timed out.");
         }
         [Test]
         public void Preferences_PersistClampAndReset_WithoutTouchingAuth()

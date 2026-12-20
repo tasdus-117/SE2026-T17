@@ -3,6 +3,10 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -53,6 +57,130 @@ func TestAccountSettingsCASAndScope(t *testing.T) {
 		t.Fatal("persist/update")
 	}
 }
+func TestAccountSettingsDurableRestart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "private", "auth.db")
+	config := testConfig()
+	config.DBPath = path
+	open := func() (*Store, *httptest.Server) {
+		store, err := OpenStore(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service, err := NewService(store, config)
+		if err != nil {
+			store.Close()
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		service.Mount(mux)
+		server := httptest.NewServer(mux)
+		t.Cleanup(func() { server.Close(); _ = store.Close() })
+		return store, server
+	}
+	call := func(server *httptest.Server, method, route, token, body string, status int, result any) {
+		request, err := http.NewRequest(method, server.URL+route, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status {
+			t.Fatalf("%s %s: status %d, want %d", method, route, response.StatusCode, status)
+		}
+		if result != nil {
+			if err = json.NewDecoder(response.Body).Decode(result); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			_, _ = io.Copy(io.Discard, response.Body)
+		}
+	}
+	login := func(server *httptest.Server, username string) Tokens {
+		var tokens Tokens
+		credentials, _ := json.Marshal(map[string]string{"username": username, "password": testPassword})
+		call(server, "POST", "/v1/auth/login", "", string(credentials), 200, &tokens)
+		return tokens
+	}
+	store, server := open()
+	var synchronous int
+	if err := store.db.QueryRow("PRAGMA synchronous").Scan(&synchronous); err != nil || synchronous != 2 {
+		t.Fatal("expected durable FULL SQLite synchronous mode", err)
+	}
+	users := []string{"restart_alpha", "restart_beta"}
+	ids := make([]string, len(users))
+	values := []float64{83, 94}
+	for i, username := range users {
+		credentials, _ := json.Marshal(map[string]string{"username": username, "password": testPassword})
+		call(server, "POST", "/v1/auth/register", "", string(credentials), 201, nil)
+		token := login(server, username)
+		ids[i] = token.User.ID
+		var doc settingsDocument
+		call(server, "GET", "/me/settings", token.AccessToken, "", 200, &doc)
+		doc.Settings.Fov = values[i]
+		doc.Settings.Sensitivity = 1.5 + float64(i)*0.5
+		body, _ := json.Marshal(doc)
+		call(server, "PUT", "/me/settings", token.AccessToken, string(body), 200, &doc)
+		if *doc.Revision != 1 {
+			t.Fatal("unexpected committed revision")
+		}
+		t.Logf("before restart account=%s revision=%d fov=%.0f sensitivity=%.1f", username, *doc.Revision, doc.Settings.Fov, doc.Settings.Sensitivity)
+	}
+	t.Logf("durable test database: %s", store.Path())
+	server.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, server = open()
+	if store.Path() != path {
+		t.Fatal("database path changed")
+	}
+	for i, username := range users {
+		token := login(server, username)
+		if token.User.ID != ids[i] || token.SettingsRevision != 1 {
+			t.Fatal("identity or revision did not survive restart")
+		}
+		var doc settingsDocument
+		call(server, "GET", "/me/settings", token.AccessToken, "", 200, &doc)
+		if *doc.Revision != 1 || doc.Settings.Fov != values[i] || doc.Settings.Sensitivity != 1.5+float64(i)*0.5 {
+			t.Fatal("settings did not survive restart")
+		}
+		t.Logf("after restart account=%s revision=%d fov=%.0f sensitivity=%.1f", username, *doc.Revision, doc.Settings.Fov, doc.Settings.Sensitivity)
+		if i == 0 {
+			doc.Settings.Fov = 60
+			doc.Settings.Sensitivity = 1
+			body, _ := json.Marshal(doc)
+			call(server, "PUT", "/me/settings", token.AccessToken, string(body), 200, &doc)
+			if *doc.Revision != 2 {
+				t.Fatal("reset revision")
+			}
+			call(server, "PUT", "/me/settings", token.AccessToken, string(body), 409, nil)
+		}
+	}
+	server.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, server = open()
+	token := login(server, users[0])
+	var reset settingsDocument
+	call(server, "GET", "/me/settings", token.AccessToken, "", 200, &reset)
+	if token.SettingsRevision != 2 || *reset.Revision != 2 || reset.Settings.Fov != 60 || reset.Settings.Sensitivity != 1 {
+		t.Fatal("explicit reset did not survive restart")
+	}
+	if _, err := store.db.Exec("UPDATE user_settings SET schema_version=2 WHERE user_id=?", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	call(server, "GET", "/me/settings", token.AccessToken, "", 500, nil)
+}
+
 func TestLanAdmissionBoundToChallengeAndVerifiedSession(t *testing.T) {
 	f := newFixture(t)
 	u := f.user(t)
