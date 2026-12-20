@@ -1,11 +1,13 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using SmallArena.Client;
 using SmallArena.Client.UI;
 using SmallArena.Domain;
+using SmallArena.Networking;
 using SmallArena.Protocol;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -205,6 +207,197 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(ClientAudioController.ResolveAttackCue(new AttackExecutedEvent { Kind = WeaponKind.Slipper, IsThrow = true }), Is.EqualTo(AudioCue.SlipperThrow));
             Assert.That(ClientAudioController.ResolveAttackCue(new AttackExecutedEvent { Kind = WeaponKind.Broom }), Is.EqualTo(AudioCue.BroomSwing));
             Assert.That(ClientAudioController.ResolveAttackCue(new AttackExecutedEvent { Kind = WeaponKind.FishGun, Weapon = WeaponMode.Ranged }), Is.EqualTo(AudioCue.FishGunShot));
+
+            VerifyCappedVoidFallFeedCursor();
+            VerifyOfflineCombatDedupReset();
+        }
+
+        private sealed class FakeMatchHudState : IMatchHudState
+        {
+            public string SessionId { get; set; } = "session-1";
+            public MatchLifecyclePhase Phase { get; set; } = MatchLifecyclePhase.InProgress;
+            public ulong StateRevision => 1;
+            public int StageIndex { get; set; }
+            public int StageCount => MatchStageRules.TotalStages;
+            public MatchStageDefinition CurrentStage => MatchStageRules.ForStage(StageIndex);
+            public string StageName => CurrentStage.Name;
+            public string StageSubtitle => CurrentStage.Subtitle;
+            public int ActiveIslandIndex => StageIndex;
+            public double DisplayClock { get; set; } = 30.0;
+            public double CountdownRemaining => 0.0;
+            public double PrepElapsedSeconds => 0.0;
+            public double PostMatchRemaining => 0.0;
+            public string WinnerParticipantId => "";
+            public IReadOnlyList<MatchScoreEntry> Scores { get; } = Array.Empty<MatchScoreEntry>();
+            public List<MatchKillFeedEntry> FeedEntries { get; } = new List<MatchKillFeedEntry>(5);
+            public IReadOnlyList<MatchKillFeedEntry> Feed => FeedEntries;
+            public double FeedClockNow { get; set; } = 10.0;
+            public bool IsOfflineMatch => true;
+            public bool IsLocalBound => true;
+            public string LocalParticipantId => "local";
+            public ParticipantLifeState LocalLifeState => ParticipantLifeState.Alive;
+            public double LocalRespawnRemainingSeconds => 0.0;
+            public string DisplayNameFor(int slotIndex) => "P" + slotIndex;
+            public void RequestReplay() { }
+
+            public void PublishCapped(MatchKillFeedEntry entry)
+            {
+                if (FeedEntries.Count == 5) FeedEntries.RemoveAt(0);
+                FeedEntries.Add(entry);
+            }
+        }
+
+        private sealed class FakeCombatSource : ICombatPresentationSource
+        {
+            public bool CanPresentCombat => true;
+            public WeaponMode EquippedWeapon => WeaponMode.Melee;
+            public WeaponKind EquippedKind => WeaponKind.Unarmed;
+            public bool HasEquippedWeapon => false;
+            public int RemainingUses => 0;
+            public int MaximumUses => 0;
+            public double CooldownRemaining => 0.0;
+            public int StageIndex => 0;
+            public bool AttackPoseActive => false;
+            public event Action<AttackExecutedEvent> AttackExecuted;
+            public event Action<AttackExecutedEvent> ImpactConfirmed;
+
+            public void EmitAttack(AttackExecutedEvent attack) => AttackExecuted?.Invoke(attack);
+            public void EmitImpact(AttackExecutedEvent impact) => ImpactConfirmed?.Invoke(impact);
+        }
+
+        private static void VerifyCappedVoidFallFeedCursor()
+        {
+            var host = new GameObject("ClientAudioFallFeedTest");
+            var hud = new FakeMatchHudState { SessionId = "fall-s1", FeedClockNow = 10.0 };
+            var played = new List<AudioCue>();
+            try
+            {
+                var controller = host.AddComponent<ClientAudioController>();
+                controller.CuePlayed += played.Add;
+                MatchHudRegistry.RegisterOffline(hud);
+
+                // Mid-match join with existing entries seeds cursor without replaying historical falls.
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "v0", ServerTime = 9.5 });
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "a1", VictimId = "v1", ServerTime = 9.7 });
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(0));
+
+                // Fill capped feed to 5 with regular kills.
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "a1", VictimId = "v2", ServerTime = 9.8 });
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "a1", VictimId = "v3", ServerTime = 9.9 });
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "a1", VictimId = "v4", ServerTime = 9.95 });
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(0));
+
+                // 6th elimination rolls the 5-entry cap; a fresh void fall MUST still fire FallKo.
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "v5", ServerTime = 10.0 });
+                Assert.That(hud.Feed.Count, Is.EqualTo(5));
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(1));
+
+                // Unchanged 5-entry feed must not re-trigger.
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(1));
+
+                // Same-tick fall on a subsequent update with a distinct VictimId still triggers.
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "v6", ServerTime = 10.0 });
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(2));
+
+                // Multiple same-tick falls in one update trigger once cleanly and advance cursor to last entry.
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "v7", ServerTime = 10.0 });
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "v8", ServerTime = 10.0 });
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(3));
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(3));
+
+                // Full 5-entry burst rotation pushing the prior cursor completely off the feed.
+                hud.FeedClockNow = 12.0;
+                for (var i = 0; i < 4; i++)
+                    hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "a2", VictimId = "burst" + i, ServerTime = 11.8 });
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "burstFall", ServerTime = 11.9 });
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(4));
+
+                // New session starting empty, followed by its first void fall.
+                hud.SessionId = "fall-s2";
+                hud.FeedEntries.Clear();
+                hud.FeedClockNow = 20.0;
+                controller.SendMessage("Update");
+                hud.PublishCapped(new MatchKillFeedEntry { AttackerId = "", VictimId = "vNew", ServerTime = 20.0 });
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.FallKo).Count, Is.EqualTo(5));
+            }
+            finally
+            {
+                MatchHudRegistry.UnregisterOffline(hud);
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        private static void VerifyOfflineCombatDedupReset()
+        {
+            var host = new GameObject("ClientAudioDedupResetTest");
+            var hud = new FakeMatchHudState { SessionId = "dedup-s1", FeedClockNow = 10.0 };
+            var played = new List<AudioCue>();
+            try
+            {
+                var controller = host.AddComponent<ClientAudioController>();
+                controller.CuePlayed += played.Add;
+                MatchHudRegistry.RegisterOffline(hud);
+                controller.SendMessage("Update");
+
+                var combat1 = new FakeCombatSource();
+                var combat2 = new FakeCombatSource();
+                var offlineAttack = new AttackExecutedEvent { ShooterNetId = 0, Sequence = 1, Kind = WeaponKind.Unarmed };
+                var offlineImpact = new AttackExecutedEvent { ShooterNetId = 0, Sequence = 1, Kind = WeaponKind.Unarmed, Outcome = HitOutcome.Normal };
+
+                controller.BindCombatSource(combat1);
+                combat1.EmitAttack(offlineAttack);
+                combat1.EmitAttack(offlineAttack);
+                combat1.EmitImpact(offlineImpact);
+                combat1.EmitImpact(offlineImpact);
+                Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(1));
+                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(1));
+
+                // Rebinding a new offline combat source must clear dedup cache so Sequence 1 plays again.
+                controller.BindCombatSource(combat2);
+                combat2.EmitAttack(offlineAttack);
+                combat2.EmitImpact(offlineImpact);
+                Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(2));
+                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(2));
+
+                // Session change during match polling resets dedup cache even with the same combat source.
+                hud.SessionId = "dedup-s2";
+                controller.SendMessage("Update");
+                combat2.EmitAttack(offlineAttack);
+                combat2.EmitImpact(offlineImpact);
+                Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(3));
+                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(3));
+
+                // Scene rebind clears dedup cache.
+                controller.SendMessage("BindScene", SceneManager.GetActiveScene());
+                controller.BindCombatSource(combat2);
+                combat2.EmitAttack(offlineAttack);
+                combat2.EmitImpact(offlineImpact);
+                Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(4));
+                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(4));
+
+                // Disable/enable cycle clears dedup cache.
+                controller.enabled = false;
+                controller.enabled = true;
+                controller.BindCombatSource(combat2);
+                combat2.EmitAttack(offlineAttack);
+                combat2.EmitImpact(offlineImpact);
+                Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(5));
+                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(5));
+            }
+            finally
+            {
+                MatchHudRegistry.UnregisterOffline(hud);
+                Object.DestroyImmediate(host);
+            }
         }
 
         [Test]

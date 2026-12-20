@@ -159,14 +159,20 @@ namespace SmallArena.Client
         private MatchLifecyclePhase lastPhase = (MatchLifecyclePhase)255;
         private int lastStageIndex = -1;
         private int lastCountdownSec = -1;
-        private int lastFeedCount;
-        private string lastFeedSession = "";
+        private string lastObservedSession;
+        private string lastFeedSession;
+        private bool hasLastFeedEntry;
+        private double lastFeedServerTime;
+        private string lastFeedVictimId;
+        private string lastFeedAttackerId;
         private string endedStingerSession = "";
         private bool hasWeaponSnapshot;
         private bool lastHasWeapon;
         private WeaponKind lastEquippedKind = WeaponKind.Unarmed;
 
         public static ClientAudioController Instance => instance;
+        public event Action<AudioCue> CuePlayed;
+        public void BindCombatSource(ICombatPresentationSource source) => BindLocalCombat(source, null);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatic()
@@ -258,6 +264,7 @@ namespace SmallArena.Client
             NetworkCombat.ImpactObserved -= OnNetworkImpactObserved;
             UnbindLocalCombat();
             UnhookUiClicks();
+            ClearRecentEvents();
         }
 
         private void OnDestroy()
@@ -286,8 +293,10 @@ namespace SmallArena.Client
             lastPhase = (MatchLifecyclePhase)255;
             lastStageIndex = -1;
             lastCountdownSec = -1;
-            lastFeedCount = 0;
-            lastFeedSession = "";
+            lastObservedSession = null;
+            lastFeedSession = null;
+            ClearFeedCursor();
+            ClearRecentEvents();
             endedStingerSession = "";
             hasWeaponSnapshot = false;
             lastHasWeapon = false;
@@ -349,6 +358,7 @@ namespace SmallArena.Client
         {
             if (ReferenceEquals(localCombat, combat) && ReferenceEquals(localHealth, health)) return;
             UnbindLocalCombat();
+            ClearRecentEvents();
             localCombat = combat;
             localHealth = health;
             if (localCombat != null)
@@ -371,6 +381,7 @@ namespace SmallArena.Client
             localCombat = null;
             localHealth = null;
             hasWeaponSnapshot = false;
+            ClearRecentEvents();
         }
 
         private void Update()
@@ -449,6 +460,13 @@ namespace SmallArena.Client
 
         private void ObserveMatchState(IMatchHudState state, float dt)
         {
+            var session = state.SessionId ?? "";
+            if (!string.Equals(lastObservedSession, session, StringComparison.Ordinal))
+            {
+                if (lastObservedSession != null) ClearRecentEvents();
+                lastObservedSession = session;
+            }
+
             var phase = state.Phase;
             var stage = state.StageIndex;
             var stageOrPhaseChanged = stage != lastStageIndex || phase != lastPhase;
@@ -512,23 +530,71 @@ namespace SmallArena.Client
             var feed = state.Feed;
             if (feed == null) return;
             var session = state.SessionId ?? "";
-            if (!string.Equals(lastFeedSession, session, StringComparison.Ordinal) || feed.Count < lastFeedCount)
+            if (!string.Equals(lastFeedSession, session, StringComparison.Ordinal))
             {
                 lastFeedSession = session;
-                lastFeedCount = feed.Count;
+                if (feed.Count > 0) SeedFeedCursor(feed[feed.Count - 1]);
+                else ClearFeedCursor();
                 return;
             }
-            if (feed.Count == lastFeedCount) return;
+            if (feed.Count == 0)
+            {
+                ClearFeedCursor();
+                return;
+            }
+
+            var startIndex = 0;
+            if (hasLastFeedEntry)
+            {
+                for (var i = feed.Count - 1; i >= 0; i--)
+                {
+                    if (MatchesLastFeedEntry(feed[i]))
+                    {
+                        startIndex = i + 1;
+                        break;
+                    }
+                }
+            }
+
+            if (startIndex >= feed.Count) return;
 
             var playFall = false;
-            for (var i = lastFeedCount; i < feed.Count; i++)
+            for (var i = startIndex; i < feed.Count; i++)
             {
                 var entry = feed[i];
                 if (string.IsNullOrEmpty(entry.AttackerId) && state.FeedClockNow - entry.ServerTime < 1.5)
                     playFall = true;
             }
-            lastFeedCount = feed.Count;
+            SeedFeedCursor(feed[feed.Count - 1]);
             if (playFall) PlayCueInternal(AudioCue.FallKo);
+        }
+
+        private void SeedFeedCursor(MatchKillFeedEntry entry)
+        {
+            hasLastFeedEntry = true;
+            lastFeedServerTime = entry.ServerTime;
+            lastFeedVictimId = entry.VictimId ?? "";
+            lastFeedAttackerId = entry.AttackerId ?? "";
+        }
+
+        private void ClearFeedCursor()
+        {
+            hasLastFeedEntry = false;
+            lastFeedServerTime = 0;
+            lastFeedVictimId = null;
+            lastFeedAttackerId = null;
+        }
+
+        private bool MatchesLastFeedEntry(MatchKillFeedEntry entry)
+            => entry.ServerTime == lastFeedServerTime
+                && string.Equals(entry.VictimId ?? "", lastFeedVictimId ?? "", StringComparison.Ordinal)
+                && string.Equals(entry.AttackerId ?? "", lastFeedAttackerId ?? "", StringComparison.Ordinal);
+
+        private void ClearRecentEvents()
+        {
+            Array.Clear(recentEvents, 0, recentEvents.Length);
+            recentEventCursor = 0;
+            lastHitAt = 0;
         }
 
         private void ObserveLocalPickup(IMatchHudState state)
@@ -642,6 +708,7 @@ namespace SmallArena.Client
 
         private void PlayCueInternal(AudioCue cue)
         {
+            CuePlayed?.Invoke(cue);
             var clip = LoadCueClip(cue);
             if (clip == null) return;
             var target = IsUiChannelCue(cue) ? uiSource : sfxSource;
