@@ -120,15 +120,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(Vector3.Distance(stage.StageCamera.transform.position, MainMenuBackgroundStage.DefaultCameraPosition), Is.LessThan(0.01f));
             Assert.That(stage.StageCamera.fieldOfView, Is.EqualTo(MainMenuBackgroundStage.DefaultCameraFov).Within(0.01f));
 
-            // Transferred original AuthMenu terrain (single green island + cliff) + tree + rock + Mint/Peach Beans.
             var terrain = stage.transform.Find("MainMenuIslandTerrain")?.GetComponent<MeshFilter>();
             Assert.That(terrain != null && terrain.sharedMesh != null && terrain.sharedMesh.subMeshCount == 2, Is.True);
-            var tree = stage.transform.Find("MainMenuPropTree");
-            var rock = stage.transform.Find("MainMenuPropRock");
-            Assert.That(tree, Is.Not.Null);
-            Assert.That(rock, Is.Not.Null);
-            Assert.That(tree.localPosition.x, Is.EqualTo(0.05f).Within(0.01f));
-            Assert.That(rock.localPosition.x, Is.EqualTo(6.15f).Within(0.01f));
+            Assert.That(terrain.sharedMesh.name, Is.EqualTo("ArenaTerrainIsland_1"));
+            Assert.That(stage.transform.Find("MainMenuPropTree"), Is.Null);
+            Assert.That(stage.transform.Find("MainMenuPropRock"), Is.Null);
+            Assert.That(stage.GetComponentsInChildren<SkinnedMeshRenderer>().Count(r => r.enabled), Is.EqualTo(4));
 
             var assets = AuthMenuStageAssets.LoadOrNull();
             var hero = stage.transform.Find("MainMenuHeroBean");
@@ -142,22 +139,11 @@ namespace SmallArena.Tests.PlayMode
 
             if (!ClientAccountRuntime.CanCreateAccountView) yield break;
 
-            // Capture exact-resolution MainMenu transferred-stage screenshots.
             var profile = Object.FindAnyObjectByType<MainMenuProfileView>();
             Assert.That(profile, Is.Not.Null);
             var profileDoc = profile.GetComponent<UIDocument>();
-            var dir = Path.GetFullPath("TestResults/M6BackgroundTransfer/screenshots");
-            Directory.CreateDirectory(dir);
-            foreach (var entry in new[]
-            {
-                (w: 1920, h: 1080, name: "mainmenu_transferred_1920x1080.png"),
-                (w: 1280, h: 720,  name: "mainmenu_transferred_1280x720.png"),
-                (w: 1440, h: 1080, name: "mainmenu_transferred_1440x1080.png")
-            })
-            {
-                yield return CaptureMainMenuFrame(stage.StageCamera, controller.GetComponent<Canvas>(),
-                    profileDoc.panelSettings, entry.w, entry.h, Path.Combine(dir, entry.name));
-            }
+            Assert.That(profileDoc.rootVisualElement.Q<TextField>("MainMenuDisplayName"), Is.Not.Null);
+
         }
 
         [UnityTest]
@@ -243,77 +229,6 @@ namespace SmallArena.Tests.PlayMode
                 panelSettings.colorClearValue = prevClearColor;
                 rt.Release();
                 Object.Destroy(rt);
-            }
-        }
-
-        private static IEnumerator CaptureMainMenuFrame(Camera stageCam, Canvas menuCanvas, PanelSettings profilePanel, int width, int height, string outputPath)
-        {
-            var camRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
-            var uiCamRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
-            var uitkRt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
-            camRt.Create(); uiCamRt.Create(); uitkRt.Create();
-
-            var prevCamTarget = stageCam.targetTexture;
-            var prevRenderMode = menuCanvas.renderMode;
-            var prevWorldCam = menuCanvas.worldCamera;
-            var prevPlaneDist = menuCanvas.planeDistance;
-            var prevPanelTarget = profilePanel.targetTexture;
-            var prevClear = profilePanel.clearColor;
-            var prevClearColor = profilePanel.colorClearValue;
-
-            var uiCamGo = new GameObject("TempUguiCaptureCam", typeof(Camera));
-            var uiCam = uiCamGo.GetComponent<Camera>();
-            uiCam.clearFlags = CameraClearFlags.SolidColor;
-            uiCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-            uiCam.cullingMask = 1 << 5;
-            uiCam.orthographic = true;
-            uiCam.nearClipPlane = 0.1f;
-            uiCam.farClipPlane = 100f;
-            uiCam.targetTexture = uiCamRt;
-
-            try
-            {
-                menuCanvas.renderMode = RenderMode.ScreenSpaceCamera;
-                menuCanvas.worldCamera = uiCam;
-                menuCanvas.planeDistance = 10f;
-                profilePanel.targetTexture = uitkRt;
-                profilePanel.clearColor = true;
-                profilePanel.colorClearValue = Color.clear;
-
-                yield return null;
-                yield return null;
-                Canvas.ForceUpdateCanvases();
-                yield return new WaitForEndOfFrame();
-
-                stageCam.targetTexture = camRt;
-                stageCam.Render();
-                stageCam.targetTexture = prevCamTarget;
-                uiCam.Render();
-
-                var bg = ReadRenderTexture(camRt, width, height);
-                var ugui = ReadRenderTexture(uiCamRt, width, height);
-                var uitk = ReadRenderTexture(uitkRt, width, height);
-                var composited = new Color32[width * height];
-                for (var i = 0; i < composited.Length; i++)
-                {
-                    var c = BlendOver(BlendOver(bg[i], ugui[i]), uitk[i]);
-                    composited[i] = new Color32(c.r, c.g, c.b, 255);
-                }
-                UiTestPng.WritePng(outputPath, width, height, composited);
-                Assert.That(File.Exists(outputPath), Is.True);
-            }
-            finally
-            {
-                stageCam.targetTexture = prevCamTarget;
-                menuCanvas.renderMode = prevRenderMode;
-                menuCanvas.worldCamera = prevWorldCam;
-                menuCanvas.planeDistance = prevPlaneDist;
-                profilePanel.targetTexture = prevPanelTarget;
-                profilePanel.clearColor = prevClear;
-                profilePanel.colorClearValue = prevClearColor;
-                Object.Destroy(uiCamGo);
-                camRt.Release(); uiCamRt.Release(); uitkRt.Release();
-                Object.Destroy(camRt); Object.Destroy(uiCamRt); Object.Destroy(uitkRt);
             }
         }
 

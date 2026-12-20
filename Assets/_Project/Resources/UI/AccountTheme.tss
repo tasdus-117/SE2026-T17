@@ -625,3 +625,22 @@
     color: var(--sa-party-ocean);
     -unity-font-style: bold;
 }
+
+/* MainMenu account control aligned with the Settings pill. */
+.party-profile .party-account-profile { padding: 2px 8px; border-radius: 18px; border-bottom-width: 3px; }
+.party-profile .party-account-profile .account-row { flex-direction: row; align-items: center; flex-grow: 1; }
+.party-profile .party-account-profile .account-display-name { flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; -unity-font-style: bold; color: var(--sa-party-ocean); -unity-text-align: middle-center; }
+.party-profile .party-account-profile .account-icon-button { width: 30px; height: 30px; flex-shrink: 0; margin: 0; padding: 3px; border-width: 1px; border-color: var(--sa-party-neutral-border); border-radius: 8px; background-color: var(--sa-party-highlight); color: var(--sa-party-ocean); }
+.party-profile .party-account-profile .account-icon-button:hover, .party-profile .party-account-profile .account-icon-button:focus { border-color: var(--sa-party-amber); background-color: var(--sa-party-cream-panel); }
+.party-profile .party-account-profile TextField { flex-grow: 1; flex-shrink: 1; min-width: 0; margin-right: 4px; }
+.party-profile .party-account-profile .unity-text-field__input,
+.party-profile .party-account-profile .unity-base-text-field__input { min-height: 28px; padding: 2px 6px; font-size: 15px; }
+.party-profile .party-account-profile .profile-feedback { position: absolute; top: 100%; left: 0; right: 0; margin-top: 3px; padding: 4px 8px; border-radius: 8px; background-color: var(--sa-party-cream-panel); min-height: 12px; font-size: 11px; }
+
+/* The edit row sizes to the input and buttons, independently of the compact display pill. */
+.party-profile .party-account-profile.account-editing { padding: 4px 8px; }
+.party-profile .party-account-profile.account-editing .account-row { flex-shrink: 0; min-height: 36px; }
+.party-profile .party-account-profile.account-editing TextField { height: 36px; min-height: 36px; max-height: 36px; margin: 0 4px 0 0; }
+.party-profile .party-account-profile.account-editing .unity-text-field__input,
+.party-profile .party-account-profile.account-editing .unity-base-text-field__input { flex-grow: 0; flex-shrink: 0; height: 36px; min-height: 36px; max-height: 36px; padding: 3px 6px; -unity-text-align: middle-left; }
+.party-profile .party-account-profile.account-editing .account-icon-button { width: 34px; height: 34px; margin-left: 3px; }

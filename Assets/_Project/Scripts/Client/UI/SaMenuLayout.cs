@@ -32,9 +32,7 @@ namespace SmallArena.Client.UI
                 if (artwork != null) artwork.gameObject.SetActive(false);
             }
 
-            // Stable responsive UI anchor below the primary Mint Bean character for MainMenuProfileView nameplate.
-            var nameplateAnchor = EnsureTransparentRect(menu, "NameplateAnchor");
-            Anchor(nameplateAnchor, 0.56f, 0.81f, 0.86f, 0.94f);
+            RemoveLegacyChild(menu, "NameplateAnchor");
 
             // Hide legacy dark gradient overlay so the live 3D 5-island backdrop renders cleanly.
             var gradient = Find(menu, "LeftGradientOverlay");
@@ -57,10 +55,10 @@ namespace SmallArena.Client.UI
             wordmark.transform.SetAsLastSibling();
 
             var identityPill = EnsurePanel(header, "IdentityPill", PartyUiTheme.WarmCreamPanel);
-            Anchor(identityPill, 0.67f, 0.24f, 0.85f, 0.78f);
+            Anchor(identityPill, 0.70f, 0.24f, 0.85f, 0.78f);
             PartyUiTheme.StylePillSurface(identityPill.GetComponent<Image>());
             var identity = EnsureLabel(header, "HeaderIdentity", "SIGN IN", font, 19f, FontStyles.Bold, PartyUiTheme.DeepOcean, TextAlignmentOptions.Center);
-            Anchor(identity.transform, 0.675f, 0.24f, 0.845f, 0.78f);
+            Anchor(identity.transform, 0.705f, 0.24f, 0.845f, 0.78f);
             identity.transform.SetAsLastSibling();
 
             // Settings exclusively in upper-right corner (never duplicated inside navigation card).
@@ -118,7 +116,7 @@ namespace SmallArena.Client.UI
             if (multi != null)
             {
                 Anchor(multi.transform, 0.068f, 0.365f, 0.352f, 0.48f);
-                PartyUiTheme.StylePrimaryButton(multi, "MULTIPLAYER", 30f);
+                PartyUiTheme.StyleSecondaryButton(multi, "MULTIPLAYER", 30f);
                 RemoveLegacyChild(multi.transform, "AccentStrip");
                 multi.interactable = true;
             }
@@ -145,7 +143,7 @@ namespace SmallArena.Client.UI
                 tutorial.onClick.AddListener(controller.OnTutorialClicked);
             RemoveLegacyChild(tutorial.transform, "ComingSoonBadge");
             RemoveLegacyChild(tutorial.transform, "TutorialSubtitle");
-            PartyUiTheme.StyleNeutralButton(tutorial, "TUTORIAL", 25f);
+            PartyUiTheme.StylePrimaryButton(tutorial, "TUTORIAL", 25f);
 
             logout.gameObject.SetActive(true);
             logout.interactable = true;

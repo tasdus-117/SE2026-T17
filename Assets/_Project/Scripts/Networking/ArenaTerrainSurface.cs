@@ -98,7 +98,7 @@ namespace SmallArena.Networking
             var uvs = new List<Vector2>(1600);
             var topTriangles = new List<int>(6400);
             var cliffTriangles = new List<int>(1200);
-            AppendIsland(island, vertices, uvs, topTriangles, cliffTriangles, normalizedUv: false);
+            AppendIsland(island, vertices, uvs, topTriangles, cliffTriangles, normalizedUv: true);
 
             var mesh = new Mesh { name = "ArenaTerrainIsland_" + islandIndex };
             mesh.SetVertices(vertices);
@@ -107,6 +107,9 @@ namespace SmallArena.Networking
             mesh.SetTriangles(topTriangles, 0);
             mesh.SetTriangles(cliffTriangles, 1);
             mesh.RecalculateNormals();
+#if !UNITY_SERVER
+            mesh.RecalculateTangents();
+#endif
             mesh.RecalculateBounds();
             return mesh;
         }
@@ -229,6 +232,15 @@ namespace SmallArena.Networking
         }
 
 #if !UNITY_SERVER
+        private static readonly (string, Color, float)[] islandThemes = new[]
+            {
+                ("ArenaIsland1_Meadow", Color.white, 0.14f),
+                ("ArenaIsland2_Sandstone", new Color(0.92f, 0.78f, 0.54f, 1f), 0.11f),
+                ("ArenaIsland3_AutumnGrove", new Color(0.76f, 0.72f, 0.36f, 1f), 0.13f),
+                ("ArenaIsland4_VolcanicSlate", new Color(0.62f, 0.70f, 0.80f, 1f), 0.18f),
+                ("ArenaIsland5_GoldenHighland", new Color(0.88f, 0.76f, 0.42f, 1f), 0.15f)
+            };
+
         private void ApplyVisuals()
         {
             if (!TryGetComponent<MeshRenderer>(out var meshRenderer)) return;
@@ -244,31 +256,18 @@ namespace SmallArena.Networking
             // Distinct vibrant party-brawler terrain tint per island (harmonious across all 5 stages):
             // 0: Đảo Tát (spring meadow), 1: Đảo Dép (sunlit sandstone), 2: Đảo Chổi (autumn grove),
             // 3: Đảo Súng (alpine slate), 4: Đảo Tổng Lực (golden highland).
-            var islandThemes = new[]
-            {
-                ("ArenaIsland1_Meadow", Color.white, 0.14f),
-                ("ArenaIsland2_Sandstone", new Color(0.92f, 0.78f, 0.54f, 1f), 0.11f),
-                ("ArenaIsland3_AutumnGrove", new Color(0.76f, 0.72f, 0.36f, 1f), 0.13f),
-                ("ArenaIsland4_VolcanicSlate", new Color(0.62f, 0.70f, 0.80f, 1f), 0.18f),
-                ("ArenaIsland5_GoldenHighland", new Color(0.88f, 0.76f, 0.42f, 1f), 0.15f)
-            };
-
             islandTextures = new Texture2D[islandThemes.Length];
             islandMaterials = new Material[islandThemes.Length];
             var allMaterials = new Material[islandThemes.Length + 1];
             for (var i = 0; i < islandThemes.Length; i++)
             {
-                var theme = islandThemes[i];
                 if (i != 0) islandTextures[i] = CreateIslandSurfaceTexture(i, ArenaTerrain.Islands[i]);
-                var mat = i == 0 ? new Material(MeadowVisualAssets.Material("Ground")) { name = theme.Item1 }
-                    : CloneUrpMaterial(islandTemplate, theme.Item1, theme.Item2, theme.Item3, islandTextures[i]);
-                if (i != 0) ConfigureDetailMaps(mat, detailAlbedoTexture, detailNormalTexture, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
+                var mat = CreateIslandMaterial(i, islandTemplate, islandTextures[i], detailAlbedoTexture, detailNormalTexture);
                 islandMaterials[i] = mat;
                 allMaterials[i] = mat;
             }
 
-            cliffMaterial = CloneUrpMaterial(cliffTemplate, "ArenaCliffSurface", new Color(0.66f, 0.62f, 0.56f, 1f), 0.10f, cliffTexture);
-            ConfigureNormalMap(cliffMaterial, cliffNormalTexture, bumpScale: 0.78f);
+            cliffMaterial = CreateCliffMaterial(cliffTemplate, cliffTexture, cliffNormalTexture);
             allMaterials[islandThemes.Length] = cliffMaterial;
 
             tuftMaterial = CloneUrpMaterial(fallbackTemplate, "ArenaGrassTufts", new Color(0.36f, 0.72f, 0.28f, 1f), 0.12f, null);
@@ -300,6 +299,39 @@ namespace SmallArena.Networking
             var decorRenderer = decorObject.GetComponent<MeshRenderer>();
             decorRenderer.sharedMaterials = new[] { rimRockMaterial, flowerMaterial };
             decorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        // The menu owns its visual resources independently of the arena scene.
+        public static Material[] CreateIslandPresentationMaterials(int islandIndex, Material fallback, List<Texture> textures)
+        {
+            var surface = islandIndex == 0 ? null : CreateIslandSurfaceTexture(islandIndex, ArenaTerrain.Islands[islandIndex]);
+            var detail = CreateMicroDetailAlbedoTexture();
+            var detailNormal = CreateMicroDetailNormalTexture();
+            var cliff = CreateCliffTexture();
+            var cliffNormal = CreateCliffNormalTexture();
+            if (surface != null) textures.Add(surface);
+            textures.AddRange(new[] { detail, detailNormal, cliff, cliffNormal });
+            return new[]
+            {
+                CreateIslandMaterial(islandIndex, Resources.Load<Material>(IslandTemplateResourcePath) ?? fallback, surface, detail, detailNormal),
+                CreateCliffMaterial(Resources.Load<Material>(CliffTemplateResourcePath) ?? fallback, cliff, cliffNormal)
+            };
+        }
+
+        private static Material CreateIslandMaterial(int index, Material template, Texture2D surface, Texture2D detail, Texture2D normal)
+        {
+            var theme = islandThemes[index];
+            if (index == 0) return new Material(MeadowVisualAssets.Material("Ground")) { name = theme.Item1 };
+            var material = CloneUrpMaterial(template, theme.Item1, theme.Item2, theme.Item3, surface);
+            ConfigureDetailMaps(material, detail, normal, tile: 6.5f, albedoScale: 1.0f, normalScale: 0.42f);
+            return material;
+        }
+
+        private static Material CreateCliffMaterial(Material template, Texture2D surface, Texture2D normal)
+        {
+            var material = CloneUrpMaterial(template, "ArenaCliffSurface", new Color(0.66f, 0.62f, 0.56f, 1f), 0.10f, surface);
+            ConfigureNormalMap(material, normal, bumpScale: 0.78f);
+            return material;
         }
 
         private static Material CloneUrpMaterial(Material template, string name, Color color, float smoothness, Texture2D map)

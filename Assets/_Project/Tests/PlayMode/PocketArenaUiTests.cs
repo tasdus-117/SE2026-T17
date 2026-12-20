@@ -90,12 +90,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(stage.SharedAtmosphere, Is.Not.Null);
             Assert.That(stage.StageCamera, Is.Not.Null);
             Assert.That(stage.StageCamera.targetTexture, Is.Null, "MainMenu renders directly, without a RenderTexture preview.");
-            Assert.That(stage.GetComponentsInChildren<MeshRenderer>(true).Length, Is.GreaterThan(4));
-            foreach (var beanName in new[] { "MainMenuHeroBean", "MainMenuCompanionBean" })
+            Assert.That(stage.GetComponentsInChildren<SkinnedMeshRenderer>().Count(r => r.enabled), Is.EqualTo(4));
+            foreach (var beanName in new[] { "MainMenuHeroBean", "MainMenuCompanionBean", "MainMenuDinoBean", "MainMenuOtterBean" })
             {
                 var bean = stage.transform.Find(beanName);
                 Assert.That(bean, Is.Not.Null);
-                Assert.That(bean.GetComponentsInChildren<MeshFilter>(true).Any(m => m.sharedMesh != null), Is.True);
+                Assert.That(bean.GetComponentsInChildren<SkinnedMeshRenderer>().Any(m => m.sharedMesh != null && m.enabled), Is.True);
                 Assert.That(bean.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(0));
                 Assert.That(bean.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
             }

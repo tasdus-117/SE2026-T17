@@ -854,6 +854,18 @@ namespace SmallArena.Client.Presentation
 #endif
         }
 
+        // The inactive menu clone needs the production idle arm pose without starting gameplay behaviours.
+        public void ApplyStaticMenuPose(int slotIndex)
+        {
+#if !UNITY_SERVER
+            ApplyStaticSlotVariant(slotIndex);
+            if (animalRigs == null || slotIndex < 0 || slotIndex >= animalRigs.Length) return;
+            var rig = new AnimalRigRuntime(animalRigs[slotIndex], transform, Quaternion.Inverse(transform.rotation));
+            PoseFreeArmBones(rig.LeftShoulder, rig.LeftArm, rig.LeftForeArm, rig.LeftHand, -1f, 0f, 0f, 0f, false);
+            PoseFreeArmBones(rig.RightShoulder, rig.RightArm, rig.RightForeArm, rig.RightHand, 1f, Mathf.PI, 0f, 0f, false);
+#endif
+        }
+
         private void LateUpdate()
         {
 #if !UNITY_SERVER
