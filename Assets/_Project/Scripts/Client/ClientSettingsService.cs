@@ -4,13 +4,14 @@ using UnityEngine.SceneManagement;
 
 namespace SmallArena.Client
 {
-    public enum ClientSetting { FieldOfView, LookSensitivity, MasterVolume, SfxVolume, UiVolume }
+    public enum ClientSetting { FieldOfView, LookSensitivity, MasterVolume, SfxVolume, UiVolume, MusicVolume }
     public enum ClientToggle { SprintFx, Nameplates, InvertY, VSync, ShowFps, ShowPing }
 
     /// <summary>Runtime presentation values. The shared service persists device and account scopes separately.</summary>
     public sealed partial class ClientSettingsService : IDisposable
     {
         public const float DefaultFov = 60f;
+        public const float DefaultMusicVolume = 0.7f;
         private static ClientSettingsService shared;
         public static ClientSettingsService Shared => shared ?? (shared = new ClientSettingsService("SmallArena.UI.", true));
         private readonly string prefix;
@@ -22,6 +23,7 @@ namespace SmallArena.Client
         public float MasterVolume { get; private set; }
         public float SfxVolume { get; private set; }
         public float UiVolume { get; private set; }
+        public float MusicVolume { get; private set; } = DefaultMusicVolume;
         public bool SprintFx { get; private set; }
         public bool Nameplates { get; private set; }
         public bool InvertY { get; private set; }
@@ -49,6 +51,7 @@ namespace SmallArena.Client
             {
                 FieldOfView = Read("Fov", DefaultFov, 60, 100); LookSensitivity = Read("Sensitivity", 1, .2f, 3);
                 MasterVolume = Read("Master", 1, 0, 1); SfxVolume = Read("Sfx", 1, 0, 1); UiVolume = Read("Ui", 1, 0, 1);
+                MusicVolume = Read("Music", DefaultMusicVolume, 0, 1);
                 SprintFx = Flag("SprintFx", true); Nameplates = Flag("Nameplates", true); InvertY = Flag("InvertY", false); VSync = Flag("VSync", true);
                 ShowFps = Flag("ShowFps", false); ShowPing = Flag("ShowPing", false);
                 Fullscreen = Flag("Fullscreen", Screen.fullScreen);
@@ -81,9 +84,10 @@ namespace SmallArena.Client
                 case ClientSetting.MasterVolume: MasterVolume = Clamp(value, 0, 1, 1); break;
                 case ClientSetting.SfxVolume: SfxVolume = Clamp(value, 0, 1, 1); break;
                 case ClientSetting.UiVolume: UiVolume = Clamp(value, 0, 1, 1); break;
+                case ClientSetting.MusicVolume: MusicVolume = Clamp(value, 0, 1, DefaultMusicVolume); break;
                 default: throw new ArgumentOutOfRangeException(nameof(setting));
             }
-            SaveAndApply();
+            SaveAndApply(setting == ClientSetting.MusicVolume);
         }
         public void SetToggle(ClientToggle setting, bool value)
         {
@@ -108,13 +112,13 @@ namespace SmallArena.Client
         public void ResetDefaults()
         {
             if (root != null) { ResetScope(false); return; }
-            FieldOfView = DefaultFov; LookSensitivity = MasterVolume = SfxVolume = UiVolume = 1;
+            FieldOfView = DefaultFov; LookSensitivity = MasterVolume = SfxVolume = UiVolume = 1; MusicVolume = DefaultMusicVolume;
             SprintFx = Nameplates = VSync = Fullscreen = true; InvertY = ShowFps = ShowPing = false; Resolution = new Vector2Int(1280, 720);
             SaveAndApply(true); if (applyRuntime) ApplyDisplay(); Flush();
         }
         public void ResetScope(bool device)
         {
-            if (device) { VSync = true; SetDisplay(true, new Vector2Int(1280, 720)); }
+            if (device) { VSync = true; MusicVolume = DefaultMusicVolume; SetDisplay(true, new Vector2Int(1280, 720)); }
             else
             {
                 if (profile != null && !string.IsNullOrEmpty(profile.conflict)) { profile.conflict = ""; localDirty = true; }
@@ -134,7 +138,8 @@ namespace SmallArena.Client
                 Changed?.Invoke(); return;
             }
             PlayerPrefs.SetFloat(prefix + "Fov", FieldOfView); PlayerPrefs.SetFloat(prefix + "Sensitivity", LookSensitivity);
-            PlayerPrefs.SetFloat(prefix + "Master", MasterVolume); PlayerPrefs.SetFloat(prefix + "Sfx", SfxVolume); PlayerPrefs.SetFloat(prefix + "Ui", UiVolume);
+            PlayerPrefs.SetFloat(prefix + "Master", MasterVolume); PlayerPrefs.SetFloat(prefix + "Sfx", SfxVolume);
+            PlayerPrefs.SetFloat(prefix + "Ui", UiVolume); PlayerPrefs.SetFloat(prefix + "Music", MusicVolume);
             PlayerPrefs.SetInt(prefix + "SprintFx", SprintFx ? 1 : 0); PlayerPrefs.SetInt(prefix + "Nameplates", Nameplates ? 1 : 0);
             PlayerPrefs.SetInt(prefix + "InvertY", InvertY ? 1 : 0); PlayerPrefs.SetInt(prefix + "VSync", VSync ? 1 : 0);
             PlayerPrefs.SetInt(prefix + "ShowFps", ShowFps ? 1 : 0); PlayerPrefs.SetInt(prefix + "ShowPing", ShowPing ? 1 : 0);

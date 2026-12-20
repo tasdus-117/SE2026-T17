@@ -317,5 +317,6 @@ Roslyn compiler coi cảnh báo mã nhóm là lỗi; baseline PR #60 có **369 D
 | Gameplay hiện hành / lịch sử | [Expressive combat: Slipper/Broom/FishGun](docs/testing/expressive-combat.md); [PR #60 single weapon/orbit/reconnect v5 — lịch sử](docs/testing/single-weapon-orbit.md) |
 | M5 và auth | [Dedicated/VPS spec lịch sử](docs/architecture/m5-dedicated-server-cd.md), [Security ADR-01–07](docs/architecture/m5-4-security-auth-adr.md), [Go service](services/room-directory/README.md) |
 | Vận hành và CI | [Runbook](docs/operations/runbook.md), [Test plan](docs/testing/test-plan.md), [CI setup](.github/workflows/README.md) |
+| Âm thanh và bản quyền | [Audio credits (CC0 / CC-BY 4.0)](docs/audio/credits.md) |
 
 Một số tài liệu chứa scaffold, ví dụ hoặc evidence theo mốc. Dùng README này, expressive-combat và Security ADR cho source/status hiện tại; PR #60/M3/PR #58 là lịch sử theo SHA riêng, không dùng mô tả Club/Gun, Q/ammo/hitscan cũ làm luật hiện hành.

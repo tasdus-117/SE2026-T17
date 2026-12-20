@@ -119,6 +119,7 @@ namespace SmallArena.Client.UI
         private static Button CopyButton(Button source, Transform parent, string title)
         {
             var copy = Instantiate(source, parent); copy.name = title; copy.onClick = new Button.ButtonClickedEvent();
+            ClientAudioController.RegisterButton(copy);
             copy.gameObject.SetActive(true);
             var label = copy.GetComponentInChildren<TMP_Text>(true);
             if (label != null) { label.text = title; label.fontSize = 22f; label.fontStyle = FontStyles.Bold; label.alignment = TextAlignmentOptions.Center; label.margin = Vector4.zero; }

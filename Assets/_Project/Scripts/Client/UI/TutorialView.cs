@@ -374,7 +374,9 @@ namespace SmallArena.Client.UI
             rect.sizeDelta = new Vector2(260, 66);
             rect.anchoredPosition = new Vector2(x, 0);
             PartyUiTheme.StyleCard(obj.GetComponent<Image>());
-            obj.GetComponent<Button>().onClick.AddListener(click);
+            var button = obj.GetComponent<Button>();
+            button.onClick.AddListener(click);
+            ClientAudioController.RegisterButton(button);
             var label = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
             label.rectTransform.SetParent(rect, false);
             label.rectTransform.anchorMin = Vector2.zero;
