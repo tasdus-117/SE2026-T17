@@ -23,8 +23,9 @@ namespace SmallArena.Tests.PlayMode
         [Test]
         public void MusicVolume_ClampsRejectsNonFinitePersistsLocallyWithoutDirtyingAccountSync()
         {
-            var prefix = "AudioTests." + Guid.NewGuid().ToString("N") + ".";
-            var root = Path.Combine(Application.temporaryCachePath, prefix + "Settings");
+            var shortId = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var prefix = "Au." + shortId + ".";
+            var root = Path.Combine(Application.temporaryCachePath, "au-" + shortId);
             var http = new M6AccountSettingsTests.DirectoryStub();
             var store = new ClientAuthSessionStore();
             var auth = new AuthSessionCoordinator(store, http);
@@ -38,7 +39,7 @@ namespace SmallArena.Tests.PlayMode
                 store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('m', 43), "melody", "Melody",
                     new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8), 0));
                 settings.Activate(auth);
-                Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+                Assert.That(settings.SyncStatus, Is.EqualTo("Synced"), settings.SyncDetail);
                 Assert.That(http.Writes, Is.Zero);
 
                 var changeEvents = 0;
@@ -62,7 +63,7 @@ namespace SmallArena.Tests.PlayMode
 
                 settings.Flush();
                 Assert.That(http.Writes, Is.Zero, "MusicVolume must stay device-local and never trigger account PUT.");
-                Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+                Assert.That(settings.SyncStatus, Is.EqualTo("Synced"), settings.SyncDetail);
 
                 // Account sync payload must never include music volume.
                 settings.SetFloat(ClientSetting.FieldOfView, 72f);
