@@ -93,8 +93,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(((RectTransform)multi.transform).anchorMax.y, Is.GreaterThan(((RectTransform)single.transform).anchorMax.y));
             Assert.That(((RectTransform)single.transform).anchorMax.y, Is.GreaterThan(((RectTransform)tutorial.transform).anchorMax.y));
             Assert.That(((RectTransform)tutorial.transform).anchorMax.y, Is.GreaterThan(((RectTransform)logout.transform).anchorMax.y));
-            Assert.That(multi.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
+            Assert.That(multi.colors.normalColor, Is.EqualTo(PartyUiTheme.MeadowGreen));
             Assert.That(single.colors.normalColor, Is.EqualTo(PartyUiTheme.MeadowGreen));
+            Assert.That(multi.colors.normalColor, Is.EqualTo(single.colors.normalColor));
+            Assert.That(tutorial.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
             Assert.That(logout.GetComponentInChildren<TMPro.TMP_Text>().text, Is.EqualTo("Log out"));
             Assert.That(logout.onClick.GetPersistentMethodName(0), Is.EqualTo("OnLogoutClicked"));
             Assert.That(EventSystem.current.currentInputModule, Is.TypeOf<InputSystemUIInputModule>());

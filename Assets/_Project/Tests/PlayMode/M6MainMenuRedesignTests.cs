@@ -114,9 +114,11 @@ namespace SmallArena.Tests.PlayMode
             var tutorial = buttons.Single(b => b.name == "TutorialButton");
             var logout = buttons.Single(b => b.name == "LogoutButton");
 
-            Assert.That(multi.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
+            Assert.That(multi.colors, Is.EqualTo(single.colors));
+            Assert.That(controller.GetComponentsInChildren<RectTransform>(true).Any(r => r.name == "NameplateAnchor" && r.gameObject.activeSelf), Is.False);
+            Assert.That(controller.transform.Find("MenuCard/MenuHeader/IdentityPill"), Is.Not.Null);
             Assert.That(single.colors.normalColor, Is.EqualTo(PartyUiTheme.MeadowGreen));
-            Assert.That(tutorial.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
+            Assert.That(tutorial.colors.normalColor, Is.EqualTo(PartyUiTheme.GoldenAmber));
             Assert.That(logout.colors.normalColor, Is.EqualTo(PartyUiTheme.WarmNeutral));
 
             var navCard = controller.transform.Find("MenuCard/NavigationCard")?.GetComponent<UnityEngine.UI.Image>();
@@ -135,17 +137,12 @@ namespace SmallArena.Tests.PlayMode
             yield return LoadMainMenuAsGuest();
             var scene = SceneManager.GetActiveScene();
 
-            // Verify headless guard produces zero objects.
-            foreach (var existing in Object.FindObjectsByType<MainMenuBackgroundStage>(FindObjectsInactive.Include))
-                Object.Destroy(existing.gameObject);
-            yield return null;
-
-            var headlessStage = MainMenuBackgroundStage.TryCreateForScene(scene, hasGraphicsDevice: false);
-            Assert.That(headlessStage, Is.Null);
-            Assert.That(Object.FindObjectsByType<MainMenuBackgroundStage>(FindObjectsInactive.Include).Length, Is.Zero);
-
-            // Force-create stage to verify visual-only invariants & Bean material preservation in both headless & graphical CI.
-            var stage = MainMenuBackgroundStage.TryCreateForScene(scene, hasGraphicsDevice: true);
+            // On graphical runs use the exact stage initialized by MainMenuController.Start.
+            var stage = Object.FindAnyObjectByType<MainMenuBackgroundStage>();
+            Assert.That(MainMenuBackgroundStage.TryCreateForScene(scene, false), Is.Null);
+            if (MainMenuBackgroundStage.ShouldCreateForCurrentRuntime()) Assert.That(stage, Is.Not.Null);
+            else Assert.That(stage, Is.Null);
+            stage = stage ?? MainMenuBackgroundStage.TryCreateForScene(scene, true);
             Assert.That(stage, Is.Not.Null);
             Assert.That(stage.SharedAtmosphere, Is.Not.Null);
 
@@ -166,29 +163,223 @@ namespace SmallArena.Tests.PlayMode
 
             var terrain = stage.transform.Find("MainMenuIslandTerrain")?.GetComponent<MeshFilter>();
             Assert.That(terrain != null && terrain.sharedMesh != null && terrain.sharedMesh.subMeshCount == 2, Is.True,
-                "MainMenu stage must render the transferred foreground green island + cliff submesh.");
-            Assert.That(stage.transform.Find("MainMenuPropTree"), Is.Not.Null);
-            Assert.That(stage.transform.Find("MainMenuPropRock"), Is.Not.Null);
+                "MainMenu stage must render the production Island 02 + cliff submesh.");
+            Assert.That(stage.transform.Find("MainMenuPropTree"), Is.Null);
+            Assert.That(stage.transform.Find("MainMenuPropRock"), Is.Null);
 
             var assets = AuthMenuStageAssets.LoadOrNull();
             Assert.That(assets, Is.Not.Null);
-            var hero = stage.transform.Find("MainMenuHeroBean");
-            var companion = stage.transform.Find("MainMenuCompanionBean");
-            Assert.That(hero, Is.Not.Null);
-            Assert.That(companion, Is.Not.Null);
-            Assert.That(hero.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
-            Assert.That(companion.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
-            foreach (var bean in new[] { hero, companion })
+            Assert.That(terrain.sharedMesh.name, Is.EqualTo("ArenaTerrainIsland_1"));
+            var materials = terrain.GetComponent<MeshRenderer>().sharedMaterials;
+            Assert.That(materials[0].name, Is.EqualTo("ArenaIsland2_Sandstone"));
+            Assert.That(materials[0].GetTexture("_BaseMap"), Is.Not.Null);
+            Assert.That(materials[0].GetTexture("_DetailNormalMap"), Is.Not.Null);
+            Assert.That(materials[0].IsKeywordEnabled("_DETAIL_MULX2"), Is.True);
+            var distant = stage.SharedAtmosphere.transform.Find("DistantIslands/FloatingIslands").GetComponent<MeshFilter>().sharedMesh;
+            Assert.That(distant.colors.Length, Is.EqualTo(distant.vertexCount), "Use the production vertex-colored island mesh.");
+            var waterfall = stage.SharedAtmosphere.transform.Find("DistantIslands/DistantWaterfalls").GetComponent<MeshRenderer>();
+            Assert.That(waterfall.sharedMaterial.GetFloat("_ScrollSpeed"), Is.EqualTo(0.17f).Within(0.001f));
+            var names = new[] { "MainMenuHeroBean", "MainMenuCompanionBean", "MainMenuDinoBean", "MainMenuOtterBean" };
+            var species = new[] { "Corgi", "Cat", "Dino", "Otter" };
+            var bodies = new SkinnedMeshRenderer[4];
+            for (var i = 0; i < names.Length; i++)
             {
-                var species = bean == hero ? "Corgi" : "Cat";
+                var bean = stage.transform.Find(names[i]);
+                Assert.That(bean, Is.Not.Null);
+                Assert.That(bean.GetComponentsInChildren<MonoBehaviour>(true), Is.Empty);
                 var visible = bean.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.enabled).ToArray();
                 Assert.That(visible, Has.Length.EqualTo(1), bean.name);
-                Assert.That(visible[0].transform.IsChildOf(bean.Find(species)), Is.True, bean.name);
+                Assert.That(visible[0].transform.IsChildOf(bean.Find(species[i])), Is.True, bean.name);
+                var source = assets.BeanPrefab.transform.Find(species[i]).GetComponentInChildren<SkinnedMeshRenderer>(true);
+                Assert.That(visible[0].sharedMesh, Is.EqualTo(source.sharedMesh));
+                Assert.That(visible[0].sharedMaterials, Is.EqualTo(source.sharedMaterials), species[i]);
+                // The legacy registry has Lavender and Cream reversed relative to production slots.
+                var slotMaterial = assets.BeanSlotMaterials[i < 2 ? i : 5 - i];
+                Assert.That(bean.GetComponentsInChildren<Renderer>(true).Any(r => r.sharedMaterial == slotMaterial), Is.True, species[i]);
+                bodies[i] = visible[0];
             }
-            Assert.That(hero.GetComponentsInChildren<Renderer>(true).Any(r => r.sharedMaterial == assets.BeanSlotMaterials[0]), Is.True,
-                "Hero Bean must preserve original Mint material.");
-            Assert.That(companion.GetComponentsInChildren<Renderer>(true).Any(r => r.sharedMaterial == assets.BeanSlotMaterials[1]), Is.True,
-                "Companion Bean must preserve original Peach material.");
+            Assert.That(stage.GetComponentsInChildren<SkinnedMeshRenderer>().Count(r => r.enabled), Is.EqualTo(4));
+            var sun = stage.transform.Find("MainMenuKeyLight").GetComponent<Light>();
+            Assert.That(sun.intensity, Is.EqualTo(2f));
+            Assert.That(sun.useColorTemperature, Is.True);
+            Assert.That(sun.colorTemperature, Is.EqualTo(5000f));
+            Assert.That(sun.shadowStrength, Is.EqualTo(1f));
+            Assert.That(stage.GetComponentsInChildren<LODGroup>(true), Is.Empty, "Production characters use their skinned meshes directly.");
+            var camera = stage.StageCamera;
+            var cameraData = camera.GetComponent("UniversalAdditionalCameraData");
+            Assert.That(cameraData, Is.Not.Null);
+            Assert.That(cameraData.GetType().GetProperty("renderPostProcessing").GetValue(cameraData), Is.True);
+            var volume = scene.GetRootGameObjects().Single(go => go.name == "Global Volume").GetComponent("Volume");
+            Assert.That(volume, Is.Not.Null);
+            var sharedProfile = volume.GetType().GetField("sharedProfile").GetValue(volume) as ScriptableObject;
+            Assert.That(sharedProfile, Is.Not.Null);
+            Assert.That(sharedProfile.name, Is.EqualTo("SampleSceneProfile"));
+            var bake = new Mesh();
+            try
+            {
+                foreach (var aspect in new[] { 4f / 3f, 16f / 9f, 1366f / 768f, 3440f / 1440f })
+                {
+                    camera.aspect = aspect;
+                    yield return null;
+                    var heads = new Vector2[bodies.Length];
+                    var faces = new Vector3[bodies.Length];
+                    var meshes = new Vector3[bodies.Length][];
+                    var triangles = new int[bodies.Length][];
+                    for (var i = 0; i < bodies.Length; i++)
+                    {
+                        var body = bodies[i];
+                        body.BakeMesh(bake, false);
+                        var points = bake.vertices.Select(v => body.transform.position + body.transform.rotation * v).ToArray();
+                        meshes[i] = points;
+                        triangles[i] = bake.triangles;
+                        var min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
+                        var max = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+                        foreach (var point in points)
+                        {
+                            var screen = camera.WorldToViewportPoint(point);
+                            Assert.That(screen.z, Is.GreaterThan(0f), species[i]);
+                            min = Vector2.Min(min, screen);
+                            max = Vector2.Max(max, screen);
+                        }
+                        var head = body.bones.Single(b => b.name == "mixamorig:Head");
+                        var headTop = head.Find("mixamorig:HeadTop_End");
+                        faces[i] = headTop != null ? Vector3.Lerp(head.position, headTop.position, 0.45f) : head.position;
+                        heads[i] = camera.WorldToViewportPoint(faces[i]);
+                        var clearance = MeasureGroundClearance(body, bake, terrain);
+                        Debug.Log($"R02 {aspect:F3} {species[i]}: x={min.x:F3}..{max.x:F3}, y={min.y:F3}..{max.y:F3}, height={max.y-min.y:F3}, head={heads[i]}, sole={clearance:F4} m");
+                        Assert.That(stage.transform.Find(names[i]).localScale, Is.EqualTo(Vector3.one), species[i]);
+                        Assert.That(clearance, Is.InRange(-0.005f, 0.012f), species[i]);
+                        if (Mathf.Abs(aspect - 16f / 9f) < 0.001f)
+                            Assert.That(max.y - min.y, Is.InRange(i == 0 || i == 3 ? 0.40f : 0.32f, i == 0 || i == 3 ? 0.45f : 0.38f), species[i]);
+                        Assert.That(min.x, Is.GreaterThan(0.38f), $"{species[i]}: left menu at {aspect}");
+                        Assert.That(max.x, Is.LessThan(1f), $"{species[i]}: screen edge at {aspect}");
+                        Assert.That(min.y, Is.GreaterThan(0f), $"{species[i]}: bottom edge at {aspect}");
+                        Assert.That(max.y, Is.LessThan(0.86f), $"{species[i]}: account header at {aspect}");
+                    }
+                    if (Mathf.Abs(aspect - 16f / 9f) < 0.001f)
+                    {
+                        for (var i = 0; i < heads.Length; i++)
+                        for (var j = i + 1; j < heads.Length; j++)
+                            Assert.That(Vector2.Scale(heads[i] - heads[j], new Vector2(aspect, 1f)).magnitude, Is.GreaterThan(0.14f), $"Projected heads {species[i]} and {species[j]}");
+                        for (var i = 0; i < faces.Length; i++)
+                        for (var j = 0; j < faces.Length; j++)
+                        {
+                            if (i == j) continue;
+                            Assert.That(OccludesFace(camera.transform.position, faces[i], meshes[j], triangles[j]), Is.False, $"{species[j]} blocks the face of {species[i]}");
+                        }
+                    }
+                    // The cached contact heights must still keep the soles on the mesh across idle yaw extrema and intermediate samples.
+                    yield return null;
+                    for (var i = 0; i < bodies.Length; i++)
+                    {
+                        bodies[i].BakeMesh(bake, false);
+                        Assert.That(MeasureGroundClearance(bodies[i], bake, terrain), Is.InRange(-0.005f, 0.012f), species[i]);
+                    }
+                    if (Mathf.Abs(aspect - 16f / 9f) < 0.001f)
+                    {
+                        var actorsField = typeof(MainMenuBackgroundStage).GetField("idleActors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var list = (System.Collections.IList)actorsField.GetValue(stage);
+                        var actorType = list[0].GetType();
+                        var baseRotField = actorType.GetField("BaseRotation");
+                        var groundYField = actorType.GetField("GroundY");
+                        var leftYField = actorType.GetField("LeftGroundY");
+                        var rightYField = actorType.GetField("RightGroundY");
+                        var swayField = actorType.GetField("SwayDegrees");
+                        var targetField = actorType.GetField("Target");
+                        foreach (var wave in new[] { -1f, -0.5f, 0f, 0.5f, 1f })
+                        {
+                            for (var i = 0; i < bodies.Length; i++)
+                            {
+                                var a = list[i];
+                                var target = (Transform)targetField.GetValue(a);
+                                var gY = (float)groundYField.GetValue(a);
+                                var lY = (float)leftYField.GetValue(a);
+                                var rY = (float)rightYField.GetValue(a);
+                                var sway = (float)swayField.GetValue(a);
+                                var baseRot = (Quaternion)baseRotField.GetValue(a);
+                                var pos = target.position;
+                                pos.y = Mathf.Lerp(gY, wave < 0f ? lY : rY, Mathf.Abs(wave));
+                                target.SetPositionAndRotation(pos, baseRot * Quaternion.Euler(0f, wave * sway, 0f));
+                                bodies[i].BakeMesh(bake, false);
+                                Assert.That(MeasureGroundClearance(bodies[i], bake, terrain), Is.InRange(-0.005f, 0.012f), $"{species[i]} wave={wave}");
+                            }
+                        }
+                        // FIX-02 (R01-F01): failed placement preserves last valid pose/caches and guards projection against unplaced actors.
+                        var triField = typeof(MainMenuBackgroundStage).GetField("terrainTriangles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var layoutMethod = typeof(MainMenuBackgroundStage).GetMethod("LayoutActors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var projMethod = typeof(MainMenuBackgroundStage).GetMethod("TryProjectedBounds", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var savedTris = (int[])triField.GetValue(stage);
+                        var beforePositions = bodies.Select(b => b.transform.parent.parent.position).ToArray();
+                        try
+                        {
+                            triField.SetValue(stage, System.Array.Empty<int>());
+                            layoutMethod.Invoke(stage, null);
+                            for (var i = 0; i < bodies.Length; i++)
+                            {
+                                var afterPos = bodies[i].transform.parent.parent.position;
+                                Assert.That(afterPos, Is.EqualTo(beforePositions[i]), $"{species[i]} must preserve last valid placement on failed surface query.");
+                                Assert.That(float.IsNaN(afterPos.y), Is.False, species[i]);
+                            }
+                            var unplaced = System.Activator.CreateInstance(actorType);
+                            var args = new object[] { unplaced, default(Rect) };
+                            Assert.That((bool)projMethod.Invoke(stage, args), Is.False, "TryProjectedBounds must reject unplaced/degenerate actor state.");
+                        }
+                        finally { triField.SetValue(stage, savedTris); }
+                    }
+                }
+            }
+            finally { camera.ResetAspect(); Object.Destroy(bake); }
+        }
+
+        private static bool OccludesFace(Vector3 origin, Vector3 face, Vector3[] vertices, int[] triangles)
+        {
+            var direction = (face - origin).normalized;
+            var faceDistance = Vector3.Distance(origin, face);
+            for (var i = 0; i < triangles.Length; i += 3)
+            {
+                var a = vertices[triangles[i]];
+                var edge1 = vertices[triangles[i + 1]] - a;
+                var edge2 = vertices[triangles[i + 2]] - a;
+                var p = Vector3.Cross(direction, edge2);
+                var determinant = Vector3.Dot(edge1, p);
+                if (Mathf.Abs(determinant) < 0.000001f) continue;
+                var fromA = origin - a;
+                var u = Vector3.Dot(fromA, p) / determinant;
+                if (u < 0f || u > 1f) continue;
+                var q = Vector3.Cross(fromA, edge1);
+                var v = Vector3.Dot(direction, q) / determinant;
+                if (v < 0f || u + v > 1f) continue;
+                var distance = Vector3.Dot(edge2, q) / determinant;
+                if (distance > 0f && distance < faceDistance) return true;
+            }
+            return false;
+        }
+
+        private static float MeasureGroundClearance(SkinnedMeshRenderer body, Mesh baked, MeshFilter terrain)
+        {
+            var points = baked.vertices.Select(v => body.transform.position + body.transform.rotation * v).ToArray();
+            var lowest = points.Min(v => v.y);
+            var top = terrain.sharedMesh.vertices.Select(terrain.transform.TransformPoint).ToArray();
+            var indices = terrain.sharedMesh.GetTriangles(0);
+            var clearance = float.PositiveInfinity;
+            foreach (var point in points.Where(v => v.y <= lowest + 0.10f))
+            {
+                var surface = float.NaN;
+                for (var i = 0; i < indices.Length; i += 3)
+                {
+                    var a = top[indices[i]]; var b = top[indices[i + 1]]; var c = top[indices[i + 2]];
+                    var denominator = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+                    if (Mathf.Abs(denominator) < 0.000001f) continue;
+                    var u = ((b.z - c.z) * (point.x - c.x) + (c.x - b.x) * (point.z - c.z)) / denominator;
+                    var v = ((c.z - a.z) * (point.x - c.x) + (a.x - c.x) * (point.z - c.z)) / denominator;
+                    if (u < -0.00001f || v < -0.00001f || u + v > 1.00001f) continue;
+                    surface = u * a.y + v * b.y + (1f - u - v) * c.y;
+                    break;
+                }
+                Assert.That(float.IsNaN(surface), Is.False, "Sole must be above the rendered top submesh.");
+                clearance = Mathf.Min(clearance, point.y - surface);
+            }
+            return clearance;
         }
 
         [UnityTest]
@@ -201,7 +392,7 @@ namespace SmallArena.Tests.PlayMode
                 ?? MainMenuBackgroundStage.TryCreateForScene(scene, hasGraphicsDevice: true);
             Assert.That(stage, Is.Not.Null);
 
-            // Suspend on Hub open, resume on return — same stage instance preserved.
+            // Suspend on Hub open, resume on return â€” same stage instance preserved.
             stage.SetStageActive(false);
             Assert.That(stage.IsStageVisible, Is.False);
             Assert.That(stage.SharedAtmosphere.gameObject.activeSelf, Is.False);
@@ -215,6 +406,8 @@ namespace SmallArena.Tests.PlayMode
             var assets = AuthMenuStageAssets.LoadOrNull();
             var terrainMesh = stage.transform.Find("MainMenuIslandTerrain")?.GetComponent<MeshFilter>()?.sharedMesh;
             var env = stage.SharedAtmosphere;
+            var materials = stage.OwnedMaterials.ToArray();
+            var textures = stage.OwnedTextures.ToArray();
             Object.Destroy(stage.gameObject);
             yield return null;
 
@@ -223,6 +416,12 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(terrainMesh == null, Is.True);
             Assert.That(assets != null && assets.BeanPrefab != null && assets.BeanSlotMaterials[0] != null, Is.True);
             Assert.That(controller, Is.Not.Null);
+            Assert.That(materials.All(m => m == null), Is.True);
+            Assert.That(textures.All(t => t == null), Is.True);
+            var recreated = MainMenuBackgroundStage.TryCreateForScene(scene, true);
+            Assert.That(recreated.GetComponentsInChildren<SkinnedMeshRenderer>().Count(r => r.enabled), Is.EqualTo(4));
+            Assert.That(Object.FindObjectsByType<MainMenuBackgroundStage>(FindObjectsInactive.Include), Has.Length.EqualTo(1));
+            Assert.That(Object.FindObjectsByType<ArenaWorldEnvironment>(FindObjectsInactive.Include), Has.Length.EqualTo(1));
         }
 
         [UnityTest]

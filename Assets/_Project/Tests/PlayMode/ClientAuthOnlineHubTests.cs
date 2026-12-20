@@ -853,39 +853,127 @@ namespace SmallArena.Tests.PlayMode
                 yield return Until(() => Object.FindAnyObjectByType<MainMenuProfileView>()?.GetComponent<UIDocument>() != null);
                 var view = Object.FindAnyObjectByType<MainMenuProfileView>(); var root = view.GetComponent<UIDocument>().rootVisualElement;
                 var field = root.Q<TextField>("MainMenuDisplayName");
-                yield return Until(() => field.value == "Player");
-                Assert.That(field.isReadOnly, Is.False); Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
-                field.value = "x"; view.Save();
+                var label = root.Q<Label>("AccountDisplayName");
+                var defaultRow = root.Q("AccountDisplayRow");
+                var editRow = root.Q("AccountEditRow");
+                var pencil = root.Q<UnityEngine.UIElements.Button>("EditDisplayName");
+                var confirm = root.Q<UnityEngine.UIElements.Button>("ConfirmDisplayName");
+                var cancel = root.Q<UnityEngine.UIElements.Button>("CancelDisplayName");
+                yield return Until(() => label.text == "Player");
+                Assert.That(defaultRow.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(pencil.text, Is.Empty); Assert.That(pencil.tooltip, Is.EqualTo("Edit display name"));
+                Assert.That(GameObject.Find("AccountStatusBar"), Is.Null);
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(field.isReadOnly, Is.False);
+                yield return null;
+                var input = field.Q(className: "unity-text-field__input");
+                var accountPanel = root.Q("CharacterNameplate");
+                var settingsRect = Array.Find(view.GetComponentsInChildren<RectTransform>(true), rect => rect.name == "SettingsButton");
+                var settingsPosition = settingsRect.position;
+                Debug.Log($"R02 UI root={root.layout} plate={accountPanel.worldBound} row={editRow.worldBound} field={field.worldBound} input={input.worldBound} inputContent={input.contentRect} font={input.resolvedStyle.fontSize} buttons={confirm.worldBound}/{cancel.worldBound}");
+                var layoutPixel = Mathf.Max(1f, root.layout.height / Screen.height);
+                Assert.That(input.worldBound.yMin, Is.GreaterThanOrEqualTo(field.worldBound.yMin - layoutPixel));
+                Assert.That(input.worldBound.yMax, Is.LessThanOrEqualTo(field.worldBound.yMax + layoutPixel), "The input must fit inside its TextField.");
+                Assert.That(input.contentRect.height, Is.GreaterThanOrEqualTo(input.resolvedStyle.fontSize + 2f));
+                var text = input as UnityEngine.UIElements.TextElement ?? input.Q<UnityEngine.UIElements.TextElement>();
+                Assert.That(text, Is.Not.Null, "The editing input must expose its rendered text element.");
+                Debug.Log($"R02 text={text.worldBound} content={text.contentRect} font={text.resolvedStyle.fontSize}");
+                Assert.That(text.worldBound.height, Is.GreaterThanOrEqualTo(text.resolvedStyle.fontSize));
+                Assert.That(text.worldBound.yMin, Is.GreaterThanOrEqualTo(input.worldBound.yMin - layoutPixel));
+                Assert.That(text.worldBound.yMax, Is.LessThanOrEqualTo(input.worldBound.yMax + layoutPixel));
+                foreach (var control in new VisualElement[] { field, confirm, cancel })
+                {
+                    Assert.That(control.worldBound.yMin, Is.GreaterThanOrEqualTo(accountPanel.worldBound.yMin));
+                    Assert.That(control.worldBound.yMax, Is.LessThanOrEqualTo(accountPanel.worldBound.yMax + layoutPixel));
+                    Assert.That(control.worldBound.xMax, Is.LessThanOrEqualTo(accountPanel.worldBound.xMax + layoutPixel));
+                }
+                Assert.That(field.worldBound.xMax, Is.LessThanOrEqualTo(confirm.worldBound.xMin + layoutPixel));
+                Assert.That(confirm.worldBound.xMax, Is.LessThanOrEqualTo(cancel.worldBound.xMin + layoutPixel));
+                Assert.That(confirm.worldBound.width, Is.GreaterThanOrEqualTo(30f));
+                Assert.That(cancel.worldBound.width, Is.GreaterThanOrEqualTo(30f));
+                Assert.That(settingsRect.position, Is.EqualTo(settingsPosition));
+                field.value = "Unsaved draft";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = cancel; cancel.SendEvent(submit); }
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(label.text, Is.EqualTo("Player")); Assert.That(backend.ProfileUpdates, Is.Zero);
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                yield return null;
+                var focused = root.focusController.focusedElement as VisualElement;
+                Assert.That(focused == field || field.Contains(focused), Is.True, "Pencil focuses the editor.");
+                field.value = "Unsaved draft";
+                using (var escape = KeyDownEvent.GetPooled('\0', KeyCode.Escape, EventModifiers.None))
+                { escape.target = focused; focused.SendEvent(escape); }
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None)); Assert.That(backend.ProfileUpdates, Is.Zero);
+                yield return null;
+                Assert.That(root.focusController.focusedElement, Is.EqualTo(pencil));
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
                 Assert.That(root.Q<Label>("DisplayNameFeedback").text, Does.Contain("2-24")); Assert.That(backend.ProfileUpdates, Is.Zero);
                 field.value = new string('N',24);
-                using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None)) field.SendEvent(enter);
-                view.Save(); // A concurrent focus-out/Enter must not duplicate a profile write.
+                yield return null;
+                focused = root.focusController.focusedElement as VisualElement;
+                Assert.That(focused == field || field.Contains(focused), Is.True);
+                using (var enter = KeyDownEvent.GetPooled('\n', KeyCode.Return, EventModifiers.None))
+                { enter.target = focused; focused.SendEvent(enter); }
                 var feedback = root.Q<Label>("DisplayNameFeedback");
+                Assert.That(feedback.text, Is.EqualTo("Saving...").Or.EqualTo("Saved"), "Enter must initiate the save.");
+                view.Save(); // Concurrent confirmation cannot duplicate the write.
                 yield return Until(() => runtime.Store.Current.DisplayName == new string('N',24) && feedback.text == "Saved"); yield return null;
-                Assert.That(backend.ProfileUpdates, Is.EqualTo(1)); Assert.That(feedback.text, Is.EqualTo("Saved"));
-                var caption = field.label; field.label = caption + " "; field.label = caption;
-                Assert.That(feedback.text, Is.EqualTo("Saved"), "Caption changes are not edits to the display name.");
-                var anchor = Array.Find(view.GetComponentsInChildren<RectTransform>(true), rect => rect.name == "NameplateAnchor");
-                Assert.That(anchor, Is.Not.Null, "The direct 3D stage uses a responsive nameplate anchor.");
+                Assert.That(backend.ProfileUpdates, Is.EqualTo(1));
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(label.text, Is.EqualTo(new string('N',24)));
+                var anchor = Array.Find(view.GetComponentsInChildren<RectTransform>(true), rect => rect.name == "IdentityPill");
+                var settings = Array.Find(view.GetComponentsInChildren<RectTransform>(true), rect => rect.name == "SettingsButton");
+                Assert.That(anchor, Is.Not.Null); Assert.That(settings, Is.Not.Null);
                 Assert.That(anchor.gameObject.activeInHierarchy, Is.True);
                 var plate = root.Q<VisualElement>("CharacterNameplate");
-                Assert.That(feedback.visible, Is.True); Assert.That(feedback.resolvedStyle.opacity, Is.GreaterThan(.9f));
-                Assert.That(feedback.worldBound.height, Is.GreaterThan(0));
-                Assert.That(feedback.contentRect.width, Is.GreaterThanOrEqualTo(feedback.MeasureTextSize("Saved", 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x - 1));
-                Assert.That(feedback.worldBound.xMin, Is.GreaterThanOrEqualTo(plate.worldBound.xMin));
-                Assert.That(feedback.worldBound.xMax, Is.LessThanOrEqualTo(plate.worldBound.xMax));
-                Assert.That(feedback.worldBound.yMax, Is.LessThanOrEqualTo(plate.worldBound.yMax));
-                Assert.That(plate.ClassListContains("sa-pill"), Is.False);
-                Assert.That(plate.Q(className: "sa-player-dot"), Is.Null);
-                Assert.That(plate.worldBound.yMin, Is.GreaterThanOrEqualTo(root.worldBound.yMin));
-                Assert.That(plate.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
-                var expectedTop = Mathf.Clamp((1f - anchor.anchorMax.y) * root.layout.height, 12f,
-                    Mathf.Max(12f, root.layout.height - plate.layout.height - 16f));
-                Assert.That(plate.layout.y, Is.EqualTo(expectedTop).Within(1f), "Nameplate follows the stage anchor, not hidden legacy artwork.");
+                var expectedTop = (1f - settings.anchorMax.y) * root.layout.height;
+                // UI Toolkit snaps layout edges to physical pixels at the panel scale.
+                var pixel = Mathf.Max(1f, root.layout.height / Screen.height);
+                Assert.That(plate.layout.y, Is.EqualTo(expectedTop).Within(pixel));
+                Assert.That(plate.layout.width / ((settings.anchorMax.x - settings.anchorMin.x) * root.layout.width), Is.InRange(1.4f, 1.6f));
+                Assert.That(plate.layout.height, Is.EqualTo((settings.anchorMax.y - settings.anchorMin.y) * root.layout.height).Within(pixel));
+                Assert.That(plate.layout.xMax, Is.LessThanOrEqualTo(root.layout.width * 0.86f));
+                Assert.That(settingsRect.position, Is.EqualTo(settingsPosition));
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
                 field.value = "Unsaved draft";
-                Assert.That(feedback.text, Is.Empty, "A real edit must still clear the saved confirmation.");
+                Assert.That(feedback.text, Is.Empty);
+                // FIX-03 (R01-F02): invalid class must clear on Hub hide, disable/enable, and session-generation change.
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.True);
+                Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+                yield return null;
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Navigating to Hub must clear invalid USS state.");
+                Assert.That(feedback.text, Is.Empty);
+                Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke();
+                yield return null;
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Reopening editor must start without stale invalid class.");
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.True);
+                view.enabled = false; yield return null;
+                view.enabled = true; yield return null;
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Disable/enable must clear stale invalid USS state.");
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.True);
+                var now = DateTimeOffset.UtcNow;
+                runtime.Store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('b', 43), "other", "OtherPlayer",
+                    new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+                yield return null;
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Session generation change must clear stale invalid state.");
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(label.text, Is.EqualTo("OtherPlayer"));
                 runtime.Store.Clear(); yield return null;
                 Assert.That(field.value, Is.EqualTo("Player")); Assert.That(field.isReadOnly, Is.True);
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
                 view.Save(); Assert.That(backend.ProfileUpdates, Is.EqualTo(1));
             }
         }

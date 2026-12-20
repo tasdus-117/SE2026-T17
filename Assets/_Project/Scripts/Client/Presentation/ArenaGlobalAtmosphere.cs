@@ -113,7 +113,7 @@ namespace SmallArena.Client.Presentation
         {
             if (built) return;
             built = true;
-            arena = gameObject.scene.name == ArenaWorldEnvironment.ArenaSceneName;
+            arena = gameObject.scene.name == ArenaWorldEnvironment.ArenaSceneName || gameObject.scene.name == "MainMenu";
 
             palette = ArenaEnvironmentPalette.LoadOrNull();
             ApplyRenderSettings();
@@ -693,6 +693,13 @@ namespace SmallArena.Client.Presentation
         private void BuildDistantIslands()
         {
             var islandsRoot = CreateGroup(transform, "DistantIslands");
+            if (gameObject.scene.name == "MainMenu")
+            {
+                // Keep production meshes and frame the menu-only archipelago in the open upper sky above the characters.
+                islandsRoot.localScale = Vector3.one * 0.62f;
+                islandsRoot.localPosition = new Vector3(0f, 21f, 95f);
+                islandsRoot.localRotation = Quaternion.Euler(0f, -22f, 0f);
+            }
 
             var islandMesh = new Mesh { name = "DistantIslandsMesh" };
             var vertices = new List<Vector3>(arena ? 8000 : 1800);
@@ -703,7 +710,7 @@ namespace SmallArena.Client.Presentation
             var wfUvs = new List<Vector2>(120);
             var wfTriangles = new List<int>(240);
 
-            // Keep the shared menu backdrop intact. Open gaps between groups leave sky behind the HUD.
+            // Open gaps between the production island groups leave sky behind the interface.
             var specs = arena ? new[]
             {
                 (angleDeg:   9f, dist: 157f, y:  13f, topR: 19f, depth: 23f, capH: 3.6f, spire: false, waterfall: true),
