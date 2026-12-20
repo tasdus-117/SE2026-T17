@@ -114,6 +114,7 @@ namespace SmallArena.Client.UI
             Label(obj.transform, title, Vector2.zero, rect.sizeDelta).text = title;
             var button = obj.GetComponent<Button>();
             (button.GetComponent<SaRoomCard>() ?? button.gameObject.AddComponent<SaRoomCard>()).UsePartyTheme();
+            ClientAudioController.RegisterButton(button);
             return button;
         }
         private static void CenterLabel(Button button, Color color)

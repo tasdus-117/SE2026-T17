@@ -458,6 +458,7 @@ namespace SmallArena.Client.UI
             }
             AnchorCanonical(toggleNode, 0.748f, 0.072f, 0.788f, 0.158f);
             toggleCodeVisibilityButton = toggleNode.GetComponent<Button>();
+            ClientAudioController.RegisterButton(toggleCodeVisibilityButton);
             var toggleBg = toggleNode.GetComponent<Image>();
             PartyUiTheme.StylePillSurface(toggleBg, PartyUiTheme.WarmNeutral);
             toggleBg.raycastTarget = true;

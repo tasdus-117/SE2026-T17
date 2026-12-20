@@ -232,6 +232,7 @@ namespace SmallArena.Client.UI
         private static Button CopyButton(Button source, Transform parent, string name, string title)
         {
             var copy = Instantiate(source, parent); copy.name = name; copy.onClick = new Button.ButtonClickedEvent();
+            ClientAudioController.RegisterButton(copy);
             copy.gameObject.SetActive(true);
             var label = copy.GetComponentInChildren<TMP_Text>(true);
             if (label != null) label.text = title;
