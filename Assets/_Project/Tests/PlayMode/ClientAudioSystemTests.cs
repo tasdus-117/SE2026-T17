@@ -210,6 +210,8 @@ namespace SmallArena.Tests.PlayMode
 
             VerifyCappedVoidFallFeedCursor();
             VerifyOfflineCombatDedupReset();
+            VerifyFallbackAudioListenerToggle();
+            VerifyOfflineBotCombatAudioAndCleanup();
         }
 
         private sealed class FakeMatchHudState : IMatchHudState
@@ -263,6 +265,150 @@ namespace SmallArena.Tests.PlayMode
 
             public void EmitAttack(AttackExecutedEvent attack) => AttackExecuted?.Invoke(attack);
             public void EmitImpact(AttackExecutedEvent impact) => ImpactConfirmed?.Invoke(impact);
+        }
+
+        private sealed class FakeBotCombatBehaviour : MonoBehaviour, ICombatPresentationSource
+        {
+            public bool CanPresentCombat => true;
+            public WeaponMode EquippedWeapon { get; set; } = WeaponMode.Melee;
+            public WeaponKind EquippedKind { get; set; } = WeaponKind.Unarmed;
+            public bool HasEquippedWeapon { get; set; }
+            public int RemainingUses => HasEquippedWeapon ? 12 : 0;
+            public int MaximumUses => HasEquippedWeapon ? 12 : 0;
+            public double CooldownRemaining => 0.0;
+            public int StageIndex => 0;
+            public bool AttackPoseActive => false;
+            public event Action<AttackExecutedEvent> AttackExecuted;
+            public event Action<AttackExecutedEvent> ImpactConfirmed;
+
+            public int AttackSubscriberCount => AttackExecuted != null ? AttackExecuted.GetInvocationList().Length : 0;
+            public int ImpactSubscriberCount => ImpactConfirmed != null ? ImpactConfirmed.GetInvocationList().Length : 0;
+            public void EmitAttack(AttackExecutedEvent attack) => AttackExecuted?.Invoke(attack);
+            public void EmitImpact(AttackExecutedEvent impact) => ImpactConfirmed?.Invoke(impact);
+        }
+
+        private static void VerifyFallbackAudioListenerToggle()
+        {
+            // Temporarily disable any pre-existing test-scene listeners to isolate the AuthMenu case.
+            var existingListeners = Object.FindObjectsByType<AudioListener>();
+            var disabledExisting = new List<AudioListener>();
+            var host = new GameObject("ClientAudioListenerTest");
+            var sceneListenerHost = new GameObject("SceneCameraListener");
+            try
+            {
+                for (var i = 0; i < existingListeners.Length; i++)
+                {
+                    if (existingListeners[i] != null && existingListeners[i].enabled)
+                    {
+                        existingListeners[i].enabled = false;
+                        disabledExisting.Add(existingListeners[i]);
+                    }
+                }
+
+                var controller = host.AddComponent<ClientAudioController>();
+                controller.SyncFallbackAudioListener();
+                Assert.That(controller.FallbackAudioListenerEnabled, Is.True, "Fallback AudioListener must enable when scene has none (AuthMenu).");
+                Assert.That(CountActiveListeners(), Is.EqualTo(1));
+
+                // Adding an active scene AudioListener (MainMenu / Arena_MVP) must disable fallback so count stays 1.
+                var sceneListener = sceneListenerHost.AddComponent<AudioListener>();
+                controller.SyncFallbackAudioListener();
+                Assert.That(controller.FallbackAudioListenerEnabled, Is.False, "Fallback AudioListener must disable when scene provides one.");
+                Assert.That(CountActiveListeners(), Is.EqualTo(1));
+
+                // Removing scene listener (returning to AuthMenu) re-enables fallback cleanly.
+                sceneListener.enabled = false;
+                controller.SyncFallbackAudioListener();
+                Assert.That(controller.FallbackAudioListenerEnabled, Is.True);
+                Assert.That(CountActiveListeners(), Is.EqualTo(1));
+
+                // Disabling controller disables fallback listener cleanly.
+                controller.enabled = false;
+                Assert.That(controller.FallbackAudioListenerEnabled, Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+                Object.DestroyImmediate(sceneListenerHost);
+                for (var i = 0; i < disabledExisting.Count; i++)
+                    if (disabledExisting[i] != null) disabledExisting[i].enabled = true;
+            }
+        }
+
+        private static int CountActiveListeners()
+        {
+            var all = Object.FindObjectsByType<AudioListener>();
+            var active = 0;
+            for (var i = 0; i < all.Length; i++)
+                if (all[i] != null && all[i].isActiveAndEnabled) active++;
+            return active;
+        }
+
+        private static void VerifyOfflineBotCombatAudioAndCleanup()
+        {
+            var host = new GameObject("ClientAudioOfflineBotsTest");
+            var bot1Host = new GameObject("OfflineBot1");
+            var bot2Host = new GameObject("OfflineBot2");
+            var hud = new FakeMatchHudState { SessionId = "bots-s1", FeedClockNow = 10.0 };
+            var played = new List<AudioCue>();
+            try
+            {
+                var controller = host.AddComponent<ClientAudioController>();
+                controller.CuePlayed += played.Add;
+
+                var playerCombat = new FakeCombatSource();
+                var bot1 = bot1Host.AddComponent<FakeBotCombatBehaviour>();
+                controller.BindCombatSource(playerCombat);
+                MatchHudRegistry.RegisterOffline(hud);
+
+                // Late-cloned bot (slots 2-3) added right before/around OfflineChanged refresh.
+                var bot2 = bot2Host.AddComponent<FakeBotCombatBehaviour>();
+                MatchHudRegistry.RegisterOffline(hud);
+
+                Assert.That(bot1.AttackSubscriberCount, Is.EqualTo(1), "Bot 1 must be subscribed exactly once.");
+                Assert.That(bot2.AttackSubscriberCount, Is.EqualTo(1), "Late-added Bot 2 must be subscribed exactly once.");
+
+                // All three emit ShooterNetId == 0, Sequence == 1: none may suppress another.
+                var slap = new AttackExecutedEvent { ShooterNetId = 0, Sequence = 1, Kind = WeaponKind.Unarmed };
+                var broom = new AttackExecutedEvent { ShooterNetId = 0, Sequence = 1, Kind = WeaponKind.Broom };
+                var shot = new AttackExecutedEvent { ShooterNetId = 0, Sequence = 1, Kind = WeaponKind.FishGun, Weapon = WeaponMode.Ranged };
+                var hit = new AttackExecutedEvent { ShooterNetId = 0, Sequence = 1, Kind = WeaponKind.Unarmed, Outcome = HitOutcome.Normal };
+
+                playerCombat.EmitAttack(slap);
+                bot1.EmitAttack(broom);
+                bot2.EmitAttack(shot);
+                bot1.EmitAttack(broom); // duplicate from same bot must still deduplicate
+
+                Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(1));
+                Assert.That(played.FindAll(c => c == AudioCue.BroomSwing).Count, Is.EqualTo(1));
+                Assert.That(played.FindAll(c => c == AudioCue.FishGunShot).Count, Is.EqualTo(1));
+
+                playerCombat.EmitImpact(hit);
+                bot1.EmitImpact(hit);
+                bot2.EmitImpact(hit);
+                bot2.EmitImpact(hit); // duplicate from same bot must still deduplicate
+                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(3));
+
+                // Bot equipping a weapon must NEVER trigger local Pickup SFX.
+                bot1.HasEquippedWeapon = true;
+                bot1.EquippedKind = WeaponKind.Broom;
+                controller.SendMessage("Update");
+                Assert.That(played.FindAll(c => c == AudioCue.Pickup).Count, Is.EqualTo(0));
+
+                // Teardown unsubscribes all bot delegates cleanly.
+                controller.enabled = false;
+                Assert.That(bot1.AttackSubscriberCount, Is.EqualTo(0));
+                Assert.That(bot1.ImpactSubscriberCount, Is.EqualTo(0));
+                Assert.That(bot2.AttackSubscriberCount, Is.EqualTo(0));
+                Assert.That(bot2.ImpactSubscriberCount, Is.EqualTo(0));
+            }
+            finally
+            {
+                MatchHudRegistry.UnregisterOffline(hud);
+                Object.DestroyImmediate(host);
+                Object.DestroyImmediate(bot1Host);
+                Object.DestroyImmediate(bot2Host);
+            }
         }
 
         private static void VerifyCappedVoidFallFeedCursor()

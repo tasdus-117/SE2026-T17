@@ -117,9 +117,24 @@ namespace SmallArena.Client
 #else
         private struct EventStamp
         {
+            public int SourceId;
             public uint ShooterNetId;
             public ulong Sequence;
             public bool IsImpact;
+        }
+
+        private readonly struct OfflineBotBinding
+        {
+            public readonly ICombatPresentationSource Source;
+            public readonly Action<AttackExecutedEvent> OnAttack;
+            public readonly Action<AttackExecutedEvent> OnImpact;
+
+            public OfflineBotBinding(ICombatPresentationSource source, Action<AttackExecutedEvent> onAttack, Action<AttackExecutedEvent> onImpact)
+            {
+                Source = source;
+                OnAttack = onAttack;
+                OnImpact = onImpact;
+            }
         }
 
         private static ClientAudioController instance;
@@ -130,14 +145,19 @@ namespace SmallArena.Client
         private readonly ClientAudioChannel[] bgmChannels = new ClientAudioChannel[2];
         private readonly float[] slotWeights = new float[2];
         private readonly float[] lastAppliedVolume = { -1f, -1f };
-        private readonly EventStamp[] recentEvents = new EventStamp[12];
+        private readonly EventStamp[] recentEvents = new EventStamp[16];
         private readonly List<UiButton> hookedButtons = new List<UiButton>(32);
         private readonly List<VisualElement> hookedRoots = new List<VisualElement>(4);
+        private readonly List<OfflineBotBinding> offlineBotCombats = new List<OfflineBotBinding>(4);
 
+        private AudioListener fallbackListener;
         private AudioSource sfxSource;
         private AudioSource uiSource;
         private int activeSlot;
         private int recentEventCursor;
+        private int nextOfflineSourceId;
+        private int localCombatSourceId;
+        private int lastHitSourceId;
         private BgmTrack currentTrack = BgmTrack.None;
         private float duckCurrent = 1f;
         private float pitchCurrent = 1f;
@@ -171,6 +191,7 @@ namespace SmallArena.Client
         private WeaponKind lastEquippedKind = WeaponKind.Unarmed;
 
         public static ClientAudioController Instance => instance;
+        public bool FallbackAudioListenerEnabled => fallbackListener != null && fallbackListener.enabled;
         public event Action<AudioCue> CuePlayed;
         public void BindCombatSource(ICombatPresentationSource source) => BindLocalCombat(source, null);
 
@@ -209,6 +230,8 @@ namespace SmallArena.Client
         {
             if (instance != null && instance != this) { Destroy(gameObject); return; }
             instance = this;
+            fallbackListener = gameObject.AddComponent<AudioListener>();
+            fallbackListener.enabled = false;
             var settings = ClientSettingsService.Shared;
             for (var i = 0; i < 2; i++)
             {
@@ -265,13 +288,33 @@ namespace SmallArena.Client
             UnbindLocalCombat();
             UnhookUiClicks();
             ClearRecentEvents();
+            if (fallbackListener != null) fallbackListener.enabled = false;
         }
 
         private void OnDestroy()
         {
             UnbindLocalCombat();
             UnhookUiClicks();
+            if (fallbackListener != null) fallbackListener.enabled = false;
             if (instance == this) instance = null;
+        }
+
+        public void SyncFallbackAudioListener()
+        {
+            if (fallbackListener == null) return;
+            if (!isActiveAndEnabled) { fallbackListener.enabled = false; return; }
+            var hasOtherActive = false;
+            var listeners = FindObjectsByType<AudioListener>();
+            for (var i = 0; i < listeners.Length; i++)
+            {
+                var listener = listeners[i];
+                if (listener != null && listener != fallbackListener && listener.isActiveAndEnabled)
+                {
+                    hasOtherActive = true;
+                    break;
+                }
+            }
+            fallbackListener.enabled = !hasOtherActive;
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode) => BindScene(scene);
@@ -316,8 +359,10 @@ namespace SmallArena.Client
                 inGameMenu = FindAnyObjectByType<InGameMenuController>();
                 matchResultHud = FindAnyObjectByType<MatchResultHudView>();
                 TryBindLocalCombat();
+                if (!NetworkClient.active && !NetworkServer.active) RefreshOfflineBotCombats();
             }
 
+            SyncFallbackAudioListener();
             // Defer button binding by one Update so runtime-built menus finish Awake/Start first.
             pendingUiBind = true;
         }
@@ -336,7 +381,14 @@ namespace SmallArena.Client
 
         private void OnOfflineMatchChanged()
         {
-            if (!NetworkClient.active && !NetworkServer.active) TryBindLocalCombat();
+            if (NetworkClient.active || NetworkServer.active) return;
+            if (MatchHudRegistry.OfflineState == null)
+            {
+                UnbindOfflineBotCombats();
+                return;
+            }
+            TryBindLocalCombat();
+            RefreshOfflineBotCombats();
         }
 
         private void TryBindLocalCombat()
@@ -358,9 +410,9 @@ namespace SmallArena.Client
         {
             if (ReferenceEquals(localCombat, combat) && ReferenceEquals(localHealth, health)) return;
             UnbindLocalCombat();
-            ClearRecentEvents();
             localCombat = combat;
             localHealth = health;
+            localCombatSourceId = combat == null || combat is NetworkCombat ? 0 : ++nextOfflineSourceId;
             if (localCombat != null)
             {
                 localCombat.AttackExecuted += OnLocalAttackExecuted;
@@ -380,8 +432,65 @@ namespace SmallArena.Client
             }
             localCombat = null;
             localHealth = null;
+            localCombatSourceId = 0;
             hasWeaponSnapshot = false;
+            UnbindOfflineBotCombats();
             ClearRecentEvents();
+        }
+
+        private void RefreshOfflineBotCombats()
+        {
+            if (NetworkClient.active || NetworkServer.active)
+            {
+                UnbindOfflineBotCombats();
+                return;
+            }
+            for (var i = offlineBotCombats.Count - 1; i >= 0; i--)
+            {
+                var binding = offlineBotCombats[i];
+                if (binding.Source == null || ReferenceEquals(binding.Source, localCombat)
+                    || (binding.Source is UnityEngine.Object obj && obj == null))
+                {
+                    if (binding.Source != null)
+                    {
+                        binding.Source.AttackExecuted -= binding.OnAttack;
+                        binding.Source.ImpactConfirmed -= binding.OnImpact;
+                    }
+                    offlineBotCombats.RemoveAt(i);
+                }
+            }
+            var behaviours = FindObjectsByType<MonoBehaviour>();
+            for (var i = 0; i < behaviours.Length; i++)
+            {
+                var behaviour = behaviours[i];
+                if (behaviour == null || behaviour is NetworkCombat || !(behaviour is ICombatPresentationSource source)) continue;
+                if (ReferenceEquals(source, localCombat)) continue;
+                var alreadyBound = false;
+                for (var j = 0; j < offlineBotCombats.Count; j++)
+                {
+                    if (ReferenceEquals(offlineBotCombats[j].Source, source)) { alreadyBound = true; break; }
+                }
+                if (alreadyBound) continue;
+
+                var sourceId = ++nextOfflineSourceId;
+                Action<AttackExecutedEvent> onAttack = ev => HandleAttackEvent(ev, sourceId);
+                Action<AttackExecutedEvent> onImpact = ev => HandleImpactEvent(ev, sourceId);
+                source.AttackExecuted += onAttack;
+                source.ImpactConfirmed += onImpact;
+                offlineBotCombats.Add(new OfflineBotBinding(source, onAttack, onImpact));
+            }
+        }
+
+        private void UnbindOfflineBotCombats()
+        {
+            for (var i = 0; i < offlineBotCombats.Count; i++)
+            {
+                var binding = offlineBotCombats[i];
+                if (binding.Source == null) continue;
+                binding.Source.AttackExecuted -= binding.OnAttack;
+                binding.Source.ImpactConfirmed -= binding.OnImpact;
+            }
+            offlineBotCombats.Clear();
         }
 
         private void Update()
@@ -390,6 +499,7 @@ namespace SmallArena.Client
             {
                 pendingUiBind = false;
                 HookUiClicks();
+                SyncFallbackAudioListener();
             }
 
             if (localCombat == null && string.Equals(cachedSceneName, "Arena_MVP", StringComparison.Ordinal))
@@ -595,6 +705,7 @@ namespace SmallArena.Client
             Array.Clear(recentEvents, 0, recentEvents.Length);
             recentEventCursor = 0;
             lastHitAt = 0;
+            lastHitSourceId = 0;
         }
 
         private void ObserveLocalPickup(IMatchHudState state)
@@ -618,38 +729,46 @@ namespace SmallArena.Client
             if (bgmSources[activeSlot] != null) bgmSources[activeSlot].pitch = pitch;
         }
 
-        private void OnLocalAttackExecuted(AttackExecutedEvent attack) => HandleAttackEvent(attack);
-        private void OnNetworkAttackObserved(AttackExecutedEvent attack) => HandleAttackEvent(attack);
-        private void OnLocalImpactConfirmed(AttackExecutedEvent impact) => HandleImpactEvent(impact);
-        private void OnNetworkImpactObserved(AttackExecutedEvent impact) => HandleImpactEvent(impact);
+        private void OnLocalAttackExecuted(AttackExecutedEvent attack) => HandleAttackEvent(attack, localCombatSourceId);
+        private void OnNetworkAttackObserved(AttackExecutedEvent attack) => HandleAttackEvent(attack, 0);
+        private void OnLocalImpactConfirmed(AttackExecutedEvent impact) => HandleImpactEvent(impact, localCombatSourceId);
+        private void OnNetworkImpactObserved(AttackExecutedEvent impact) => HandleImpactEvent(impact, 0);
 
-        private void HandleAttackEvent(AttackExecutedEvent attack)
+        private void HandleAttackEvent(AttackExecutedEvent attack, int sourceId)
         {
-            if (IsDuplicateEvent(attack.ShooterNetId, attack.Sequence, false)) return;
+            if (IsDuplicateEvent(sourceId, attack.ShooterNetId, attack.Sequence, false)) return;
             PlayCueInternal(ResolveAttackCue(attack));
         }
 
-        private void HandleImpactEvent(AttackExecutedEvent impact)
+        private void HandleImpactEvent(AttackExecutedEvent impact, int sourceId)
         {
             if (impact.Outcome != HitOutcome.Normal && impact.Outcome != HitOutcome.Buffed && impact.Outcome != HitOutcome.Elimination)
                 return;
-            if (IsDuplicateEvent(impact.ShooterNetId, impact.Sequence, true)) return;
+            if (IsDuplicateEvent(sourceId, impact.ShooterNetId, impact.Sequence, true)) return;
             var now = Time.unscaledTimeAsDouble;
-            if (now - lastHitAt < 0.04) return;
+            if (sourceId == lastHitSourceId && now - lastHitAt < 0.04) return;
+            lastHitSourceId = sourceId;
             lastHitAt = now;
             PlayCueInternal(AudioCue.Hit);
         }
 
-        private bool IsDuplicateEvent(uint shooterNetId, ulong sequence, bool isImpact)
+        private bool IsDuplicateEvent(int sourceId, uint shooterNetId, ulong sequence, bool isImpact)
         {
             if (sequence == 0) return false;
             for (var i = 0; i < recentEvents.Length; i++)
             {
                 var stamp = recentEvents[i];
-                if (stamp.Sequence == sequence && stamp.ShooterNetId == shooterNetId && stamp.IsImpact == isImpact)
+                if (stamp.SourceId == sourceId && stamp.Sequence == sequence
+                    && stamp.ShooterNetId == shooterNetId && stamp.IsImpact == isImpact)
                     return true;
             }
-            recentEvents[recentEventCursor] = new EventStamp { ShooterNetId = shooterNetId, Sequence = sequence, IsImpact = isImpact };
+            recentEvents[recentEventCursor] = new EventStamp
+            {
+                SourceId = sourceId,
+                ShooterNetId = shooterNetId,
+                Sequence = sequence,
+                IsImpact = isImpact
+            };
             recentEventCursor = (recentEventCursor + 1) % recentEvents.Length;
             return false;
         }
