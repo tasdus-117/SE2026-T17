@@ -268,12 +268,63 @@ namespace SmallArena.Tests.PlayMode
                             Assert.That(OccludesFace(camera.transform.position, faces[i], meshes[j], triangles[j]), Is.False, $"{species[j]} blocks the face of {species[i]}");
                         }
                     }
-                    // The cached contact heights must still keep the soles on the mesh as the idle yaw changes.
+                    // The cached contact heights must still keep the soles on the mesh across idle yaw extrema and intermediate samples.
                     yield return null;
                     for (var i = 0; i < bodies.Length; i++)
                     {
                         bodies[i].BakeMesh(bake, false);
                         Assert.That(MeasureGroundClearance(bodies[i], bake, terrain), Is.InRange(-0.005f, 0.012f), species[i]);
+                    }
+                    if (Mathf.Abs(aspect - 16f / 9f) < 0.001f)
+                    {
+                        var actorsField = typeof(MainMenuBackgroundStage).GetField("idleActors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var list = (System.Collections.IList)actorsField.GetValue(stage);
+                        var actorType = list[0].GetType();
+                        var baseRotField = actorType.GetField("BaseRotation");
+                        var groundYField = actorType.GetField("GroundY");
+                        var leftYField = actorType.GetField("LeftGroundY");
+                        var rightYField = actorType.GetField("RightGroundY");
+                        var swayField = actorType.GetField("SwayDegrees");
+                        var targetField = actorType.GetField("Target");
+                        foreach (var wave in new[] { -1f, -0.5f, 0f, 0.5f, 1f })
+                        {
+                            for (var i = 0; i < bodies.Length; i++)
+                            {
+                                var a = list[i];
+                                var target = (Transform)targetField.GetValue(a);
+                                var gY = (float)groundYField.GetValue(a);
+                                var lY = (float)leftYField.GetValue(a);
+                                var rY = (float)rightYField.GetValue(a);
+                                var sway = (float)swayField.GetValue(a);
+                                var baseRot = (Quaternion)baseRotField.GetValue(a);
+                                var pos = target.position;
+                                pos.y = Mathf.Lerp(gY, wave < 0f ? lY : rY, Mathf.Abs(wave));
+                                target.SetPositionAndRotation(pos, baseRot * Quaternion.Euler(0f, wave * sway, 0f));
+                                bodies[i].BakeMesh(bake, false);
+                                Assert.That(MeasureGroundClearance(bodies[i], bake, terrain), Is.InRange(-0.005f, 0.012f), $"{species[i]} wave={wave}");
+                            }
+                        }
+                        // FIX-02 (R01-F01): failed placement preserves last valid pose/caches and guards projection against unplaced actors.
+                        var triField = typeof(MainMenuBackgroundStage).GetField("terrainTriangles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var layoutMethod = typeof(MainMenuBackgroundStage).GetMethod("LayoutActors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var projMethod = typeof(MainMenuBackgroundStage).GetMethod("TryProjectedBounds", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                        var savedTris = (int[])triField.GetValue(stage);
+                        var beforePositions = bodies.Select(b => b.transform.parent.parent.position).ToArray();
+                        try
+                        {
+                            triField.SetValue(stage, System.Array.Empty<int>());
+                            layoutMethod.Invoke(stage, null);
+                            for (var i = 0; i < bodies.Length; i++)
+                            {
+                                var afterPos = bodies[i].transform.parent.parent.position;
+                                Assert.That(afterPos, Is.EqualTo(beforePositions[i]), $"{species[i]} must preserve last valid placement on failed surface query.");
+                                Assert.That(float.IsNaN(afterPos.y), Is.False, species[i]);
+                            }
+                            var unplaced = System.Activator.CreateInstance(actorType);
+                            var args = new object[] { unplaced, default(Rect) };
+                            Assert.That((bool)projMethod.Invoke(stage, args), Is.False, "TryProjectedBounds must reject unplaced/degenerate actor state.");
+                        }
+                        finally { triField.SetValue(stage, savedTris); }
                     }
                 }
             }

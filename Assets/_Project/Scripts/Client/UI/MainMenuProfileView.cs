@@ -146,12 +146,23 @@ namespace SmallArena.Client.UI
             feedback.text = message;
             feedback.style.display = DisplayStyle.Flex;
         }
+        private void ClearEditValidation()
+        {
+            if (feedback != null) ClearFeedback();
+            nameField?.RemoveFromClassList("invalid");
+        }
+        private void AbandonEdit()
+        {
+            editing = false;
+            request?.Cancel();
+            ClearEditValidation();
+        }
         private void BeginEdit()
         {
             if (!CanApply || saving || !runtime.OnlineAuthorized || runtime.Auth == null || runtime.Auth.IsEndingSession) return;
             editGeneration = runtime.Store.Generation;
             editing = true;
-            ClearFeedback();
+            ClearEditValidation();
             Refresh();
             nameField.schedule.Execute(() => { if (CanApply && editing && !saving) nameField.Focus(); });
         }
@@ -159,8 +170,7 @@ namespace SmallArena.Client.UI
         {
             if (saving) return;
             editing = false;
-            ClearFeedback();
-            nameField.RemoveFromClassList("invalid");
+            ClearEditValidation();
             Refresh();
             if (restoreFocus) RestoreEditFocus();
         }
@@ -173,11 +183,7 @@ namespace SmallArena.Client.UI
             var session = runtime.Store.Current;
             var allowed = session != null && runtime.Auth != null && !runtime.Auth.IsEndingSession && runtime.OnlineAuthorized;
             if (editing && (!allowed || editGeneration != runtime.Store.Generation))
-            {
-                editing = false;
-                request?.Cancel();
-                ClearFeedback();
-            }
+                AbandonEdit();
             displayName.text = session?.DisplayName ?? "SIGN IN";
             displayName.tooltip = displayName.text;
             if (!editing) nameField.SetValueWithoutNotify(session?.DisplayName ?? "Player");
@@ -197,7 +203,7 @@ namespace SmallArena.Client.UI
             var visible = accountAnchor != null && accountAnchor.gameObject.activeInHierarchy && !NetworkClient.active && !NetworkServer.active
                 && (menuGroup == null || menuGroup.interactable);
             plate.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            if (!visible) { request?.Cancel(); if (editing && !saving) EndEdit(false); return; }
+            if (!visible) { if (editing || saving) { AbandonEdit(); Refresh(); } else request?.Cancel(); return; }
             var root = document.rootVisualElement;
             if (root.panel == null) return;
             var rootW = root.layout.width;
@@ -248,9 +254,7 @@ namespace SmallArena.Client.UI
         private void OnDisable()
         {
             if (!ReferenceEquals(runtime, null)) runtime.Store.Changed -= QueueRefresh;
-            request?.Cancel();
-            editing = false;
-            if (feedback != null) ClearFeedback();
+            AbandonEdit();
             if (caption != null) caption.SetActive(captionWasActive);
             if (accountSurface != null) accountSurface.enabled = true;
             if (document != null) document.enabled = false;

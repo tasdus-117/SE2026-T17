@@ -941,6 +941,36 @@ namespace SmallArena.Tests.PlayMode
                 using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
                 field.value = "Unsaved draft";
                 Assert.That(feedback.text, Is.Empty);
+                // FIX-03 (R01-F02): invalid class must clear on Hub hide, disable/enable, and session-generation change.
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.True);
+                Object.FindAnyObjectByType<MainMenuController>().OnMultiplayerClicked();
+                yield return null;
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Navigating to Hub must clear invalid USS state.");
+                Assert.That(feedback.text, Is.Empty);
+                Object.FindAnyObjectByType<LobbyRoomView>().BackButton.onClick.Invoke();
+                yield return null;
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Reopening editor must start without stale invalid class.");
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.True);
+                view.enabled = false; yield return null;
+                view.enabled = true; yield return null;
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Disable/enable must clear stale invalid USS state.");
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = pencil; pencil.SendEvent(submit); }
+                field.value = "x";
+                using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = confirm; confirm.SendEvent(submit); }
+                Assert.That(field.ClassListContains("invalid"), Is.True);
+                var now = DateTimeOffset.UtcNow;
+                runtime.Store.SetAuthenticatedSession(new AuthenticatedUserSession(new string('b', 43), "other", "OtherPlayer",
+                    new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+                yield return null;
+                Assert.That(field.ClassListContains("invalid"), Is.False, "Session generation change must clear stale invalid state.");
+                Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(label.text, Is.EqualTo("OtherPlayer"));
                 runtime.Store.Clear(); yield return null;
                 Assert.That(field.value, Is.EqualTo("Player")); Assert.That(field.isReadOnly, Is.True);
                 Assert.That(editRow.style.display.value, Is.EqualTo(DisplayStyle.None));

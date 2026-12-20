@@ -37,6 +37,7 @@ namespace SmallArena.Client.Presentation
             public Vector3[] SoleVertices;
             public float Height;
             public float GroundY, LeftGroundY, RightGroundY;
+            public bool Placed;
             public float Phase;
             public float SwayDegrees;
             public float ViewportX;
@@ -257,8 +258,10 @@ namespace SmallArena.Client.Presentation
             return height;
         }
 
-        private void PlaceActor(ref IdleActor actor, Vector3 point)
+        private bool PlaceActor(ref IdleActor actor, Vector3 point)
         {
+            if (StageCamera == null || actor.Target == null || terrainTriangles == null || terrainTriangles.Length < 3)
+                return false;
             // Only supported viewport ratios place actors on the island. Move inward if an extreme aspect reaches its edge.
             for (var attempt = 0; attempt < 9; attempt++)
             {
@@ -267,22 +270,42 @@ namespace SmallArena.Client.Presentation
                 {
                     var facing = StageCamera.transform.position - point;
                     facing.y = 0f;
-                    actor.BaseRotation = Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.LookRotation(facing);
-                    var height = SupportHeight(actor, point, actor.BaseRotation);
-                    var left = SupportHeight(actor, point, actor.BaseRotation * Quaternion.Euler(0f, -actor.SwayDegrees, 0f));
-                    var right = SupportHeight(actor, point, actor.BaseRotation * Quaternion.Euler(0f, actor.SwayDegrees, 0f));
-                    if (!float.IsNaN(height) && !float.IsNaN(left) && !float.IsNaN(right))
+                    var lookDir = facing.sqrMagnitude > 0.0001f ? facing : Vector3.back;
+                    var candidateRot = Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.LookRotation(lookDir);
+                    var height = SupportHeight(actor, point, candidateRot);
+                    var left = SupportHeight(actor, point, candidateRot * Quaternion.Euler(0f, -actor.SwayDegrees, 0f));
+                    var right = SupportHeight(actor, point, candidateRot * Quaternion.Euler(0f, actor.SwayDegrees, 0f));
+                    if (!float.IsNaN(height) && !float.IsInfinity(height)
+                        && !float.IsNaN(left) && !float.IsInfinity(left)
+                        && !float.IsNaN(right) && !float.IsInfinity(right))
                     {
+                        actor.BaseRotation = candidateRot;
                         actor.GroundY = height;
                         actor.LeftGroundY = left;
                         actor.RightGroundY = right;
+                        actor.Placed = true;
                         point.y = height;
-                        actor.Target.SetPositionAndRotation(point, actor.BaseRotation);
-                        return;
+                        actor.Target.SetPositionAndRotation(point, candidateRot);
+                        return true;
                     }
                 }
                 point = Vector3.Lerp(point, transform.position, 0.2f);
             }
+            return false;
+        }
+
+        private void RestoreOrFallback(ref IdleActor actor, IdleActor previous, Vector3 prevPos, Quaternion prevRot)
+        {
+            if (previous.Placed && actor.Target != null)
+            {
+                actor = previous;
+                actor.Target.SetPositionAndRotation(prevPos, prevRot);
+                return;
+            }
+            actor.Placed = false;
+            actor.BaseRotation = Quaternion.Euler(0f, 180f, 0f);
+            actor.GroundY = actor.LeftGroundY = actor.RightGroundY = transform.position.y;
+            if (actor.Target != null) actor.Target.SetPositionAndRotation(transform.position, actor.BaseRotation);
         }
 
         private void LayoutActors()
@@ -294,23 +317,33 @@ namespace SmallArena.Client.Presentation
             for (var i = 0; i < idleActors.Count; i++)
             {
                 var actor = idleActors[i];
+                var previous = actor;
+                var prevPos = actor.Target != null ? actor.Target.position : transform.position;
+                var prevRot = actor.Target != null ? actor.Target.rotation : Quaternion.Euler(0f, 180f, 0f);
                 var targetHeight = actor.ProjectedHeight / aspectFactor;
                 var distance = actor.Height / (verticalSpan * targetHeight);
                 for (var pass = 0; pass < 4; pass++)
                 {
                     var point = new Vector3(0f, 0f, StageCamera.transform.position.z + distance);
                     point.x = StageCamera.transform.position.x + (actor.ViewportX - 0.5f) * verticalSpan * distance * lastAspect;
-                    PlaceActor(ref actor, point);
-                    var screen = ProjectedBounds(actor);
+                    if (!PlaceActor(ref actor, point) || !TryProjectedBounds(actor, out var screen) || screen.height <= 0.0001f)
+                    {
+                        RestoreOrFallback(ref actor, previous, prevPos, prevRot);
+                        break;
+                    }
                     if (pass < 3) distance *= screen.height / targetHeight;
                     else
                     {
                         var shift = Mathf.Max(0f, 0.40f - screen.xMin) - Mathf.Max(0f, screen.xMax - 0.97f);
                         if (!Mathf.Approximately(shift, 0f))
                         {
-                            point = actor.Target.position;
+                            var validBeforeShift = actor;
+                            var posBeforeShift = actor.Target.position;
+                            var rotBeforeShift = actor.Target.rotation;
+                            point = posBeforeShift;
                             point.x += shift * verticalSpan * distance * lastAspect;
-                            PlaceActor(ref actor, point);
+                            if (!PlaceActor(ref actor, point))
+                                RestoreOrFallback(ref actor, validBeforeShift, posBeforeShift, rotBeforeShift);
                         }
                     }
                 }
@@ -318,19 +351,35 @@ namespace SmallArena.Client.Presentation
             }
         }
 
-        private Rect ProjectedBounds(IdleActor actor)
+        private bool TryProjectedBounds(IdleActor actor, out Rect bounds)
         {
+            bounds = default;
+            if (StageCamera == null || actor.Target == null || !actor.Placed
+                || actor.PoseVertices == null || actor.PoseVertices.Length == 0)
+                return false;
             var min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
             var max = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
             var matrix = StageCamera.projectionMatrix * StageCamera.worldToCameraMatrix * actor.Target.localToWorldMatrix;
+            var validCount = 0;
             foreach (var vertex in actor.PoseVertices)
             {
                 var clip = matrix * new Vector4(vertex.x, vertex.y, vertex.z, 1f);
-                var point = new Vector2(0.5f + 0.5f * clip.x / clip.w, 0.5f + 0.5f * clip.y / clip.w);
+                if (clip.w <= 0.0001f) continue;
+                var vx = 0.5f + 0.5f * clip.x / clip.w;
+                var vy = 0.5f + 0.5f * clip.y / clip.w;
+                if (float.IsNaN(vx) || float.IsInfinity(vx) || float.IsNaN(vy) || float.IsInfinity(vy)) continue;
+                var point = new Vector2(vx, vy);
                 min = Vector2.Min(min, point);
                 max = Vector2.Max(max, point);
+                validCount++;
             }
-            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+            if (validCount == 0) return false;
+            var width = max.x - min.x;
+            var height = max.y - min.y;
+            if (width <= 0f || height <= 0f || float.IsNaN(width) || float.IsInfinity(width) || float.IsNaN(height) || float.IsInfinity(height))
+                return false;
+            bounds = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+            return true;
         }
 
         private void ConfigureCinematicCamera(Scene scene)
@@ -382,7 +431,7 @@ namespace SmallArena.Client.Presentation
             for (var i = 0; i < idleActors.Count; i++)
             {
                 var a = idleActors[i];
-                if (a.Target == null) continue;
+                if (a.Target == null || !a.Placed) continue;
                 var wave = Mathf.Sin(t * 2.1f + a.Phase);
                 var point = a.Target.position;
                 // Interpolate cached sole contact heights; idle never queries or bakes a mesh.
