@@ -74,6 +74,68 @@ namespace SmallArena.Tests.PlayMode
             transport.DisconnectVirtual(id);
             yield return Until(() => !server.Room.Members.Any(m => m.ConnectionId == id));
         }
+        private IEnumerator VoluntaryLeaveWithoutDisconnect(int id)
+        {
+            transport.SendFromVirtual(id, new VoluntaryLeaveMessage());
+            yield return Until(() => reconnect.Tracker.Find(credentials[id].PlayerSessionId)?.State == SessionConnectionState.Expired);
+            yield return Until(() => !server.Room.Members.Any(m => m.ConnectionId == id));
+        }
+
+        [UnityTest]
+        public IEnumerator DedicatedLastPlayerVictory_FourPlayersContinueUntilOneRemains()
+        {
+            yield return Boot(); Connect(20); Connect(10); Connect(30); Connect(40);
+            yield return Until(() => server.Room.Count == 4 && credentials.ContainsKey(40));
+            yield return Play(20, 10, 30, 40);
+            var session = lifecycle.Session;
+            yield return VoluntaryLeaveWithoutDisconnect(20);
+            Assert.That(session.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
+            yield return VoluntaryLeaveWithoutDisconnect(30);
+            Assert.That(session.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
+            var survivor = NetworkServer.connections[10].identity.GetComponent<NetworkHealth>();
+            yield return VoluntaryLeaveWithoutDisconnect(40);
+            yield return Until(() => session.Phase == MatchLifecyclePhase.Ended);
+            Assert.That(session.WinnerParticipantId, Is.EqualTo(survivor.ParticipantId));
+            Assert.That(survivor.Result, Is.EqualTo(PlayerMatchResult.Victory));
+            Assert.That(reconnect.Tracker.ReservedCount, Is.EqualTo(1));
+            transport.SendFromVirtual(10, new LobbyReturnRequest());
+            yield return Until(() => lifecycle.Session == null && server.Room.Phase == LobbyPhase.Waiting && !NetworkServer.isLoadingScene);
+            yield return Leave(10);
+            yield return Until(() => server.Room.Count == 0 && server.CanResetDedicatedRoom);
+            Assert.That(NetworkServer.active, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator DedicatedLastPlayerVictory_SameTickDualDepartureAbortsWithoutWinner()
+        {
+            yield return Boot(); Connect(20); Connect(10);
+            yield return Until(() => server.Room.Count == 2 && credentials.ContainsKey(10));
+            yield return Play(20, 10);
+            var session = lifecycle.Session;
+            transport.SendFromVirtual(20, new VoluntaryLeaveMessage());
+            transport.SendFromVirtual(10, new VoluntaryLeaveMessage());
+            yield return Until(() => session.Phase == MatchLifecyclePhase.Ended);
+            Assert.That(session.Match.State, Is.EqualTo(OnlineMatchState.Aborted));
+            Assert.That(session.WinnerParticipantId, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator DedicatedLastPlayerVictory_GraceExpiryPublishesRemainingWinner()
+        {
+            yield return Boot(grace: 2); Connect(20); Connect(10);
+            yield return Until(() => server.Room.Count == 2 && credentials.ContainsKey(20));
+            yield return Play(20, 10);
+            var session = lifecycle.Session;
+            var survivor = NetworkServer.connections[10].identity.GetComponent<NetworkHealth>();
+            transport.DisconnectVirtual(20);
+            yield return Until(() => server.Room.Members.Any(m => m.IsDisconnectedGrace));
+            Assert.That(session.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
+            yield return Until(() => session.Phase == MatchLifecyclePhase.Ended);
+            Assert.That(session.WinnerParticipantId, Is.EqualTo(survivor.ParticipantId));
+            Assert.That(survivor.Result, Is.EqualTo(PlayerMatchResult.Victory));
+            Assert.That(NetworkServer.active, Is.True);
+            Assert.That(lifecycle.ReplicatedState.WinnerParticipantId, Is.EqualTo(survivor.ParticipantId));
+        }
 
         [UnityTest]
         public IEnumerator OwnerClaim_IsPrivateSingleUse_AndWrongProofCannotTakeSlot()

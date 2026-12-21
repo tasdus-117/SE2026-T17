@@ -38,7 +38,7 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTearDown] public IEnumerator DetachObserver()
         { if (transport != null) transport.MessageToVirtual -= Observe; yield break; }
-        private IEnumerator Live(double grace = 15, double duration = 60, int members = 2, int stages = 1)
+        private IEnumerator Live(double grace = 15, double duration = 60, int members = 2, int stages = 1, double postMatch = .2)
         {
             credentials.Clear(); baselines.Clear(); rejected.Clear();
             transport.MessageToVirtual += Observe;
@@ -46,7 +46,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(reconnect, Is.Not.Null);
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
                 countdownDurationSeconds: .1, matchDurationSeconds: duration, respawnDelaySeconds: .2, spawnProtectionSeconds: .01,
-                reconnectGraceSeconds: grace, postMatchDurationSeconds: .2, enableRangedWeapons: false, stageCount: stages),
+                reconnectGraceSeconds: grace, postMatchDurationSeconds: postMatch, enableRangedWeapons: false, stageCount: stages),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             for (var id = 2; id <= members; id++) Connect(id);
             yield return Until(() => server.Room.Count == members && credentials.ContainsKey(members));
@@ -293,10 +293,15 @@ namespace SmallArena.Tests.PlayMode
         }
         [UnityTest] public IEnumerator VoluntaryLeaveBypassesRetention()
         {
-            yield return Live(); var actor = NetworkServer.connections[2].identity; var netId = actor.netId;
-            transport.SendFromVirtual(2, new VoluntaryLeaveMessage()); yield return null; yield return null;
-            transport.DisconnectVirtual(2); yield return Until(() => !NetworkServer.spawned.ContainsKey(netId));
+            yield return Live(postMatch: 30); var actor = NetworkServer.connections[2].identity; var netId = actor.netId;
+            var local = NetworkClient.localPlayer.GetComponent<NetworkHealth>();
+            transport.SendFromVirtual(2, new VoluntaryLeaveMessage());
+            yield return Until(() => !NetworkServer.spawned.ContainsKey(netId) && local.Result == PlayerMatchResult.Victory);
             Assert.That(server.Room.Count, Is.EqualTo(1)); Assert.That(reconnect.Tracker.ReservedCount, Is.EqualTo(1));
+            Assert.That(lifecycle.Session.WinnerParticipantId, Is.EqualTo(local.ParticipantId));
+            var result = UnityEngine.Object.FindAnyObjectByType<MatchResultHudView>();
+            yield return Until(() => result != null && result.IsVisible);
+            Assert.That(result.HeaderText, Is.EqualTo("VICTORY"));
         }
         [UnityTest] public IEnumerator GraceSpansNormalRoundEndAndReconnectReceivesCurrentLobbyEpoch()
         {

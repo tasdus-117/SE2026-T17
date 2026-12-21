@@ -243,12 +243,16 @@ namespace SmallArena.Domain
         private readonly Dictionary<string, MatchParticipantRuntime> participants = new Dictionary<string, MatchParticipantRuntime>(StringComparer.Ordinal);
         private readonly Dictionary<int, MatchParticipantRuntime> connections = new Dictionary<int, MatchParticipantRuntime>();
         private bool sealedRoster;
+        private readonly bool lastPlayerVictory;
+        private bool permanentDeparture;
+        private bool departureEvaluationPending;
         private double lastTime;
         private double spawnDeadline;
-        public MatchSessionRuntime(string sessionId, GameplayConfiguration configuration)
+        public MatchSessionRuntime(string sessionId, GameplayConfiguration configuration, bool lastPlayerVictory = false)
         {
             if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("Session required.", nameof(sessionId));
             SessionId = sessionId; Match = new OnlineMatch(configuration);
+            this.lastPlayerVictory = lastPlayerVictory;
         }
         public string SessionId { get; }
         public OnlineMatch Match { get; }
@@ -320,7 +324,7 @@ namespace SmallArena.Domain
             connections.Remove(connectionId); p.IsConnected = false; p.IsSpawned = false; p.LifeState = ParticipantLifeState.Disconnected;
             p.ConnectionState = SessionConnectionState.Expired; p.SlapCombo.Reset();
             if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
-            EvaluateElimination(now); return true;
+            MarkDeparturePending(); EvaluateElimination(now); return true;
         }
         public bool AssignPlayerSession(int connectionId, string playerSessionId, uint generation)
         {
@@ -342,10 +346,12 @@ namespace SmallArena.Domain
         {
             Observe(now); var p = ByParticipant(participantId);
             if (p == null || p.ConnectionState == SessionConnectionState.Expired) return false;
-            connections.Remove(p.ConnectionId); p.IsConnected = p.IsSpawned = false;
+            if (connections.TryGetValue(p.ConnectionId, out var bound) && ReferenceEquals(bound, p))
+                connections.Remove(p.ConnectionId);
+            p.IsConnected = p.IsSpawned = false;
             p.ConnectionState = SessionConnectionState.Expired; p.LifeState = ParticipantLifeState.Disconnected; p.SlapCombo.Reset();
             if (p.Character.TrySetConnection(CharacterConnectionState.Disconnected, out var next)) p.Character = next;
-            EvaluateElimination(now); return true;
+            MarkDeparturePending(); EvaluateElimination(now); return true;
         }
         public bool RebindConnection(string participantId, int connectionId, uint generation, double now)
         {
@@ -362,6 +368,8 @@ namespace SmallArena.Domain
             if (p == null || p.ConnectionState != SessionConnectionState.AwaitingBaselineAck || p.BindingGeneration != generation) return false;
             p.ConnectionState = SessionConnectionState.Connected; p.IsConnected = true; p.SlapCombo.Reset();
             if (p.Character.TrySetConnection(CharacterConnectionState.Connected, out var next)) p.Character = next;
+            if (permanentDeparture && lastPlayerVictory && (Phase == MatchLifecyclePhase.InProgress || Phase == MatchLifecyclePhase.Countdown))
+                departureEvaluationPending = true;
             return true;
         }
         public bool CanReceiveDamage(MatchParticipantRuntime p, double now) => p != null && ByParticipant(p.ParticipantId) == p
@@ -383,15 +391,34 @@ namespace SmallArena.Domain
                 PhaseDeadline = Configuration.CountdownDurationSeconds == 0 ? now : OnlineMatch.AddDuration(now, Configuration.CountdownDurationSeconds);
                 StageTransitioned?.Invoke(StageIndex);
             }
-            if (Phase == MatchLifecyclePhase.Countdown && Participants.Count(p => p.ConnectionState != SessionConnectionState.Expired && p.IsSpawned && (p.IsConnected || now < p.GraceDeadline)) < 2)
-            { End(now); return; }
-            if (Phase == MatchLifecyclePhase.Countdown && now >= PhaseDeadline)
+            if (Phase == MatchLifecyclePhase.Countdown)
             {
-                // Start from the observed transition, never grant gameplay time before all spawns/prep.
-                Match.TryBeginStage(now, CurrentStageDurationSeconds); Phase = MatchLifecyclePhase.InProgress;
+                if (departureEvaluationPending)
+                {
+                    EvaluateDeparture(now);
+                    if (Phase == MatchLifecyclePhase.Ended) return;
+                }
+                var activeOrRetained = Participants.Count(p => p.ConnectionState != SessionConnectionState.Expired && p.IsSpawned && (p.IsConnected || now < p.GraceDeadline));
+                var connectedSpawned = Participants.Count(p => p.ConnectionState == SessionConnectionState.Connected && p.IsConnected && p.IsSpawned);
+                if (activeOrRetained == 0 || (!lastPlayerVictory && activeOrRetained < 2) || (lastPlayerVictory && !permanentDeparture && activeOrRetained < 2))
+                { End(now); return; }
+                if (now >= PhaseDeadline && connectedSpawned > 0)
+                {
+                    // Start from the observed transition, never grant gameplay time before all spawns/prep.
+                    Match.TryBeginStage(now, CurrentStageDurationSeconds); Phase = MatchLifecyclePhase.InProgress;
+                }
             }
-            if (Phase == MatchLifecyclePhase.InProgress && !Match.IsGameplayActive(now))
-                AdvanceOrEndStage(now);
+            if (Phase == MatchLifecyclePhase.InProgress)
+            {
+                if (Match.State != OnlineMatchState.Playing) { End(now); return; }
+                if (departureEvaluationPending)
+                {
+                    EvaluateDeparture(now);
+                    if (Phase == MatchLifecyclePhase.Ended) return;
+                }
+                if (!Match.IsGameplayActive(now))
+                    AdvanceOrEndStage(now);
+            }
             EvaluateElimination(now);
         }
         public bool CanAct(MatchParticipantRuntime p, double now) => p != null && p.SessionId == SessionId
@@ -523,7 +550,8 @@ namespace SmallArena.Domain
         }
         public IReadOnlyList<MatchParticipantRuntime> ComputeFinalStandings()
         {
-            var rows = participants.Values.OrderByDescending(p => p.Score).ThenByDescending(p => p.Kills)
+            var rows = participants.Values.OrderByDescending(p => p.ParticipantId == WinnerParticipantId)
+                .ThenByDescending(p => p.Score).ThenByDescending(p => p.Kills)
                 .ThenByDescending(p => p.DamageDealt).ThenBy(p => p.SlotIndex).ToArray();
             for (var n = 0; n < rows.Length; n++) rows[n].Rank = n + 1;
             return rows;
@@ -578,12 +606,34 @@ namespace SmallArena.Domain
             if (Phase == MatchLifecyclePhase.InProgress && Configuration.MaximumLives > 0 && participants.Count >= 2
                 && participants.Values.Count(p => p.ConnectionState != SessionConnectionState.Expired && p.LifeState != ParticipantLifeState.Eliminated) <= 1) End(now);
         }
-        private void End(double now)
+        private void MarkDeparturePending()
+        {
+            if (!lastPlayerVictory || (Phase != MatchLifecyclePhase.InProgress && Phase != MatchLifecyclePhase.Countdown)) return;
+            permanentDeparture = true;
+            departureEvaluationPending = true;
+        }
+        private void EvaluateDeparture(double now)
+        {
+            departureEvaluationPending = false;
+            if (!lastPlayerVictory || (Phase != MatchLifecyclePhase.InProgress && Phase != MatchLifecyclePhase.Countdown)) return;
+            if (Match.IsTerminal) { End(now); return; }
+            // The server room roster contains authenticated humans only. Life state is independent of admission.
+            var remaining = participants.Values.Where(p => p.ConnectionState != SessionConnectionState.Expired).ToArray();
+            if (remaining.Length == 0) { Match.TryAbort(); End(now); }
+            else if (remaining.Length == 1 && remaining[0].IsConnected && remaining[0].ConnectionState == SessionConnectionState.Connected)
+                EndWithOutcome(now, remaining[0].ParticipantId);
+        }
+        // Keep the single-parameter End(double) signature intact for reflection callers and tests.
+        private void End(double now) => EndWithOutcome(now, null);
+        private void EndWithOutcome(double now, string departureWinner)
         {
             if (Phase == MatchLifecyclePhase.Ended) return;
+            departureEvaluationPending = false;
             foreach (var p in participants.Values) p.SlapCombo.Reset();
-            if (Match.State == OnlineMatchState.Playing) Match.TryFinishEarly(now); else Match.TryAbort();
+            if (departureWinner != null) Match.TryFinishForDeparture();
+            else if (Match.State == OnlineMatchState.Playing) Match.TryFinishEarly(now); else Match.TryAbort();
             Phase = MatchLifecyclePhase.Ended;
+            if (departureWinner != null) WinnerParticipantId = departureWinner;
             var standings = ComputeFinalStandings();
             if (Match.State == OnlineMatchState.Finished && standings.Count > 0)
             {

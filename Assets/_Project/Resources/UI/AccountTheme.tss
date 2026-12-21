@@ -213,6 +213,23 @@
     background-color: #E6D8BE; color: #8A99AC; border-color: #D5C5A7; border-bottom-width: 4px; border-bottom-color: #C7B596; opacity: 0.85;
 }
 .auth-redesign .account-panel .unity-scroller--vertical { background-color: rgba(210, 184, 146, 0.25); }
+.auth-redesign .auth-music-utility { position: absolute; top: 28px; right: 32px; width: 260px; align-items: flex-end; }
+.auth-redesign .auth-music-button {
+    width: 56px; height: 56px; margin: 0; padding: 7px;
+    border-width: 2px; border-radius: var(--sa-party-radius-button); border-color: var(--sa-party-neutral-border);
+    background-color: var(--sa-party-cream-panel); color: var(--sa-party-ocean);
+}
+.auth-redesign .auth-music-button:hover, .auth-redesign .auth-music-button:focus { background-color: var(--sa-party-highlight); border-color: var(--sa-party-amber); }
+.auth-redesign .auth-music-button:active { background-color: var(--sa-party-neutral); }
+.auth-redesign .auth-music-popover {
+    width: 260px; margin-top: 8px; padding: 14px 16px; border-width: 2px;
+    border-radius: var(--sa-party-radius-button); border-color: var(--sa-party-neutral-border);
+    background-color: var(--sa-party-cream); color: var(--sa-party-ocean); font-size: 17px;
+}
+.auth-redesign .auth-music-popover SliderInt { min-height: 32px; margin-top: 8px; }
+.auth-redesign .auth-music-popover .unity-base-slider__tracker { height: 8px; margin-top: -4px; border-radius: 4px; background-color: var(--sa-party-neutral); border-width: 1px; border-color: var(--sa-party-neutral-border); }
+.auth-redesign .auth-music-popover .unity-base-slider__dragger { width: 18px; height: 18px; margin-top: -9px; border-radius: 9px; background-color: var(--sa-party-amber); border-width: 2px; border-color: var(--sa-party-ocean); }
+.auth-redesign .auth-music-popover SliderInt:focus .unity-base-slider__dragger { background-color: var(--sa-party-amber-hover); }
 .auth-redesign .account-panel .unity-scroller--vertical #unity-tracker { background-color: rgba(210, 184, 146, 0.25); }
 .auth-redesign .account-panel .unity-scroller--vertical #unity-dragger { background-color: rgba(37, 61, 96, 0.35); }
 .auth-redesign .account-panel .unity-scroller--vertical #unity-dragger:hover { background-color: rgba(37, 61, 96, 0.6); }

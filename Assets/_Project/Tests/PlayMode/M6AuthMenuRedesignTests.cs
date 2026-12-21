@@ -36,6 +36,147 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AuthMusicControl_ChangesOnlyBgmAndResetsOnSceneEntry()
+        {
+            using (var backend = new ClientAuthOnlineHubTests.LoopbackAuthBackend())
+            {
+                var previousUrl = System.Environment.GetEnvironmentVariable("SMALLARENA_DIRECTORY_URL");
+                System.Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", backend.Url);
+                try
+                {
+                    yield return SceneManager.LoadSceneAsync("AuthMenu");
+                    yield return null;
+                    if (!ClientAccountRuntime.CanCreateAccountView)
+                    {
+                        Assert.That(Object.FindAnyObjectByType<ClientAccountView>(), Is.Null);
+                        yield break;
+                    }
+                    var view = Object.FindAnyObjectByType<ClientAccountView>();
+                    var root = view.GetComponent<UIDocument>().rootVisualElement;
+                    var button = root.Q<ToolkitButton>("AuthMusicButton");
+                    var slider = root.Q<SliderInt>("AuthMusicVolume");
+                    var popover = root.Q("AuthMusicPopover");
+                    var settings = ClientSettingsService.Shared;
+                    var music = settings.MusicVolume;
+                    var master = settings.MasterVolume; var sfx = settings.SfxVolume; var ui = settings.UiVolume;
+                    var changes = 0; System.Action changed = () => changes++;
+                    var prefsMusic = PlayerPrefs.GetFloat("SmallArena.UI.Music", -1);
+                    var cacheRoot = System.Environment.GetEnvironmentVariable("SMALLARENA_SETTINGS_DIR");
+                    var devicePath = System.IO.Path.Combine(string.IsNullOrWhiteSpace(cacheRoot)
+                        ? System.IO.Path.Combine(Application.temporaryCachePath, "Settings") : cacheRoot, "device.json");
+                    var deviceBefore = System.IO.File.Exists(devicePath) ? System.IO.File.ReadAllText(devicePath) : null;
+                    settings.Changed += changed;
+                    try
+                    {
+                        var audio = ClientAudioController.Instance;
+                        Assert.That(audio, Is.Not.Null);
+                        var channels = audio.GetComponentsInChildren<ClientAudioChannel>();
+                        var bgm = channels.Where(c => c.Channel == AudioChannelKind.Music).Select(c => c.GetComponent<AudioSource>()).ToArray();
+                        Assert.That(bgm.Length, Is.EqualTo(2));
+                        yield return WaitForMusic(() => Mathf.Abs(bgm.Max(source => source.volume) - .5f) < .01f);
+                        var playing = bgm.Single(source => source.isPlaying);
+                        var clip = playing.clip;
+                        Assert.That(slider.value, Is.EqualTo(50));
+                        Assert.That(popover.style.display.value, Is.EqualTo(DisplayStyle.None));
+                        foreach (var size in new[] { new Vector2Int(1920,1080), new Vector2Int(1280,720), new Vector2Int(1440,1080) })
+                        {
+                            using (var scope = new GameViewResolutionScope(size.x, size.y))
+                            {
+                                yield return GameViewResolutionScope.Ready(size.x, size.y);
+                                // Leaving a text field can show its validation error; measure after focus settles.
+                                button.Focus();
+                                var prior = root.Q("AccountCard").worldBound;
+                                var stableFrames = 0;
+                                yield return WaitForMusic(() =>
+                                {
+                                    var current = root.Q("AccountCard").worldBound;
+                                    stableFrames = current == prior ? stableFrames + 1 : 0;
+                                    prior = current;
+                                    return stableFrames >= 3;
+                                });
+                                var card = root.Q("AccountCard").worldBound;
+                                ClickMusic(button); yield return null;
+                                Assert.That(root.Q("AccountCard").worldBound, Is.EqualTo(card));
+                                Assert.That(popover.worldBound.xMax, Is.LessThanOrEqualTo(root.worldBound.xMax + 1));
+                                Assert.That(popover.worldBound.xMin, Is.GreaterThan(root.Q("AccountCard").worldBound.xMax));
+                                ClickMusic(button);
+                            }
+                        }
+                        yield return null;
+                        ClickMusic(button);
+                        yield return null;
+                        Assert.That(popover.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                        Assert.That(popover.worldBound.xMax, Is.LessThanOrEqualTo(root.worldBound.xMax + 1));
+                        slider.value = 0;
+                        Assert.That(button.ClassListContains("auth-music-silent"), Is.True);
+                        Assert.That(bgm.All(source => source.volume == 0), Is.True);
+                        ClickMusic(button); ClickMusic(button);
+                        Assert.That(slider.value, Is.Zero);
+                        Assert.That(playing.isPlaying, Is.True);
+                        slider.value = 35;
+                        Assert.That(button.ClassListContains("auth-music-silent"), Is.False);
+                        Assert.That(playing.volume, Is.EqualTo(.35f).Within(.02f));
+                        using (var escape = KeyDownEvent.GetPooled('\0', KeyCode.Escape, EventModifiers.None))
+                        { escape.target = slider; slider.SendEvent(escape); }
+                        Assert.That(popover.style.display.value, Is.EqualTo(DisplayStyle.None));
+                        ClickMusic(button);
+                        using (var outside = PointerDownEvent.GetPooled())
+                        { outside.target = root.Q("AccountCard"); root.Q("AccountCard").SendEvent(outside); }
+                        Assert.That(popover.style.display.value, Is.EqualTo(DisplayStyle.None));
+                        view.SelectMode(true); view.SelectMode(false);
+                        Assert.That(slider.value, Is.EqualTo(35));
+                        view.Open();
+                        Assert.That(slider.value, Is.EqualTo(35), "Repeated Open within the same AuthMenu visit must preserve selected volume.");
+                        Assert.That(playing.volume, Is.EqualTo(.35f).Within(.02f));
+                        ClientAudioController.ClearAuthMenuMusicVolume(new object());
+                        Assert.That(playing.volume, Is.EqualTo(.35f).Within(.02f), "Stale view cleanup must not clear the active AuthMenu override.");
+                        backend.RejectLogins();
+                        root.Q<TextField>("AuthUsername").value = "player";
+                        root.Q<TextField>("AuthPassword").value = "a long test passphrase";
+                        ClickMusic(root.Q<ToolkitButton>("AuthSubmit"));
+                        yield return WaitForMusic(() => root.Q<Label>("AuthFeedback").text.Contains("credentials invalid"));
+                        Assert.That(slider.value, Is.EqualTo(35));
+                        Assert.That(settings.MusicVolume, Is.EqualTo(music));
+                        Assert.That(settings.MasterVolume, Is.EqualTo(master));
+                        Assert.That(settings.SfxVolume, Is.EqualTo(sfx));
+                        Assert.That(settings.UiVolume, Is.EqualTo(ui));
+                        Assert.That(changes, Is.Zero);
+                        Assert.That(PlayerPrefs.GetFloat("SmallArena.UI.Music", -1), Is.EqualTo(prefsMusic));
+                        Assert.That(System.IO.File.Exists(devicePath) ? System.IO.File.ReadAllText(devicePath) : null, Is.EqualTo(deviceBefore));
+                        Assert.That(audio.GetComponentsInChildren<AudioSource>().Length, Is.EqualTo(channels.Length));
+                        Assert.That(playing.clip, Is.SameAs(clip));
+                        backend.RejectLogins(false);
+                        slider.value = 0;
+                        root.Q<TextField>("AuthPassword").value = "a long test passphrase";
+                        ClickMusic(root.Q<ToolkitButton>("AuthSubmit"));
+                        yield return WaitForMusic(() => SceneManager.GetActiveScene().name == "MainMenu");
+                        yield return WaitForMusic(() => Mathf.Abs(playing.volume - music) < .02f);
+                        Assert.That(playing.clip, Is.SameAs(clip));
+                        Assert.That(Object.FindObjectsByType<UIDocument>().Any(doc => doc.rootVisualElement.Q("AuthMusicButton") != null), Is.False);
+                        ClientAccountRuntime.Instance.SignOutToAuth();
+                        yield return WaitForMusic(() => SceneManager.GetActiveScene().name == "AuthMenu" && Object.FindAnyObjectByType<ClientAccountView>() != null);
+                        yield return null;
+                        var reopened = Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement;
+                        Assert.That(reopened.Q<SliderInt>("AuthMusicVolume").value, Is.EqualTo(50));
+                        yield return WaitForMusic(() => Mathf.Abs(playing.volume - .5f) < .01f);
+                    }
+                    finally { settings.Changed -= changed; }
+                }
+                finally { System.Environment.SetEnvironmentVariable("SMALLARENA_DIRECTORY_URL", previousUrl); }
+            }
+        }
+        private static void ClickMusic(ToolkitButton button)
+        {
+            using (var click = NavigationSubmitEvent.GetPooled()) { click.target = button; button.SendEvent(click); }
+        }
+        private static IEnumerator WaitForMusic(System.Func<bool> condition)
+        {
+            var deadline = Time.realtimeSinceStartup + 15;
+            while (!condition() && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(condition(), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator AccountOnlyPanel_UsesResponsiveKeyboardForm()
         {
             yield return SceneManager.LoadSceneAsync("AuthMenu");

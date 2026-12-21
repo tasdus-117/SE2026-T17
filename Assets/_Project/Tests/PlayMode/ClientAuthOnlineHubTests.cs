@@ -289,7 +289,7 @@ namespace SmallArena.Tests.PlayMode
             private readonly Task pump;
             private int authenticatedActions, validIdempotencyKey;
             private int rejectLogin;
-            public void RejectLogins() => Interlocked.Exchange(ref rejectLogin, 1);
+            public void RejectLogins(bool reject = true) => Interlocked.Exchange(ref rejectLogin, reject ? 1 : 0);
             public int AuthenticatedActions => Volatile.Read(ref authenticatedActions);
             public bool ValidIdempotencyKey => Volatile.Read(ref validIdempotencyKey) == 1;
             public string Url { get; }

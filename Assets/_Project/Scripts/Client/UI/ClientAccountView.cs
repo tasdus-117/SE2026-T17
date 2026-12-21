@@ -12,6 +12,7 @@ namespace SmallArena.Client.UI
     public sealed class ClientAccountView : MonoBehaviour
     {
         public const string StaticKeyArtResourcePath = "UI/Backgrounds/AuthMenuKeyArt";
+        private const int DefaultMusicPercent = (int)(ClientAudioController.DefaultAuthMenuMusicVolume * 100f);
         private ClientAccountRuntime runtime;
         private UIDocument document;
         private AccountPanelResources panel;
@@ -25,6 +26,9 @@ namespace SmallArena.Client.UI
         private Label message, title, usernameError, passwordError, passwordHint;
         private TextField username, password;
         private ToolkitButton submit, loginTab, registerTab;
+        private ToolkitButton musicButton;
+        private VisualElement musicUtility, musicPopover;
+        private SliderInt musicSlider;
         private CancellationTokenSource request;
         private bool register, busy, endingSession;
         private bool usernameTouched, passwordTouched;
@@ -82,10 +86,78 @@ namespace SmallArena.Client.UI
             submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("btn-primary"); form.Add(submit);
             submit.AddToClassList("sa-btn-primary");
             BuildShowcase();
+            BuildMusicControl(root);
             modal.RegisterCallback<KeyDownEvent>(e =>
             {
                 if (e.keyCode == KeyCode.Return && !busy) { Submit(); e.StopPropagation(); }
             }, TrickleDown.TrickleDown);
+        }
+        private void BuildMusicControl(VisualElement root)
+        {
+            musicUtility = new VisualElement { name = "AuthMusicUtility", pickingMode = PickingMode.Ignore };
+            musicUtility.AddToClassList("auth-music-utility");
+            root.Add(musicUtility);
+            musicButton = new ToolkitButton(() =>
+            {
+                var open = musicPopover.style.display == DisplayStyle.None;
+                musicPopover.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
+                if (open) musicSlider.Focus();
+            }) { name = "AuthMusicButton", tooltip = "Background music volume" };
+            musicButton.AddToClassList("auth-music-button");
+            musicButton.generateVisualContent += DrawSpeaker;
+            musicUtility.Add(musicButton);
+            musicPopover = new VisualElement { name = "AuthMusicPopover" };
+            musicPopover.AddToClassList("auth-music-popover");
+            musicUtility.Add(musicPopover);
+            var label = new Label($"Music volume · {DefaultMusicPercent}%") { name = "AuthMusicVolumeLabel" };
+            musicPopover.Add(label);
+            musicSlider = new SliderInt(0, 100) { name = "AuthMusicVolume", value = DefaultMusicPercent, tooltip = "Background music volume (0–100%)" };
+            musicPopover.Add(musicSlider);
+            musicSlider.RegisterValueChangedCallback(e =>
+            {
+                label.text = $"Music volume · {e.newValue}%";
+                musicButton.EnableInClassList("auth-music-silent", e.newValue == 0);
+                musicButton.MarkDirtyRepaint();
+                ClientAudioController.SetAuthMenuMusicVolume(e.newValue / 100f, this);
+            });
+            musicPopover.style.display = DisplayStyle.None;
+            root.RegisterCallback<PointerDownEvent>(MusicOutsideClick, TrickleDown.TrickleDown);
+            root.RegisterCallback<KeyDownEvent>(MusicEscape, TrickleDown.TrickleDown);
+        }
+        private void MusicOutsideClick(PointerDownEvent e)
+        {
+            if (musicPopover.style.display != DisplayStyle.None && e.target is VisualElement target
+                && target != musicButton && !musicButton.Contains(target) && target != musicPopover && !musicPopover.Contains(target))
+                musicPopover.style.display = DisplayStyle.None;
+        }
+        private void MusicEscape(KeyDownEvent e)
+        {
+            if (e.keyCode != KeyCode.Escape || musicPopover.style.display == DisplayStyle.None) return;
+            musicPopover.style.display = DisplayStyle.None;
+            musicButton.Focus();
+            e.StopImmediatePropagation();
+        }
+        private void DrawSpeaker(MeshGenerationContext context)
+        {
+            var painter = context.painter2D;
+            var center = musicButton.contentRect.center;
+            var size = Mathf.Min(musicButton.contentRect.width, musicButton.contentRect.height) * .28f;
+            if (size <= 0) return;
+            painter.strokeColor = musicButton.resolvedStyle.color;
+            painter.lineWidth = 2.5f; painter.lineCap = LineCap.Round; painter.lineJoin = LineJoin.Round;
+            void Point(float x, float y, bool start = false)
+            {
+                var point = center + new Vector2(x, y) * size;
+                if (start) painter.MoveTo(point); else painter.LineTo(point);
+            }
+            painter.BeginPath();
+            Point(-1, -.32f, true); Point(-.55f, -.32f); Point(0, -.85f); Point(0, .85f);
+            Point(-.55f, .32f); Point(-1, .32f); painter.ClosePath();
+            if (musicSlider.value == 0)
+            { Point(-1, -1, true); Point(1, 1); }
+            else
+            { Point(.35f, -.38f, true); Point(.55f, 0); Point(.35f, .38f); Point(.72f, -.72f, true); Point(1, 0); Point(.72f, .72f); }
+            painter.Stroke();
         }
         private Label FieldError(TextField field)
         {
@@ -140,6 +212,15 @@ namespace SmallArena.Client.UI
         {
             if (!CanApply(viewGeneration) || NetworkClient.active || NetworkServer.active) return;
             modal.style.display = DisplayStyle.Flex;
+            musicUtility.style.display = DisplayStyle.Flex;
+            var volume = ClientAudioController.AuthMenuMusicVolume ?? ClientAudioController.DefaultAuthMenuMusicVolume;
+            var percent = Mathf.Clamp(Mathf.RoundToInt(volume * 100f), 0, 100);
+            musicSlider.SetValueWithoutNotify(percent);
+            musicPopover.Q<Label>("AuthMusicVolumeLabel").text = $"Music volume · {percent}%";
+            musicButton.EnableInClassList("auth-music-silent", percent == 0);
+            musicButton.MarkDirtyRepaint();
+            musicPopover.style.display = DisplayStyle.None;
+            ClientAudioController.SetAuthMenuMusicVolume(percent / 100f, this);
             register = false; retryAt = 0; message.text = runtime.Auth == null ? "Configure the account service to sign in." : "Sign in to play. Your controls and preferences travel with you.";
             RenderForm(); username.Focus();
         }
@@ -182,6 +263,7 @@ namespace SmallArena.Client.UI
                 selected = await auth.LoginAsync(submittedUsername, secret, operation.Token);
                 if (operation.IsCancellationRequested || !CanApply(generation)) return;
                 routed = account.CompleteAccountSelection(selected.Value);
+                if (routed) ClientAudioController.ClearAuthMenuMusicVolume(this);
                 if (!routed) message.text = "Please sign in again to continue.";
             }
             catch (ClientServiceException failure)
@@ -219,6 +301,9 @@ namespace SmallArena.Client.UI
         {
             if (!CanApply(viewGeneration)) return;
             CancelVisualRequest(); password.SetValueWithoutNotify(""); modal.style.display = DisplayStyle.None;
+            musicUtility.style.display = DisplayStyle.None;
+            musicPopover.style.display = DisplayStyle.None;
+            ClientAudioController.ClearAuthMenuMusicVolume(this);
         }
         private void Refresh()
         {
@@ -246,7 +331,14 @@ namespace SmallArena.Client.UI
             CancelVisualRequest();
             if (password != null) password.SetValueWithoutNotify("");
             if (modal != null) modal.style.display = DisplayStyle.None;
-            if (document != null) { document.rootVisualElement?.Clear(); document.enabled = false; }
+            ClientAudioController.ClearAuthMenuMusicVolume(this);
+            if (document != null)
+            {
+                var root = document.rootVisualElement;
+                root?.UnregisterCallback<PointerDownEvent>(MusicOutsideClick, TrickleDown.TrickleDown);
+                root?.UnregisterCallback<KeyDownEvent>(MusicEscape, TrickleDown.TrickleDown);
+                root?.Clear(); document.enabled = false;
+            }
         }
         private void OnDestroy()
         {

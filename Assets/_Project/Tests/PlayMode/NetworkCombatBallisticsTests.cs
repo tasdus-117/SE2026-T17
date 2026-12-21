@@ -845,7 +845,7 @@ namespace SmallArena.Tests.PlayMode
             confirmed = null; baseline = null; credential = default; covers.Clear(); transport.MessageToVirtual += Observe;
             yield return Host(); lifecycle = manager.GetComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: 1, shotRangeMetres: 1.8,
-                countdownDurationSeconds: .4, matchDurationSeconds: 60, respawnDelaySeconds: 3, spawnProtectionSeconds: .01,
+                countdownDurationSeconds: 1.0, matchDurationSeconds: 60, respawnDelaySeconds: 3, spawnProtectionSeconds: .01,
                 enableRangedWeapons: true, stageCount: MatchStageRules.TotalStages),
                 AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"));
             Connect(2); yield return Until(() => server.Room.Count == 2);
@@ -857,13 +857,23 @@ namespace SmallArena.Tests.PlayMode
             target = NetworkServer.connections[2].identity.GetComponent<NetworkHealth>();
             typeof(MatchSessionRuntime).GetMethod("AdvanceOrEndStage", BindingFlags.NonPublic | BindingFlags.Instance)
                 .Invoke(lifecycle.Session, new object[] { NetworkTime.localTime });
-            yield return Until(() => lifecycle.Session.StageIndex == 1 && lifecycle.Session.Phase == MatchLifecyclePhase.Countdown);
+            lifecycle.PublishNow();
+            yield return Until(() => lifecycle.Session.StageIndex == 1 && lifecycle.Session.Phase == MatchLifecyclePhase.Countdown
+                && shooter.MatchPhase == MatchLifecyclePhase.Countdown && target.MatchPhase == MatchLifecyclePhase.Countdown);
             var island = ArenaTerrain.Islands[1];
             var spot = new Vector3((float)island.CenterX, (float)ArenaTerrain.Height(island.CenterX, island.CenterZ) + 1.05f, (float)island.CenterZ);
             var item = CreatePickup(CombatPickupKind.DamageBuff, spot);
             Place(shooter, spot + Vector3.right * 1.1f);
             Place(target, spot + Vector3.right * 5f);
-            for (var i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+            var contention = typeof(NetworkLootItem).GetField("contention", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(item);
+            var arrivals = (System.Collections.Generic.Dictionary<ulong, ulong>)typeof(PickupContentionTracker)
+                .GetField("arrivals", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(contention);
+            var deadline = Time.realtimeSinceStartup + 2f;
+            while (!arrivals.ContainsKey(shooter.netId) && Time.realtimeSinceStartup < deadline)
+                yield return new WaitForFixedUpdate();
+            Assert.That(arrivals.ContainsKey(shooter.netId), Is.True, "First entrant must be registered in contention before late entrant arrives.");
+            Assert.That(arrivals.ContainsKey(target.netId), Is.False);
+            Assert.That(lifecycle.Session.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown), "Precondition must complete before countdown ends.");
             Assert.That(item != null && !item.IsCollected, Is.True, "Countdown must not collect loot early.");
             Place(target, spot + Vector3.left * 0.2f);
             yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress && item == null);

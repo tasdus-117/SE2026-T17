@@ -79,6 +79,11 @@ namespace SmallArena.Domain
             State = OnlineMatchState.Finished;
             return true;
         }
+        // The sealed multiplayer roster can resolve a match during stage preparation as well as gameplay.
+        internal void TryFinishForDeparture()
+        {
+            if (!IsTerminal) State = OnlineMatchState.Finished;
+        }
 
         internal static void RequireTime(double time)
         {
