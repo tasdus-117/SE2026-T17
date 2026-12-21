@@ -10,7 +10,7 @@ Baseline kiểm tra tài liệu ngày **12/12/2026**: `origin/main` **`9b41173ec
 |---|---|
 | Lobby M2 + Hub M4 | MainMenu → MultiplayerHub → LobbyRoom; LAN discovery/public list, Join Code, Direct Connect Host + Port và Copy Code. Bốn slot đồng bộ; Leader Start khi ≥2 người và tất cả Ready (LAN Listen Host là Leader). Người thứ 5 bị từ chối, kể cả slot đang giữ trong reconnect grace. Dedicated creator rời không đóng server, quyền Leader chuyển người còn lại. |
 | Di chuyển và camera | Dùng chuột xoay camera, WASD di chuyển theo hướng camera và Space để nhảy khi chạm đất. Giữ **Left/Right Shift** và di chuyển với độ lớn input ≥0,5 để chạy nhanh (**5 → 8 m/s**) và nhảy cao hơn (**1,2 → 1,62 m**). Sprint tiêu hao stamina, bắt đầu hồi sau 1 giây ngừng sprint. Khi cạn stamina, sprint mở lại ở **30/100**. Giữ Shift khi đứng yên không tiêu hao stamina. |
-| HP và ô vũ khí | **10 HP**, một ô vũ khí. Slipper/Broom có 12 lượt sử dụng, FishGun có 12 viên. Phát FishGun đã bắn luôn tốn đạn, kể cả trượt. Broom mất lượt khi vung, Slipper ném mất độ bền khi trúng. FishGun hết đạn vẫn chiếm ô. |
+| HP và ô vũ khí | **10 HP**, một ô vũ khí. Slipper có 4 độ bền, Broom có 12 lượt vung, FishGun có 12 viên. Phát FishGun đã bắn luôn tốn đạn, kể cả trượt. Broom mất lượt khi vung, Slipper ném mất độ bền khi trúng. FishGun hết đạn vẫn chiếm ô. |
 | Tấn công và ngắm | **Chuột trái** tát tay, vung Broom, ném nhanh Slipper hoặc bắn FishGun tùy vũ khí. Giữ chuột trái để FishGun bắn theo hồi chiêu. Ngắm đạn và đồ ném qua tâm ngắm. Khi tay không ở đảo 1 và 5, bấm **chuột phải** ba nhịp để ra đòn vỗ hai tay mạnh hơn. Với Slipper, giữ chuột phải để tụ lực rồi nhả để ném. Lực ném đạt tối đa sau **1,2 giây**. **Esc** mở Match Menu và nhả con trỏ. |
 | Nhặt, ném và bổ sung vũ khí | Tutorial, Single Player và Multiplayer tự nhặt vũ khí được phép trong bán kính **1,5 m** khi tay trống. **G** ném vũ khí đang cầm và làm trống ô. Nhặt lại vũ khí đã ném giữ đạn, độ bền và hồi chiêu còn lại. Các đảo đấu có vũ khí bổ sung theo luật spawn của trận. |
 | Fair Weapon Respawn | Server xét 24 candidate trên đúng sàn, tránh cover/tường/player, biên sàn 1 m và clearance 0,9 m; chọn **Maximin** khoảng cách X/Z tới người Alive gần nhất. Không có điểm an toàn thì chờ/retry; Ended hủy pending respawn. |
@@ -29,7 +29,7 @@ Profile thực thi từ `Assets/_Project/Scripts/Shared/Domain/CombatBallistics.
 | WeaponKind | Damage | Range | Cooldown | Resource |
 |---|---:|---:|---:|---|
 | Unarmed | 1 | 1,8 m | 1,0 s | Không giới hạn |
-| Slipper | 2 | 1,35 m | 0,45 s | 12 uses; wind-up 0,08 s |
+| Slipper | 2 | 1,35 m | 0,45 s | 4 độ bền; wind-up 0,08 s |
 | Broom | 2 | 2,4 m | 0,95 s | 12 uses; wind-up 0,20 s |
 | FishGun | 1 | 30 m | 1,0 s | 12 rounds; projectile 24 m/s |
 

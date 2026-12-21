@@ -62,6 +62,7 @@ namespace SmallArena.Input
         public event Action GameplayInvalidated;
         public event Action AvailabilityChanged;
         public bool IsMenuInputBlocked => menuInputBlocked;
+        internal bool AwaitingNeutralInput => requireNeutral;
 
         private Vector2 moveInput;
         private NetworkHealth lifecycle;

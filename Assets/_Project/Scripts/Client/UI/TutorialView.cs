@@ -38,6 +38,7 @@ namespace SmallArena.Client.UI
         private TMP_Text prompt, explanation, status, retryLabel, exitLabel;
         private Step step;
         private int island, shownSeconds = -1;
+        private bool shownNeutralHint;
         private WeaponKind weapon;
         private double deadline, suspendedAt;
         private bool startingClock;
@@ -396,7 +397,7 @@ namespace SmallArena.Client.UI
                     "You pick up nearby equipment automatically with an empty hand. Check the weapon slot at bottom left."),
                 Step.QuickThrow => ($"Press [{Key("attack")}] to quick-throw the Slipper", "Primary launches it immediately. A practice Slipper returns for the charged throw."),
                 Step.RearmSlipper => ("Wait for the Slipper to return", "The weapon slot shows when it is ready for your next throw."),
-                Step.ChargedThrow => ($"Hold [{Key("charge")}] to charge. Release to throw", "Aim at the target and fill the charge meter in the weapon slot. More charge means more speed and damage."),
+                Step.ChargedThrow => ($"Hold [{Key("charge")}] to charge. Release to throw", "Aim at the target and fill the charge meter for a faster, harder throw."),
                 Step.Approach => ("Walk up to the practice target", "Get within Broom reach before swinging."),
                 Step.BroomHit => ($"Press [{Key("attack")}] to swing the Broom", "Face the target at close range. The weapon slot shows uses left and cooldown."),
                 Step.ReadyThrow => ("Wait for the Broom to be ready", "Watch the weapon slot for the swing cooldown."),
@@ -417,9 +418,12 @@ namespace SmallArena.Client.UI
         {
             var now = Suspended ? suspendedAt : Time.realtimeSinceStartupAsDouble;
             int seconds = startingClock ? IslandSeconds : Mathf.Clamp(Mathf.CeilToInt((float)(deadline - now)), 0, IslandSeconds);
-            if (seconds == shownSeconds) return;
+            var showNeutralHint = Playing && input.AwaitingNeutralInput;
+            if (seconds == shownSeconds && showNeutralHint == shownNeutralHint) return;
             shownSeconds = seconds;
-            status.text = Playing ? $"Island {island + 1}/{MatchStageRules.TotalStages}   ·   {seconds}s" : "";
+            shownNeutralHint = showNeutralHint;
+            var neutralHint = showNeutralHint ? "   ·   Release held controls" : "";
+            status.text = Playing ? $"Island {island + 1}/{MatchStageRules.TotalStages}   ·   {seconds}s{neutralHint}" : "";
             status.color = seconds <= 10 ? PartyUiTheme.SoftCoralText : PartyUiTheme.DeepOcean;
         }
 
@@ -453,14 +457,14 @@ namespace SmallArena.Client.UI
             rect.SetParent(canvas.transform, false);
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 0);
             rect.anchoredPosition = new Vector2(0, 124);
-            rect.sizeDelta = new Vector2(760, 140);
+            rect.sizeDelta = new Vector2(760, 152);
             var image = card.GetComponent<Image>();
             PartyUiTheme.StyleCard(image);
             image.raycastTarget = false;
 
-            status = AddHudLabel(rect, "Tutorial status", .74f, .94f, 18, 22);
-            prompt = AddHudLabel(rect, "Tutorial prompt", .36f, .74f, 22, 32);
-            explanation = AddHudLabel(rect, "Tutorial explanation", .08f, .36f, 18, 23);
+            status = AddHudLabel(rect, "Tutorial status", .76f, .94f, 18, 22);
+            prompt = AddHudLabel(rect, "Tutorial prompt", .41f, .76f, 22, 32);
+            explanation = AddHudLabel(rect, "Tutorial explanation", .07f, .41f, 18, 23);
             choices = new GameObject("Tutorial actions", typeof(RectTransform));
             var group = (RectTransform)choices.transform;
             group.SetParent(canvas.transform, false);

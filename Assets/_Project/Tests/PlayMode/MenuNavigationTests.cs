@@ -246,8 +246,11 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(prompt.text, Does.Contain(BindingLabel("move_up")));
                 Camera.main.GetComponent<ThirdPersonCameraController>().enabled = false;
                 AimTrainingCamera(arena, true);
-                yield return Keys(keyboard, 18, Key.I);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.I));
                 yield return WaitForText(prompt, "while moving to sprint");
+                yield return WaitForText(status, "Release held controls");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return Frames(3);
                 Assert.That(prompt.text, Does.Contain(BindingLabel("sprint")));
 
                 yield return Keys(keyboard, 15, Key.U);
