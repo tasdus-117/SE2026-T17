@@ -36,6 +36,7 @@ namespace SmallArena.Client
     public sealed class ClientAudioController : MonoBehaviour
     {
         public const float CrossfadeSeconds = 0.8f;
+        public const float DefaultAuthMenuMusicVolume = 0.5f;
         public const float DuckVolumeMultiplier = 0.5f;
         public const float TensionPitchMultiplier = 1.06f;
         public const double TensionClockThresholdSeconds = 10.0;
@@ -117,6 +118,7 @@ namespace SmallArena.Client
         public static void RegisterButton(UiButton button) { }
         public static void RegisterDocument(UIDocument document) { }
         public static void UnregisterDocument(UIDocument document) { }
+        public static void SetAuthMenuMusicVolume(float? volume) { }
 #else
         private struct EventStamp
         {
@@ -339,12 +341,20 @@ namespace SmallArena.Client
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode) => BindScene(scene);
 
+        public static void SetAuthMenuMusicVolume(float? volume)
+        {
+            if (instance == null || volume.HasValue && SceneManager.GetActiveScene().name != "AuthMenu") return;
+            foreach (var channel in instance.bgmChannels)
+                if (channel != null) channel.SetMusicOverride(volume);
+        }
+
         private void BindScene(Scene scene)
         {
             UnhookUiClicks();
             UnbindLocalCombat();
 
             cachedSceneName = scene.name ?? "";
+            SetAuthMenuMusicVolume(cachedSceneName == "AuthMenu" ? DefaultAuthMenuMusicVolume : (float?)null);
             lobbyView = null;
             hubView = null;
             mainMenu = null;

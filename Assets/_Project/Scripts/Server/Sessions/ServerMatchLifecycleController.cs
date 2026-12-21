@@ -75,7 +75,7 @@ namespace SmallArena.Server.Sessions
                 minimumSafeSpawnDistanceMetres: 1.5, countdownDurationSeconds: countdownSeconds, maximumLives: maximumLives,
                 targetKills: targetKills, postMatchDurationSeconds: postMatchSeconds, spawnGraceSeconds: spawnGraceSeconds,
                 enableRangedWeapons: enableRangedWeapons || manager.EnableRangedCombat, stageCount: stageCount);
-            Session = new MatchSessionRuntime(id, config);
+            Session = new MatchSessionRuntime(id, config, lastPlayerVictory: manager.RoomEnabled);
             Session.Eliminated += Eliminated;
             Session.StageTransitioned += StageTransitioned;
             foreach (var member in members)
@@ -383,8 +383,14 @@ namespace SmallArena.Server.Sessions
         public void ExpireReconnect(string participant)
         {
             var p = Session?.ByParticipant(participant); if (p == null) return;
-            Session.ExpireRetainedParticipant(participant, ServerNow); connections.Remove(p.ConnectionId);
-            actors.Remove(p.ConnectionId); publishedLives.Remove(p.ConnectionId); nextSpawnAttempt.Remove(p.ConnectionId); Publish();
+            var ownsConnection = Session.ByConnection(p.ConnectionId) == p;
+            if (!Session.ExpireRetainedParticipant(participant, ServerNow)) return;
+            if (ownsConnection) connections.Remove(p.ConnectionId);
+            if (actors.TryGetValue(p.ConnectionId, out var actor) && (actor == null || actor.ParticipantId == participant))
+            {
+                actors.Remove(p.ConnectionId); publishedLives.Remove(p.ConnectionId); nextSpawnAttempt.Remove(p.ConnectionId);
+            }
+            Publish();
         }
         public void PublishNow() => Publish();
         private void Close()

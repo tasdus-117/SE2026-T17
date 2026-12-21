@@ -14,6 +14,7 @@ namespace SmallArena.Client
         private AudioChannelKind channelKind;
         private bool kindInitialized;
         private float authoredVolume;
+        private float? musicOverride;
 
         public AudioChannelKind Channel => channelKind;
 
@@ -53,10 +54,16 @@ namespace SmallArena.Client
             else if (source != null) source.volume = authoredVolume;
         }
 
+        internal void SetMusicOverride(float? volume)
+        {
+            musicOverride = volume;
+            if (isActiveAndEnabled) Apply();
+        }
+
         private void Apply()
         {
             if (source == null || settings == null) return;
-            var gain = channelKind == AudioChannelKind.Music ? settings.MusicVolume
+            var gain = channelKind == AudioChannelKind.Music ? musicOverride ?? settings.MusicVolume
                 : channelKind == AudioChannelKind.Ui ? settings.UiVolume
                 : settings.SfxVolume;
             source.volume = authoredVolume * gain;

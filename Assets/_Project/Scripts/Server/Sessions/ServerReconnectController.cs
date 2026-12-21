@@ -134,6 +134,7 @@ namespace SmallArena.Server.Sessions
             }
             foreach (var binding in bindings.Values.ToArray())
             {
+                if (binding.Session.State == SessionConnectionState.Expired) { Expire(binding); continue; }
                 if (binding.Session.State != SessionConnectionState.AwaitingBaselineAck || binding.Connection == null
                     || !binding.Connection.isReady || NetworkServer.isLoadingScene) continue;
                 var context = lifecycle?.Session?.SessionId ?? lobby.SessionId;
@@ -220,7 +221,13 @@ namespace SmallArena.Server.Sessions
             connection.Send(new ReconnectCommitMessage { Value = ack });
         }
         private void Voluntary(NetworkConnectionToClient connection)
-        { var binding = Find(connection); if (binding != null) { tracker.Expire(binding.Session); if (binding.Actor != null) binding.Actor.GetComponent<NetworkHealth>().PublishBinding(binding.Session.BindingGeneration, false, SessionConnectionState.Expired); } }
+        {
+            var binding = Find(connection);
+            if (binding == null || tracker == null || binding.Session.State == SessionConnectionState.Expired) return;
+            tracker.Expire(binding.Session);
+            lifecycle?.ExpireReconnect(binding.ParticipantId);
+            if (binding.Actor != null) binding.Actor.GetComponent<NetworkHealth>().PublishBinding(binding.Session.BindingGeneration, false, SessionConnectionState.Expired);
+        }
         private void TerminalDisconnect(NetworkConnectionToClient connection)
         { var binding = Find(connection); if (binding != null) Expire(binding); }
         private void Expire(Binding binding)
