@@ -229,9 +229,12 @@ namespace SmallArena.Player
                 return;
             var aim = transform.forward;
             var aimY = 0f;
-            var rmbHeld = slipperInput != null && slipperInput.TryReadSecondaryHeld(out var held) && held;
-            var needsAim = throwPressed || mouseThrowPressed || secondaryPressed || attack || chargingSlipper && !rmbHeld;
-            var needsTarget = throwPressed || mouseThrowPressed || chargingSlipper && !rmbHeld || attack && loadout.Mode == WeaponMode.Ranged;
+            var held = false;
+            var canReadSecondary = slipperInput != null && slipperInput.TryReadSecondaryHeld(out held);
+            var rmbHeld = canReadSecondary && held;
+            var quickThrow = mouseThrowPressed || TrainingTarget != null && holdingSlipper && attack;
+            var needsAim = throwPressed || quickThrow || secondaryPressed || attack || chargingSlipper && !rmbHeld;
+            var needsTarget = throwPressed || quickThrow || chargingSlipper && !rmbHeld || attack && loadout.Mode == WeaponMode.Ranged;
             if (needsAim && aimTargetSource == null && slipperInput != null && slipperInput.TryReadAim3D(out var ax, out var ay, out var az))
             {
                 aim = new Vector3(ax, 0f, az);
@@ -253,9 +256,10 @@ namespace SmallArena.Player
             if (throwPressed) TryThrow(aim.x, aimY, aim.z, aimDistance);
             if (holdingSlipper && slipperInput != null)
             {
-                if (rmbHeld && !chargingSlipper) BeginSlipperCharge();
+                if (TrainingTarget != null && !canReadSecondary) CancelSlipperCharge();
+                else if (rmbHeld && !chargingSlipper) BeginSlipperCharge();
                 else if (!rmbHeld && chargingSlipper) TryThrow(aim.x, aimY, aim.z, aimDistance);
-                else if (mouseThrowPressed && !chargingSlipper) TryThrow(aim.x, aimY, aim.z, aimDistance);
+                else if (quickThrow && !chargingSlipper) TryThrow(aim.x, aimY, aim.z, aimDistance);
                 else if (attack && !chargingSlipper) SubmitAttack(aim.x, aimY, aim.z, 0f, weaponInput == null, false);
                 return;
             }

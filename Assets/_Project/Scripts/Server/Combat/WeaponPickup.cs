@@ -60,6 +60,7 @@ namespace SmallArena.Pickups
 #endif
         }
         public void ConfigureThrower(CombatController owner) { thrower = owner; throwerGraceUntil = 0; }
+        internal void SetPracticeInteractionRadius(float radius) => interactionRadius = radius;
         public bool IsBlockedFor(CombatController candidate)
             => thrower != null && candidate == thrower
                 && PickupContentionTracker.IsThrowerGraceActive(Time.timeAsDouble, throwerGraceUntil);

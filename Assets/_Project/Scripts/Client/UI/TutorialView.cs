@@ -16,7 +16,13 @@ namespace SmallArena.Client.UI
     [DisallowMultipleComponent]
     public sealed class TutorialView : MonoBehaviour
     {
-        private enum Step { Ready, Look, Move, Jump, Pickup, Approach, Hit, Transition, Timeout, Complete }
+        private enum Step
+        {
+            Ready, Look, Move, Sprint, RecoverStamina, Jump, PrimarySlap, SlapCombo, Pickup, QuickThrow,
+            RearmSlipper, ChargedThrow, Approach, BroomHit, ReadyThrow, Throw, FishGunHit, Transition, Timeout, Complete
+        }
+        private const int IslandSeconds = 30;
+        private const float SprintDistance = 1.25f;
         private ITutorialArena arena;
         private PlayerController player;
         private BeanVisual playerVisual;
@@ -29,22 +35,23 @@ namespace SmallArena.Client.UI
         private LineRenderer marker, boundary;
         private Material ink;
         private GameObject card, choices;
-        private TMP_Text prompt, retryLabel, exitLabel;
+        private TMP_Text prompt, explanation, status, retryLabel, exitLabel;
         private Step step;
         private int island, shownSeconds = -1;
         private WeaponKind weapon;
-        private double deadline, pausedAt;
+        private double deadline, suspendedAt;
         private bool startingClock;
         private float previousScale;
-        private bool paused;
-        private string instruction;
+        private bool paused, unfocused, applicationPaused;
+        private float sprintDistance, lastStamina;
         private ClientAccountRuntime firstRunAccount;
         private long accountGeneration;
         private bool savingCompletion;
         private double retrySaveAt = double.PositiveInfinity;
         private string completionMessage;
-        private bool Playing => step >= Step.Look && step <= Step.Hit;
-        private bool Accepting => Playing && !paused && (startingClock || Time.realtimeSinceStartupAsDouble < deadline);
+        private bool Playing => step >= Step.Look && step < Step.Transition;
+        private bool Suspended => paused || unfocused || applicationPaused;
+        private bool Accepting => Playing && !Suspended && (startingClock || Time.realtimeSinceStartupAsDouble < deadline);
 
         internal void TrackFirstRun(ClientAccountRuntime account, long generation)
         {
@@ -59,8 +66,9 @@ namespace SmallArena.Client.UI
                 var entry = root.GetComponentInChildren<ITutorialEntry>();
                 if (entry == null) continue;
                 arena = entry.BeginTraining();
-                break;
+                if (arena != null) break;
             }
+            if (arena == null) enabled = false;
         }
 
         private void Start()
@@ -77,7 +85,9 @@ namespace SmallArena.Client.UI
             boundary = MakeLine("Practice boundary", new Color(.15f, .85f, .9f));
             marker = MakeLine("Objective marker", Color.yellow);
             player.OfflineJumped += OnJump;
-            arena.Hit += OnHit;
+            arena.Attack += OnAttack;
+            arena.Contact += OnContact;
+            input.GameplayInvalidated += OnInputInvalidated;
             menu.PauseChanged += OnPause;
             ClientKeybindService.Shared.Changed += Refresh;
             BeginIsland();
@@ -108,7 +118,7 @@ namespace SmallArena.Client.UI
         private void Update()
         {
             if (Time.realtimeSinceStartupAsDouble >= retrySaveAt) SaveCompletion();
-            if (paused) return;
+            if (Suspended) return;
             if (step == Step.Transition)
             {
                 // Keep gameplay locked while the winning swing finishes on the current island.
@@ -127,7 +137,7 @@ namespace SmallArena.Client.UI
             if (startingClock && input.CanCollectGameplayInput)
             {
                 startingClock = false;
-                deadline = Time.realtimeSinceStartupAsDouble + 30;
+                deadline = Time.realtimeSinceStartupAsDouble + IslandSeconds;
             }
             if (!Accepting) { EndAttempt(Step.Timeout); return; }
             RenderPrompt();
@@ -136,7 +146,12 @@ namespace SmallArena.Client.UI
         private void LateUpdate()
         {
             if (!Accepting) return;
-            arena.Recover(weapon);
+            if (arena.Recover(weapon))
+            {
+                input.SetLessonInput(ControlsFor(step));
+                if (step == Step.RecoverStamina) SetStep(Step.Sprint);
+                return;
+            }
             if (!input.CanCollectGameplayInput) return;
             if (step == Step.Look && input.LookInput.sqrMagnitude > 0) looked = true;
             switch (step)
@@ -144,27 +159,76 @@ namespace SmallArena.Client.UI
                 case Step.Look when looked && Quaternion.Angle(initialLook, view.rotation) > .2f:
                     SetStep(Step.Move); break;
                 case Step.Move when input.WorldMoveInput.sqrMagnitude > 0 && Near(goal, .55f):
-                    SetStep(Step.Jump); break;
+                    SetStep(Step.Sprint); break;
+                case Step.Sprint:
+                    sprintDistance += player.OfflineSprintDistance;
+                    if (sprintDistance >= SprintDistance) SetStep(Step.RecoverStamina);
+                    break;
+                case Step.RecoverStamina:
+                    if (player.Stamina > lastStamina) SetStep(Step.Jump);
+                    lastStamina = player.Stamina;
+                    break;
                 case Step.Pickup when arena.Equipped != WeaponKind.Unarmed:
                     weapon = arena.Equipped;
-                    SetStep(weapon == WeaponKind.Broom ? Step.Approach : Step.Hit); break;
+                    arena.LockWeaponChoice();
+                    SetStep(weapon switch
+                    {
+                        WeaponKind.Broom => Step.Approach,
+                        WeaponKind.FishGun => Step.FishGunHit,
+                        _ => island == 1 ? Step.QuickThrow : Step.ChargedThrow
+                    });
+                    break;
+                case Step.RearmSlipper when arena.Equipped == weapon && !arena.IsAttackBusy && !playerVisual.CombatPoseActive:
+                    SetStep(Step.ChargedThrow); break;
                 case Step.Approach when Near(arena.Target, 1.6f):
-                    SetStep(Step.Hit); break;
+                    SetStep(Step.BroomHit); break;
+                case Step.ReadyThrow when arena.Equipped == weapon && !arena.IsAttackBusy && !playerVisual.CombatPoseActive:
+                    SetStep(Step.Throw); break;
             }
         }
 
         private bool Near(Vector3 point, float range) => Vector3.ProjectOnPlane(arena.Player.position - point, Vector3.up).sqrMagnitude <= range * range;
         private void OnJump()
         {
-            if (Accepting && step == Step.Jump && input.CanCollectGameplayInput) SetStep(Step.Hit);
+            if (Accepting && step == Step.Jump && input.CanCollectGameplayInput) SetStep(Step.PrimarySlap);
         }
 
-        private void OnHit(AttackExecutedEvent hit)
+        private void OnInputInvalidated()
         {
-            if (!Accepting || step != Step.Hit || hit.Kind != weapon || hit.StageIndex != island) return;
-            if (weapon == WeaponKind.Slipper ? !hit.IsThrow || island == 1 && SlipperChargeRules.BaseThrowDamage(hit.ChargeFraction) < 2 : hit.IsThrow) return;
-            // Close synchronously. Release flight objects after the physics callback unwinds.
-            SetStep(Step.Transition);
+            arena.InvalidateInput();
+            sprintDistance = 0f;
+        }
+
+        private void OnAttack(AttackExecutedEvent action)
+        {
+            if (!Accepting || !input.CanCollectGameplayInput || !action.IsThrow || action.Kind != weapon
+                || arena.Equipped != WeaponKind.Unarmed) return;
+            if (step == Step.QuickThrow && action.ChargeFraction == 0f) SetStep(Step.RearmSlipper);
+            else if (step == Step.Throw) SetStep(Step.Transition);
+        }
+
+        private void OnContact(AttackExecutedEvent hit)
+        {
+            if (!Accepting || !input.CanCollectGameplayInput || hit.Kind != weapon || hit.StageIndex != island) return;
+            bool landed = hit.Damage > 0 && (hit.Outcome == HitOutcome.Normal || hit.Outcome == HitOutcome.Buffed);
+            switch (step)
+            {
+                case Step.PrimarySlap when !hit.IsThrow && landed && hit.ComboStep != SlapComboStep.DoubleClap:
+                    SetStep(Step.SlapCombo); break;
+                case Step.SlapCombo when !hit.IsThrow && hit.ComboStep == SlapComboStep.DoubleClap:
+                    if (landed) SetStep(Step.Transition);
+                    else explanation.text = "Double clap missed. Face the target and try three even taps again.";
+                    break;
+                case Step.ChargedThrow when hit.IsThrow:
+                    if (landed && SlipperChargeRules.BaseThrowDamage(hit.ChargeFraction) >= 2) SetStep(Step.Transition);
+                    else explanation.text = landed ? "Hold longer. Let the charge meter fill, then release."
+                        : "Aim at the target, fill the charge meter, then release. A Slipper returns for each try.";
+                    break;
+                case Step.BroomHit when !hit.IsThrow && landed:
+                    SetStep(island == 2 ? Step.ReadyThrow : Step.Transition); break;
+                case Step.FishGunHit when !hit.IsThrow && landed:
+                    SetStep(Step.Transition); break;
+            }
         }
 
         private void EndAttempt(Step result)
@@ -237,10 +301,17 @@ namespace SmallArena.Client.UI
         private void SetStep(Step next)
         {
             step = next;
+            lastStamina = player.Stamina;
             Refresh();
-            var point = next == Step.Move || next == Step.Jump ? goal : next == Step.Pickup ? arena.PickupPoint : arena.Target;
-            marker.enabled = Playing;
-            if (Playing)
+            var point = next switch
+            {
+                Step.Move => goal,
+                Step.Sprint => goal + Vector3.forward * SprintDistance,
+                Step.Pickup => arena.PickupPoint,
+                _ => arena.Target
+            };
+            marker.enabled = Playing && next != Step.Look && next != Step.RecoverStamina && next != Step.Jump;
+            if (marker.enabled)
             {
                 marker.positionCount = 32;
                 for (int i = 0; i < 32; i++)
@@ -249,62 +320,107 @@ namespace SmallArena.Client.UI
                     marker.SetPosition(i, OnFloor(point + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * .55f));
                 }
             }
-            var controls = Playing ? LessonInput.Look : 0;
-            if (Playing && next != Step.Look) controls |= LessonInput.Move;
-            if (next == Step.Jump) controls |= LessonInput.Jump;
-            if (next == Step.Hit) controls |= weapon == WeaponKind.Slipper ? LessonInput.Charge : LessonInput.Attack;
-            input.SetLessonInput(controls);
+            input.SetLessonInput(ControlsFor(next));
             input.SetGameplayAllowed(Playing);
             player.SetGameplayAllowed(Playing);
             if (next != Step.Transition) arena.SetActive(Playing);
+        }
+
+        private LessonInput ControlsFor(Step current)
+        {
+            if (!Playing) return 0;
+            if (current == Step.Look) return LessonInput.Look;
+            return LessonInput.Look | LessonInput.Move | (current switch
+            {
+                Step.Sprint => LessonInput.Sprint,
+                Step.Jump => LessonInput.Jump,
+                Step.PrimarySlap or Step.QuickThrow or Step.BroomHit or Step.FishGunHit => LessonInput.Attack,
+                Step.SlapCombo or Step.ChargedThrow => LessonInput.Secondary,
+                Step.Throw => LessonInput.Throw,
+                _ => 0
+            });
         }
 
         private void OnPause()
         {
             bool next = menu.IsPaused;
             if (next == paused) return;
+            bool wasSuspended = Suspended;
             paused = next;
             if (paused)
             {
-                pausedAt = Time.realtimeSinceStartupAsDouble;
                 previousScale = Time.timeScale;
                 Time.timeScale = 0;
             }
-            else
-            {
-                if (Playing && !startingClock) deadline += Time.realtimeSinceStartupAsDouble - pausedAt;
-                Time.timeScale = previousScale;
-            }
+            else Time.timeScale = previousScale;
+            UpdateClockSuspension(wasSuspended);
             card.SetActive(!paused);
             choices.SetActive(!paused && (step == Step.Complete || step == Step.Timeout));
         }
 
+        private void OnApplicationFocus(bool focused)
+        {
+            bool wasSuspended = Suspended;
+            unfocused = !focused;
+            UpdateClockSuspension(wasSuspended);
+        }
+
+        private void OnApplicationPause(bool value)
+        {
+            bool wasSuspended = Suspended;
+            applicationPaused = value;
+            UpdateClockSuspension(wasSuspended);
+        }
+
+        private void UpdateClockSuspension(bool wasSuspended)
+        {
+            if (Suspended == wasSuspended) return;
+            var now = Time.realtimeSinceStartupAsDouble;
+            if (Suspended) suspendedAt = now;
+            else if (Playing && !startingClock) deadline += now - suspendedAt;
+        }
+
         private void Refresh()
         {
-            instruction = step switch
+            (string action, string detail) = step switch
             {
-                Step.Look => "Move the mouse to look around.",
-                Step.Move => $"Walk to the yellow ring ({Key("move_up")} / {Key("move_left")} / {Key("move_down")} / {Key("move_right")}).",
-                Step.Jump => $"Press {Key("jump")} to jump.",
-                Step.Pickup => "Walk over to pick up " + (island == 4 ? "a weapon of your choice." : "the " + (island == 1 ? "Slipper." : island == 2 ? "Broom." : "FishGun.")),
-                Step.Approach => "Walk up to the practice target.",
-                Step.Hit when weapon == WeaponKind.Slipper => $"Aim at the target. Hold {Key("charge")} for a second, then release.",
-                Step.Hit => $"Aim at the target and press {Key("attack")} to " + (weapon == WeaponKind.FishGun ? "shoot." : "hit it."),
-                Step.Timeout => "Time is up",
-                Step.Complete => completionMessage ?? "Tutorial Complete",
-                Step.Transition => "Island complete",
-                _ => "Get ready"
+                Step.Look => ("Move the mouse to look around", "The camera turns around you. The crosshair shows where you aim."),
+                Step.Move => ($"Walk to the yellow ring [{Key("move_up")} / {Key("move_left")} / {Key("move_down")} / {Key("move_right")}]",
+                    "Movement follows the camera. Esc opens Match Menu and Settings → Keybind."),
+                Step.Sprint => ($"Hold [{Key("sprint")}] while moving to sprint", "Sprint moves you faster and drains the stamina bar at the top left."),
+                Step.RecoverStamina => ($"Release [{Key("sprint")}] and watch the stamina bar", "Stamina starts refilling after a short pause. An empty bar locks sprint until it recovers enough."),
+                Step.Jump => ($"Press [{Key("jump")}] to jump", "Jump from the ground to clear obstacles."),
+                Step.PrimarySlap => ($"Get close and press [{Key("attack")}] to slap", "Face the target and land a primary slap within reach."),
+                Step.SlapCombo => ($"Tap [{Key("charge")}] three times in rhythm", "Face the target and leave about a third of a second between taps. The third is a stronger double clap."),
+                Step.Pickup => (island == 4 ? "Walk up to a Slipper, Broom or FishGun" : $"Walk up to the {(island == 1 ? "Slipper" : island == 2 ? "Broom" : "FishGun")}",
+                    "You pick up nearby equipment automatically with an empty hand. Check the weapon slot at bottom left."),
+                Step.QuickThrow => ($"Press [{Key("attack")}] to quick-throw the Slipper", "Primary launches it immediately. A practice Slipper returns for the charged throw."),
+                Step.RearmSlipper => ("Wait for the Slipper to return", "The weapon slot shows when it is ready for your next throw."),
+                Step.ChargedThrow => ($"Hold [{Key("charge")}] to charge. Release to throw", "Aim at the target and fill the charge meter in the weapon slot. More charge means more speed and damage."),
+                Step.Approach => ("Walk up to the practice target", "Get within Broom reach before swinging."),
+                Step.BroomHit => ($"Press [{Key("attack")}] to swing the Broom", "Face the target at close range. The weapon slot shows uses left and cooldown."),
+                Step.ReadyThrow => ("Wait for the Broom to be ready", "Watch the weapon slot for the swing cooldown."),
+                Step.Throw => ($"Press [{Key("throw")}] to throw the Broom", "Throw launches the held weapon forward and leaves your hand empty."),
+                Step.FishGunHit => ($"Aim the crosshair and hold [{Key("attack")}] to fire", "FishGun fires as cooldown allows. Each shot spends ammo, even on a miss."),
+                Step.Timeout => ("Time is up", "Retry this island or return to the Main Menu."),
+                Step.Complete => (completionMessage ?? "Tutorial Complete", "Esc opens Match Menu · F11 toggles fullscreen · Hold Tab for the scoreboard during matches"),
+                Step.Transition => ("Island complete", ""),
+                _ => ("Get ready", "")
             };
+            prompt.text = action;
+            explanation.text = detail;
             shownSeconds = -1;
             RenderPrompt();
         }
 
         private void RenderPrompt()
         {
-            int seconds = startingClock ? 30 : Playing ? Mathf.Clamp(Mathf.CeilToInt((float)(deadline - Time.realtimeSinceStartupAsDouble)), 0, 30) : 0;
+            var now = Suspended ? suspendedAt : Time.realtimeSinceStartupAsDouble;
+            int seconds = startingClock ? IslandSeconds : Mathf.Clamp(Mathf.CeilToInt((float)(deadline - now)), 0, IslandSeconds);
             if (seconds == shownSeconds) return;
             shownSeconds = seconds;
-            prompt.text = Playing ? $"Island {island + 1}/5   {seconds}s\n{instruction}" : instruction;
+            status.text = Playing ? $"Island {island + 1}/{MatchStageRules.TotalStages}   ·   {seconds}s" : "";
+            status.color = seconds <= 10 ? PartyUiTheme.SoftCoralText : PartyUiTheme.DeepOcean;
         }
 
         private static string Key(string id) => ClientKeybindService.Shared.GetDisplayString(ClientKeybindService.Entries.First(entry => entry.Id == id));
@@ -335,35 +451,42 @@ namespace SmallArena.Client.UI
             card = new GameObject("Tutorial card", typeof(RectTransform), typeof(Image));
             var rect = (RectTransform)card.transform;
             rect.SetParent(canvas.transform, false);
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1);
-            rect.anchoredPosition = new Vector2(32, -196);
-            rect.sizeDelta = new Vector2(470, 104);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, 0);
+            rect.anchoredPosition = new Vector2(0, 124);
+            rect.sizeDelta = new Vector2(760, 140);
             var image = card.GetComponent<Image>();
             PartyUiTheme.StyleCard(image);
             image.raycastTarget = false;
 
-            var text = new GameObject("Tutorial prompt", typeof(RectTransform), typeof(TextMeshProUGUI));
-            var textRect = (RectTransform)text.transform;
-            textRect.SetParent(rect, false);
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.offsetMin = new Vector2(20, 12);
-            textRect.offsetMax = new Vector2(-20, -12);
-            prompt = text.GetComponent<TextMeshProUGUI>();
-            prompt.color = PartyUiTheme.DeepOcean;
-            prompt.alignment = TextAlignmentOptions.Center;
-            prompt.textWrappingMode = TextWrappingModes.Normal;
-            prompt.enableAutoSizing = true;
-            prompt.fontSizeMin = 20;
-            prompt.fontSizeMax = 28;
-            prompt.richText = false;
-            prompt.raycastTarget = false;
+            status = AddHudLabel(rect, "Tutorial status", .74f, .94f, 18, 22);
+            prompt = AddHudLabel(rect, "Tutorial prompt", .36f, .74f, 22, 32);
+            explanation = AddHudLabel(rect, "Tutorial explanation", .08f, .36f, 18, 23);
             choices = new GameObject("Tutorial actions", typeof(RectTransform));
             var group = (RectTransform)choices.transform;
             group.SetParent(canvas.transform, false);
             group.anchorMin = group.anchorMax = new Vector2(.5f, .5f);
             retryLabel = AddButton(group, -140, Retry);
             exitLabel = AddButton(group, 140, SceneNavigation.LoadMainMenu);
+        }
+
+        private static TMP_Text AddHudLabel(RectTransform parent, string name, float bottom, float top, int minSize, int maxSize)
+        {
+            var label = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+            var rect = label.rectTransform;
+            rect.SetParent(parent, false);
+            rect.anchorMin = new Vector2(0, bottom);
+            rect.anchorMax = new Vector2(1, top);
+            rect.offsetMin = new Vector2(20, 0);
+            rect.offsetMax = new Vector2(-20, 0);
+            label.color = PartyUiTheme.DeepOcean;
+            label.alignment = TextAlignmentOptions.Center;
+            label.textWrappingMode = TextWrappingModes.Normal;
+            label.enableAutoSizing = true;
+            label.fontSizeMin = minSize;
+            label.fontSizeMax = maxSize;
+            label.richText = false;
+            label.raycastTarget = false;
+            return label;
         }
 
         private static TMP_Text AddButton(RectTransform parent, float x, UnityEngine.Events.UnityAction click)
@@ -391,9 +514,23 @@ namespace SmallArena.Client.UI
 
         private void OnDisable()
         {
-            if (input != null) input.LessonOpen = null;
-            if (player != null) player.OfflineJumped -= OnJump;
-            if (arena != null) arena.Hit -= OnHit;
+            if (input != null)
+            {
+                input.GameplayInvalidated -= OnInputInvalidated;
+                input.LessonOpen = null;
+                input.SetGameplayAllowed(false);
+            }
+            if (player != null)
+            {
+                player.OfflineJumped -= OnJump;
+                player.SetGameplayAllowed(false);
+            }
+            if (arena != null)
+            {
+                arena.Attack -= OnAttack;
+                arena.Contact -= OnContact;
+                if (arena is UnityEngine.Object owner && owner != null) arena.Clear();
+            }
             if (menu != null) menu.PauseChanged -= OnPause;
             ClientKeybindService.Shared.Changed -= Refresh;
             if (paused) Time.timeScale = previousScale;

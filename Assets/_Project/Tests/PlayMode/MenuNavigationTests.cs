@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using SmallArena.Client;
+using SmallArena.Client.Presentation;
 using SmallArena.Client.UI;
 using SmallArena.Core;
 using SmallArena.Domain;
@@ -199,169 +200,246 @@ namespace SmallArena.Tests.PlayMode
             yield return LoadMainMenu();
             var keyboard = InputSystem.AddDevice<Keyboard>();
             var bindings = ClientKeybindService.Shared;
-            var jump = ClientKeybindService.Entries.Single(entry => entry.Id == "jump");
-            var oldPath = bindings.GetEffectivePath(jump);
-            const string prefKey = "SmallArena.UI.Keybinds";
-            var hadPreference = PlayerPrefs.HasKey(prefKey);
-            var savedPreference = PlayerPrefs.GetString(prefKey);
+            var originalBindings = ClientKeybindService.Entries.Select(bindings.GetEffectivePath).ToArray();
+            LoadTutorialBindings(bindings, ClientKeybindService.Entries.Select(entry => entry.DefaultPath).ToArray());
             try
             {
-                Assert.That(bindings.TrySetBinding(jump, "<Keyboard>/k", out var error), Is.True, error);
+                SetBinding("move_up", "i");
+                SetBinding("sprint", "u");
+                SetBinding("jump", "k");
+                SetBinding("attack", "h");
+                SetBinding("throw", "v");
                 ButtonNamed("TutorialButton").onClick.Invoke();
                 yield return WaitForScene("Arena_MVP");
                 var arena = Object.FindAnyObjectByType<TutorialArena>();
                 var coach = Object.FindAnyObjectByType<TutorialView>();
-                var prompt = coach.GetComponentInChildren<TMP_Text>(true);
+                var prompt = TutorialLabel(coach, "Tutorial prompt");
+                var status = TutorialLabel(coach, "Tutorial status");
                 Assert.That(Object.FindAnyObjectByType<OfflineMatchCoordinator>(), Is.Null);
                 Assert.That(Object.FindAnyObjectByType<OfflineBotBrain>(), Is.Null);
                 Assert.That(Mirror.NetworkClient.active || Mirror.NetworkServer.active, Is.False);
+                Assert.That(Object.FindObjectsByType<Health>().Length, Is.EqualTo(2));
                 var menu = Object.FindAnyObjectByType<InGameMenuController>();
                 var combat = arena.Player.GetComponent<CombatController>();
                 var player = arena.Player.GetComponent<PlayerController>();
                 var healthPanel = (RectTransform)Object.FindAnyObjectByType<NetworkHealthHUD>().transform.Find("LocalHealthPanel");
                 var staminaRow = healthPanel.Find("Stamina");
+                var card = (RectTransform)prompt.transform.parent;
                 yield return Frames(5);
-                var tutorialCard = (RectTransform)coach.GetComponentInChildren<Image>().transform;
-                Assert.That(tutorialCard.TransformPoint(tutorialCard.rect.max).y, Is.LessThan(healthPanel.TransformPoint(healthPanel.rect.min).y));
+                Assert.That(card.anchorMin, Is.EqualTo(new Vector2(.5f, 0)));
+                Assert.That(card.GetComponentsInChildren<Graphic>().All(graphic => !graphic.raycastTarget), Is.True);
+                Assert.That(card.TransformPoint(card.rect.max).y, Is.LessThan(healthPanel.TransformPoint(healthPanel.rect.min).y));
                 Assert.That(prompt.text, Does.Contain("look around"));
+                Assert.That(status.text, Does.Contain("Island 1/5"));
                 var start = arena.Player.position;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.K));
-                yield return Frames(5);
+                yield return Keys(keyboard, 5, Key.I, Key.K);
                 Assert.That(Vector3.ProjectOnPlane(arena.Player.position - start, Vector3.up).magnitude, Is.LessThan(.01f));
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return Frames(3);
                 menu.OpenMenu();
                 double pauseTime = Time.timeAsDouble;
                 yield return Frames(4);
                 Assert.That(Time.timeAsDouble, Is.EqualTo(pauseTime));
+                Assert.That(card.gameObject.activeSelf, Is.False);
                 menu.Resume();
                 yield return Frames(4);
-                InputSystem.QueueDeltaStateEvent(mouse.delta, new Vector2(45, 0));
-                yield return Frames(3);
-                Assert.That(prompt.text, Does.Contain("Walk to"));
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-                for (int i = 0; i < 55 && !prompt.text.Contains("to jump"); i++) yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return Frames(4);
-                Assert.That(prompt.text, Does.Contain("to jump"));
-                menu.OpenMenu();
-                Assert.That(bindings.TrySetBinding(jump, "<Keyboard>/l", out error), Is.True, error);
-                Assert.That(prompt.text, Does.Contain(bindings.GetDisplayString(jump)));
-                menu.Resume();
-                yield return Frames(4);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.L));
-                yield return Frames(3);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return Frames(45);
-                Assert.That(prompt.text, Does.Contain("hit it"));
+                InputSystem.QueueDeltaStateEvent(mouse.delta, new Vector2(25, 0));
+                yield return WaitForText(prompt, "Walk to");
+                Assert.That(prompt.text, Does.Contain(BindingLabel("move_up")));
+                Camera.main.GetComponent<ThirdPersonCameraController>().enabled = false;
+                AimTrainingCamera(arena, true);
+                yield return Keys(keyboard, 18, Key.I);
+                yield return WaitForText(prompt, "while moving to sprint");
+                Assert.That(prompt.text, Does.Contain(BindingLabel("sprint")));
 
-                for (int stage = 0; stage < 5; stage++)
+                yield return Keys(keyboard, 15, Key.U);
+                Assert.That(player.Stamina, Is.EqualTo(SprintStamina.Maximum));
+                yield return Keys(keyboard, 6, Key.I);
+                Assert.That(player.Stamina, Is.EqualTo(SprintStamina.Maximum));
+                ExhaustTutorialStamina(player);
+                yield return Keys(keyboard, 6, Key.I, Key.U);
+                Assert.That(player.IsSprinting, Is.False);
+                Assert.That(prompt.text, Does.Contain("to sprint"));
+                PlaceTrainingPlayer(arena, arena.Spawn + Vector3.down * 15);
+                yield return Frames(6);
+                Assert.That(prompt.text, Does.Contain("to sprint"), "Teleporting must not count as sprint distance.");
+                Assert.That(Vector3.Distance(arena.Player.position, arena.Spawn), Is.LessThan(.5f));
+                AssertTutorialStaminaRefilled(player, staminaRow);
+
+                AimTrainingCamera(arena, true);
+                yield return Keys(keyboard, 14, Key.I, Key.U);
+                yield return WaitForText(prompt, "watch the stamina bar");
+                float spent = player.Stamina;
+                Assert.That(spent, Is.LessThan(SprintStamina.Maximum));
+                yield return Frames(28);
+                Assert.That(player.Stamina, Is.EqualTo(spent), "Regeneration has a delay.");
+                yield return WaitForText(prompt, "to jump");
+                Assert.That(player.Stamina, Is.GreaterThan(spent));
+                menu.OpenMenu();
+                SetBinding("jump", "l");
+                Assert.That(prompt.text, Does.Contain(BindingLabel("jump")));
+                menu.Resume();
+                yield return Frames(5);
+                yield return Keys(keyboard, 3, Key.Space);
+                Assert.That(prompt.text, Does.Contain("to jump"));
+                yield return Keys(keyboard, 3, Key.L);
+                yield return WaitForText(prompt, "to slap");
+                yield return Frames(40);
+                PlaceForAttack(arena, 1.25f, false);
+                yield return Keys(keyboard, 2, Key.H);
+                yield return Frames(62);
+                Assert.That(prompt.text, Does.Contain("to slap"), "A primary miss must leave the drill open.");
+                AimTrainingCamera(arena, true);
+                yield return Click(2, 2);
+                Assert.That(prompt.text, Does.Contain("to slap"), "Secondary is gated in the primary drill.");
+                yield return Keys(keyboard, 2, Key.H);
+                yield return WaitForText(prompt, "three times");
+                yield return Frames(60);
+                yield return Click(2, 18);
+                yield return Click(2, 18);
+                Assert.That(status.text, Does.Contain("Island 1/5"), "Two secondary slaps are incomplete.");
+                yield return Click(2, 18);
+                yield return WaitForText(status, "Island 2/5");
+                yield return null;
+                AssertTutorialStaminaRefilled(player, staminaRow);
+
+                var missing = WeaponPickup.ActivePickups.Single();
+                Object.Destroy(missing.gameObject);
+                yield return Frames(4);
+                Assert.That(WeaponPickup.ActivePickups.Count, Is.EqualTo(1));
+                SetTutorialField(coach, "deadline", 0d);
+                yield return WaitForText(prompt, "Time is up");
+                yield return null;
+                Assert.That(staminaRow.gameObject.activeInHierarchy, Is.False);
+                ExhaustTutorialStamina(player);
+                TutorialButton(coach, "Retry Island").onClick.Invoke();
+                yield return WaitForText(status, "Island 2/5");
+                yield return Frames(3);
+                AssertTutorialStaminaRefilled(player, staminaRow);
+                yield return Collect(arena, CombatPickupKind.DamageBuff);
+                yield return WaitForText(prompt, "quick-throw");
+                Assert.That(prompt.text, Does.Contain(BindingLabel("attack")));
+                PlaceForAttack(arena, 1.65f, true);
+                yield return Keys(keyboard, 3, Key.V);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper));
+                yield return Keys(keyboard, 2, Key.H);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Unarmed), "Quick throw must launch and empty the slot.");
+                yield return WaitForText(prompt, "Release to throw");
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper));
+                yield return Keys(keyboard, 3, Key.H);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper), "Primary is gated in the charge drill.");
+                yield return Click(2, 4);
+                yield return Frames(70);
+                Assert.That(status.text, Does.Contain("Island 2/5"));
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper));
+
+                SetBinding("charge", "n");
+                Assert.That(prompt.text, Does.Contain(BindingLabel("charge")));
+                yield return Frames(3);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+                yield return Frames(45);
+                Assert.That(combat.IsChargingSlipper, Is.True);
+                menu.OpenMenu();
+                menu.Resume();
+                yield return Frames(5);
+                Assert.That(combat.IsChargingSlipper, Is.False);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return Frames(5);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper), "Releasing a pre-pause hold cannot launch.");
+                yield return Keys(keyboard, 42, Key.N);
+                yield return WaitForText(status, "Island 3/5");
+
+                yield return Collect(arena, CombatPickupKind.Broom);
+                PlaceTrainingPlayer(arena, arena.Spawn + Vector3.down * 15);
+                yield return Frames(6);
+                Assert.That(Vector3.Distance(arena.Player.position, arena.Spawn), Is.LessThan(.5f));
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Broom));
+                PlaceForAttack(arena, 1.25f, true);
+                yield return WaitForText(prompt, "swing the Broom");
+                yield return Keys(keyboard, 2, Key.H);
+                yield return WaitForText(prompt, "Wait for the Broom");
+                yield return Keys(keyboard, 3, Key.V);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Broom), "Throw is gated during the swing.");
+                yield return WaitForText(prompt, "throw the Broom");
+                Assert.That(prompt.text, Does.Contain(BindingLabel("throw")));
+                yield return Keys(keyboard, 3, Key.G);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Broom), "The replaced Throw key cannot launch.");
+                yield return Keys(keyboard, 2, Key.V);
+                Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Unarmed));
+                yield return WaitForText(status, "Island 4/5");
+
+                yield return Collect(arena, CombatPickupKind.RangedWeapon);
+                yield return WaitForText(prompt, "hold");
+                var dummyHealth = Object.FindObjectsByType<Health>().Single(h => h.transform != arena.Player);
+                var target = arena.Target;
+                PlaceForAttack(arena, 2.5f, false);
+                var nearlyEmpty = CombatLoadout.Empty.Pickup(CombatPickupKind.RangedWeapon, true);
+                while (nearlyEmpty.RemainingUses > 2) nearlyEmpty = nearlyEmpty.Consume();
+                typeof(CombatController).GetMethod("SetLoadout", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(combat, new object[] { nearlyEmpty });
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.H));
+                yield return Frames(4);
+                Assert.That(combat.RemainingUses, Is.EqualTo(1), "An accepted miss still spends ammo.");
+                var recoveryDeadline = Time.realtimeSinceStartupAsDouble + 5;
+                while (combat.RemainingUses < WeaponProfile.Ranged.Magazine && Time.realtimeSinceStartupAsDouble < recoveryDeadline)
+                    yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return Frames(3);
+                Assert.That(combat.RemainingUses, Is.EqualTo(WeaponProfile.Ranged.Magazine), "The empty practice FishGun is replaced.");
+                Assert.That(status.text, Does.Contain("Island 4/5"));
+                Assert.That(dummyHealth.CurrentHealth, Is.EqualTo(dummyHealth.MaxHealth));
+                Assert.That(arena.Target, Is.EqualTo(target));
+
+                PlaceForAttack(arena, 3.2f, true);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.H));
+                for (var f = 0; f < 6 && combat.RemainingUses == WeaponProfile.Ranged.Magazine; f++) yield return null;
+                Assert.That(combat.RemainingUses, Is.LessThan(WeaponProfile.Ranged.Magazine));
+                menu.OpenMenu();
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return Frames(3);
+                menu.Resume();
+                yield return Frames(75);
+                Assert.That(status.text, Does.Contain("Island 4/5"), "A shot launched before pause cannot finish the drill on resume.");
+                PlaceForAttack(arena, 2.5f, true);
+                yield return Keys(keyboard, 2, Key.H);
+                yield return WaitForText(status, "Island 5/5");
+
+                foreach (var pickup in new[] { CombatPickupKind.Broom, CombatPickupKind.DamageBuff, CombatPickupKind.RangedWeapon })
                 {
-                    Assert.That(Object.FindObjectsByType<Health>().Length, Is.EqualTo(2));
-                    Assert.That(Object.FindAnyObjectByType<OfflineBotBrain>(), Is.Null);
-                    if (stage > 0)
+                    yield return Collect(arena, pickup);
+                    if (pickup == CombatPickupKind.Broom)
                     {
-                        if (stage == 1)
-                        {
-                            var missing = WeaponPickup.ActivePickups.Single();
-                            Object.Destroy(missing.gameObject);
-                            yield return Frames(3);
-                            Assert.That(WeaponPickup.ActivePickups.Count, Is.EqualTo(1));
-                            yield return new WaitForSecondsRealtime(30.1f);
-                            yield return null;
-                            Assert.That(prompt.text, Is.EqualTo("Time is up"));
-                            Assert.That(staminaRow.gameObject.activeInHierarchy, Is.False);
-                            ExhaustTutorialStamina(player);
-                            coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Retry Island").onClick.Invoke();
-                            yield return Frames(5);
-                            Assert.That(prompt.text, Does.Contain("Island 2/5"));
-                            AssertTutorialStaminaRefilled(player, staminaRow);
-                        }
-                        var pickup = WeaponPickup.ActivePickups.First(item => !item.IsCollected && (stage != 4 || item.Kind == CombatPickupKind.Broom));
-                        PlaceTrainingPlayer(arena, pickup.transform.position + (stage == 4 ? Vector3.left * .65f : Vector3.zero));
-                        for (var f = 0; f < 10 && arena.Equipped == WeaponKind.Unarmed; f++) yield return new WaitForFixedUpdate();
-                        Assert.That(arena.Equipped, Is.Not.EqualTo(WeaponKind.Unarmed), "Tutorial must auto-pickup when walking onto a weapon.");
-                        yield return Frames(4);
+                        PlaceForAttack(arena, 1.25f, true);
+                        yield return WaitForText(prompt, "swing the Broom");
+                        yield return Keys(keyboard, 2, Key.H);
                     }
-                    if (stage == 2)
+                    else if (pickup == CombatPickupKind.DamageBuff)
                     {
-                        PlaceTrainingPlayer(arena, arena.Spawn + Vector3.down * 15);
-                        yield return Frames(5);
-                        Assert.That(Vector3.Distance(arena.Player.position, arena.Spawn), Is.LessThan(.5f));
-                        Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Broom));
-                    }
-                    var target = arena.Target;
-                    PlaceTrainingPlayer(arena, target - Vector3.forward * (stage == 1 || stage == 3 ? 2.5f : 1.25f));
-                    yield return Frames(5);
-                    combat.SubmitAim3D(0, 0, -1);
-                    yield return Frames(70);
-                    Assert.That(prompt.text, Does.Contain("Island " + (stage + 1) + "/5"));
-                    if (stage == 3)
-                    {
-                        // Fire the rest of the magazine into a clear miss lane. Recoil must not move the exercise.
-                        for (int round = 1; round < WeaponProfile.Ranged.Magazine; ++round)
-                        {
-                            PlaceTrainingPlayer(arena, target - Vector3.forward * 2.5f);
-                            combat.SubmitAim3D(0, .1f, -1);
-                            yield return Frames(70);
-                        }
-                        yield return Frames(90);
-                        Assert.That(combat.RemainingUses, Is.EqualTo(WeaponProfile.Ranged.Magazine));
-                        Assert.That(prompt.text, Does.Contain("Island 4/5"));
-                        PlaceTrainingPlayer(arena, target - Vector3.forward * 2.5f);
-                        yield return Frames(5);
-                    }
-                    var dummyHealth = Object.FindObjectsByType<Health>().Single(h => h.transform != arena.Player);
-                    Assert.That(dummyHealth.CurrentHealth, Is.EqualTo(dummyHealth.MaxHealth));
-                    Assert.That(arena.Target, Is.EqualTo(target));
-                    if (stage == 0) ExhaustTutorialStamina(player);
-                    if (stage == 1)
-                    {
-                        Assert.That(combat.TryThrow(0, 0, 1, 2.5f), Is.True);
-                        yield return Frames(75);
-                        Assert.That(prompt.text, Does.Contain("Island 2/5"));
-                        Assert.That(arena.Equipped, Is.EqualTo(WeaponKind.Slipper));
-                        InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 2 });
-                        yield return Frames(60);
-                        Assert.That(combat.IsChargingSlipper, Is.True);
-                        Assert.That(combat.TryThrow(0, 0, 1, 2.5f), Is.True);
-                        InputSystem.QueueStateEvent(mouse, new MouseState());
+                        PlaceForAttack(arena, 1.65f, true);
+                        yield return WaitForText(prompt, "Release to throw");
+                        yield return Keys(keyboard, 42, Key.N);
                     }
                     else
                     {
-                        var aim = arena.Target - arena.Player.position;
-                        float horizontal = new Vector2(aim.x, aim.z).magnitude;
-                        combat.SubmitAim3D(aim.x / horizontal, aim.y / horizontal, aim.z / horizontal, aim.magnitude);
+                        PlaceForAttack(arena, 2.5f, true);
+                        yield return WaitForText(prompt, "crosshair");
+                        yield return Keys(keyboard, 2, Key.H);
                     }
-                    var expectedPrompt = stage == 4 ? "Tutorial Complete" : "Island " + (stage + 2) + "/5";
-                    var transitionDeadline = Time.realtimeSinceStartupAsDouble + 5;
-                    while (!prompt.text.Contains(expectedPrompt) && Time.realtimeSinceStartupAsDouble < transitionDeadline)
-                        yield return null;
-                    Assert.That(prompt.text, Does.Contain(expectedPrompt),
-                        $"Stage {stage}, last observed prompt: {prompt.text}");
-                    if (stage == 0)
-                    {
-                        yield return null;
-                        AssertTutorialStaminaRefilled(player, staminaRow);
-                    }
+                    yield return WaitForText(prompt, "Tutorial Complete");
+                    TutorialButton(coach, "Replay Tutorial").onClick.Invoke();
+                    yield return WaitForText(prompt, "look around");
+                    if (pickup == CombatPickupKind.RangedWeapon) break;
+                    SetTutorialField(coach, "island", 4);
+                    typeof(TutorialView).GetMethod("BeginIsland", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(coach, null);
+                    yield return WaitForText(status, "Island 5/5");
                 }
-                coach.GetComponentsInChildren<Button>().Single(btn => btn.GetComponentInChildren<TMP_Text>().text == "Replay Tutorial").onClick.Invoke();
-                yield return Frames(4);
-                Assert.That(prompt.text, Does.Contain("look around"));
 
-                Object.FindAnyObjectByType<InGameMenuController>().LeaveMatch();
+                menu.LeaveMatch();
                 yield return WaitForScene("MainMenu");
                 ButtonNamed("SinglePlayerButton").onClick.Invoke();
                 yield return WaitForScene("Arena_MVP");
                 AssertFreshMatch();
                 Assert.That(Object.FindAnyObjectByType<TutorialView>(), Is.Null);
             }
-            finally
-            {
-                Assert.That(bindings.TrySetBinding(jump, oldPath, out var error), Is.True, error);
-                Assert.That(PlayerPrefs.HasKey(prefKey), Is.EqualTo(hadPreference));
-                Assert.That(PlayerPrefs.GetString(prefKey), Is.EqualTo(savedPreference));
-            }
+            finally { LoadTutorialBindings(bindings, originalBindings); }
         }
 
         [UnityTest]
@@ -431,7 +509,7 @@ namespace SmallArena.Tests.PlayMode
 
         private static void ExhaustTutorialStamina(PlayerController player)
         {
-            // The lessons gate sprint input. Seed an exhausted budget to exercise the teleport reset.
+            // Seed exhaustion so the drill can test lockout independently of the sprint required to advance.
             var field = typeof(PlayerController).GetField("stamina", BindingFlags.Instance | BindingFlags.NonPublic);
             var stamina = (SprintStamina)field.GetValue(player);
             stamina.Step(true, 1, 0, 5);
@@ -454,6 +532,73 @@ namespace SmallArena.Tests.PlayMode
             arena.Player.position = position;
             controller.enabled = true;
             Physics.SyncTransforms();
+        }
+
+        private static TMP_Text TutorialLabel(TutorialView coach, string name) =>
+            coach.GetComponentsInChildren<TMP_Text>(true).Single(label => label.name == name);
+
+        private static Button TutorialButton(TutorialView coach, string text) =>
+            coach.GetComponentsInChildren<Button>().Single(button => button.GetComponentInChildren<TMP_Text>().text == text);
+
+        private static IEnumerator WaitForText(TMP_Text label, string text)
+        {
+            for (var frame = 0; frame < 360 && !label.text.Contains(text); frame++) yield return null;
+            Assert.That(label.text, Does.Contain(text));
+        }
+
+        private static void SetTutorialField(TutorialView coach, string field, object value) =>
+            typeof(TutorialView).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(coach, value);
+
+        private static void SetBinding(string id, string key)
+        {
+            var entry = ClientKeybindService.Entries.Single(binding => binding.Id == id);
+            Assert.That(ClientKeybindService.Shared.TrySetBinding(entry, "<Keyboard>/" + key, out var error), Is.True, error);
+        }
+
+        private static string BindingLabel(string id) => ClientKeybindService.Shared.GetDisplayString(
+            ClientKeybindService.Entries.Single(binding => binding.Id == id));
+
+        private static void LoadTutorialBindings(ClientKeybindService service, string[] paths) =>
+            typeof(ClientKeybindService).GetMethod("LoadProfile", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(service, new object[] { paths });
+
+        private static IEnumerator Keys(Keyboard keyboard, int frames, params Key[] keys)
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys));
+            yield return Frames(frames);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return Frames(3);
+        }
+
+        private IEnumerator Click(ushort button, int frames)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { buttons = button });
+            yield return Frames(1);
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return Frames(frames);
+        }
+
+        private static IEnumerator Collect(TutorialArena arena, CombatPickupKind kind)
+        {
+            var pickup = WeaponPickup.ActivePickups.Single(item => !item.IsCollected && item.Kind == kind);
+            PlaceTrainingPlayer(arena, pickup.transform.position);
+            for (var frame = 0; frame < 20 && arena.Equipped == WeaponKind.Unarmed; frame++) yield return null;
+            Assert.That(arena.Equipped, Is.EqualTo(WeaponProfile.KindOf(kind)));
+            yield return Frames(5);
+        }
+
+        private static void PlaceForAttack(TutorialArena arena, float distance, bool hit)
+        {
+            PlaceTrainingPlayer(arena, arena.Target - Vector3.forward * distance);
+            AimTrainingCamera(arena, hit);
+        }
+
+        private static void AimTrainingCamera(TutorialArena arena, bool hit)
+        {
+            var camera = Camera.main.transform;
+            var chest = arena.Player.position + Vector3.up * .25f;
+            var direction = hit ? Vector3.forward : Vector3.back;
+            camera.SetPositionAndRotation(chest - direction * 3, Quaternion.LookRotation(direction));
         }
 
         private static IEnumerator LoadMainMenu()

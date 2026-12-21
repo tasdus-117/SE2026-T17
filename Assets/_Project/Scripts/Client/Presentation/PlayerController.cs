@@ -37,6 +37,7 @@ namespace SmallArena.Client
             && characterController.enabled && inputHandler != null && inputHandler.IsInputReady;
         private readonly SprintStamina stamina = new SprintStamina();
         public bool IsSprinting { get; private set; }
+        internal float OfflineSprintDistance { get; private set; }
         public float Stamina => netIdentity != null ? (networkMovement != null ? networkMovement.Stamina : 0f) : (float)stamina.Current;
         public bool IsExhausted => netIdentity != null ? (networkMovement != null && networkMovement.IsExhausted) : stamina.Exhausted;
         public bool StaminaVisible => isActiveAndEnabled && (netIdentity != null
@@ -54,6 +55,7 @@ namespace SmallArena.Client
         {
             stamina.Reset();
             IsSprinting = false;
+            OfflineSprintDistance = 0f;
             verticalVelocity = 0;
             impulse.Clear();
         }
@@ -77,6 +79,7 @@ namespace SmallArena.Client
 
         private void Update()
         {
+            OfflineSprintDistance = 0f;
             if (netIdentity != null)
             {
                 IsSprinting = netIdentity.isLocalPlayer && networkMovement != null && networkMovement.IsSprinting;
@@ -107,7 +110,9 @@ namespace SmallArena.Client
             var motion = (moveDir + Vector3.up * verticalVelocity) * Time.deltaTime;
             var push = impulse.Step(Time.timeAsDouble, Time.deltaTime);
             motion += new Vector3((float)push.X, 0, (float)push.Z);
+            var before = transform.position;
             var collisions = characterController.Move(motion);
+            if (sprinting) OfflineSprintDistance = Mathf.Max(0f, Vector3.Dot(transform.position - before, moveDir.normalized));
             if (jumped) OfflineJumped?.Invoke();
             if ((collisions & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
                 verticalVelocity = 0f;

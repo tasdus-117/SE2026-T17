@@ -17,10 +17,14 @@ namespace SmallArena.Networking
         Vector3 Target { get; }
         Vector3 PickupPoint { get; }
         WeaponKind Equipped { get; }
-        event Action<AttackExecutedEvent> Hit;
+        bool IsAttackBusy { get; }
+        event Action<AttackExecutedEvent> Attack;
+        event Action<AttackExecutedEvent> Contact;
         void Prepare(int island);
         void SetActive(bool active);
-        void Recover(WeaponKind required);
+        void InvalidateInput();
+        void LockWeaponChoice();
+        bool Recover(WeaponKind required);
         void Clear();
     }
 }

@@ -28,7 +28,9 @@ namespace SmallArena.Server.Simulation
         public Vector3 Target => dummy.transform.position;
         public Vector3 PickupPoint => Spawn + Vector3.forward * 1.8f;
         public WeaponKind Equipped => combat.EquippedKind;
-        public event Action<AttackExecutedEvent> Hit;
+        public bool IsAttackBusy => combat.AttackPoseActive || combat.CooldownRemaining > 0 || combat.HasPendingContact;
+        public event Action<AttackExecutedEvent> Attack;
+        public event Action<AttackExecutedEvent> Contact;
 
         internal void Initialize(GameObject player, GameObject target, WeaponPickup pickup)
         {
@@ -43,17 +45,17 @@ namespace SmallArena.Server.Simulation
             target.SetActive(false);
             combat.TargetLayerMaskValue = (1 << 7) | (1 << 8);
             combat.TrainingTarget = dummy;
+            combat.AttackExecuted += OnAttack;
             combat.ImpactConfirmed += OnImpact;
         }
 
         private static bool RejectPracticeDamage(Health attacker, Health victim, int amount) => false;
 
-        private void OnImpact(AttackExecutedEvent hit)
-        {
-            if (objects != null && hit.StageIndex == stage && hit.LifeId == combat.TrainingAttempt && hit.Damage > 0
-                && (hit.Outcome == HitOutcome.Normal || hit.Outcome == HitOutcome.Buffed))
-                Hit?.Invoke(hit);
-        }
+        private bool IsCurrent(AttackExecutedEvent action) => objects != null && action.StageIndex == stage
+            && action.LifeId == combat.TrainingAttempt;
+
+        private void OnAttack(AttackExecutedEvent action) { if (IsCurrent(action)) Attack?.Invoke(action); }
+        private void OnImpact(AttackExecutedEvent hit) { if (IsCurrent(hit)) Contact?.Invoke(hit); }
 
         public void Prepare(int island)
         {
@@ -87,9 +89,12 @@ namespace SmallArena.Server.Simulation
 
         private void AddPickup(CombatPickupKind kind)
         {
-            var offset = stage == 4 ? (kind == CombatPickupKind.Broom ? -1.3f : kind == CombatPickupKind.RangedWeapon ? 1.3f : 0f) : 0;
+            var offset = stage == 4 ? (kind == CombatPickupKind.Broom ? -2.05f : kind == CombatPickupKind.RangedWeapon ? 2.05f : 0f) : 0f;
             var point = Ground(PickupPoint + Vector3.right * offset) + Vector3.up * .65f;
-            pickups[kind] = WeaponPickup.Create(template, point, kind, objects.transform);
+            var pickup = WeaponPickup.Create(template, point, kind, objects.transform);
+            // Each final-island choice has its own collection zone.
+            if (stage == 4) pickup.SetPracticeInteractionRadius(1f);
+            pickups[kind] = pickup;
         }
 
         private Vector3 Ground(Vector3 point)
@@ -110,23 +115,39 @@ namespace SmallArena.Server.Simulation
 
         public void SetActive(bool active) => combat.SetGameplayAllowed(active);
 
-        public void Recover(WeaponKind required)
+        public void InvalidateInput()
+        {
+            // Ignore contacts already in flight. Leave their presentation and the current pose intact.
+            combat.TrainingAttempt++;
+            combat.CancelSlipperCharge();
+        }
+
+        public void LockWeaponChoice()
+        {
+            foreach (var pickup in pickups.Values)
+                if (pickup != null) pickup.gameObject.SetActive(false);
+            pickups.Clear();
+        }
+
+        public bool Recover(WeaponKind required)
         {
             var pos = Player.position;
             if (playerHealth.IsDead || pos.y < Spawn.y - 3 || Mathf.Abs(pos.x - center.x) > 2.8f
                 || Mathf.Abs(pos.z - center.z) > 3.8f)
             {
+                InvalidateInput();
                 combat.ClearFlights();
                 Teleport();
+                return true;
             }
-            if (required != WeaponKind.Unarmed && !combat.HasPendingContact
+            if (required != WeaponKind.Unarmed && !IsAttackBusy
                 && (Equipped != required || combat.RemainingUses <= 0))
             {
                 combat.ClearFlights();
                 combat.ResetForLife();
                 combat.TryApplyPickup(WeaponProfile.PickupOf(required));
             }
-            if (required != WeaponKind.Unarmed || Equipped != WeaponKind.Unarmed) return;
+            if (required != WeaponKind.Unarmed || Equipped != WeaponKind.Unarmed) return false;
             foreach (var entry in MatchStageRules.AllWeaponsSpawnWeights)
             {
                 if (!pickups.TryGetValue(entry.Kind, out var item)) continue;
@@ -139,14 +160,18 @@ namespace SmallArena.Server.Simulation
                 }
                 AddPickup(entry.Kind);
             }
+            return false;
         }
 
         public void Clear()
         {
-            combat.SetGameplayAllowed(false);
-            combat.ResetForLife();
+            if (combat != null)
+            {
+                combat.SetGameplayAllowed(false);
+                combat.ResetForLife();
+            }
             pickups.Clear();
-            dummy.gameObject.SetActive(false);
+            if (dummy != null) dummy.gameObject.SetActive(false);
             if (objects != null)
             {
                 objects.SetActive(false);
@@ -160,6 +185,7 @@ namespace SmallArena.Server.Simulation
             if (dummy != null) dummy.DamageAuthority = null;
             if (combat != null)
             {
+                combat.AttackExecuted -= OnAttack;
                 combat.ImpactConfirmed -= OnImpact;
                 combat.TrainingTarget = null;
             }

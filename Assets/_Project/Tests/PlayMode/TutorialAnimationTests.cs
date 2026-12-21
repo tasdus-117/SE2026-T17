@@ -73,6 +73,21 @@ namespace SmallArena.Tests.PlayMode
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                     yield return Frames(45);
                     Assert.That(Weight(visual,"walkWeight"), Is.LessThan(.1f));
+                    if (mode == 1)
+                    {
+                        InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.RightShift));
+                        float speed = 0;
+                        var speedField = typeof(BeanVisual).GetField("velocity", BindingFlags.Instance | BindingFlags.NonPublic);
+                        for (var frame = 0; frame < 14; ++frame)
+                        {
+                            yield return null;
+                            var velocity = (Vector3)speedField.GetValue(visual);
+                            speed = Mathf.Max(speed, new Vector2(velocity.x, velocity.z).magnitude);
+                        }
+                        Assert.That(speed, Is.GreaterThan(5.2f), "Visual locomotion samples sprint speed.");
+                        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                        yield return Frames(80);
+                    }
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
                     yield return Frames(2);
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -101,10 +116,22 @@ namespace SmallArena.Tests.PlayMode
                         yield return new WaitForSecondsRealtime(1.1f);
                         yield return Frames(70);
                         if (mode == 1)
-                            Assert.That(coach.GetComponentInChildren<TMP_Text>().text, Does.Contain(shot == 0 ? "Island 1/5" : "Island 2/5"));
+                            Assert.That(coach.GetComponentsInChildren<TMP_Text>().Single(label => label.name == "Tutorial prompt").text,
+                                Does.Contain(shot == 0 ? "to slap" : "three times"));
                     }
                     if (mode == 1)
                     {
+                        for (var tap = 0; tap < 3; tap++)
+                        {
+                            InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 2 });
+                            yield return Frames(2);
+                            InputSystem.QueueStateEvent(mouse, new MouseState());
+                            yield return Frames(16);
+                        }
+                        Assert.That(visual.CombatPoseActive, Is.True);
+                        Assert.That(coach.GetComponentsInChildren<TMP_Text>().Single(label => label.name == "Tutorial prompt").text,
+                            Is.EqualTo("Island complete"), "The finisher plays on the current island.");
+                        yield return Frames(40);
                         InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
                         yield return Frames(12);
                         Assert.That(Weight(visual,"walkWeight"), Is.GreaterThan(.3f), "walk on next island");
