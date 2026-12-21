@@ -123,7 +123,14 @@ namespace SmallArena.Server.Sessions
         }
         private void Update()
         {
-            if (!NetworkServer.active || manager.IsDedicatedDraining || tracker == null) return;
+            if (!NetworkServer.active || tracker == null) return;
+            if (manager.IsDedicatedDraining)
+            {
+                // Clean up voluntarily departed peers even while draining so shutdown can complete cleanly.
+                foreach (var binding in bindings.Values.ToArray())
+                    if (binding.Session.State == SessionConnectionState.Expired) Expire(binding);
+                return;
+            }
             var now = Now;
             foreach (var record in tracker.Due(now))
             {

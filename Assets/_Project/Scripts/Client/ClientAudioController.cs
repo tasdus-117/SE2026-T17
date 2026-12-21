@@ -118,7 +118,10 @@ namespace SmallArena.Client
         public static void RegisterButton(UiButton button) { }
         public static void RegisterDocument(UIDocument document) { }
         public static void UnregisterDocument(UIDocument document) { }
+        public static float? AuthMenuMusicVolume { get; private set; }
         public static void SetAuthMenuMusicVolume(float? volume) { }
+        public static void SetAuthMenuMusicVolume(float? volume, object owner) { }
+        public static void ClearAuthMenuMusicVolume(object owner) { }
 #else
         private struct EventStamp
         {
@@ -341,11 +344,25 @@ namespace SmallArena.Client
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode) => BindScene(scene);
 
-        public static void SetAuthMenuMusicVolume(float? volume)
+        private static object authMenuMusicOwner;
+        public static float? AuthMenuMusicVolume { get; private set; }
+
+        public static void SetAuthMenuMusicVolume(float? volume) => SetAuthMenuMusicVolume(volume, null);
+
+        public static void SetAuthMenuMusicVolume(float? volume, object owner)
         {
-            if (instance == null || volume.HasValue && SceneManager.GetActiveScene().name != "AuthMenu") return;
+            if (volume.HasValue && SceneManager.GetActiveScene().name != "AuthMenu") return;
+            AuthMenuMusicVolume = volume;
+            authMenuMusicOwner = volume.HasValue ? owner : null;
+            if (instance == null) return;
             foreach (var channel in instance.bgmChannels)
                 if (channel != null) channel.SetMusicOverride(volume);
+        }
+
+        public static void ClearAuthMenuMusicVolume(object owner)
+        {
+            if (owner != null && authMenuMusicOwner != null && !ReferenceEquals(authMenuMusicOwner, owner)) return;
+            SetAuthMenuMusicVolume(null, null);
         }
 
         private void BindScene(Scene scene)

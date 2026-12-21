@@ -21,9 +21,9 @@ namespace SmallArena.Tests.EditMode
             var s = Create(count: 4, lastPlayerVictory: true);
             Assert.That(s.RecordDamage("P0", "P3", 10, 1), Is.True);
             Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
-            s.Disconnect(1, 1); Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
-            s.Disconnect(2, 1); Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
-            s.Disconnect(0, 1);
+            s.Disconnect(1, 1); s.Tick(1); Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
+            s.Disconnect(2, 1); s.Tick(1); Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
+            s.Disconnect(0, 1); s.Tick(1);
             Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
             Assert.That(s.WinnerParticipantId, Is.EqualTo("P3"));
             Assert.That(s.ComputeFinalStandings()[0].ParticipantId, Is.EqualTo("P3"));
@@ -47,6 +47,7 @@ namespace SmallArena.Tests.EditMode
             Assert.That(s.RetainConnection(4, 16), Is.True);
             s.Tick(30.99); Assert.That(s.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
             Assert.That(s.ExpireRetainedParticipant("P1", 31), Is.True);
+            s.Tick(31);
             Assert.That(s.WinnerParticipantId, Is.EqualTo("P0"));
             Assert.That(s.ExpireRetainedParticipant("P1", 31), Is.False);
         }
@@ -54,11 +55,20 @@ namespace SmallArena.Tests.EditMode
         {
             var empty = Create(lastPlayerVictory: true);
             empty.RetainConnection(0, 1); empty.RetainConnection(1, 1);
-            empty.ExpireRetainedParticipant("P0", 16);
+            empty.ExpireRetainedParticipant("P0", 16); empty.Tick(16);
             Assert.That(empty.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
-            empty.ExpireRetainedParticipant("P1", 16);
+            empty.ExpireRetainedParticipant("P1", 16); empty.Tick(16);
             Assert.That(empty.Match.State, Is.EqualTo(OnlineMatchState.Aborted));
             Assert.That(empty.WinnerParticipantId, Is.Empty);
+            var sameTick = Create(lastPlayerVictory: true);
+            sameTick.Disconnect(0, 1); sameTick.Disconnect(1, 1); sameTick.Tick(1);
+            Assert.That(sameTick.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            Assert.That(sameTick.Match.State, Is.EqualTo(OnlineMatchState.Aborted));
+            Assert.That(sameTick.WinnerParticipantId, Is.Empty);
+            var multiLeave = Create(count: 4, lastPlayerVictory: true);
+            multiLeave.Disconnect(0, 1); multiLeave.Disconnect(1, 1); multiLeave.Disconnect(2, 1); multiLeave.Tick(1);
+            Assert.That(multiLeave.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            Assert.That(multiLeave.WinnerParticipantId, Is.EqualTo("P3"));
             var timer = Create(duration: 2, lastPlayerVictory: true);
             Assert.That(timer.Match.TryFinish(2), Is.True);
             timer.Disconnect(0, 2); timer.Tick(2);
@@ -67,7 +77,7 @@ namespace SmallArena.Tests.EditMode
             leave.Disconnect(0, 2); leave.Tick(2);
             Assert.That(leave.WinnerParticipantId, Is.EqualTo("P1"));
             var offline = Create();
-            offline.Disconnect(0, 1);
+            offline.Disconnect(0, 1); offline.Tick(1);
             Assert.That(offline.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
             var waiting = Create(count: 1, lastPlayerVictory: true);
             Assert.That(waiting.WinnerParticipantId, Is.Empty);
@@ -78,15 +88,34 @@ namespace SmallArena.Tests.EditMode
             for (var i = 0; i < 2; i++) prep.AddParticipant("P" + i, i, i, 0);
             prep.LockRoster(0); prep.BindSpawn(0, 0); prep.BindSpawn(1, 0); prep.Tick(0);
             Assert.That(prep.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
-            prep.Disconnect(1, 1);
+            prep.Disconnect(1, 1); prep.Tick(1);
             Assert.That(prep.WinnerParticipantId, Is.EqualTo("P0"));
             Assert.That(prep.Match.State, Is.EqualTo(OnlineMatchState.Finished));
+            var tempGrace = new MatchSessionRuntime("grace-cd", new GameplayConfiguration(countdownDurationSeconds: 5, reconnectGraceSeconds: 15), true);
+            for (var i = 0; i < 2; i++) tempGrace.AddParticipant("P" + i, i, i, 0);
+            tempGrace.LockRoster(0); tempGrace.BindSpawn(0, 0); tempGrace.BindSpawn(1, 0); tempGrace.Tick(0);
+            Assert.That(tempGrace.RetainConnection(1, 1), Is.True);
+            tempGrace.Tick(2);
+            Assert.That(tempGrace.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
+            Assert.That(tempGrace.WinnerParticipantId, Is.Empty);
+            Assert.That(tempGrace.RetainConnection(0, 3), Is.True);
+            tempGrace.Tick(6);
+            Assert.That(tempGrace.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown), "Countdown must not start gameplay with zero connected players.");
+            tempGrace.Tick(20);
+            Assert.That(tempGrace.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            Assert.That(tempGrace.WinnerParticipantId, Is.Empty);
+            var nonRoom = new MatchSessionRuntime("non-room", new GameplayConfiguration(countdownDurationSeconds: 10), false);
+            for (var i = 0; i < 2; i++) nonRoom.AddParticipant("P" + i, i, i, 0);
+            nonRoom.LockRoster(0); nonRoom.BindSpawn(0, 0); nonRoom.BindSpawn(1, 0); nonRoom.Tick(0);
+            nonRoom.Disconnect(1, 1); nonRoom.Tick(1);
+            Assert.That(nonRoom.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
+            Assert.That(nonRoom.WinnerParticipantId, Is.Empty);
             var retained = Create(lastPlayerVictory: true);
-            retained.RetainConnection(0, 1); retained.Disconnect(1, 2);
+            retained.RetainConnection(0, 1); retained.Disconnect(1, 2); retained.Tick(2);
             Assert.That(retained.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
-            retained.RebindConnection("P0", 5, 1, 3);
+            retained.RebindConnection("P0", 5, 1, 3); retained.Tick(3);
             Assert.That(retained.Phase, Is.EqualTo(MatchLifecyclePhase.InProgress));
-            retained.CommitBinding("P0", 1, 3);
+            retained.CommitBinding("P0", 1, 3); retained.Tick(3);
             Assert.That(retained.WinnerParticipantId, Is.EqualTo("P0"));
         }
         [Test] public void ClockNeverExceedsConfiguredDurationAtFractionalStartTimes()

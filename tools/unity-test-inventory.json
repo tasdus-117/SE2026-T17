@@ -763,6 +763,7 @@
                      "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.CreatorLeavesMidMatch_LeaderContinuesReturnsAndLastLeaveResetsRoom",
                      "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.DedicatedLastPlayerVictory_FourPlayersContinueUntilOneRemains",
                      "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.DedicatedLastPlayerVictory_GraceExpiryPublishesRemainingWinner",
+                     "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.DedicatedLastPlayerVictory_SameTickDualDepartureAbortsWithoutWinner",
                      "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.FailedStart_RecoversReadinessAndLobbyWithoutStoppingDedicatedServer",
                      "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.GraceTransfersLeader_AndReconnectAckDoesNotReclaimIt",
                      "SmallArena.Tests.PlayMode.DedicatedLobbyLifecycleTests.OnlyGracePeers_PreventIdleUntilExpiry_ThenRoomBecomesReusable",

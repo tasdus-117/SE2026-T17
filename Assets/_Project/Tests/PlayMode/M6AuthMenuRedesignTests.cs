@@ -125,6 +125,11 @@ namespace SmallArena.Tests.PlayMode
                         Assert.That(popover.style.display.value, Is.EqualTo(DisplayStyle.None));
                         view.SelectMode(true); view.SelectMode(false);
                         Assert.That(slider.value, Is.EqualTo(35));
+                        view.Open();
+                        Assert.That(slider.value, Is.EqualTo(35), "Repeated Open within the same AuthMenu visit must preserve selected volume.");
+                        Assert.That(playing.volume, Is.EqualTo(.35f).Within(.02f));
+                        ClientAudioController.ClearAuthMenuMusicVolume(new object());
+                        Assert.That(playing.volume, Is.EqualTo(.35f).Within(.02f), "Stale view cleanup must not clear the active AuthMenu override.");
                         backend.RejectLogins();
                         root.Q<TextField>("AuthUsername").value = "player";
                         root.Q<TextField>("AuthPassword").value = "a long test passphrase";

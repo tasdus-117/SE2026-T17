@@ -118,7 +118,7 @@ namespace SmallArena.Client.UI
                 label.text = $"Music volume · {e.newValue}%";
                 musicButton.EnableInClassList("auth-music-silent", e.newValue == 0);
                 musicButton.MarkDirtyRepaint();
-                ClientAudioController.SetAuthMenuMusicVolume(e.newValue / 100f);
+                ClientAudioController.SetAuthMenuMusicVolume(e.newValue / 100f, this);
             });
             musicPopover.style.display = DisplayStyle.None;
             root.RegisterCallback<PointerDownEvent>(MusicOutsideClick, TrickleDown.TrickleDown);
@@ -213,9 +213,14 @@ namespace SmallArena.Client.UI
             if (!CanApply(viewGeneration) || NetworkClient.active || NetworkServer.active) return;
             modal.style.display = DisplayStyle.Flex;
             musicUtility.style.display = DisplayStyle.Flex;
-            musicSlider.value = DefaultMusicPercent;
+            var volume = ClientAudioController.AuthMenuMusicVolume ?? ClientAudioController.DefaultAuthMenuMusicVolume;
+            var percent = Mathf.Clamp(Mathf.RoundToInt(volume * 100f), 0, 100);
+            musicSlider.SetValueWithoutNotify(percent);
+            musicPopover.Q<Label>("AuthMusicVolumeLabel").text = $"Music volume · {percent}%";
+            musicButton.EnableInClassList("auth-music-silent", percent == 0);
+            musicButton.MarkDirtyRepaint();
             musicPopover.style.display = DisplayStyle.None;
-            ClientAudioController.SetAuthMenuMusicVolume(ClientAudioController.DefaultAuthMenuMusicVolume);
+            ClientAudioController.SetAuthMenuMusicVolume(percent / 100f, this);
             register = false; retryAt = 0; message.text = runtime.Auth == null ? "Configure the account service to sign in." : "Sign in to play. Your controls and preferences travel with you.";
             RenderForm(); username.Focus();
         }
@@ -258,7 +263,7 @@ namespace SmallArena.Client.UI
                 selected = await auth.LoginAsync(submittedUsername, secret, operation.Token);
                 if (operation.IsCancellationRequested || !CanApply(generation)) return;
                 routed = account.CompleteAccountSelection(selected.Value);
-                if (routed) ClientAudioController.SetAuthMenuMusicVolume(null);
+                if (routed) ClientAudioController.ClearAuthMenuMusicVolume(this);
                 if (!routed) message.text = "Please sign in again to continue.";
             }
             catch (ClientServiceException failure)
@@ -298,7 +303,7 @@ namespace SmallArena.Client.UI
             CancelVisualRequest(); password.SetValueWithoutNotify(""); modal.style.display = DisplayStyle.None;
             musicUtility.style.display = DisplayStyle.None;
             musicPopover.style.display = DisplayStyle.None;
-            ClientAudioController.SetAuthMenuMusicVolume(null);
+            ClientAudioController.ClearAuthMenuMusicVolume(this);
         }
         private void Refresh()
         {
@@ -326,7 +331,7 @@ namespace SmallArena.Client.UI
             CancelVisualRequest();
             if (password != null) password.SetValueWithoutNotify("");
             if (modal != null) modal.style.display = DisplayStyle.None;
-            ClientAudioController.SetAuthMenuMusicVolume(null);
+            ClientAudioController.ClearAuthMenuMusicVolume(this);
             if (document != null)
             {
                 var root = document.rootVisualElement;
