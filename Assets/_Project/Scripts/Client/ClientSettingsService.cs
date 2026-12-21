@@ -77,36 +77,51 @@ namespace SmallArena.Client
         public void SetFloat(ClientSetting setting, float value)
         {
             if (float.IsNaN(value) || float.IsInfinity(value)) return;
+            var isDevice = setting == ClientSetting.MusicVolume;
+            if (!isDevice && IsAccountCacheLocked) return;
+            var clamped = setting switch
+            {
+                ClientSetting.FieldOfView => Clamp(value, 60, 100, DefaultFov),
+                ClientSetting.LookSensitivity => Clamp(value, .2f, 3, 1),
+                ClientSetting.MasterVolume => Clamp(value, 0, 1, 1),
+                ClientSetting.SfxVolume => Clamp(value, 0, 1, 1),
+                ClientSetting.UiVolume => Clamp(value, 0, 1, 1),
+                ClientSetting.MusicVolume => Clamp(value, 0, 1, DefaultMusicVolume),
+                _ => throw new ArgumentOutOfRangeException(nameof(setting))
+            };
             switch (setting)
             {
-                case ClientSetting.FieldOfView: FieldOfView = Clamp(value, 60, 100, DefaultFov); break;
-                case ClientSetting.LookSensitivity: LookSensitivity = Clamp(value, .2f, 3, 1); break;
-                case ClientSetting.MasterVolume: MasterVolume = Clamp(value, 0, 1, 1); break;
-                case ClientSetting.SfxVolume: SfxVolume = Clamp(value, 0, 1, 1); break;
-                case ClientSetting.UiVolume: UiVolume = Clamp(value, 0, 1, 1); break;
-                case ClientSetting.MusicVolume: MusicVolume = Clamp(value, 0, 1, DefaultMusicVolume); break;
-                default: throw new ArgumentOutOfRangeException(nameof(setting));
+                case ClientSetting.FieldOfView: if (FieldOfView == clamped) return; FieldOfView = clamped; break;
+                case ClientSetting.LookSensitivity: if (LookSensitivity == clamped) return; LookSensitivity = clamped; break;
+                case ClientSetting.MasterVolume: if (MasterVolume == clamped) return; MasterVolume = clamped; break;
+                case ClientSetting.SfxVolume: if (SfxVolume == clamped) return; SfxVolume = clamped; break;
+                case ClientSetting.UiVolume: if (UiVolume == clamped) return; UiVolume = clamped; break;
+                case ClientSetting.MusicVolume: if (MusicVolume == clamped) return; MusicVolume = clamped; deviceDirtyMask |= DeviceMusicBit; break;
             }
-            SaveAndApply(setting == ClientSetting.MusicVolume);
+            SaveAndApply(isDevice);
         }
         public void SetToggle(ClientToggle setting, bool value)
         {
+            var isDevice = setting == ClientToggle.VSync;
+            if (!isDevice && IsAccountCacheLocked) return;
             switch (setting)
             {
-                case ClientToggle.SprintFx: SprintFx = value; break;
-                case ClientToggle.Nameplates: Nameplates = value; break;
-                case ClientToggle.InvertY: InvertY = value; break;
-                case ClientToggle.VSync: VSync = value; break;
-                case ClientToggle.ShowFps: ShowFps = value; break;
-                case ClientToggle.ShowPing: ShowPing = value; break;
+                case ClientToggle.SprintFx: if (SprintFx == value) return; SprintFx = value; break;
+                case ClientToggle.Nameplates: if (Nameplates == value) return; Nameplates = value; break;
+                case ClientToggle.InvertY: if (InvertY == value) return; InvertY = value; break;
+                case ClientToggle.VSync: if (VSync == value) return; VSync = value; deviceDirtyMask |= DeviceVSyncBit; break;
+                case ClientToggle.ShowFps: if (ShowFps == value) return; ShowFps = value; break;
+                case ClientToggle.ShowPing: if (ShowPing == value) return; ShowPing = value; break;
                 default: throw new ArgumentOutOfRangeException(nameof(setting));
             }
-            SaveAndApply(setting == ClientToggle.VSync);
+            SaveAndApply(isDevice);
         }
         public void SetDisplay(bool fullscreen, Vector2Int resolution)
         {
-            Fullscreen = fullscreen;
-            Resolution = resolution == new Vector2Int(1600, 900) || resolution == new Vector2Int(1920, 1080) ? resolution : new Vector2Int(1280, 720);
+            var targetRes = resolution == new Vector2Int(1600, 900) || resolution == new Vector2Int(1920, 1080) ? resolution : new Vector2Int(1280, 720);
+            if (Fullscreen == fullscreen && Resolution == targetRes) return;
+            if (Fullscreen != fullscreen) { Fullscreen = fullscreen; deviceDirtyMask |= DeviceFullscreenBit; }
+            if (Resolution != targetRes) { Resolution = targetRes; deviceDirtyMask |= DeviceWidthBit; }
             SaveAndApply(true); if (applyRuntime) ApplyDisplay();
         }
         public void ResetDefaults()
@@ -118,9 +133,16 @@ namespace SmallArena.Client
         }
         public void ResetScope(bool device)
         {
-            if (device) { VSync = true; MusicVolume = DefaultMusicVolume; SetDisplay(true, new Vector2Int(1280, 720)); }
+            if (device)
+            {
+                VSync = true; MusicVolume = DefaultMusicVolume; Fullscreen = true; Resolution = new Vector2Int(1280, 720);
+                deviceDirtyMask |= DeviceAllBits;
+                SaveAndApply(true);
+                if (applyRuntime) ApplyDisplay();
+            }
             else
             {
+                if (IsAccountCacheLocked) return;
                 if (profile != null && !string.IsNullOrEmpty(profile.conflict)) { profile.conflict = ""; localDirty = true; }
                 ApplyAccount(new AccountValues());
                 SaveAndApply();
@@ -131,9 +153,18 @@ namespace SmallArena.Client
         {
             if (root != null)
             {
-                if (device) deviceDirty = true;
-                else RecordEdits();
-                Schedule();
+                if (device)
+                {
+                    deviceDirty = true;
+                    SaveDevice();
+                }
+                else
+                {
+                    RecordEdits();
+                    // Persist the edit journal immediately before the cloud debounce.
+                    if (!SaveAccountLocal()) ScheduleAccountRecovery();
+                    else Schedule();
+                }
                 if (applyRuntime) ApplyAudioVideo();
                 Changed?.Invoke(); return;
             }
@@ -154,7 +185,7 @@ namespace SmallArena.Client
             if (display != null) display.FullscreenRequested += DisplayChanged;
         }
         private void ApplyDisplay() { BindDisplay(); display?.RequestDisplay(Fullscreen, Resolution); }
-        private void DisplayChanged(bool fullscreen) { Fullscreen = fullscreen; SaveAndApply(true); }
+        private void DisplayChanged(bool fullscreen) { if (Fullscreen == fullscreen) return; Fullscreen = fullscreen; deviceDirtyMask |= DeviceFullscreenBit; SaveAndApply(true); }
         private void SceneLoaded(Scene scene, LoadSceneMode mode) { BindDisplay(); BindAudioSources(); }
         private void BindAudioSources()
         {
@@ -164,11 +195,17 @@ namespace SmallArena.Client
         public void Flush()
         {
             if (root == null) { PlayerPrefs.Save(); return; }
-            SaveLocal();
-            if (profile != null && profile.pending != 0) Retry();
+            if (deviceDirty || deviceNeedsRead) SaveDevice();
+            if (IsAccountCacheLocked && auth != null) { Activate(auth); return; }
+            if (!SaveAccountLocal()) { ScheduleAccountRecovery(); return; }
+            if (profile != null && (profile.pending != 0 || needsRead)) Retry();
+            else if (profile != null && !localDirty && SyncStatus == "Sync failed" && !string.IsNullOrEmpty(profile.confirmed?.settings?.keys?[0]))
+                Status(string.IsNullOrEmpty(profile.conflict) ? "Synced" : "Keybind conflict", profile.conflict);
         }
         public void Dispose()
         {
+            disposed = true;
+            deviceRetry?.Cancel(); deviceRetry = null;
             if (applyRuntime)
             {
                 SceneManager.sceneLoaded -= SceneLoaded; Application.quitting -= Dispose;
@@ -177,8 +214,8 @@ namespace SmallArena.Client
             if (root != null)
             {
                 keys.Changed -= KeysChanged;
+                if (deviceDirty) SaveDevice();
                 Detach();
-                ReleaseCacheOwnership();
             }
             else Flush();
             if (ReferenceEquals(shared, this)) shared = null;

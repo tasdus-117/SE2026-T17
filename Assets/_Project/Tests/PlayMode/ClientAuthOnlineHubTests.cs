@@ -298,9 +298,11 @@ namespace SmallArena.Tests.PlayMode
             private int profileUpdates;
             private int logoutRequests;
             public bool RejectAllocations;
+            public Func<string, string, ClientHttpResponse> SettingsResponse;
             private string tutorialStatus = "legacy";
             private int tutorialCompletionRequests;
-            private const char PlayerIdCharacter = 'u';
+            public char PlayerIdCharacter = 'u';
+            public Func<long> SettingsRevision;
             public string TutorialStatus
             {
                 get => Volatile.Read(ref tutorialStatus);
@@ -356,9 +358,14 @@ namespace SmallArena.Tests.PlayMode
                             else if (path == "/v1/auth/login" || path == "/v1/auth/refresh")
                             {
                                 var tutorial = TutorialStatus == null ? "" : "\"tutorialStatus\":\"" + TutorialStatus + "\",";
-                                json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900," + tutorial + "\"user\":" + Profile + "}";
+                                json = "{\"accessToken\":\"" + new string(path.EndsWith("login") ? 'a' : 'b', 43) + "\",\"refreshToken\":\"" + new string(path.EndsWith("login") ? 'r' : 's', 43) + "\",\"expiresInSeconds\":900," + tutorial + "\"settingsRevision\":" + (SettingsRevision?.Invoke() ?? 0) + ",\"user\":" + Profile + "}";
                             }
-                            else if (path == "/me/settings") json = M6AccountSettingsTests.DirectoryStub.Snapshot(0).Body;
+                            else if (path == "/me/settings")
+                            {
+                                var response = SettingsResponse?.Invoke(first.Split(' ')[0], new string(body))
+                                    ?? M6AccountSettingsTests.DirectoryStub.Snapshot(0);
+                                status = (int)response.Status; json = response.Body;
+                            }
                             else if (path == "/v1/auth/logout")
                             {
                                 if (bearer != "Bearer " + new string('a', 43) && bearer != "Bearer " + new string('b', 43)) { status = 401; json = "{\"error\":\"invalid_credentials\"}"; }

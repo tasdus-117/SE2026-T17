@@ -3,6 +3,7 @@ package auth
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -59,8 +60,11 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 		if err == sql.ErrNoRows {
 			on, off := true, false
 			doc.Settings = accountSettings{60, 1, 1, 1, 1, &on, &on, &off, &off, &off, []string{"<Keyboard>/w", "<Keyboard>/s", "<Keyboard>/a", "<Keyboard>/d", "<Keyboard>/space", "<Mouse>/leftButton", "<Keyboard>/e", "<Keyboard>/g", "<Keyboard>/leftShift", "<Mouse>/rightButton"}}
-		} else if err != nil || json.Unmarshal([]byte(body), &doc.Settings) != nil || !doc.Settings.valid() {
-			fail(w, ErrOverloaded)
+		} else if err != nil {
+			fail(w, err)
+			return
+		} else if doc.SchemaVersion != 1 || revision <= 0 || json.Unmarshal([]byte(body), &doc.Settings) != nil || !doc.Settings.valid() {
+			fail(w, errors.New("invalid stored settings document"))
 			return
 		}
 		reply(w, 200, doc)
@@ -79,17 +83,27 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 		fail(w, ErrInvalidInput)
 		return
 	}
-	// Each conditional statement is one SQLite transaction. A stale nonzero revision cannot insert a missing row.
+	// Acknowledge only after the conditional write has committed durably.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	defer tx.Rollback()
 	if *doc.Revision == 0 {
-		err = db.QueryRowContext(ctx, `INSERT INTO user_settings VALUES(?,?,1,1,unixepoch()) ON CONFLICT(user_id) DO NOTHING RETURNING revision`, u.ID, string(data)).Scan(&revision)
+		err = tx.QueryRowContext(ctx, `INSERT INTO user_settings VALUES(?,?,1,1,unixepoch()) ON CONFLICT(user_id) DO NOTHING RETURNING revision`, u.ID, string(data)).Scan(&revision)
 	} else {
-		err = db.QueryRowContext(ctx, `UPDATE user_settings SET settings_json=?,revision=revision+1,updated_at=unixepoch() WHERE user_id=? AND revision=? AND schema_version=1 RETURNING revision`, string(data), u.ID, *doc.Revision).Scan(&revision)
+		err = tx.QueryRowContext(ctx, `UPDATE user_settings SET settings_json=?,revision=revision+1,updated_at=unixepoch() WHERE user_id=? AND revision=? AND schema_version=1 RETURNING revision`, string(data), u.ID, *doc.Revision).Scan(&revision)
 	}
 	if err == sql.ErrNoRows {
 		reply(w, 409, map[string]string{"error": "revision_conflict"})
 		return
 	}
 	if err != nil {
+		fail(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
 		fail(w, err)
 		return
 	}

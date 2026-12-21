@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -60,9 +62,42 @@ func TestConfigDefaultsAndBudgets(t *testing.T) {
 		t.Setenv(name, "")
 	}
 	c, err := LoadConfig()
-	if err != nil || c != DefaultConfig() {
+	if err != nil || c != DefaultConfig() || !filepath.IsAbs(c.DBPath) {
 		t.Fatal(c, err)
 	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	if err = os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := LoadConfig()
+	if err != nil || other.DBPath != c.DBPath {
+		t.Fatal("default path varies by working directory", err)
+	}
+	if err = os.Mkdir("data", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join("data", "smallarena.db"), []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = LoadConfig(); err == nil {
+		t.Fatal("legacy database was silently bypassed")
+	}
+	t.Setenv("AUTH_DB_PATH", filepath.Join(wd, "explicit.db"))
+	if configured, err := LoadConfig(); err != nil || configured.DBPath != filepath.Join(wd, "explicit.db") {
+		t.Fatal("explicit path rejected", err)
+	}
+	if err = os.Chdir(wd); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_DB_PATH", "relative/auth.db")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("relative database path accepted")
+	}
+	t.Setenv("AUTH_DB_PATH", "")
 	t.Setenv("AUTH_MAX_HASH_CONCURRENCY", "0")
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("zero workers")

@@ -57,8 +57,8 @@ namespace SmallArena.Tests.PlayMode
 
         [SetUp] public void Setup()
         {
-            prefix = "UI09." + Guid.NewGuid().ToString("N") + ".";
-            root = Path.Combine(Application.temporaryCachePath, prefix + "Settings");
+            prefix = "U9." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".";
+            root = Path.Combine(Application.temporaryCachePath, prefix + "S");
             PlayerPrefs.SetInt(prefix + "Width", 1600);
             PlayerPrefs.SetFloat(prefix + "Fov", 99);
             http = new DirectoryStub();
@@ -88,6 +88,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(settings.Resolution.x, Is.EqualTo(1600));
             settings.SetDisplay(false,new Vector2Int(1920,1080));
             settings.SetFloat(ClientSetting.FieldOfView,75);
+            Assert.That(File.ReadAllText(Directory.GetFiles(Path.Combine(root,"users"),"*.json")[0]), Does.Contain("\"fov\":75"), "A local edit must survive termination before the debounce fires.");
             Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4],"<Keyboard>/k",out var error),Is.True,error);
             settings.Flush();
             Assert.That(http.LastPut,Does.Not.Contain("width").And.Not.Contain("fullscreen").And.Not.Contain("vsync").And.Not.Contain("owner"));
@@ -109,6 +110,55 @@ namespace SmallArena.Tests.PlayMode
             settings.ResetScope(true);
             Assert.That(settings.FieldOfView,Is.EqualTo(75));
             Assert.That(http.Writes,Is.EqualTo(1));
+
+            // A separate device reads the authenticated server snapshot but keeps its own device settings.
+            var otherRoot = root + "-other";
+            try
+            {
+                var paths = Array.ConvertAll(ClientKeybindService.Entries, e => e.DefaultPath);
+                paths[4] = "<Keyboard>/k";
+                http.CustomGet = _ => DirectoryStub.Snapshot(1,75,false,paths);
+                using (var otherKeys = new ClientKeybindService(prefix + "Other."))
+                using (var other = new ClientSettingsService(prefix + "Other.", false, otherRoot, otherKeys))
+                {
+                    other.Activate(auth);
+                    Assert.That(other.FieldOfView, Is.EqualTo(75));
+                    Assert.That(otherKeys.GetEffectivePath(ClientKeybindService.Entries[4]), Is.EqualTo("<Keyboard>/k"));
+                    other.SetDisplay(false,new Vector2Int(1600,900));
+                    other.SetFloat(ClientSetting.MusicVolume,.25f);
+                    Assert.That(settings.Resolution.x, Is.EqualTo(1280));
+                    Assert.That(settings.MusicVolume, Is.EqualTo(ClientSettingsService.DefaultMusicVolume));
+                    other.ResetScope(false);
+                    Assert.That(other.SyncStatus, Is.EqualTo("Synced"));
+                    Assert.That(other.FieldOfView, Is.EqualTo(60));
+                    Assert.That(other.Resolution.x, Is.EqualTo(1600));
+                    Assert.That(other.MusicVolume, Is.EqualTo(.25f));
+                    Assert.That(http.LastPut, Does.Not.Contain("music").And.Not.Contain("width"));
+                }
+                http.CustomGet = _ => DirectoryStub.Snapshot(2);
+                settings.Activate(null); Login('a',2);
+                Assert.That(settings.FieldOfView, Is.EqualTo(60), "The account reset must sync to another device.");
+                Assert.That(settings.Resolution.x, Is.EqualTo(1280));
+            }
+            finally { if (Directory.Exists(otherRoot)) Directory.Delete(otherRoot,true); }
+
+            // Loading an older or replacement database must retain a confirmed local snapshot.
+            settings.SetFloat(ClientSetting.FieldOfView,77); settings.Flush();
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            var writes = http.Writes;
+            http.CustomGet = _ => DirectoryStub.Snapshot(0);
+            settings.Activate(null); Login('a',0);
+            Assert.That(settings.FieldOfView, Is.EqualTo(77));
+            Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
+            Assert.That(settings.SyncDetail, Does.Contain("older"));
+            Assert.That(http.Writes, Is.EqualTo(writes), "No blind write against a regressed revision.");
+            http.CustomGet = _ => DirectoryStub.Snapshot(3,77);
+            settings.Retry();
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            settings.Dispose();
+            settings = new ClientSettingsService(prefix,false,root,keys);
+            Login('a',3);
+            Assert.That(settings.FieldOfView, Is.EqualTo(77));
         }
         [UnityTest] public IEnumerator DebounceConflictAndOfflineRecovery()
         {
@@ -121,13 +171,45 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(settings.ShowPing,Is.True);
             Assert.That(settings.FieldOfView,Is.EqualTo(80));
             http.Offline = true;
-            settings.SetFloat(ClientSetting.LookSensitivity,2); settings.Flush();
+            var generation = store.Generation;
+            settings.SetFloat(ClientSetting.LookSensitivity,2);
+            deadline = Time.realtimeSinceStartup + 5;
+            while (settings.SyncStatus != "Sync failed" && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
-            settings.Activate(null); http.Offline = false;
-            Login('a',1);
+            Assert.That(store.IsAuthenticated, Is.True);
+            Assert.That(store.Generation, Is.EqualTo(generation));
+            Assert.That(settings.FieldOfView, Is.EqualTo(80));
+            Assert.That(settings.LookSensitivity, Is.EqualTo(2));
+            http.Offline = false;
+            deadline = Time.realtimeSinceStartup + 8;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"), "Service restart with unchanged reachability must recover pending settings.");
+            settings.Activate(null);
+            Login('a',3);
             Assert.That(settings.LookSensitivity,Is.EqualTo(2));
             Assert.That(settings.SyncStatus,Is.EqualTo("Synced"));
             Assert.That(http.LastPut,Does.Contain("\"sensitivity\":2"));
+
+            // An authenticated account can have pending edits even if its initial GET never succeeded.
+            http.Offline = true; http.Conflict = false;
+            Login('c');
+            settings.SetFloat(ClientSetting.FieldOfView,86);
+            settings.SetFloat(ClientSetting.MusicVolume,.4f);
+            var pendingFile = Path.Combine(root,"users",BitConverter.ToString(System.Text.Encoding.UTF8.GetBytes(store.Current.UserId)).Replace("-","")+".json");
+            var pendingJson = File.ReadAllText(pendingFile);
+            Assert.That(pendingJson, Does.Contain("\"fov\":86").And.Contain("\"pending\":1"));
+            Debug.Log("Pending first-sync cache saved for isolated account C; server snapshot not yet confirmed.");
+            settings.Dispose();
+            settings = new ClientSettingsService(prefix,false,root,keys);
+            Login('c');
+            Assert.That(settings.FieldOfView, Is.EqualTo(86), "Pending first-sync profile must survive a client restart.");
+            Assert.That(settings.MusicVolume, Is.EqualTo(.4f));
+            http.Offline = false;
+            settings.Retry();
+            deadline = Time.realtimeSinceStartup + 8;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(http.LastPut, Does.Contain("\"fov\":86"));
         }
         [UnityTest] public IEnumerator InflightEditsAndLateAccountReplyAreFenced()
         {
@@ -170,6 +252,8 @@ namespace SmallArena.Tests.PlayMode
             using (var blocker = new FileStream(userFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 settings.SetFloat(ClientSetting.FieldOfView, 83);
+                Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"), "The edit must report the failed durable write immediately.");
+                Assert.That(settings.FieldOfView, Is.EqualTo(83));
                 settings.Activate(null); // Detach must not lose pending FOV=83 and must report Sync failed.
                 Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
                 Assert.That(settings.FieldOfView, Is.EqualTo(60));
@@ -223,6 +307,7 @@ namespace SmallArena.Tests.PlayMode
 
             // 2. Same-action-different-key conflict resolves deterministically (local Jump=L over server Jump=K).
             http.Writes = 0; http.Conflict = true;
+            http.CustomGet = _ => DirectoryStub.Snapshot(2, 60, false, serverJumpK);
             Assert.That(keys.TrySetBinding(ClientKeybindService.Entries[4], "<Keyboard>/l", out _), Is.True);
             settings.Flush();
             deadline = Time.realtimeSinceStartup + 5;
@@ -233,6 +318,7 @@ namespace SmallArena.Tests.PlayMode
             // 3. Same-key-different-action conflict + unrelated scalar edits:
             //    Server has Jump=K; local edits Throw=K + FOV=82 + ShowFps=true.
             settings.Dispose();
+            Directory.Delete(Path.Combine(root, "users"), true);
             settings = new ClientSettingsService(prefix, false, root, keys);
             http.Writes = 0; http.Reads = 0; http.Conflict = false; http.CustomGet = null;
             Login('a');
@@ -286,6 +372,9 @@ namespace SmallArena.Tests.PlayMode
             Login('a');
             settings.SetDisplay(false, new Vector2Int(1920, 1080));
             settings.SetFloat(ClientSetting.FieldOfView, 77);
+            var pendingPath = Directory.GetFiles(Path.Combine(root, "users"), "*.json")[0];
+            Assert.That(File.ReadAllText(pendingPath), Does.Contain("\"fov\":77"));
+            Assert.That(File.ReadAllText(pendingPath + ".bak"), Does.Contain("\"fov\":60"), "The immediate atomic write must preserve the previous valid snapshot.");
             settings.Flush();
             http.CustomGet = _ => DirectoryStub.Snapshot(1, 77);
             Assert.That(settings.HasCacheOwnership, Is.True);
@@ -294,16 +383,19 @@ namespace SmallArena.Tests.PlayMode
             var deviceBefore = File.ReadAllText(deviceFile);
             var userBefore = File.ReadAllText(userFile);
 
-            // Second writer targeting the SAME root cannot acquire ownership or overwrite files.
+            // A second writer for the SAME account cannot acquire or overwrite that account's journal.
             using (var keys2 = new ClientKeybindService(prefix + "2."))
             using (var writer2 = new ClientSettingsService(prefix + "2.", false, root, keys2))
             {
+                writer2.Activate(auth);
                 Assert.That(writer2.HasCacheOwnership, Is.False);
                 Assert.That(writer2.SyncStatus, Is.EqualTo("Cache locked"));
-                writer2.SetDisplay(true, new Vector2Int(1280, 720));
-                writer2.Activate(auth);
-                Assert.That(writer2.SyncStatus, Is.EqualTo("Cache locked"));
                 Assert.That(File.ReadAllText(deviceFile), Is.EqualTo(deviceBefore));
+                Assert.That(File.ReadAllText(userFile), Is.EqualTo(userBefore));
+                // Device settings have an independent, short write lease.
+                writer2.SetDisplay(true, new Vector2Int(1280, 720));
+                Assert.That(File.ReadAllText(deviceFile), Does.Contain("\"width\":1280"));
+                Assert.That(File.ReadAllText(deviceFile + ".bak"), Is.EqualTo(deviceBefore));
                 Assert.That(File.ReadAllText(userFile), Is.EqualTo(userBefore));
 
                 // Releasing Writer 1 (simulating process exit) lets Writer 2 acquire ownership cleanly.
@@ -328,11 +420,188 @@ namespace SmallArena.Tests.PlayMode
                 using (var keys2 = new ClientKeybindService(prefix + "3."))
                 using (var separate = new ClientSettingsService(prefix + "3.", false, root2, keys2))
                 {
+                    separate.Activate(auth);
                     Assert.That(settings.HasCacheOwnership, Is.True);
                     Assert.That(separate.HasCacheOwnership, Is.True);
                 }
             }
             finally { if (Directory.Exists(root2)) Directory.Delete(root2, true); }
+        }
+
+        [Test] public void SharedCacheRoot_DifferentAccountsKeepEditsAcrossFocusAndRetry()
+        {
+            Login('a');
+            settings.SetFloat(ClientSetting.FieldOfView, 77);
+            settings.Flush();
+            var secondStore = new ClientAuthSessionStore();
+            var secondHttp = new DirectoryStub();
+            var secondAuth = new AuthSessionCoordinator(secondStore, secondHttp);
+            var now = DateTimeOffset.UtcNow;
+            secondStore.SetAuthenticatedSession(new AuthenticatedUserSession(new string('b',43), "bob", "Bob",
+                new string('b',43), new string('r',43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8)));
+            using (var secondKeys = new ClientKeybindService(prefix + "Second."))
+            using (var second = new ClientSettingsService(prefix + "Second.", false, root, secondKeys))
+            {
+                second.Activate(secondAuth);
+                second.SetFloat(ClientSetting.FieldOfView, 89);
+                Debug.Log($"Shared-root B before focus: FOV={second.FieldOfView} status={second.SyncStatus} ownsCache={second.HasCacheOwnership}");
+                second.Retry(); // ClientAccountRuntime.OnApplicationFocus uses the same retry path.
+                Debug.Log($"Shared-root B after focus: FOV={second.FieldOfView} status={second.SyncStatus} ownsCache={second.HasCacheOwnership}");
+                Assert.That(second.FieldOfView, Is.EqualTo(89));
+                Assert.That(second.SyncStatus, Is.EqualTo("Synced"));
+                Assert.That(settings.FieldOfView, Is.EqualTo(77));
+                var files = Directory.GetFiles(Path.Combine(root, "users"), "*.json");
+                Assert.That(files.Length, Is.EqualTo(2));
+                Assert.That(Array.Exists(files, path => File.ReadAllText(path).Contains(new string('b',43)) &&
+                    File.ReadAllText(path).Contains("\"fov\":89")), Is.True);
+                Assert.That(settings.HasCacheOwnership && second.HasCacheOwnership, Is.True);
+                // Unrelated device edits from stale runtime views must coexist on this installation.
+                settings.SetDisplay(false, new Vector2Int(1920,1080));
+                second.SetFloat(ClientSetting.MusicVolume, .25f);
+                var device = File.ReadAllText(Path.Combine(root, "device.json"));
+                Assert.That(device, Does.Contain("\"width\":1920").And.Contain("\"music\":0.25"));
+            }
+            secondStore.Clear();
+        }
+
+        [UnityTest] public IEnumerator R02_01_SameUserCacheContentionPreservesStateAndReacquiresCleanly()
+        {
+            Login('a');
+            settings.SetFloat(ClientSetting.FieldOfView, 77);
+            settings.Flush();
+            http.CustomGet = _ => DirectoryStub.Snapshot(1, 77);
+            Assert.That(settings.HasCacheOwnership, Is.True);
+
+            var secondStore = new ClientAuthSessionStore();
+            var secondAuth = new AuthSessionCoordinator(secondStore, http);
+            var now = DateTimeOffset.UtcNow;
+            secondStore.SetAuthenticatedSession(new AuthenticatedUserSession(new string('a', 43), "alice", "Alice",
+                new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8), 1));
+            using (var secondKeys = new ClientKeybindService(prefix + "C2."))
+            using (var second = new ClientSettingsService(prefix + "C2.", false, root, secondKeys))
+            {
+                second.Activate(secondAuth);
+                Assert.That(second.HasCacheOwnership, Is.False);
+                Assert.That(second.IsAccountCacheLocked, Is.True);
+                Assert.That(second.SyncStatus, Is.EqualTo("Cache locked"));
+                // Edits while cache-locked must not be silently accepted into unretainable state.
+                second.SetFloat(ClientSetting.FieldOfView, 91);
+                Assert.That(second.FieldOfView, Is.EqualTo(60));
+                // Repeated Retry/focus keeps Cache locked cleanly without corrupting Client 1.
+                second.Retry();
+                Assert.That(second.SyncStatus, Is.EqualTo("Cache locked"));
+                Assert.That(settings.FieldOfView, Is.EqualTo(77));
+                // Switching to Account B clears same-user lock state and loads B cleanly.
+                secondStore.SetAuthenticatedSession(new AuthenticatedUserSession(new string('b', 43), "bob", "Bob",
+                    new string('b', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8), 0));
+                http.CustomGet = _ => DirectoryStub.Snapshot(0);
+                second.Activate(secondAuth);
+                Assert.That(second.HasCacheOwnership, Is.True);
+                Assert.That(second.IsAccountCacheLocked, Is.False);
+                Assert.That(second.SyncStatus, Is.EqualTo("Synced"));
+                // Switch back to locked Account A, then release Client 1 and verify clean reacquisition.
+                secondStore.SetAuthenticatedSession(new AuthenticatedUserSession(new string('a', 43), "alice", "Alice",
+                    new string('a', 43), new string('r', 43), now.AddMinutes(15), now.AddHours(1), now.AddHours(8), 1));
+                http.CustomGet = _ => DirectoryStub.Snapshot(1, 77);
+                second.Activate(secondAuth);
+                Assert.That(second.IsAccountCacheLocked, Is.True);
+                settings.Dispose();
+                second.Retry();
+                Assert.That(second.HasCacheOwnership, Is.True);
+                Assert.That(second.IsAccountCacheLocked, Is.False);
+                Assert.That(second.FieldOfView, Is.EqualTo(77));
+                Assert.That(second.SyncStatus, Is.EqualTo("Synced"));
+            }
+            yield return null;
+            secondStore.Clear();
+        }
+
+        [UnityTest] public IEnumerator R02_02_DeviceLockContentionAutoRecoversAndMergesDistinctFields()
+        {
+            // Seed disk with 1920x1080 windowed and default music.
+            settings.SetDisplay(false, new Vector2Int(1920, 1080));
+            var lockPath = Path.Combine(root, ".cache.lock");
+            using (var keys2 = new ClientKeybindService(prefix + "D2."))
+            {
+                ClientSettingsService contender = null;
+                try
+                {
+                    using (var blocker = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                    {
+                        contender = new ClientSettingsService(prefix + "D2.", false, root, keys2);
+                        // Edit a distinct device field (MusicVolume) while .cache.lock is held past 500ms debounce.
+                        contender.SetFloat(ClientSetting.MusicVolume, 0.25f);
+                        yield return new WaitForSecondsRealtime(0.65f);
+                    }
+                    // Lock released without any user interaction: auto-recovery must load 1920x1080 AND persist MusicVolume=0.25.
+                    var deadline = Time.realtimeSinceStartup + 5f;
+                    var deviceFile = Path.Combine(root, "device.json");
+                    while (Time.realtimeSinceStartup < deadline)
+                    {
+                        var text = File.ReadAllText(deviceFile);
+                        if (text.Contains("\"width\":1920") && text.Contains("\"music\":0.25")) break;
+                        yield return null;
+                    }
+                    var finalJson = File.ReadAllText(deviceFile);
+                    Assert.That(finalJson, Does.Contain("\"width\":1920").And.Contain("\"fullscreen\":false").And.Contain("\"music\":0.25"));
+                    Assert.That(contender.Resolution.x, Is.EqualTo(1920));
+                    Assert.That(contender.MusicVolume, Is.EqualTo(0.25f).Within(0.001f));
+                }
+                finally { contender?.Dispose(); }
+            }
+            using (var verifyKeys = new ClientKeybindService(prefix + "D3."))
+            using (var reloaded = new ClientSettingsService(prefix + "D3.", false, root, verifyKeys))
+            {
+                Assert.That(reloaded.Resolution.x, Is.EqualTo(1920));
+                Assert.That(reloaded.Fullscreen, Is.False);
+                Assert.That(reloaded.MusicVolume, Is.EqualTo(0.25f).Within(0.001f));
+            }
+        }
+
+        [UnityTest] public IEnumerator R02_03_TransientLocalIoFailureAutoRecoversIncludingAfterCloudAck()
+        {
+            Login('a');
+            var userFile = Directory.GetFiles(Path.Combine(root, "users"), "*.json")[0];
+
+            // 1. Transient local write failure during edit auto-recovers without extra user interaction.
+            using (var blocker = new FileStream(userFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                settings.SetFloat(ClientSetting.FieldOfView, 84);
+                Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
+            }
+            var deadline = Time.realtimeSinceStartup + 5f;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(File.ReadAllText(userFile), Does.Contain("\"fov\":84"));
+
+            // 2. Local write failure AFTER cloud PUT ACK must NOT mark Synced, and must auto-recover when unlocked.
+            var hold = http.Held = new TaskCompletionSource<ClientHttpResponse>();
+            settings.SetFloat(ClientSetting.FieldOfView, 87);
+            settings.Flush();
+            http.Held = null;
+            using (var blocker = new FileStream(userFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                hold.SetResult(DirectoryStub.Snapshot(2, 87));
+                yield return null;
+                Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"), "Must never report Synced before confirmed local write succeeds.");
+            }
+            deadline = Time.realtimeSinceStartup + 5f;
+            while (settings.SyncStatus != "Synced" && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            Assert.That(File.ReadAllText(userFile), Does.Contain("\"fov\":87").And.Contain("\"revision\":2"));
+
+            // 3. Account switch during scheduled local recovery cancels A's chain with zero leakage to B.
+            using (var blocker = new FileStream(userFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                settings.SetFloat(ClientSetting.FieldOfView, 92);
+                Assert.That(settings.SyncStatus, Is.EqualTo("Sync failed"));
+                Login('b');
+                Assert.That(settings.FieldOfView, Is.EqualTo(60));
+                Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
+            }
+            yield return new WaitForSecondsRealtime(0.7f);
+            Assert.That(settings.FieldOfView, Is.EqualTo(60));
+            Assert.That(settings.SyncStatus, Is.EqualTo("Synced"));
         }
     }
 }
