@@ -13,6 +13,7 @@ using SmallArena.Client.Presentation;
 using SmallArena.Input;
 using SmallArena.Domain;
 using SmallArena.Networking;
+using SmallArena.Player;
 using SmallArena.Protocol;
 using SmallArena.Server.Simulation;
 using TMPro;
@@ -283,6 +284,35 @@ namespace SmallArena.Tests.PlayMode
             offline.AdvanceClockForTesting(offline.CurrentStage.DurationSeconds + .1); yield return null;
             Assert.That(lifecycle.ActiveState.Phase, Is.EqualTo(MatchLifecyclePhase.Ended));
             yield return Capture(1920, 1080, "match_results_1920x1080.png");
+
+            typeof(SceneNavigation).GetMethod("LoadTutorial", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+            yield return Until(() => Object.FindAnyObjectByType<TutorialView>() != null);
+            var coach = Object.FindAnyObjectByType<TutorialView>();
+            yield return Until(() => coach.GetComponentInChildren<TMP_Text>() != null);
+            offline = null;
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var setStep = typeof(TutorialView).GetMethod("SetStep", instance);
+            var stepType = setStep.GetParameters()[0].ParameterType;
+            setStep.Invoke(coach, new[] { Enum.Parse(stepType, "Sprint") });
+            foreach (var size in new[] { new Vector2Int(1280, 720), new Vector2Int(1440, 1080), new Vector2Int(1920, 1080), new Vector2Int(2560, 1440) })
+                yield return Capture(size.x, size.y, $"tutorial_sprint_{size.x}x{size.y}.png");
+
+            typeof(TutorialView).GetField("island", instance).SetValue(coach, 1);
+            typeof(TutorialView).GetMethod("BeginIsland", instance).Invoke(coach, null);
+            yield return null;
+            var arena = Object.FindAnyObjectByType<TutorialArena>();
+            var combat = arena.Player.GetComponent<CombatController>();
+            Assert.That(combat.TryApplyPickup(CombatPickupKind.DamageBuff), Is.True);
+            yield return null;
+            setStep.Invoke(coach, new[] { Enum.Parse(stepType, "ChargedThrow") });
+            yield return null;
+            var secondaryButton = Mouse.current.rightButton;
+            Press(secondaryButton);
+            var feedback = Object.FindAnyObjectByType<CombatFeedbackPresenter>();
+            yield return Until(() => feedback.ChargeBarVisible && feedback.ChargeFillAmount > .4f);
+            yield return Capture(1280, 720, "tutorial_charge_1280x720.png");
+            yield return Capture(1920, 1080, "tutorial_charge_1920x1080.png");
+            Release(secondaryButton);
         }
         private IEnumerator Capture(int width, int height, string name)
         {
@@ -338,6 +368,26 @@ namespace SmallArena.Tests.PlayMode
                     var region = Rect.MinMaxRect(a.x, a.y, b.x, b.y);
                     Assert.That(region.Contains(new Vector2(width / 2f, height / 2f)), Is.False, path + " covers aim center");
                     Assert.That(regions.Any(r => r.Overlaps(region)), Is.False, path + " overlaps another HUD region"); regions.Add(region);
+                }
+                var tutorial = Object.FindAnyObjectByType<TutorialView>();
+                if (tutorial != null)
+                {
+                    var coach = tutorial.GetComponentsInChildren<TMP_Text>().Single(label => label.name == "Tutorial prompt");
+                    var card = (RectTransform)coach.transform.parent;
+                    var corners = new Vector3[4]; card.GetWorldCorners(corners);
+                    var a = uiCamera.WorldToScreenPoint(corners[0]); var b = uiCamera.WorldToScreenPoint(corners[2]);
+                    var region = Rect.MinMaxRect(a.x, a.y, b.x, b.y);
+                    Assert.That(region.center.x, Is.EqualTo(width / 2f).Within(1));
+                    Assert.That(region.xMin, Is.GreaterThanOrEqualTo(0));
+                    Assert.That(region.xMax, Is.LessThanOrEqualTo(width));
+                    Assert.That(region.yMin, Is.GreaterThanOrEqualTo(0));
+                    Assert.That(region.yMax, Is.LessThan(height / 2f));
+                    Assert.That(regions.Any(r => r.Overlaps(region)), Is.False, "Tutorial card overlaps combat HUD.");
+                    foreach (var label in card.GetComponentsInChildren<TMP_Text>())
+                    {
+                        label.ForceMeshUpdate();
+                        Assert.That(label.isTextOverflowing, Is.False, label.name);
+                    }
                 }
                 foreach (var view in Object.FindObjectsByType<InGameMenuView>())
                 {

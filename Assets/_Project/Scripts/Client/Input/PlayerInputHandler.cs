@@ -39,7 +39,11 @@ namespace SmallArena.Input
         private bool interactPressed;
         private NetworkIdentity netIdentity;
         [Flags]
-        internal enum LessonInput { Look = 1, Move = 2, Jump = 4, Pickup = 8, Attack = 16, Charge = 32, All = 127 }
+        internal enum LessonInput
+        {
+            Look = 1, Move = 2, Jump = 4, Pickup = 8, Attack = 16, Secondary = 32, Sprint = 64, Throw = 128,
+            All = Look | Move | Jump | Pickup | Attack | Secondary | Sprint | Throw
+        }
         internal Func<bool> LessonOpen { get; set; }
         private LessonInput lesson = LessonInput.All;
         private bool Allows(LessonInput action) => (lesson & action) != 0;
@@ -58,6 +62,7 @@ namespace SmallArena.Input
         public event Action GameplayInvalidated;
         public event Action AvailabilityChanged;
         public bool IsMenuInputBlocked => menuInputBlocked;
+        internal bool AwaitingNeutralInput => requireNeutral;
 
         private Vector2 moveInput;
         private NetworkHealth lifecycle;
@@ -66,7 +71,7 @@ namespace SmallArena.Input
         private bool LifecycleAllowsInput => !requireNeutral && GameplayContextAllowsInput && (LessonOpen == null || LessonOpen());
         public Vector2 MoveInput { get => LifecycleAllowsInput && Allows(LessonInput.Move) ? moveInput : Vector2.zero; private set => moveInput = value; }
         public Vector2 WorldMoveInput => CameraAim.Move(MoveInput, AimCamera);
-        public bool SprintHeld => lesson == LessonInput.All && CanCollectGameplayInput && sprint != null && sprint.IsPressed();
+        public bool SprintHeld => Allows(LessonInput.Sprint) && CanCollectGameplayInput && sprint != null && sprint.IsPressed();
         public bool CanLookCamera => Allows(LessonInput.Look) && (lesson == LessonInput.All || LifecycleAllowsInput) && isActiveAndEnabled && CanReadInput && focused && !paused && !menuInputBlocked && !PointerOverUI();
         public Vector2 LookInput => CanLookCamera && Mouse.current != null
             ? Mouse.current.delta.ReadValue() : Vector2.zero;
@@ -133,7 +138,7 @@ namespace SmallArena.Input
         {
             held = false;
             if (!CanCollectGameplayInput || PointerOverUI()) return false;
-            held = Allows(LessonInput.Charge) && chargeThrow != null && chargeThrow.IsPressed();
+            held = Allows(LessonInput.Secondary) && chargeThrow != null && chargeThrow.IsPressed();
             return true;
         }
 
@@ -157,7 +162,7 @@ namespace SmallArena.Input
         public bool ConsumePunchPressed() => ConsumePunchPressed(true);
         public bool ConsumeKeyboardAttackPressed() => ConsumePunchPressed(false);
         public bool ConsumeMousePunchPressed() => Consume(ref mousePunchPressed) && Allows(LessonInput.Attack) && LifecycleAllowsInput && !PointerOverUI();
-        public bool ConsumeSecondaryPressed() => Consume(ref secondaryPressed) && Allows(LessonInput.Charge) && LifecycleAllowsInput && !PointerOverUI();
+        public bool ConsumeSecondaryPressed() => Consume(ref secondaryPressed) && Allows(LessonInput.Secondary) && LifecycleAllowsInput && !PointerOverUI();
         public bool ConsumePunchPressed(bool includeMouse)
         {
             var keyboard = Consume(ref punchPressed);
@@ -184,7 +189,7 @@ namespace SmallArena.Input
             return uiHits.Count != 0;
         }
         public bool ConsumeInteractPressed() => Consume(ref interactPressed) && Allows(LessonInput.Pickup) && LifecycleAllowsInput;
-        public bool ConsumeThrowPressed() => Consume(ref throwPressed) && lesson == LessonInput.All && CanCollectGameplayInput;
+        public bool ConsumeThrowPressed() => Consume(ref throwPressed) && Allows(LessonInput.Throw) && CanCollectGameplayInput;
 
         /// <summary>Optional composition seam; call while inactive, before the first enable.</summary>
         public void Configure(InputActionAsset actions)

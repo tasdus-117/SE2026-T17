@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -536,7 +537,7 @@ namespace SmallArena.Tests.PlayMode
                     Object.FindAnyObjectByType<MainMenuController>().OnTutorialClicked();
                     yield return FinishTutorialDrills();
                     var coach = Object.FindAnyObjectByType<TutorialView>();
-                    Assert.That(coach.GetComponentInChildren<TMP_Text>().text,
+                    Assert.That(TutorialPrompt(coach).text,
                         Does.Match("Saving progress|Progress saved"), "A pending account reentering from MainMenu must save completion.");
                     yield return Until(() => runtime.Store.CurrentAtGeneration(generation)?.TutorialStatus == FirstRunTutorialStatus.Completed);
                     Assert.That(backend.TutorialCompletionRequests, Is.EqualTo(1));
@@ -629,27 +630,19 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Until(() => Object.FindAnyObjectByType<TutorialView>() != null);
             var coach = Object.FindAnyObjectByType<TutorialView>();
-            yield return Until(() => coach.GetComponentInChildren<TMP_Text>() != null);
-            var prompt = coach.GetComponentInChildren<TMP_Text>();
-            var setStep = typeof(TutorialView).GetMethod("SetStep", BindingFlags.Instance | BindingFlags.NonPublic);
-            var onHit = typeof(TutorialView).GetMethod("OnHit", BindingFlags.Instance | BindingFlags.NonPublic);
-            var weapon = typeof(TutorialView).GetField("weapon", BindingFlags.Instance | BindingFlags.NonPublic);
-            var hitStep = Enum.Parse(setStep.GetParameters()[0].ParameterType, "Hit");
-            var weapons = new[] { WeaponKind.Unarmed, WeaponKind.Slipper, WeaponKind.Broom, WeaponKind.FishGun, WeaponKind.Broom };
-            // Inject the confirmed hit for each drill and let the real Tutorial advance and complete.
-            for (var island = 0; island < weapons.Length; island++)
-            {
-                yield return Until(() => prompt.text.Contains($"Island {island + 1}/5"));
-                var kind = weapons[island];
-                weapon.SetValue(coach, kind);
-                setStep.Invoke(coach, new[] { hitStep });
-                onHit.Invoke(coach, new object[] { new AttackExecutedEvent
-                {
-                    StageIndex = island, Kind = kind, IsThrow = kind == WeaponKind.Slipper, ChargeFraction = 1f
-                } });
-            }
+            yield return Until(() => TutorialPrompt(coach) != null);
+            var prompt = TutorialPrompt(coach);
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            // MenuNavigationTests plays the drills. Start from the final transition to exercise the real save and route.
+            typeof(TutorialView).GetField("island", fields).SetValue(coach, MatchStageRules.TotalStages - 1);
+            var setStep = typeof(TutorialView).GetMethod("SetStep", fields);
+            var transition = Enum.Parse(setStep.GetParameters()[0].ParameterType, "Transition");
+            setStep.Invoke(coach, new[] { transition });
             yield return Until(() => prompt.text.Contains("Tutorial Complete"));
         }
+
+        private static TMP_Text TutorialPrompt(TutorialView coach) =>
+            coach.GetComponentsInChildren<TMP_Text>(true).SingleOrDefault(label => label.name == "Tutorial prompt");
 
         [UnityTest]
         public IEnumerator LiveFields_TogglePrimaryColorsAndInlineErrors_WithoutFocusLoss()
