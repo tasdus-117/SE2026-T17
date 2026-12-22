@@ -144,7 +144,7 @@ namespace SmallArena.Tools
                     ProtocolVersion = SmallArena.Protocol.ReconnectProtocol.Version,
                     BuiltAtUtc = DateTime.UtcNow.ToString("O"),
                     GitCommit = ReadGitCommit(root),
-                    Configuration = Debug.isDebugBuild ? "Development" : "Release",
+                    Configuration = (summary.options & BuildOptions.Development) != 0 ? "Development" : "Release",
                     ExecutableName = exeName,
                     ExecutableBytes = File.Exists(exePath) ? new FileInfo(exePath).Length : 0,
                     Scenes = paths

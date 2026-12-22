@@ -271,3 +271,134 @@ Impairment matrix đề xuất M5-05: RTT added0/50/100/200ms, jitter0/20ms, los
 | TV3 @tasdus-117 | Online/LAN/create/leader/error/reconnect touchpoints, native client parity | PENDING human review |
 
 M5-00 chỉ thêm Markdown spec, link structure và cập nhật context local. Chỉ chạy Verify-Scaffold, Verify-ArenaLayout -SkipCompilation, git diff --check và UTF-8/link checks; không Unity tests/assembly compilation/build, Go/Docker build, VPS purchase hoặc deployment. Nguồn external ở trên là research, không số đo hệ thống. Không ký hoàn thành M5 hoặc đóng issue từ tài liệu này.
+
+## M7.1 — Release và triển khai native (23/12/2026)
+
+Baseline code: `475d415b8df0663899ee1f2db3c7c957d2f86a6c`. Môi
+trường PO xác nhận Ubuntu 24.04.5 x86_64, 2 vCPU, 887 MiB RAM, swap 2 GiB.
+Unity chạy trực tiếp trong `smallarena-dedicated.service`, working directory
+`/opt/smallarena/server`; Directory chạy riêng trong
+`smallarena-directory.service`, Caddy giữ TLS. TCP 18080 chỉ nội bộ,
+UDP 7777 và TCP 80/443 public. Tài khoản runtime `smallarena`, admin
+`azureuser`. Chưa xác minh trực tiếp unit, drop-in, DB thực tế,
+commit đang chạy, server pool thực tế và Caddy routing. Source Go Registry quản lý register/heartbeat/allocate từ room entries; không spawn Unity process. AUTH_DB_PATH bắt buộc tuyệt đối khi cấu hình, fallback user config directory, từ chối legacy data/smallarena.db chưa migrate. Không thực hiện SSH/VPS mutation.
+
+### Release
+
+1. Chờ Unity CI trên main thành công (quality gate và Windows artifact).
+2. Chọn main trong workflow **Production release**, nhập ID của Unity CI cùng SHA.
+   Windows ZIP được lấy lại theo SHA và checksum, Linux Server Mono build trên runner
+   Ubuntu riêng với GameCI image digest (linux-il2cpp image có module linux-server; build backend vẫn Mono2x), kiểm tra module server trước khi chạy;
+   Go build Linux amd64 CGO=0. Image/module, license và build thực tế còn cần CI xác nhận. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
+   Windows artifact có hạn 3 ngày, release artifact 30 ngày.
+3. Artifact `production-release-<SHA>` gồm Windows ZIP, deployment.tar.gz, manifest.json,
+   SHA256SUMS.txt. Manifest chứa SHA, CI run, timestamp build, Unity, target,
+   protocol gameplay, Directory REST v1, protocol Directory 5, owner claim 2,
+   hash migration SQL, SHA256 từng file và Windows ZIP. Tar có thứ tự ổn định,
+   timestamp/mode chuẩn hóa; build Unity bản thân không cam kết tái lập từng byte.
+   Không đóng DB/conf/secrets. Cùng SHA cho Client/Server; Go build cùng checkout.
+4. `python3 tools/production/release.py verify --bundle deployment.tar.gz --sha256 <HASH> --commit <SHA>`
+   kiểm tra tar, checksum, member regular file, path, kích thước, runtime, ELF,
+   report, protocol. Không dùng tar extractall. Giữ nguyên các CI gate cũ.
+
+### Bootstrap có kiểm soát — admin thực hiện sau PO duyệt
+
+Trước tiên kiểm tra read-only bằng `systemctl show -p MainPID -p FragmentPath -p WorkingDirectory
+smallarena-directory.service smallarena-dedicated.service`, `ss -lntu`,
+`df -h /opt/smallarena`, `free -m`. Xem unit/drop-in tại máy chủ, kiểm tra
+AUTH_DB_PATH tuyệt đối của process Directory mà không đưa secret vào terminal chia sẻ.
+Không dùng DB mới nếu có DB cũ; xác nhận schema_migrations, backup SQLite nhất quán,
+quyền đọc/ghi của smallarena và đường dẫn durable nằm ngoài releases. Giữ nguyên Caddy,
+secret EnvironmentFile, tham số process và pool chính thức đã kiểm tra.
+
+Trong maintenance window đã duyệt, tạo thư mục root-owned
+`/opt/smallarena/releases`, `/opt/smallarena/backups`, `/etc/smallarena`,
+`/usr/local/lib/smallarena`. Tạo deployment account riêng
+`smallarena-deploy`, thư mục staging `/home/smallarena-deploy/deploy` và
+authorized_keys restricted (no agent/port/X11 forwarding, no PTY, key riêng).
+Không cấp sudo shell hoặc quyền ghi code/config root. Cài release.py và deploy.py
+từ commit đã review vào /usr/local/lib/smallarena, root:root mode 0644;
+tạo wrapper root-owned /usr/local/sbin/smallarena-deploy mode 0755:
+
+```sh
+#!/bin/sh
+exec /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 /usr/local/lib/smallarena/deploy.py "$@"
+```
+
+Các lệnh bootstrap (chỉ chạy sau audit và PO duyệt, dùng checkout đã review):
+
+```sh
+sudo install -d -o root -g root -m 0755 /opt/smallarena/releases /usr/local/lib/smallarena
+sudo install -d -o root -g root -m 0700 /opt/smallarena/backups /etc/smallarena
+sudo install -o root -g root -m 0644 tools/production/release.py tools/production/deploy.py /usr/local/lib/smallarena/
+# Nếu account chưa tồn tại:
+sudo useradd --create-home --shell /bin/bash smallarena-deploy
+sudo install -d -o smallarena-deploy -g smallarena-deploy -m 0700 /home/smallarena-deploy/deploy /home/smallarena-deploy/.ssh
+# authorized_keys chứa public deployment key đã duyệt, prefix restrict.
+sudo visudo -f /etc/sudoers.d/smallarena-deploy
+```
+
+Nội dung sudoers: `smallarena-deploy ALL=(root) NOPASSWD: /usr/local/sbin/smallarena-deploy`.
+Sudoers kiểm tra bằng visudo: chỉ cho smallarena-deploy chạy wrapper trên;
+wrapper giới hạn đúng bốn đối số RUN, SHA, checksum, maintenance-approved.
+Không thêm quyền systemctl trực tiếp. Root config /etc/smallarena/deploy.json
+mode 0600, chứa đường dẫn DB thực tế, HTTPS URL và executable probe đã xác minh:
+
+```json
+{"database":"/absolute/persistent/auth.db","https_health":"https://YOUR_DOMAIN/healthz","probe":"/usr/local/lib/smallarena/admission-probe"}
+```
+
+**BLOCKED bootstrap:** probe root-owned phải thực sự login tài khoản kiểm thử,
+allocate/join qua Directory, thực hiện handshake KCP và admission application,
+xác nhận room registration, dọn sạch room/session. Chưa có client production
+tự động phù hợp trong repo (smoke cũ sử dụng fixture). Không thay bằng kiểm tra
+UDP socket hoặc script trả 0. Cài và xác minh probe trước khi bật deployment.
+Probe không được xuất credential; dùng secret file hạn quyền và timeout.
+Không chạy probe tạo phòng trong thời gian có người chơi.
+
+Migration lần đầu phải giữ nguyên legacy /opt/smallarena/server và executable
+Directory hiện hành, xác định SHA thật và migration hashes. Dùng verified release
+tương ứng làm baseline (hoặc phục hồi bản build cùng SHA, không tự gán manifest
+cho binary chưa xác minh), giải nén an toàn vào releases/<SHA>, cấp quyền
+root-owned read/execute cho runtime. Stop dedicated rồi directory, backup DB,
+tạo current trỏ baseline; chỉnh systemd drop-in ExecStart/WorkingDirectory sang
+current/server và current/directory/room-directory với toàn bộ tham số và
+EnvironmentFile đã audit, Restart= policy giữ nguyên. daemon-reload, start
+directory rồi dedicated, chạy health/admission, nếu không đạt khôi phục legacy
+unit và start lại. Không xóa legacy trước khi baseline và rollback được kiểm chứng.
+
+### Deployment
+
+GitHub environment production chỉ cho main, required reviewer và ngăn self-review
+nếu plan hỗ trợ. Secrets PROD_SSH_PRIVATE_KEY, PROD_SSH_KNOWN_HOSTS (host public
+key lấy qua admin trusted channel, đối chiếu fingerprint out-of-band), variable
+PROD_SSH_HOST; chỉ đặt environment variable PROD_DEPLOY_ENABLED=true sau bootstrap và xác minh protection/probe. Không lấy host key bằng ssh-keyscan rồi tin ngay. Thiết lập key
+deployment riêng và sudoers như trên. Workflow Production deploy chọn main,
+release_run thành công, nhập maintenance-approved rồi reviewer phê duyệt.
+Không kích hoạt từ PR. Workflow kiểm tra provenance main/CI, SHA, upload staging
+theo run ID, SSH strict host verification, host lock flock. Host kiểm tra artifact
+và DB compatibility trước stop. Journal ghi trước activation, dừng dedicated
+rồi directory, SQLite backup, atomic current symlink, start Directory rồi Unity,
+health bounded: systemd/PID executable identity/local API/public HTTPS/probe.
+Nếu lỗi, khôi phục current, start hai service và kiểm tra lại; thất bại giữ journal
+cho operator. Lần gọi tiếp theo phục hồi journal trước candidate mới. Không tự
+restore DB cũ; migration hashes khác thì từ chối trước stop. Retain current,
+previous và 5 backup; journald của service theo chính sách OS, cấu hình SystemMaxUse
+phù hợp disk. Workflow cố gắng dọn staging cả khi thất bại; admin dọn run bị hủy/mất kết nối còn sót định kỳ.
+
+Recovery thủ công: khóa maintenance, kiểm tra journal/links và nhật ký
+`journalctl -u smallarena-directory -u smallarena-dedicated --since today`
+(cẩn thận redact thông tin nhạy cảm); xác định release cũ, kiểm tra DB schema,
+stop đúng thứ tự, đổi symlink atomic, start đúng thứ tự, kiểm tra probe và
+HTTPS. Nếu schema khác, dùng migration/recovery plan được duyệt. Không ghi đè
+DB hiện tại bằng backup khi còn dữ liệu mới; phục hồi bản sao độc lập để đối
+chiếu trước. Kiểm tra dung lượng staging/releases/backups, Caddy TLS, CPU/RAM/swap.
+Không chạy hai Unity server đồng thời trên VPS 887 MiB.
+
+### Trạng thái nghiệm thu
+
+Repo có pipeline và kiểm thử package/backup/lock/recovery; chưa có release thực
+tế từ CI, bootstrapping VPS, probe KCP production, acceptance Online và đo tải.
+Không triển khai production trong PR này. M7.2 ngoài phạm vi.
+
+Nguồn module runner: [GameCI Dockerfile](https://github.com/game-ci/docker/blob/main/images/ubuntu/editor/Dockerfile). Chỉ dùng container toolchain trên hosted runner, deployment vẫn native systemd.

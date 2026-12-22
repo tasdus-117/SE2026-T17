@@ -1,0 +1,79 @@
+name: Production deploy
+on:
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: Successful Production release run ID
+        required: true
+        type: string
+      maintenance:
+        description: Type maintenance-approved to confirm approved downtime
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: smallarena-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && inputs.maintenance == 'maintenance-approved'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify production bootstrap approval
+        env:
+          ENABLED: ${{ vars.PROD_DEPLOY_ENABLED }}
+        run: test "$ENABLED" = true
+      - name: Verify release and originating CI
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+        run: |
+          commit=$(python tools/production/provenance.py "$RELEASE_RUN" production-release.yml workflow_dispatch)
+          gh run download "$RELEASE_RUN" --name "production-release-$commit" --dir Release
+          (cd Release && sha256sum --check SHA256SUMS.txt)
+          ci_run=$(python -c 'import json; print(json.load(open("Release/manifest.json"))["ci_run"])')
+          python tools/production/provenance.py "$ci_run" unity-ci.yml push "$commit"
+          checksum=$(sha256sum Release/deployment.tar.gz | cut -d ' ' -f1)
+          python tools/production/release.py verify --bundle Release/deployment.tar.gz --sha256 "$checksum" --commit "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - name: Upload and activate
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.PROD_SSH_HOST }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+          CHECKSUM: ${{ steps.release.outputs.checksum }}
+        run: |
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
+          umask 077
+          dir=$(mktemp -d)
+          remote=""
+          cleanup() {
+            result=$?
+            set +e
+            if [[ -n "${remote:-}" ]]; then
+              ssh "${options[@]}" "$remote" "rm -f deploy/$GITHUB_RUN_ID/deployment.tar.gz; rmdir deploy/$GITHUB_RUN_ID" || echo "::warning::Remote staging cleanup requires operator attention"
+            fi
+            rm -f "$dir/key" "$dir/hosts"
+            rmdir "$dir"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
+          options=(-i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=10)
+          remote="smallarena-deploy@$HOST"
+          ssh "${options[@]}" "$remote" "mkdir -p deploy/$GITHUB_RUN_ID"
+          scp "${options[@]}" Release/deployment.tar.gz "$remote:deploy/$GITHUB_RUN_ID/deployment.tar.gz"
+          ssh "${options[@]}" "$remote" "sudo -n /usr/local/sbin/smallarena-deploy $GITHUB_RUN_ID $COMMIT $CHECKSUM maintenance-approved"
+          echo "Activated and verified $COMMIT" >> "$GITHUB_STEP_SUMMARY"
