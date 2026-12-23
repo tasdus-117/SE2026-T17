@@ -861,10 +861,14 @@ namespace SmallArena.Tests.PlayMode
                 yield return Until(() => steps.Count == 4);
                 Assert.That(steps[3], Is.EqualTo(SlapComboStep.LeftSlap));
 
-                // Drain remaining stamina down to 14 so hit 2 leaves 9 and hit 3 (cost 10) is rejected.
-                var drainToFourteen = movement.Stamina - 14;
+                // Regen adds fractional stamina. The replicated byte would leave a remainder after spending 14.
+                var budget = (SprintStamina)typeof(ServerPlayerMovement)
+                    .GetField("stamina", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .GetValue(serverMovement);
+                var drainToFourteen = budget.Current - 14;
                 Assert.That(drainToFourteen, Is.GreaterThan(0));
                 Assert.That(serverMovement.TrySpendStamina(drainToFourteen), Is.True);
+                Assert.That(budget.Current, Is.EqualTo(14));
                 Assert.That(movement.Stamina, Is.EqualTo(14));
 
                 yield return new WaitForSeconds(0.25f);
