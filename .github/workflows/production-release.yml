@@ -1,0 +1,92 @@
+name: Production release
+on:
+  workflow_dispatch:
+    inputs:
+      ci_run:
+        description: Successful Unity CI main push run ID (same commit)
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify CI provenance and download Windows player
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ inputs.ci_run }}
+        run: |
+          python tools/production/provenance.py "$CI_RUN" unity-ci.yml push "$GITHUB_SHA"
+          gh run download "$CI_RUN" --name "windows-standalone-$GITHUB_SHA" --dir Artifacts/WindowsStandalone
+      - name: Resolve and validate Linux Dedicated Mono image
+        id: image
+        run: |
+          image=unityci/editor:ubuntu-6000.6.8f1-linux-il2cpp-3
+          docker pull "$image"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
+          docker run --rm --entrypoint sh "$digest" -c 'test -d "$UNITY_PATH/Editor/Data/PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_mono"'
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          df -h
+          free -h
+      - name: Build Linux Dedicated Server
+        uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: 6000.6.8f1
+          customImage: ${{ steps.image.outputs.image }}
+          targetPlatform: StandaloneLinux64
+          buildName: SmallArenaServer
+          buildsPath: Builds
+          buildMethod: SmallArena.Tools.SmallArenaBuildPipeline.BuildLinuxDedicatedServer
+          versioning: None
+          customParameters: -standaloneBuildSubtarget Server -job-worker-count 2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: services/room-directory/go.mod
+          cache-dependency-path: services/room-directory/go.sum
+      - name: Build static directory executable
+        working-directory: services/room-directory
+        run: |
+          git diff --exit-code -- .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../../Artifacts/room-directory ./cmd/room-directory
+          go version -m ../../Artifacts/room-directory | grep -F "vcs.revision=$GITHUB_SHA"
+          go version -m ../../Artifacts/room-directory | grep -F "CGO_ENABLED=0"
+      - name: Package verified release
+        env:
+          CI_RUN: ${{ inputs.ci_run }}
+        run: |
+          python tools/production/release.py pack --commit "$GITHUB_SHA" --ci-run "$CI_RUN" --windows Artifacts/WindowsStandalone --server Builds/LinuxDedicatedServer --directory Artifacts/room-directory --migrations services/room-directory/internal/auth/migrations --out Artifacts/ProductionRelease
+      - name: Publish authenticated admission probe
+        run: |
+          mkdir -p Artifacts/ProbeProject
+          cp tools/production/probe/AdmissionProbe.csproj.in Artifacts/ProbeProject/AdmissionProbe.csproj
+          dotnet publish Artifacts/ProbeProject/AdmissionProbe.csproj --artifacts-path Artifacts/ProbeBuild -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o Artifacts/Probe
+          cp Artifacts/Probe/admission-probe Artifacts/ProductionRelease/admission-probe
+          (cd Artifacts/ProductionRelease && sha256sum admission-probe >> SHA256SUMS.txt)
+      - name: Run isolated Linux release smoke gate
+        run: |
+          checksum=$(sha256sum Artifacts/ProductionRelease/deployment.tar.gz | cut -d ' ' -f1)
+          python3 tools/production/smoke_release.py \
+            --bundle Artifacts/ProductionRelease/deployment.tar.gz \
+            --sha256 "$checksum" \
+            --commit "$GITHUB_SHA" \
+            --probe Artifacts/ProductionRelease/admission-probe \
+            --timeout 120
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: production-release-${{ github.sha }}
+          path: Artifacts/ProductionRelease/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

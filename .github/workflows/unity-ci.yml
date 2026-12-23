@@ -83,6 +83,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Production release and deployment regression tests
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B -m unittest discover -s tools/production -v
+          mkdir -p Artifacts/ProbeProject
+          cp tools/production/probe/AdmissionProbe.csproj.in Artifacts/ProbeProject/AdmissionProbe.csproj
+          dotnet run --project Artifacts/ProbeProject/AdmissionProbe.csproj --artifacts-path Artifacts/ProbeBuild -- --self-test
       - name: XML validator regression tests (PowerShell 7)
         shell: pwsh
         run: ./tools/Test-AssertUnityTestResults.ps1
