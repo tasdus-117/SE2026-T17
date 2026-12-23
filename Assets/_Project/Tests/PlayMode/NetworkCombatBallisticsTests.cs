@@ -815,10 +815,9 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator AutoPickupWithUnarmedThrowKey_KeepsFullSlipperWithoutLaunching()
         {
             yield return Live();
+            Arrange();
             InputSystem.AddDevice<Mouse>(); var keyboard = InputSystem.AddDevice<Keyboard>();
-            var item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
-                .FirstOrDefault(i => i != null && i.Kind == CombatPickupKind.DamageBuff && !i.IsFlying)
-                ?? CreatePickup(CombatPickupKind.DamageBuff, shooter.transform.position + Vector3.right * 4f);
+            var item = CreatePickup(CombatPickupKind.DamageBuff, new Vector3(4f, 1.05f, -3f));
             Assert.That(shooter.HasEquippedWeapon, Is.False);
             Assert.That(shooter.GetComponent<PlayerInputHandler>().CanCollectGameplayInput, Is.True);
             try
@@ -827,6 +826,7 @@ namespace SmallArena.Tests.PlayMode
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
                 yield return null;
+                Assert.That(item != null && !item.IsCollected, Is.True, "Controlled pickup must remain uncollected before shooter approaches.");
                 Place(shooter, item.transform.position + Vector3.up * .74f);
                 yield return Until(() => item == null);
                 yield return null;
