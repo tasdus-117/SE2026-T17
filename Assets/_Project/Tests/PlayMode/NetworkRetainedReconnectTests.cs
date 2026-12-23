@@ -228,7 +228,7 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => lifecycle.Session.Phase == MatchLifecyclePhase.InProgress);
             NetworkLootItem item = null;
             yield return Until(() => (item = NetworkServer.spawned.Values.Select(i => i.GetComponent<NetworkLootItem>())
-                .FirstOrDefault(i => i != null && i.Kind == CombatPickupKind.DamageBuff)) != null);
+                .FirstOrDefault(i => i != null && !i.IsCollected && !i.IsFlying && i.Kind == CombatPickupKind.DamageBuff)) != null);
             var actor = NetworkServer.connections[2].identity; var combat = actor.GetComponent<NetworkCombat>();
             actor.GetComponent<NetworkTransformReliable>().ServerTeleport(item.transform.position + Vector3.up * .74f, Quaternion.identity);
             Physics.SyncTransforms(); Assert.That(item.TryCollectServer(actor.GetComponent<NetworkPlayer>()), Is.True);
