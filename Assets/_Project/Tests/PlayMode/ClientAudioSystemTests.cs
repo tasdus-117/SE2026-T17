@@ -209,11 +209,21 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(ClientAudioController.ResolveAttackCue(new AttackExecutedEvent { Kind = WeaponKind.Broom }), Is.EqualTo(AudioCue.BroomSwing));
             Assert.That(ClientAudioController.ResolveAttackCue(new AttackExecutedEvent { Kind = WeaponKind.FishGun, Weapon = WeaponMode.Ranged }), Is.EqualTo(AudioCue.FishGunShot));
 
+            Assert.That(ClientAudioController.BgmMaxGain, Is.EqualTo(0.65f));
+            Assert.That(ClientAudioController.ResolveImpactCue(new AttackExecutedEvent { Kind = WeaponKind.Unarmed }), Is.EqualTo(AudioCue.SlapHit));
+            Assert.That(ClientAudioController.ResolveImpactCue(new AttackExecutedEvent { Kind = WeaponKind.Slipper }), Is.EqualTo(AudioCue.SlipperHit));
+            Assert.That(ClientAudioController.ResolveImpactCue(new AttackExecutedEvent { Kind = WeaponKind.Broom, HitZone = HitZone.Butt, IsThrow = true }), Is.EqualTo(AudioCue.SlipperHit));
+            Assert.That(ClientAudioController.ResolveImpactCue(new AttackExecutedEvent { Kind = WeaponKind.Broom, HitZone = HitZone.Butt }), Is.EqualTo(AudioCue.BroomButtHit));
+            Assert.That(ClientAudioController.ResolveImpactCue(new AttackExecutedEvent { Kind = WeaponKind.Broom, HitZone = HitZone.Body }), Is.EqualTo(AudioCue.Hit));
+            Assert.That(ClientAudioController.ResolveImpactCue(new AttackExecutedEvent { Kind = WeaponKind.FishGun }), Is.EqualTo(AudioCue.Hit));
+
+#if !UNITY_SERVER
             VerifyCappedVoidFallFeedCursor();
             VerifyOfflineCombatDedupReset();
             VerifyFallbackAudioListenerToggle();
             VerifyOfflineBotCombatAudioAndCleanup();
             VerifyDynamicUiClickAudioRegistration();
+#endif
         }
 
         private sealed class FakeMatchHudState : IMatchHudState
@@ -289,6 +299,7 @@ namespace SmallArena.Tests.PlayMode
             public void EmitImpact(AttackExecutedEvent impact) => ImpactConfirmed?.Invoke(impact);
         }
 
+#if !UNITY_SERVER
         private static void VerifyDynamicUiClickAudioRegistration()
         {
             // Safe no-op when no controller instance exists.
@@ -463,11 +474,33 @@ namespace SmallArena.Tests.PlayMode
                 Assert.That(played.FindAll(c => c == AudioCue.BroomSwing).Count, Is.EqualTo(1));
                 Assert.That(played.FindAll(c => c == AudioCue.FishGunShot).Count, Is.EqualTo(1));
 
+                played.Clear();
+                broom.Outcome = HitOutcome.Buffed;
+                broom.HitZone = HitZone.Butt;
+                shot.Outcome = HitOutcome.Elimination;
                 playerCombat.EmitImpact(hit);
-                bot1.EmitImpact(hit);
-                bot2.EmitImpact(hit);
-                bot2.EmitImpact(hit); // duplicate from same bot must still deduplicate
-                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(3));
+                bot1.EmitImpact(broom);
+                bot2.EmitImpact(shot);
+                bot2.EmitImpact(shot);
+                CollectionAssert.AreEqual(new[] { AudioCue.SlapHit, AudioCue.Hurt, AudioCue.BroomButtHit, AudioCue.Hit }, played);
+
+                // Keep the frame clock fixed and check both sides of the global hurt cooldown.
+                var lastHurt = typeof(ClientAudioController).GetField("lastHurtAt",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                played.Clear();
+                lastHurt.SetValue(controller, Time.unscaledTimeAsDouble - 0.119);
+                hit.IsThrow = true;
+                hit.ShooterNetId = 42;
+                controller.SendMessage("OnNetworkImpactObserved", hit);
+                CollectionAssert.AreEqual(new[] { AudioCue.SlipperHit }, played);
+
+                lastHurt.SetValue(controller, Time.unscaledTimeAsDouble - 0.121);
+                hit.Sequence++;
+                hit.Outcome = HitOutcome.BlockedByObstacle;
+                playerCombat.EmitImpact(hit);
+                hit.Outcome = HitOutcome.Normal;
+                playerCombat.EmitImpact(hit);
+                CollectionAssert.AreEqual(new[] { AudioCue.SlipperHit, AudioCue.SlipperHit, AudioCue.Hurt }, played);
 
                 // Bot equipping a weapon must NEVER trigger local Pickup SFX.
                 bot1.HasEquippedWeapon = true;
@@ -585,14 +618,16 @@ namespace SmallArena.Tests.PlayMode
                 combat1.EmitImpact(offlineImpact);
                 combat1.EmitImpact(offlineImpact);
                 Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(1));
-                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(1));
+                Assert.That(played.FindAll(c => c == AudioCue.SlapHit).Count, Is.EqualTo(1));
+                Assert.That(played.FindAll(c => c == AudioCue.Hurt).Count, Is.EqualTo(1));
 
                 // Rebinding a new offline combat source must clear dedup cache so Sequence 1 plays again.
                 controller.BindCombatSource(combat2);
                 combat2.EmitAttack(offlineAttack);
                 combat2.EmitImpact(offlineImpact);
                 Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(2));
-                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(2));
+                Assert.That(played.FindAll(c => c == AudioCue.SlapHit).Count, Is.EqualTo(2));
+                Assert.That(played.FindAll(c => c == AudioCue.Hurt).Count, Is.EqualTo(2));
 
                 // Session change during match polling resets dedup cache even with the same combat source.
                 hud.SessionId = "dedup-s2";
@@ -600,7 +635,8 @@ namespace SmallArena.Tests.PlayMode
                 combat2.EmitAttack(offlineAttack);
                 combat2.EmitImpact(offlineImpact);
                 Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(3));
-                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(3));
+                Assert.That(played.FindAll(c => c == AudioCue.SlapHit).Count, Is.EqualTo(3));
+                Assert.That(played.FindAll(c => c == AudioCue.Hurt).Count, Is.EqualTo(3));
 
                 // Scene rebind clears dedup cache.
                 controller.SendMessage("BindScene", SceneManager.GetActiveScene());
@@ -608,7 +644,8 @@ namespace SmallArena.Tests.PlayMode
                 combat2.EmitAttack(offlineAttack);
                 combat2.EmitImpact(offlineImpact);
                 Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(4));
-                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(4));
+                Assert.That(played.FindAll(c => c == AudioCue.SlapHit).Count, Is.EqualTo(4));
+                Assert.That(played.FindAll(c => c == AudioCue.Hurt).Count, Is.EqualTo(4));
 
                 // Disable/enable cycle clears dedup cache.
                 controller.enabled = false;
@@ -617,7 +654,8 @@ namespace SmallArena.Tests.PlayMode
                 combat2.EmitAttack(offlineAttack);
                 combat2.EmitImpact(offlineImpact);
                 Assert.That(played.FindAll(c => c == AudioCue.Slap).Count, Is.EqualTo(5));
-                Assert.That(played.FindAll(c => c == AudioCue.Hit).Count, Is.EqualTo(5));
+                Assert.That(played.FindAll(c => c == AudioCue.SlapHit).Count, Is.EqualTo(5));
+                Assert.That(played.FindAll(c => c == AudioCue.Hurt).Count, Is.EqualTo(5));
             }
             finally
             {
@@ -625,6 +663,7 @@ namespace SmallArena.Tests.PlayMode
                 Object.DestroyImmediate(host);
             }
         }
+#endif
 
         [Test]
         public void ClientAudioController_HeadlessAndDedicatedGuard_IsNoOp()
@@ -659,7 +698,7 @@ namespace SmallArena.Tests.PlayMode
                 var path = ClientAudioController.ResourcePathFor(cue);
                 var clip = Resources.Load<AudioClip>(path);
                 Assert.That(clip, Is.Not.Null, "Missing SFX/Stinger AudioClip at Resources/" + path);
-                Assert.That(clip.length, Is.GreaterThan(0.01f), "Unexpectedly empty SFX clip: " + path);
+                Assert.That(clip.length, Is.GreaterThan(0.05f), "Unexpectedly empty SFX clip: " + path);
             }
         }
 

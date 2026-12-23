@@ -29,13 +29,18 @@ namespace SmallArena.Client
         FallKo,
         MatchStart,
         Victory,
-        Defeat
+        Defeat,
+        SlapHit,
+        SlipperHit,
+        BroomButtHit,
+        Hurt
     }
 
     /// <summary>Runtime DontDestroyOnLoad audio coordinator: BGM crossfade/ducking/tension, stingers, and core SFX.</summary>
     public sealed class ClientAudioController : MonoBehaviour
     {
         public const float CrossfadeSeconds = 0.8f;
+        public const float BgmMaxGain = 0.65f;
         public const float DefaultAuthMenuMusicVolume = 0.5f;
         public const float DuckVolumeMultiplier = 0.5f;
         public const float TensionPitchMultiplier = 1.06f;
@@ -79,6 +84,14 @@ namespace SmallArena.Client
             return AudioCue.Slap;
         }
 
+        public static AudioCue ResolveImpactCue(AttackExecutedEvent impact)
+        {
+            if (impact.IsThrow || impact.Kind == WeaponKind.Slipper) return AudioCue.SlipperHit;
+            if (impact.Kind == WeaponKind.Broom && impact.HitZone == HitZone.Butt) return AudioCue.BroomButtHit;
+            if (impact.Kind == WeaponKind.Unarmed) return AudioCue.SlapHit;
+            return AudioCue.Hit;
+        }
+
         public static string ResourcePathFor(BgmTrack track)
         {
             switch (track)
@@ -101,6 +114,10 @@ namespace SmallArena.Client
                 case AudioCue.BroomSwing: return "Audio/Sfx/sfx_broom_swing";
                 case AudioCue.FishGunShot: return "Audio/Sfx/sfx_fishgun_shot";
                 case AudioCue.Hit: return "Audio/Sfx/sfx_hit";
+                case AudioCue.SlapHit: return "Audio/Sfx/sfx_slap_hit";
+                case AudioCue.SlipperHit: return "Audio/Sfx/sfx_slipper_hit";
+                case AudioCue.BroomButtHit: return "Audio/Sfx/sfx_broom_butt_hit";
+                case AudioCue.Hurt: return "Audio/Sfx/sfx_hurt";
                 case AudioCue.Pickup: return "Audio/Sfx/sfx_pickup";
                 case AudioCue.CountdownTick: return "Audio/Sfx/sfx_countdown_tick";
                 case AudioCue.FallKo: return "Audio/Sfx/sfx_fall_ko";
@@ -147,7 +164,7 @@ namespace SmallArena.Client
 
         private static ClientAudioController instance;
         private static readonly Dictionary<BgmTrack, AudioClip> BgmClips = new Dictionary<BgmTrack, AudioClip>(4);
-        private static readonly Dictionary<AudioCue, AudioClip> CueClips = new Dictionary<AudioCue, AudioClip>(12);
+        private static readonly Dictionary<AudioCue, AudioClip> CueClips = new Dictionary<AudioCue, AudioClip>(16);
 
         private readonly AudioSource[] bgmSources = new AudioSource[2];
         private readonly ClientAudioChannel[] bgmChannels = new ClientAudioChannel[2];
@@ -171,6 +188,7 @@ namespace SmallArena.Client
         private float pitchCurrent = 1f;
         private double lastUiClickAt;
         private double lastHitAt;
+        private double lastHurtAt;
         private bool pendingUiBind;
 
         private string cachedSceneName = "";
@@ -606,7 +624,7 @@ namespace SmallArena.Client
                 if (i != activeSlot && slotWeights[i] <= 0.0001f && bgmSources[i].isPlaying)
                     bgmSources[i].Stop();
 
-                var desiredVol = slotWeights[i] * duckCurrent;
+                var desiredVol = slotWeights[i] * duckCurrent * BgmMaxGain;
                 if (Mathf.Abs(desiredVol - lastAppliedVolume[i]) > 0.0005f)
                 {
                     lastAppliedVolume[i] = desiredVol;
@@ -752,7 +770,8 @@ namespace SmallArena.Client
             Array.Clear(recentEvents, 0, recentEvents.Length);
             recentEventCursor = 0;
             lastHitAt = 0;
-            lastHitSourceId = 0;
+            lastHitSourceId = -1;
+            lastHurtAt = 0;
             lastUiClickAt = 0;
         }
 
@@ -795,9 +814,16 @@ namespace SmallArena.Client
             if (IsDuplicateEvent(sourceId, impact.ShooterNetId, impact.Sequence, true)) return;
             var now = Time.unscaledTimeAsDouble;
             if (sourceId == lastHitSourceId && now - lastHitAt < 0.04) return;
+            // Source 0 is a real network source. Allow the first hit even during startup.
+            var playHurt = lastHitSourceId == -1 || now - lastHurtAt >= 0.12;
             lastHitSourceId = sourceId;
             lastHitAt = now;
-            PlayCueInternal(AudioCue.Hit);
+            PlayCueInternal(ResolveImpactCue(impact));
+            if (playHurt)
+            {
+                lastHurtAt = now;
+                PlayCueInternal(AudioCue.Hurt);
+            }
         }
 
         private bool IsDuplicateEvent(int sourceId, uint shooterNetId, ulong sequence, bool isImpact)
