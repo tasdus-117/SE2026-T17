@@ -1,5 +1,5 @@
 """Root-owned deployment entry point. Install separately from uploaded releases."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 import fcntl
 import json
 import os
@@ -15,12 +15,56 @@ import time
 import urllib.request
 from pathlib import Path
 
-from release import require, verify
+from release import digest, require, verify
 
 ROOT = Path("/opt/smallarena")
 CONFIG = Path("/etc/smallarena/deploy.json")
+TRUST_KEY = Path("/etc/smallarena/release-signing.pub")
+PROBE = Path("/usr/local/lib/smallarena/admission-probe")
+PROBE_CREDENTIALS = Path("/etc/smallarena/probe.json")
 STAGING = Path("/home/smallarena-deploy/deploy")
 SERVICES = ("smallarena-directory.service", "smallarena-dedicated.service")
+
+
+def secure_path(path, directory=False):
+    require(path.is_absolute(), "Privileged path must be absolute")
+    for entry in reversed((path, *path.parents)):
+        meta = entry.lstat()
+        require(meta.st_uid == 0 and not meta.st_mode & 0o022
+                and (stat.S_ISDIR(meta.st_mode) if entry != path or directory
+                     else stat.S_ISREG(meta.st_mode)), "Untrusted privileged path: " + str(entry))
+
+
+def authorized(run, commit, checksum, expiry, signature):
+    require(expiry.isascii() and expiry.isdecimal() and time.time() < int(expiry) <= time.time() + 900,
+            "Authorization expired or invalid")
+    payload = f"smallarena-production-v1\n{run}\n{commit}\n{checksum}\n{expiry}\n".encode("ascii")
+    secure_path(TRUST_KEY)
+    result = subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-verify", str(TRUST_KEY),
+                             "-signature", str(signature)], input=payload, capture_output=True, timeout=10)
+    require(result.returncode == 0, "Release authorization rejected")
+
+
+def open_lock(path):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        meta = os.fstat(fd)
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == 0 and not meta.st_mode & 0o077
+                and meta.st_nlink == 1, "Unsafe deployment lock")
+        return os.fdopen(fd, "r+")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def compatible(previous, candidate):
+    require(all(previous[k] == candidate[k] for k in ("directory_api", "directory_protocol", "owner_claim")),
+            "Directory/owner compatibility change requires approved migration")
+    require(previous["migrations"] == candidate["migrations"], "Schema change requires approved recovery plan")
+
+
+def ensure_space(path, required):
+    require(shutil.disk_usage(path).free > required + 256*1024**2, "Insufficient deployment space")
 
 
 def command(*args):
@@ -52,9 +96,20 @@ def activate(name, target):
     sync_directory(ROOT)
 
 
+def secure_release(path):
+    require(path.parent == ROOT / "releases" and re.fullmatch(r"[0-9a-f]{40}", path.name),
+            "Invalid release SHA")
+    secure_path(path, directory=True)
+    for item in path.rglob("*"):
+        meta = item.lstat()
+        require(meta.st_uid == 0 and not meta.st_mode & 0o022
+                and (stat.S_ISDIR(meta.st_mode) or stat.S_ISREG(meta.st_mode)), "Untrusted release contents")
+
+
 def release_path(name):
+    require((ROOT / name).is_symlink(), "Release pointer must be a symlink")
     path = (ROOT / name).resolve(strict=True)
-    require(path.parent == ROOT / "releases" and path.is_dir(), "Invalid release link")
+    secure_release(path)
     return path
 
 
@@ -82,16 +137,18 @@ def health(config, path):
             for url in ("http://127.0.0.1:18080/healthz", config["https_health"]):
                 check = "public HTTPS" if url.startswith("https:") else "local Directory"
                 with urllib.request.urlopen(url, timeout=5) as response:
-                    require(response.status == 200 and json.load(response)["status"] == "ok", "API unhealthy")
-            # Probe must perform a real authenticated KCP admission and clean up its room.
-            check = "authenticated KCP admission/room probe"
-            subprocess.run([config["probe"], path.name], check=True, timeout=30,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+                    require(response.status == 200 and response.geturl() == url
+                            and json.load(response)["status"] == "ok", "API unhealthy")
+            break
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             time.sleep(2)
-    syslog.syslog(syslog.LOG_ERR, "smallarena readiness failed: " + check)
-    raise RuntimeError("Release readiness failed: " + check)
+    else:
+        syslog.syslog(syslog.LOG_ERR, "smallarena readiness failed: " + check)
+        raise RuntimeError("Release readiness failed: " + check)
+    # Run once after service readiness to avoid repeated account login/allocation after failure.
+    subprocess.run(["/usr/sbin/runuser", "-u", "smallarena-probe", "--", config["probe"],
+                    str(PROBE_CREDENTIALS), str(path / "manifest.json")], check=True, timeout=65,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def backup(database, destination, migrations):
@@ -112,24 +169,47 @@ def backup(database, destination, migrations):
     sync_directory(destination.parent)
 
 
+def journal_targets(journal):
+    require(set(journal) == {"old", "candidate", "previous", "phase"}
+            and journal["phase"] in ("pending", "committed"), "Invalid journal")
+    for key in ("old", "candidate", "previous"):
+        require((key == "previous" and journal[key] is None)
+                or (isinstance(journal[key], str) and re.fullmatch(r"[0-9a-f]{40}", journal[key])),
+                "Invalid journal release SHA")
+    require(journal["old"] != journal["candidate"] and journal["previous"] != journal["candidate"],
+            "Invalid journal release relationship")
+    return ROOT / "releases" / journal["old"], ROOT / "releases" / journal["candidate"]
+
+
 def recover(config, journal):
-    old = ROOT / "releases" / journal["old"]
-    require(old.parent == ROOT / "releases" and old.is_dir(), "Missing rollback target")
+    old, candidate = journal_targets(journal)
+    target = candidate if journal["phase"] == "committed" else old
+    secure_release(target)
     stop()
-    activate("current", old)
+    activate("current", target)
     start()
-    health(config, old)
-    candidate = ROOT / "releases" / journal["candidate"]
-    if candidate != old and candidate.is_dir() and not candidate.is_symlink():
+    health(config, target)
+    previous = old.name if journal["phase"] == "committed" else journal["previous"]
+    if previous:
+        previous_path = ROOT / "releases" / previous
+        secure_release(previous_path)
+        activate("previous", previous_path)
+    else:
+        (ROOT / "previous").unlink(missing_ok=True)
+        sync_directory(ROOT)
+    if journal["phase"] == "pending" and candidate.is_dir() and not candidate.is_symlink():
         shutil.rmtree(candidate)
-    syslog.syslog(syslog.LOG_NOTICE, "smallarena deployment recovered " + old.name)
-    print("Recovered and verified", old.name)
+        sync_directory(candidate.parent)
+    print("Recovered and verified", target.name)
 
 
 def transaction(config, old, candidate, extracted, database, backup_path, migrations, journal_path):
-    journal = {"old": old.name, "candidate": candidate.name}
+    prior_path = ROOT / "previous"
+    require(not prior_path.exists() or prior_path.is_symlink(), "Invalid previous pointer")
+    prior = release_path("previous").name if prior_path.is_symlink() else None
+    journal = {"old": old.name, "candidate": candidate.name, "previous": prior, "phase": "pending"}
+    journal_targets(journal)
     atomic_json(journal_path, journal)
-    syslog.syslog(syslog.LOG_NOTICE, "smallarena deployment activating " + candidate.name)
     try:
         extracted.rename(candidate)
         sync_directory(candidate.parent)
@@ -138,58 +218,68 @@ def transaction(config, old, candidate, extracted, database, backup_path, migrat
         activate("current", candidate)
         start()
         health(config, candidate)
-        activate("previous", old)
     except Exception:
-        syslog.syslog(syslog.LOG_ERR, "smallarena deployment failed " + candidate.name)
         recover(config, journal)
         journal_path.unlink()
         sync_directory(ROOT)
         raise
+    # Durable commit decision precedes changing the rollback pointer.
+    journal["phase"] = "committed"
+    atomic_json(journal_path, journal)
+    activate("previous", old)
     journal_path.unlink()
     sync_directory(ROOT)
     syslog.syslog(syslog.LOG_NOTICE, "smallarena deployment activated " + candidate.name)
     print("Activated", candidate.name)
 
 
-def deploy(run, commit, checksum):
-    require(os.geteuid() == 0 and run.isdecimal(), "Invalid deployment invocation")
+def deploy(run, commit, checksum, expiry):
+    require(os.geteuid() == 0 and run.isascii() and run.isdecimal(), "Invalid deployment invocation")
     require(re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[0-9a-f]{64}", checksum),
             "Invalid release identity")
     os.umask(0o077)
+    for path in (ROOT, ROOT / "releases", ROOT / "backups"):
+        secure_path(path, directory=True)
+    secure_path(CONFIG)
     config = json.loads(CONFIG.read_text())
     database = Path(config["database"])
     probe = Path(config["probe"])
     require(database.is_absolute() and database.is_file() and not database.is_symlink()
             and not database.resolve().is_relative_to(ROOT / "releases"), "Invalid persistent database")
     require(config["https_health"].startswith("https://"), "HTTPS health URL required")
-    require(probe.is_file() and probe.stat().st_uid == 0 and not probe.stat().st_mode & 0o022
-            and os.access(probe, os.X_OK), "Install trusted admission probe before deployment")
+    require(probe == PROBE, "Use the installed admission probe")
+    secure_path(probe)
+    require(re.fullmatch(r"[0-9a-f]{64}", config["probe_sha256"]) and digest(probe) == config["probe_sha256"],
+            "Installed probe checksum mismatch")
+    credentials = PROBE_CREDENTIALS
+    secure_path(credentials)
+    require(not credentials.stat().st_mode & 0o007, "Probe credentials accessible to other users")
+    require(os.access(probe, os.X_OK), "Install trusted admission probe before deployment")
     journal_path = ROOT / "deployment-pending.json"
-    with (ROOT / "deployment.lock").open("a") as lock:
+    with open_lock(ROOT / "deployment.lock") as lock, ExitStack() as resources:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if journal_path.exists():
-            recover(config, json.loads(journal_path.read_text()))
-            journal_path.unlink()
-            sync_directory(ROOT)
-        old = release_path("current")
-        previous = json.loads((old / "manifest.json").read_text())
-        require(previous["commit"] == old.name, "Active release identity mismatch")
         # Open each untrusted staging component without following symlinks.
         stage_fd = os.open(STAGING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             run_fd = os.open(run, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=stage_fd)
             try:
-                artifact_fd = os.open("deployment.tar.gz", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=run_fd)
+                signature_stream = resources.enter_context(os.fdopen(os.open("authorization.sig", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=run_fd), "rb"))
+                artifact_stream = resources.enter_context(os.fdopen(os.open("deployment.tar.gz", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=run_fd), "rb"))
             finally:
                 os.close(run_fd)
         finally:
             os.close(stage_fd)
         with tempfile.TemporaryDirectory(dir=ROOT) as private:
+            signature = Path(private) / "authorization.sig"
+            with signature_stream as stream:
+                require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "Invalid signature file")
+                signature.write_bytes(stream.read(8193))
+            require(signature.stat().st_size <= 8192, "Oversized signature")
+            authorized(run, commit, checksum, expiry, signature)
             bundle = Path(private) / "deployment.tar.gz"
-            with os.fdopen(artifact_fd, "rb") as input_file:
+            with artifact_stream as input_file:
                 require(stat.S_ISREG(os.fstat(input_file.fileno()).st_mode), "Invalid staging file")
-                require(shutil.disk_usage(ROOT).free > os.fstat(input_file.fileno()).st_size + 256*1024**2,
-                        "Insufficient staging space")
+                ensure_space(ROOT, os.fstat(input_file.fileno()).st_size)
                 with bundle.open("xb") as output:
                     remaining = os.fstat(input_file.fileno()).st_size
                     while remaining:
@@ -198,9 +288,18 @@ def deploy(run, commit, checksum):
                         output.write(block)
                         remaining -= len(block)
             manifest = verify(bundle, checksum, commit)
-            require(previous["migrations"] == manifest["migrations"], "Schema change requires approved recovery plan")
+            if journal_path.exists() or journal_path.is_symlink():
+                secure_path(journal_path)
+                recover(config, json.loads(journal_path.read_text()))
+                journal_path.unlink()
+                sync_directory(ROOT)
+            old = release_path("current")
+            secure_path(old / "manifest.json")
+            previous = json.loads((old / "manifest.json").read_text())
+            require(previous["commit"] == old.name, "Active release identity mismatch")
+            compatible(previous, manifest)
             needed = sum(f["size"] for f in manifest["files"].values()) + database.stat().st_size * 2
-            require(shutil.disk_usage(ROOT).free > needed + 256*1024**2, "Insufficient release space")
+            ensure_space(ROOT, needed)
             health(config, old)
             directory_pid = int(command("systemctl", "show", "-p", "MainPID", "--value", SERVICES[0]))
             environment = Path(f"/proc/{directory_pid}/environ").read_bytes().split(b"\0")
@@ -214,25 +313,40 @@ def deploy(run, commit, checksum):
             extracted = Path(private) / "release"
             verify(bundle, checksum, commit, extracted)
             extracted.chmod(0o755)
-            for directory in extracted.rglob("*"):
-                if directory.is_dir():
-                    directory.chmod(0o755)
+            for item in extracted.rglob("*"):
+                if item.is_dir():
+                    item.chmod(0o755)
+                else:
+                    with item.open("rb") as stream:
+                        os.fsync(stream.fileno())
+            for directory in sorted((p for p in extracted.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+                sync_directory(directory)
+            sync_directory(extracted)
             backups = ROOT / "backups"
             backups.mkdir(mode=0o700, exist_ok=True)
             transaction(config, old, candidate, extracted, database,
                         backups / f"{run}-{commit}-{time.time_ns()}.sqlite", manifest["migrations"], journal_path)
-            # Retain only managed releases; never remove the rollback target or data directories.
-            for path in (ROOT / "releases").iterdir():
-                if path not in (old, candidate) and re.fullmatch(r"[0-9a-f]{40}", path.name) and not path.is_symlink():
-                    if (path / "manifest.json").is_file():
-                        shutil.rmtree(path)
-            managed_backups = [p for p in backups.glob("*.sqlite")
-                               if re.fullmatch(r"[0-9]+-[0-9a-f]{40}-[0-9]+\.sqlite", p.name) and not p.is_symlink()]
-            for path in sorted(managed_backups, key=lambda p: p.stat().st_mtime, reverse=True)[5:]:
-                path.unlink()
+            try:
+                # Retain only managed releases; never remove the rollback target or data directories.
+                for path in (ROOT / "releases").iterdir():
+                    if path not in (old, candidate) and re.fullmatch(r"[0-9a-f]{40}", path.name) and not path.is_symlink():
+                        if (path / "manifest.json").is_file():
+                            try:
+                                shutil.rmtree(path)
+                            except OSError:
+                                print("Warning: committed release; retention cleanup failed")
+                managed_backups = [p for p in backups.glob("*.sqlite")
+                                   if re.fullmatch(r"[0-9]+-[0-9a-f]{40}-[0-9]+\.sqlite", p.name) and not p.is_symlink()]
+                for path in sorted(managed_backups, key=lambda p: p.stat().st_mtime, reverse=True)[5:]:
+                    try:
+                        path.unlink()
+                    except OSError:
+                        print("Warning: committed release; backup cleanup failed")
+            except OSError:
+                print("Warning: committed release; retention cleanup failed")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5 or sys.argv[4] != "maintenance-approved":
-        sys.exit("Usage: deploy.py RUN COMMIT SHA256 maintenance-approved")
-    deploy(*sys.argv[1:4])
+    if len(sys.argv) != 6 or sys.argv[5] != "maintenance-approved":
+        sys.exit("Usage: deploy.py RUN COMMIT SHA256 EXPIRY maintenance-approved")
+    deploy(*sys.argv[1:5])

@@ -80,6 +80,49 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     provenance.check("123", "unity-ci.yml", "push", COMMIT)
 
+    def test_expired_and_ambiguous_artifacts(self):
+        import os
+        from unittest.mock import patch
+        import provenance
+        run = dict(path=".github/workflows/production-release.yml", event="workflow_dispatch", head_branch="main",
+                   head_repository={"full_name": "example/repo"}, conclusion="success", head_sha=COMMIT)
+        artifact = dict(name="production-release-"+COMMIT, expired=False, size_in_bytes=12)
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}):
+            for candidates in ([], [dict(artifact, expired=True)], [artifact, artifact], [artifact]):
+                with patch.object(provenance.subprocess, "check_output", side_effect=[json.dumps(run).encode(), json.dumps({"artifacts": candidates}).encode()]), patch.object(provenance.subprocess, "run"):
+                    if candidates == [artifact]:
+                        self.assertEqual(provenance.check("123", "production-release.yml", "workflow_dispatch"), COMMIT)
+                    else:
+                        with self.assertRaises(ValueError):
+                            provenance.check("123", "production-release.yml", "workflow_dispatch")
+
+    def test_rerun_rejects_prior_attempt_artifact(self):
+        import os
+        from unittest.mock import patch
+        import provenance
+        run = dict(path=".github/workflows/production-release.yml", event="workflow_dispatch", head_branch="main",
+                   head_repository={"full_name": "example/repo"}, conclusion="success", head_sha=COMMIT,
+                   run_attempt=2, run_started_at="2026-12-23T10:00:00Z")
+        artifact = dict(name="production-release-"+COMMIT, expired=False, size_in_bytes=12, created_at="2026-12-23T09:00:00Z")
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}), patch.object(provenance.subprocess, "check_output", side_effect=[json.dumps(run).encode(), json.dumps({"artifacts": [artifact]}).encode()]):
+            with self.assertRaises(ValueError):
+                provenance.check("123", "production-release.yml", "workflow_dispatch")
+
+    def test_authoritative_protocol_bump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, content in (
+                ("Assets/_Project/Scripts/Shared/Domain/AuthSessionCoordinator.cs", "class DirectoryProtocolRequest { public int protocolVersion = 6; }"),
+                ("Assets/_Project/Scripts/Shared/Protocol/RoomOwnerClaim.cs", "const int ContractVersion = 3;"),
+                ("services/room-directory/internal/directory/allocation.go", "body.ProtocolVersion != 0 && body.ProtocolVersion != 6")):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            self.assertEqual(release.compatibility(root), (6, 3))
+            path.write_text("body.ProtocolVersion != 0 && body.ProtocolVersion != 5")
+            with self.assertRaises(ValueError):
+                release.compatibility(root)
+
     def test_unsafe_archive_paths_and_links(self):
         import tarfile
         with tempfile.TemporaryDirectory() as root:

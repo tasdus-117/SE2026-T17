@@ -37,7 +37,7 @@ namespace SmallArena.Tests.PlayMode
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Network/MatchState.prefab"); NetworkClient.RegisterPrefab(prefab);
             lifecycle = manager.gameObject.AddComponent<ServerMatchLifecycleController>();
             lifecycle.Configure(rules ?? new GameplayConfiguration(maxHealth: 10, shotDamage: 1, shotCooldownSeconds: cooldown,
-                shotRangeMetres: 3, countdownDurationSeconds: .2, matchDurationSeconds: 30, respawnDelaySeconds: .3,
+                shotRangeMetres: 3, countdownDurationSeconds: waitForLive ? .2 : 3, matchDurationSeconds: 30, respawnDelaySeconds: .3,
                 minimumSafeSpawnDistanceMetres: .5, spawnProtectionSeconds: .01, targetKills: target, stageCount: stages), prefab, floor.GetComponent<BoxCollider>());
             lifecycle.BeginSession("adapter-session", new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0 }, new LobbyMember { ConnectionId = 2, SlotIndex = 1 } });
             sink = NetworkClient.localPlayer.GetComponent<NetworkShotIntentAdapter>();
@@ -296,6 +296,8 @@ namespace SmallArena.Tests.PlayMode
         [UnityTest] public IEnumerator CountdownRejectsRawShot_AndFreshSequenceWorksAfterBarrier()
         {
             yield return Begin(waitForLive: false);
+            // The fixture must leave time for real client binding before the countdown barrier.
+            Assert.That(lifecycle.Session.Phase, Is.EqualTo(MatchLifecyclePhase.Countdown));
             Assert.That(sink.CanSubmit, Is.False);
             // Invoke the woven client proxy to model a peer bypassing its local permission check.
             typeof(NetworkShotIntentAdapter).GetMethod("CmdSubmitShot", BindingFlags.Instance | BindingFlags.NonPublic)

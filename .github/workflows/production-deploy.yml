@@ -41,13 +41,14 @@ jobs:
           gh run download "$RELEASE_RUN" --name "production-release-$commit" --dir Release
           (cd Release && sha256sum --check SHA256SUMS.txt)
           ci_run=$(python -c 'import json; print(json.load(open("Release/manifest.json"))["ci_run"])')
-          python tools/production/provenance.py "$ci_run" unity-ci.yml push "$commit"
+          python tools/production/provenance.py "$ci_run" unity-ci.yml push "$commit" ci-proof
           checksum=$(sha256sum Release/deployment.tar.gz | cut -d ' ' -f1)
-          python tools/production/release.py verify --bundle Release/deployment.tar.gz --sha256 "$checksum" --commit "$commit"
+          python tools/production/release.py verify --bundle Release/deployment.tar.gz --sha256 "$checksum" --commit "$commit" --manifest Release/manifest.json --windows Release/SmallArena-Windows-x64.zip
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
       - name: Upload and activate
         env:
+          SIGNING_KEY: ${{ secrets.PROD_RELEASE_SIGNING_KEY }}
           SSH_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
           HOST: ${{ vars.PROD_SSH_HOST }}
@@ -62,18 +63,22 @@ jobs:
             result=$?
             set +e
             if [[ -n "${remote:-}" ]]; then
-              ssh "${options[@]}" "$remote" "rm -f deploy/$GITHUB_RUN_ID/deployment.tar.gz; rmdir deploy/$GITHUB_RUN_ID" || echo "::warning::Remote staging cleanup requires operator attention"
+              ssh "${options[@]}" "$remote" "rm -f deploy/$GITHUB_RUN_ID/deployment.tar.gz deploy/$GITHUB_RUN_ID/authorization.sig; rmdir deploy/$GITHUB_RUN_ID" || echo "::warning::Remote staging cleanup requires operator attention"
             fi
-            rm -f "$dir/key" "$dir/hosts"
+            rm -f "$dir/key" "$dir/hosts" "$dir/signing" "$dir/authorization.sig"
             rmdir "$dir"
             exit "$result"
           }
           trap cleanup EXIT
           printf '%s\n' "$SSH_KEY" > "$dir/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
-          options=(-i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=10)
+          printf '%s\n' "$SIGNING_KEY" > "$dir/signing"
+          options=(-i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o "UserKnownHostsFile=$dir/hosts" -o ConnectTimeout=10)
           remote="smallarena-deploy@$HOST"
           ssh "${options[@]}" "$remote" "mkdir -p deploy/$GITHUB_RUN_ID"
           scp "${options[@]}" Release/deployment.tar.gz "$remote:deploy/$GITHUB_RUN_ID/deployment.tar.gz"
-          ssh "${options[@]}" "$remote" "sudo -n /usr/local/sbin/smallarena-deploy $GITHUB_RUN_ID $COMMIT $CHECKSUM maintenance-approved"
+          expiry=$(($(date +%s) + 600))
+          printf 'smallarena-production-v1\n%s\n%s\n%s\n%s\n' "$GITHUB_RUN_ID" "$COMMIT" "$CHECKSUM" "$expiry" | openssl dgst -sha256 -sign "$dir/signing" -out "$dir/authorization.sig"
+          scp "${options[@]}" "$dir/authorization.sig" "$remote:deploy/$GITHUB_RUN_ID/authorization.sig"
+          ssh "${options[@]}" "$remote" "sudo -n /usr/local/sbin/smallarena-deploy $GITHUB_RUN_ID $COMMIT $CHECKSUM $expiry maintenance-approved"
           echo "Activated and verified $COMMIT" >> "$GITHUB_STEP_SUMMARY"

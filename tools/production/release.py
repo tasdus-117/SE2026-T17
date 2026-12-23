@@ -56,6 +56,22 @@ def report(data, commit, target, subtarget):
     return data["ProtocolVersion"]
 
 
+def compatibility(root):
+    def version(path, pattern):
+        matches = re.findall(pattern, (root / path).read_text(encoding="utf-8-sig"))
+        require(len(matches) == 1 and int(matches[0]) > 0, "Missing authoritative version")
+        return int(matches[0])
+    domain = "Assets/_Project/Scripts/Shared/"
+    directory = version(domain + "Domain/AuthSessionCoordinator.cs",
+                        r"class DirectoryProtocolRequest\s*\{\s*public int protocolVersion = (\d+)")
+    owner = version(domain + "Protocol/RoomOwnerClaim.cs", r"const int ContractVersion = (\d+)")
+    # Verify the Go allocation contract agrees with the client.
+    backend = version("services/room-directory/internal/directory/allocation.go",
+                      r"body.ProtocolVersion != 0 && body.ProtocolVersion != (\d+)")
+    require(directory == backend, "Directory client/server protocol mismatch")
+    return directory, owner
+
+
 def pack(args):
     commit = args.commit
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "Full commit required")
@@ -84,11 +100,12 @@ def pack(args):
         elf(files[n])
     migrations = {p.name: digest(p) for p in sorted(args.migrations.glob("*.sql"))}
     require(migrations, "No database migrations")
+    directory_protocol, owner_claim = compatibility(Path(__file__).resolve().parents[2])
     manifest = dict(schema=1, release=commit, commit=commit, ci_run=args.ci_run,
                     built_at=linux["BuiltAtUtc"], unity=linux["UnityVersion"],
                     platforms=["windows-x64-mono", "linux-x64-server-mono", "linux-x64-go"],
                     components={"client": commit, "server": commit, "directory": commit},
-                    protocol=protocol, directory_api="v1", directory_protocol=5, owner_claim=2, migrations=migrations,
+                    protocol=protocol, directory_api="v1", directory_protocol=directory_protocol, owner_claim=owner_claim, migrations=migrations,
                     windows_sha256=digest(windows),
                     files={n: {"sha256": digest(p), "size": p.stat().st_size}
                            for n, p in sorted(files.items())})
@@ -140,7 +157,8 @@ def verify(bundle, checksum, commit, destination=None):
                 and manifest["platforms"] == ["windows-x64-mono", "linux-x64-server-mono", "linux-x64-go"]
                 and manifest["ci_run"].isdecimal()
                 and re.fullmatch(r"[0-9a-f]{64}", manifest["windows_sha256"])
-                and manifest["directory_protocol"] == 5 and manifest["owner_claim"] == 2
+                and type(manifest["directory_protocol"]) is int and manifest["directory_protocol"] > 0
+                and type(manifest["owner_claim"]) is int and manifest["owner_claim"] > 0
                 and all(re.fullmatch(r"[0-9]+_[A-Za-z0-9_]+\.sql", name)
                         and re.fullmatch(r"[0-9a-f]{64}", value)
                         for name, value in manifest["migrations"].items()), "Invalid compatibility metadata")
@@ -187,9 +205,15 @@ if __name__ == "__main__":
     p.add_argument("--bundle", required=True, type=Path)
     p.add_argument("--sha256", required=True)
     p.add_argument("--commit", required=True)
+    p.add_argument("--manifest", type=Path)
+    p.add_argument("--windows", type=Path)
     args = parser.parse_args()
     if args.command == "pack":
         pack(args)
     else:
-        verify(args.bundle, args.sha256, args.commit)
+        manifest = verify(args.bundle, args.sha256, args.commit)
+        if args.manifest:
+            require(json.loads(args.manifest.read_text()) == manifest, "External manifest mismatch")
+        if args.windows:
+            require(digest(args.windows) == manifest["windows_sha256"], "Windows release mismatch")
         print("Release verified")

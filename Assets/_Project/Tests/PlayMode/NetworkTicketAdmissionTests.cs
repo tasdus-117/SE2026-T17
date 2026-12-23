@@ -258,6 +258,29 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(actualOwner.AllocationGeneration, Is.EqualTo(owner.AllocationGeneration));
             Assert.That(reader.Position, Is.EqualTo(ownerEnd));
             Assert.That(reader.ReadInt(), Is.EqualTo(123456)); Assert.That(reader.Remaining, Is.Zero);
+            // Synthetic vector shared with tools/production/probe --wire-vector.
+            var probeWriter = new NetworkWriter();
+            NetworkMessages.Pack(new DedicatedRoomAdmissionRequest { ProtocolVersion = 13,
+                Claim = new RoomOwnerClaim { Version = 2, RoomInstanceId = "room-id", RequestId = "request", RoomOwnerKey = "owner" },
+                AdmissionTicket = "ticket", AllocationGeneration = 7 }, probeWriter);
+            var batcher = new Batcher(1400);
+            batcher.AddMessage(probeWriter.ToArraySegment(), 0);
+            var batch = new NetworkWriter();
+            Assert.That(batcher.GetBatch(batch), Is.True);
+            Assert.That(System.BitConverter.ToString(batch.ToArray()).Replace("-", ""), Is.EqualTo(
+                "000000000000000026ABC01A040800726F6F6D2D696408007265717565737406006F776E657207007469636B657407"));
+            var snapshotWriter = new NetworkWriter();
+            NetworkMessages.Pack(new LobbySnapshot { RoomCode = "ABC234", RoomInstanceId = "room-id", LobbySessionId = "session",
+                IsPublic = false, IsDedicatedServer = true, Phase = LobbyPhase.Waiting, LocalConnectionId = 1,
+                CanStart = false, Members = new[] { new LobbyMember { ConnectionId = 1, SlotIndex = 0,
+                    IsHost = true, PlayerSessionId = "player-session", UserId = "user-id", Username = "probe", DisplayName = "Probe" } } }, snapshotWriter);
+            batcher.AddMessage(snapshotWriter.ToArraySegment(), 0);
+            var snapshotBatch = new NetworkWriter();
+            Assert.That(batcher.GetBatch(snapshotBatch), Is.True);
+            Assert.That(System.BitConverter.ToString(snapshotBatch.ToArray()).Replace("-", ""), Is.EqualTo(
+                "00000000000000004E729507004142433233340800726F6F6D2D6964080073657373696F6E000101020002020000010F00706C617965722D73657373696F6E0800757365722D6964060070726F6265060050726F626500"));
+
+
         }
         [UnityTest]
         public IEnumerator RawLegacyAndTruncatedAdmissions_RejectWithoutLoggingSecrets()

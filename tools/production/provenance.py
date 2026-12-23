@@ -6,8 +6,10 @@ import subprocess
 import sys
 
 
-def check(run, workflow, event, commit=None):
-    if not run.isdecimal():
+def check(run, workflow, event, commit=None, mode="artifact"):
+    if mode not in ("artifact", "ci-proof") or (mode == "ci-proof" and (workflow != "unity-ci.yml" or commit is None)):
+        raise ValueError("Invalid provenance mode")
+    if not run.isascii() or not run.isdecimal():
         raise ValueError("Invalid run ID")
     repo = os.environ["GITHUB_REPOSITORY"]
     data = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/actions/runs/{run}"]))
@@ -26,6 +28,15 @@ def check(run, workflow, event, commit=None):
         passed = {job["name"] for job in jobs["jobs"] if job["conclusion"] == "success"}
         if not required <= passed:
             raise ValueError("Required CI jobs did not all succeed")
+    if mode == "artifact":
+        artifact_name = (("windows-standalone-" if workflow == "unity-ci.yml" else "production-release-") + sha)
+        artifacts = json.loads(subprocess.check_output(
+            ["gh", "api", f"repos/{repo}/actions/runs/{run}/artifacts?per_page=100"]))["artifacts"]
+        matches = [item for item in artifacts if item["name"] == artifact_name and not item["expired"]]
+        if len(matches) != 1 or matches[0]["size_in_bytes"] <= 0:
+            raise ValueError("Missing, expired or ambiguous release artifact")
+        if data.get("run_attempt", 1) > 1 and matches[0]["created_at"] < data["run_started_at"]:
+            raise ValueError("Artifact predates current workflow attempt")
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], check=True)
     return sha
 

@@ -292,8 +292,8 @@ commit đang chạy, server pool thực tế và Caddy routing. Source Go Regist
    Go build Linux amd64 CGO=0. Image/module, license và build thực tế còn cần CI xác nhận. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
    Windows artifact có hạn 3 ngày, release artifact 30 ngày.
 3. Artifact `production-release-<SHA>` gồm Windows ZIP, deployment.tar.gz, manifest.json,
-   SHA256SUMS.txt. Manifest chứa SHA, CI run, timestamp build, Unity, target,
-   protocol gameplay, Directory REST v1, protocol Directory 5, owner claim 2,
+   SHA256SUMS.txt và admission-probe Linux self-contained. Manifest chứa SHA, CI run, timestamp build, Unity, target,
+   protocol gameplay, Directory REST v1, protocol Directory và owner claim đọc từ source authoritative,
    hash migration SQL, SHA256 từng file và Windows ZIP. Tar có thứ tự ổn định,
    timestamp/mode chuẩn hóa; build Unity bản thân không cam kết tái lập từng byte.
    Không đóng DB/conf/secrets. Cùng SHA cho Client/Server; Go build cùng checkout.
@@ -340,21 +340,59 @@ sudo visudo -f /etc/sudoers.d/smallarena-deploy
 
 Nội dung sudoers: `smallarena-deploy ALL=(root) NOPASSWD: /usr/local/sbin/smallarena-deploy`.
 Sudoers kiểm tra bằng visudo: chỉ cho smallarena-deploy chạy wrapper trên;
-wrapper giới hạn đúng bốn đối số RUN, SHA, checksum, maintenance-approved.
+wrapper giới hạn đúng năm đối số RUN, SHA, checksum, expiry, maintenance-approved.
 Không thêm quyền systemctl trực tiếp. Root config /etc/smallarena/deploy.json
 mode 0600, chứa đường dẫn DB thực tế, HTTPS URL và executable probe đã xác minh:
 
 ```json
-{"database":"/absolute/persistent/auth.db","https_health":"https://YOUR_DOMAIN/healthz","probe":"/usr/local/lib/smallarena/admission-probe"}
+{"database":"/absolute/persistent/auth.db","https_health":"https://YOUR_DOMAIN/healthz","probe":"/usr/local/lib/smallarena/admission-probe","probe_sha256":"VERIFIED_64_HEX_SHA256"}
 ```
 
-**BLOCKED bootstrap:** probe root-owned phải thực sự login tài khoản kiểm thử,
-allocate/join qua Directory, thực hiện handshake KCP và admission application,
-xác nhận room registration, dọn sạch room/session. Chưa có client production
-tự động phù hợp trong repo (smoke cũ sử dụng fixture). Không thay bằng kiểm tra
-UDP socket hoặc script trả 0. Cài và xác minh probe trước khi bật deployment.
-Probe không được xuất credential; dùng secret file hạn quyền và timeout.
-Không chạy probe tạo phòng trong thời gian có người chơi.
+**R01 bootstrap — bắt buộc trước triển khai:**
+
+- Root sở hữu toàn bộ ancestors của deployment state, gồm /opt/smallarena
+  (trước đây thuộc smallarena), releases, backups, lock, journal, current/previous.
+  Sau khi xác minh và di chuyển data/log runtime writable ra ngoài release
+  (ví dụ /var/lib/smallarena, journald), admin thực hiện trong maintenance:
+  `sudo chown root:root /opt/smallarena` và `sudo chmod 0755 /opt/smallarena`.
+  Không chown đệ quy DB hoặc data người dùng. Kiểm tra từng release gồm mọi
+  thư mục/file root-owned, không writable bởi group/other, không symlink nội bộ.
+  Host từ chối path/ancestor không đạt. Staging vẫn thuộc tài khoản upload;
+  mở descriptor nofollow, kiểm tra chữ ký trước copy/giải nén/khôi phục.
+- Tạo RSA signing key riêng với SSH key trên máy admin tin cậy:
+  `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-signing.key`
+  và `openssl pkey -in release-signing.key -pubout -out release-signing.pub`.
+  Lưu private key vào secret environment production `PROD_RELEASE_SIGNING_KEY`,
+  chỉ cấp CI protected approval; không đưa private key lên VPS/repo.
+  Cài public key bằng `sudo install -o root -g root -m 0644 release-signing.pub /etc/smallarena/release-signing.pub`.
+  Authorization ký payload domain-separated gồm run, full commit, bundle SHA256,
+  expiry; host OpenSSL xác minh với trust root cố định. Sudo wrapper nhận RUN,
+  COMMIT, SHA256, EXPIRY, maintenance-approved. Chữ ký upload cùng artifact.
+- Probe được build từ `tools/production/probe/AdmissionProbe.csproj` (.NET 10,
+  vendor KCP của Mirror), publish self-contained Linux x64 trong release artifact.
+  Admin kiểm chứng provenance/checksum trước khi cài root-owned mode 0755 tại
+  /usr/local/lib/smallarena/admission-probe. Tạo user chuyên biệt
+  `sudo useradd --system --no-create-home --shell /usr/sbin/nologin smallarena-probe`.
+  Cấp quyền đọc cấu hình riêng qua `sudo chown root:smallarena-probe /etc/smallarena`
+  và `sudo chmod 0750 /etc/smallarena`; probe.json root:smallarena-probe mode 0640.
+  deploy.json vẫn 0600 root; probe_sha256 phải khớp checksum binary đã xác minh từ artifact. Host từ chối probe path/hash khác. Dùng tài khoản kiểm thử hợp lệ, không bao giờ log
+  credentials, không dùng token management. Cấu hình probe.json (điền tại host):
+
+```json
+{"url":"https://YOUR_DOMAIN","username":"PROBE_ACCOUNT","password":"SET_ON_HOST","gameHost":"EXPECTED_ADVERTISED_HOST","gamePort":7777}
+```
+
+  Probe login HTTPS, allocate phòng private từ Dedicated đã register/ack,
+  xác minh endpoint, gửi admission qua KCP reliable/Mirror batch, kiểm tra
+  LobbySnapshot có room và User ID đăng nhập, gửi voluntary leave và chờ ACK,
+  kiểm tra code cũ không còn joinable, logout. Chạy bằng user smallarena-probe
+  với timeout 65s sau readiness của service, không in packet/secret.
+  Cả candidate và rollback đều dùng probe. Không triển khai nếu probe chưa được
+  kiểm chứng live; KCP loopback và Unity wire vectors chỉ là regression evidence.
+  Probe cần endpoint đúng server đang deploy, không dùng trên pool có người chơi.
+  Trước kích hoạt, admin phải đo memory/CPU trong maintenance trên VPS 887 MiB
+  (không có số liệu VPS trực tiếp tại R01).
+
 
 Migration lần đầu phải giữ nguyên legacy /opt/smallarena/server và executable
 Directory hiện hành, xác định SHA thật và migration hashes. Dùng verified release
@@ -380,9 +418,8 @@ theo run ID, SSH strict host verification, host lock flock. Host kiểm tra arti
 và DB compatibility trước stop. Journal ghi trước activation, dừng dedicated
 rồi directory, SQLite backup, atomic current symlink, start Directory rồi Unity,
 health bounded: systemd/PID executable identity/local API/public HTTPS/probe.
-Nếu lỗi, khôi phục current, start hai service và kiểm tra lại; thất bại giữ journal
-cho operator. Lần gọi tiếp theo phục hồi journal trước candidate mới. Không tự
-restore DB cũ; migration hashes khác thì từ chối trước stop. Retain current,
+Journal lưu old/candidate/previous và phase pending/committed. Pending rollback về old và previous gốc; committed phục hồi candidate và previous=old. Quyết định commit durable trước đổi previous, recovery idempotent. Lỗi giữ journal cho operator. Lần gọi có authorization hợp lệ tiếp theo phục hồi journal trước candidate mới. Không tự
+restore DB cũ; migration hashes hoặc Directory/owner protocol khác thì từ chối trước stop. Release thay schema bị BLOCKED cho tới migration/recovery plan do PO duyệt, backup consistency và rollback compatibility được xác minh offline. Cleanup retention lỗi sau commit báo warning riêng, không rollback release đã commit. Retain current,
 previous và 5 backup; journald của service theo chính sách OS, cấu hình SystemMaxUse
 phù hợp disk. Workflow cố gắng dọn staging cả khi thất bại; admin dọn run bị hủy/mất kết nối còn sót định kỳ.
 
@@ -397,8 +434,9 @@ Không chạy hai Unity server đồng thời trên VPS 887 MiB.
 
 ### Trạng thái nghiệm thu
 
-Repo có pipeline và kiểm thử package/backup/lock/recovery; chưa có release thực
-tế từ CI, bootstrapping VPS, probe KCP production, acceptance Online và đo tải.
+Repo có pipeline, signed authorization, kiểm thử package/backup/lock/recovery, probe thật sử dụng KCP và kiểm thử loopback. Chưa xác minh release Unity Linux thực tế, bootstrapping VPS, probe live end-to-end, acceptance Online và đo tải.
 Không triển khai production trong PR này. M7.2 ngoài phạm vi.
 
 Nguồn module runner: [GameCI Dockerfile](https://github.com/game-ci/docker/blob/main/images/ubuntu/editor/Dockerfile). Chỉ dùng container toolchain trên hosted runner, deployment vẫn native systemd.
+
+R01 provenance: checkout full history; release chỉ nhận CI push main exact SHA. Artifact phải unique, non-expired, non-empty; rerun từ chối artifact cũ hơn attempt hiện hành. Deploy kiểm chứng CI job gốc và SHA từ release manifest, không cần tải lại Windows CI artifact đã được đóng gói (CI proof vẫn hợp lệ khi artifact 3 ngày hết hạn). Cần main CI xanh và chạy release thực tế sau review/merge.
