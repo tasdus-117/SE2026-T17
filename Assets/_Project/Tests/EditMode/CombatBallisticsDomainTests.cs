@@ -302,32 +302,80 @@ namespace SmallArena.Tests.EditMode
         {
             var stamina = new SprintStamina();
             var other = new SprintStamina();
-            for (int i = 0; i < hz * 5; i++)
+            for (int i = 0; i < hz * 5 / 2; i++)
             {
                 stamina.Step(true, 1, 0, hz == 50 ? .0199999921f : 1f / hz);
                 other.Step(true, 0, 0, 1f / hz);
             }
-            Assert.That(other.Current, Is.EqualTo(100));
+            Assert.That(other.Current, Is.EqualTo(50));
             Assert.That(stamina.Current, Is.Zero);
             Assert.That(stamina.Exhausted, Is.True);
             Assert.That(stamina.Step(true, 1, 0, 1), Is.False);
             Assert.That(stamina.Current, Is.Zero);
-            Assert.That(stamina.Step(true, 1, 0, 1.45), Is.False);
-            Assert.That(stamina.Current, Is.EqualTo(29).Within(1e-5));
+            Assert.That(stamina.Step(true, 1, 0, .70), Is.False);
+            Assert.That(stamina.Current, Is.EqualTo(14).Within(1e-5));
             Assert.That(stamina.Step(false, 1, 0, .025), Is.False);
             Assert.That(stamina.Exhausted, Is.True);
             Assert.That(stamina.Step(true, 1, 0, .025), Is.True);
-            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-5));
+            Assert.That(stamina.Current, Is.EqualTo(15).Within(1e-5));
             Assert.That(stamina.Step(true, 1, 0, .5), Is.True);
-            Assert.That(stamina.Current, Is.EqualTo(20).Within(1e-5));
+            Assert.That(stamina.Current, Is.EqualTo(5).Within(1e-5));
             stamina.Step(false, 1, 0, 1.25);
-            Assert.That(stamina.Current, Is.EqualTo(25).Within(1e-5));
+            Assert.That(stamina.Current, Is.EqualTo(10).Within(1e-5));
             stamina.Step(false, 1, 0, 10);
-            Assert.That(stamina.Current, Is.EqualTo(100));
-            stamina.Step(true, 1, 0, 5);
+            Assert.That(stamina.Current, Is.EqualTo(50));
+            stamina.Step(true, 1, 0, 2.5);
             stamina.Reset();
-            Assert.That(stamina.Current, Is.EqualTo(100));
+            Assert.That(stamina.Current, Is.EqualTo(50));
             Assert.That(stamina.Exhausted, Is.False);
+        }
+
+        [Test]
+        public void SprintStaminaTrySpendDeductsResetsDelayExhaustsAndRejectsWithoutMutation()
+        {
+            Assert.That(SprintStamina.Maximum, Is.EqualTo(50));
+            Assert.That(SprintStamina.RecoveryThreshold, Is.EqualTo(15));
+            var stamina = new SprintStamina();
+            Assert.That(stamina.TrySpend(double.NaN), Is.False);
+            Assert.That(stamina.TrySpend(double.PositiveInfinity), Is.False);
+            Assert.That(stamina.TrySpend(double.NegativeInfinity), Is.False);
+            Assert.That(stamina.TrySpend(-1), Is.False);
+            Assert.That(stamina.Current, Is.EqualTo(50));
+            Assert.That(stamina.Exhausted, Is.False);
+
+            Assert.That(stamina.TrySpend(5), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(45).Within(1e-9));
+            Assert.That(stamina.TrySpend(5), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(40).Within(1e-9));
+            Assert.That(stamina.TrySpend(10), Is.True);
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-9));
+
+            // Spending resets the 1s regen delay.
+            stamina.Step(false, 0, 0, 0.9);
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-9));
+            stamina.Step(false, 0, 0, 0.2);
+            Assert.That(stamina.Current, Is.EqualTo(32).Within(1e-5));
+            Assert.That(stamina.TrySpend(2), Is.True);
+            stamina.Step(false, 0, 0, 0.9);
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-5));
+
+            // Insufficient balance rejects without mutating stamina or exhaustion.
+            Assert.That(stamina.TrySpend(35), Is.False);
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-5));
+            Assert.That(stamina.Exhausted, Is.False);
+
+            // Spending to zero exhausts and blocks further TrySpend until RecoveryThreshold (15).
+            Assert.That(stamina.TrySpend(30), Is.True);
+            Assert.That(stamina.Current, Is.Zero);
+            Assert.That(stamina.Exhausted, Is.True);
+            Assert.That(stamina.TrySpend(0), Is.False);
+            Assert.That(stamina.TrySpend(5), Is.False);
+            stamina.Step(false, 0, 0, 1.70);
+            Assert.That(stamina.Current, Is.EqualTo(14).Within(1e-5));
+            Assert.That(stamina.Exhausted, Is.True);
+            Assert.That(stamina.TrySpend(5), Is.False);
+            Assert.That(stamina.Current, Is.EqualTo(14).Within(1e-5));
+            Assert.That(stamina.Exhausted, Is.True);
         }
 
         [Test] public void SprintRulesRequireMovementAndScaleSpeedJumpAndThrow()
@@ -691,6 +739,75 @@ namespace SmallArena.Tests.EditMode
                 "Resetting input must not bypass the finisher recovery.");
             Assert.That(match.TryAttack("A", a.LifeId, deadline, true, out var fresh), Is.True);
             Assert.That(fresh, Is.EqualTo(SlapComboStep.LeftSlap));
+        }
+
+        [Test]
+        public void RmbSlapComboSpendsFiveFiveTenStaminaEnforcesFinisherCooldownAndLmbIsFree()
+        {
+            Assert.That(SlapComboRules.FinisherRecoveryCooldownSeconds, Is.EqualTo(1.80));
+            Assert.That(SlapComboRules.SingleSlapStaminaCost, Is.EqualTo(5));
+            Assert.That(SlapComboRules.DoubleClapStaminaCost, Is.EqualTo(10));
+            Assert.That(SlapComboRules.StaminaCost(SlapComboStep.None), Is.Zero);
+            Assert.That(SlapComboRules.StaminaCost(SlapComboStep.LeftSlap), Is.EqualTo(5));
+            Assert.That(SlapComboRules.StaminaCost(SlapComboStep.RightSlap), Is.EqualTo(5));
+            Assert.That(SlapComboRules.StaminaCost(SlapComboStep.DoubleClap), Is.EqualTo(10));
+
+            var match = StartStage(0);
+            var a = match.ByParticipant("A");
+            var stamina = new SprintStamina();
+            var t0 = 1.0;
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0, true, out var s1, stamina.TrySpend), Is.True);
+            Assert.That(s1, Is.EqualTo(SlapComboStep.LeftSlap));
+            Assert.That(stamina.Current, Is.EqualTo(45).Within(1e-9));
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.25, true, out var s2, stamina.TrySpend), Is.True);
+            Assert.That(s2, Is.EqualTo(SlapComboStep.RightSlap));
+            Assert.That(stamina.Current, Is.EqualTo(40).Within(1e-9));
+
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.55, true, out var s3, stamina.TrySpend), Is.True);
+            Assert.That(s3, Is.EqualTo(SlapComboStep.DoubleClap));
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-9));
+            Assert.That(a.Character.NextShotAtSeconds, Is.EqualTo(t0 + 0.55 + 1.80).Within(1e-9));
+
+            // Blocked during 1.80s finisher recovery without spending stamina.
+            Assert.That(match.TryAttack("A", a.LifeId, t0 + 0.55 + 1.79, true, out var early, stamina.TrySpend), Is.False);
+            Assert.That(early, Is.EqualTo(SlapComboStep.None));
+            Assert.That(stamina.Current, Is.EqualTo(30).Within(1e-9));
+
+            // Insufficient stamina on hit 3 (< 10) rejects without advancing chain or cooldown.
+            Assert.That(stamina.TrySpend(11), Is.True); // 30 -> 19
+            var t1 = t0 + 0.55 + 1.80;
+            Assert.That(match.TryAttack("A", a.LifeId, t1, true, out var c1, stamina.TrySpend), Is.True);
+            Assert.That(c1, Is.EqualTo(SlapComboStep.LeftSlap));
+            Assert.That(stamina.Current, Is.EqualTo(14).Within(1e-9));
+
+            Assert.That(match.TryAttack("A", a.LifeId, t1 + 0.25, true, out var c2, stamina.TrySpend), Is.True);
+            Assert.That(c2, Is.EqualTo(SlapComboStep.RightSlap));
+            Assert.That(stamina.Current, Is.EqualTo(9).Within(1e-9));
+            var cooldownAfterHit2 = a.Character.NextShotAtSeconds;
+
+            Assert.That(match.TryAttack("A", a.LifeId, t1 + 0.50, true, out var rejectedHit3, stamina.TrySpend), Is.False);
+            Assert.That(rejectedHit3, Is.EqualTo(SlapComboStep.None));
+            Assert.That(stamina.Current, Is.EqualTo(9).Within(1e-9));
+            Assert.That(a.Character.NextShotAtSeconds, Is.EqualTo(cooldownAfterHit2).Within(1e-9));
+
+            // Because hit 3 rejection did not mutate combo state, sufficient stamina in-window still finishes DoubleClap.
+            stamina.Reset();
+            Assert.That(match.TryAttack("A", a.LifeId, t1 + 0.60, true, out var finishedHit3, stamina.TrySpend), Is.True);
+            Assert.That(finishedHit3, Is.EqualTo(SlapComboStep.DoubleClap));
+            Assert.That(stamina.Current, Is.EqualTo(40).Within(1e-9));
+
+            // Exhausted player cannot RMB, but LMB still succeeds with 0 stamina cost.
+            Assert.That(stamina.TrySpend(40), Is.True);
+            Assert.That(stamina.Exhausted, Is.True);
+            var t2 = t1 + 0.60 + 1.80;
+            Assert.That(match.TryAttack("A", a.LifeId, t2, true, out var exhaustedRmb, stamina.TrySpend), Is.False);
+            Assert.That(exhaustedRmb, Is.EqualTo(SlapComboStep.None));
+            Assert.That(match.TryAttack("A", a.LifeId, t2, false, out var freeLmb, stamina.TrySpend), Is.True);
+            Assert.That(freeLmb, Is.EqualTo(SlapComboStep.LeftSlap));
+            Assert.That(stamina.Current, Is.Zero);
+            Assert.That(stamina.Exhausted, Is.True);
         }
 
         [Test]

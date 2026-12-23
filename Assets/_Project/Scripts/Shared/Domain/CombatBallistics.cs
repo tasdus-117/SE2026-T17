@@ -16,7 +16,9 @@ namespace SmallArena.Domain
         public const double MinClickIntervalSeconds = 0.20;
         public const double MaxChainGapSeconds = 0.45;
         public const double MaxComboSpanSeconds = 1.00;
-        public const double FinisherRecoveryCooldownSeconds = 0.85;
+        public const double FinisherRecoveryCooldownSeconds = 1.80;
+        public const double SingleSlapStaminaCost = 5;
+        public const double DoubleClapStaminaCost = 10;
         public const double DoubleClapWindupSeconds = 0.10;
         public const double SingleSlapPoseSeconds = 0.36;
         public const double DoubleClapPoseSeconds = 0.55;
@@ -35,6 +37,10 @@ namespace SmallArena.Domain
 
         public static double CooldownAfter(SlapComboStep step)
             => step == SlapComboStep.DoubleClap ? FinisherRecoveryCooldownSeconds : MinClickIntervalSeconds;
+
+        public static double StaminaCost(SlapComboStep step)
+            => step == SlapComboStep.DoubleClap ? DoubleClapStaminaCost
+                : step == SlapComboStep.LeftSlap || step == SlapComboStep.RightSlap ? SingleSlapStaminaCost : 0;
 
         public static double WindupSeconds(SlapComboStep step)
             => step == SlapComboStep.DoubleClap ? DoubleClapWindupSeconds : 0.0;
@@ -63,7 +69,7 @@ namespace SmallArena.Domain
 
         public void Reset() { chainCount = 0; chainStart = 0; lastAt = double.NegativeInfinity; nextRight = false; }
 
-        public bool TryAdvance(double now, bool isSecondarySlap, out SlapComboStep step)
+        public bool TryAdvance(double now, bool isSecondarySlap, out SlapComboStep step, Func<double, bool> trySpendStamina = null)
         {
             step = SlapComboStep.None;
             if (!Ballistics.Finite(now) || now < 0) return false;
@@ -76,23 +82,26 @@ namespace SmallArena.Domain
                 return true;
             }
             if (now - lastAt < SlapComboRules.MinClickIntervalSeconds - 1e-9) return false;
-            if (chainCount > 0 && now - lastAt <= SlapComboRules.MaxChainGapSeconds + 1e-9
-                && now - chainStart <= SlapComboRules.MaxComboSpanSeconds + 1e-9)
+            var continuing = chainCount > 0 && now - lastAt <= SlapComboRules.MaxChainGapSeconds + 1e-9
+                && now - chainStart <= SlapComboRules.MaxComboSpanSeconds + 1e-9;
+            var finishing = continuing && chainCount != 1;
+            var candidate = finishing
+                ? SlapComboStep.DoubleClap
+                : (nextRight ? SlapComboStep.RightSlap : SlapComboStep.LeftSlap);
+            if (trySpendStamina != null && !trySpendStamina(SlapComboRules.StaminaCost(candidate))) return false;
+            if (finishing)
             {
-                if (chainCount == 1)
-                {
-                    chainCount = 2; lastAt = now;
-                    step = nextRight ? SlapComboStep.RightSlap : SlapComboStep.LeftSlap;
-                    nextRight = !nextRight;
-                    return true;
-                }
                 chainCount = 0; chainStart = 0; lastAt = now; nextRight = false;
-                step = SlapComboStep.DoubleClap;
-                return true;
             }
-            chainCount = 1; chainStart = now; lastAt = now;
-            step = nextRight ? SlapComboStep.RightSlap : SlapComboStep.LeftSlap;
-            nextRight = !nextRight;
+            else if (continuing)
+            {
+                chainCount = 2; lastAt = now; nextRight = !nextRight;
+            }
+            else
+            {
+                chainCount = 1; chainStart = now; lastAt = now; nextRight = !nextRight;
+            }
+            step = candidate;
             return true;
         }
     }

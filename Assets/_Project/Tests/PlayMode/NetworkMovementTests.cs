@@ -759,7 +759,7 @@ namespace SmallArena.Tests.PlayMode
             yield return StartHost();
             Assert.That(bridge.syncMode, Is.EqualTo(SyncMode.Owner));
             Assert.That(bridge.syncInterval, Is.GreaterThanOrEqualTo(.1f));
-            for (int i = 0; i < Mathf.RoundToInt(5f / Time.fixedDeltaTime); i++)
+            for (int i = 0; i < Mathf.RoundToInt(2.5f / Time.fixedDeltaTime); i++)
             {
                 ReceiveDirect(sequence++, i % 2 == 0 ? Vector2.right : Vector2.left, sprint: true);
                 StepAt(NetworkTime.localTime);

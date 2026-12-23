@@ -304,16 +304,17 @@ namespace SmallArena.Player
             var clampedY = Ballistics.Finite(worldY) ? Mathf.Clamp(worldY, -limit, limit) : 0f;
             var rayDirection = new Vector3(x, clampedY, z).normalized;
             var comboStep = SlapComboStep.None;
+            System.Func<double, bool> trySpendStamina = sprintSource != null ? sprintSource.TrySpendStamina : (System.Func<double, bool>)null;
             if (session != null)
             {
-                if (!session.TryAttack(participantId, Participant.LifeId, MatchNow, isSecondarySlap, out comboStep)) return;
+                if (!session.TryAttack(participantId, Participant.LifeId, MatchNow, isSecondarySlap, out comboStep, trySpendStamina)) return;
             }
             else
             {
                 var cooldown = profile.Cooldown;
                 if (slapEnabled)
                 {
-                    if (!standaloneSlapCombo.TryAdvance(MatchNow, isSecondarySlap, out comboStep)) return;
+                    if (!standaloneSlapCombo.TryAdvance(MatchNow, isSecondarySlap, out comboStep, trySpendStamina)) return;
                     if (isSecondarySlap) cooldown = SlapComboRules.CooldownAfter(comboStep);
                 }
                 else standaloneSlapCombo.Reset();

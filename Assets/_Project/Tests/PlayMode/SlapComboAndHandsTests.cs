@@ -501,6 +501,77 @@ namespace SmallArena.Tests.PlayMode
             }
             finally { Object.Destroy(wall); }
         }
+
+        [UnityTest]
+        public IEnumerator Offline_RmbSlapCombo_SpendsFiveFiveTenStamina_RejectsWhenLowOrExhausted_AndEnforcesFinisherCooldown()
+        {
+            yield return LoadOfflineMatch(freezeBots: true);
+            coordinator.AdvanceClockForTesting(10.5);
+            yield return null;
+
+            var controller = player.GetComponent<PlayerController>();
+            Assert.That(controller.Stamina, Is.EqualTo(50f).Within(0.01f));
+
+            var steps = new List<SlapComboStep>();
+            Action<AttackExecutedEvent> capture = e => steps.Add(e.ComboStep);
+            playerCombat.AttackExecuted += capture;
+            try
+            {
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(1));
+                Assert.That(steps[0], Is.EqualTo(SlapComboStep.LeftSlap));
+                Assert.That(controller.Stamina, Is.EqualTo(45f).Within(0.01f));
+
+                coordinator.AdvanceClockForTesting(0.25);
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(2));
+                Assert.That(steps[1], Is.EqualTo(SlapComboStep.RightSlap));
+                Assert.That(controller.Stamina, Is.EqualTo(40f).Within(0.01f));
+
+                coordinator.AdvanceClockForTesting(0.25);
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(3));
+                Assert.That(steps[2], Is.EqualTo(SlapComboStep.DoubleClap));
+                Assert.That(controller.Stamina, Is.EqualTo(30f).Within(0.01f));
+
+                // Finisher recovery must block RMB past old 0.85s until 1.80s elapses.
+                coordinator.AdvanceClockForTesting(1.20);
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(3), "RMB must remain blocked before 1.80s finisher recovery.");
+                Assert.That(controller.Stamina, Is.EqualTo(30f).Within(0.01f));
+
+                coordinator.AdvanceClockForTesting(0.65);
+                Assert.That(controller.TrySpendStamina(11), Is.True); // 30 -> 19
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f); // 19 -> 14
+                Assert.That(steps.Count, Is.EqualTo(4));
+                Assert.That(steps[3], Is.EqualTo(SlapComboStep.LeftSlap));
+                Assert.That(controller.Stamina, Is.EqualTo(14f).Within(0.01f));
+
+                coordinator.AdvanceClockForTesting(0.25);
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f); // 14 -> 9
+                Assert.That(steps.Count, Is.EqualTo(5));
+                Assert.That(steps[4], Is.EqualTo(SlapComboStep.RightSlap));
+                Assert.That(controller.Stamina, Is.EqualTo(9f).Within(0.01f));
+
+                // Hit 3 (cost 10) rejected when stamina is 9 without advancing combo or spending stamina.
+                coordinator.AdvanceClockForTesting(0.25);
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(5), "DoubleClap must be rejected when stamina < 10.");
+                Assert.That(controller.Stamina, Is.EqualTo(9f).Within(0.01f));
+
+                // Exhausted player cannot RMB, but LMB remains free (0 stamina).
+                Assert.That(controller.TrySpendStamina(9), Is.True);
+                Assert.That(controller.IsExhausted, Is.True);
+                playerCombat.SubmitSecondarySlap(0f, 0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(5), "RMB must be rejected while exhausted.");
+
+                playerCombat.SubmitAim(0f, 1f);
+                Assert.That(steps.Count, Is.EqualTo(6), "LMB must succeed with 0 stamina cost even while exhausted.");
+                Assert.That(controller.Stamina, Is.Zero);
+                Assert.That(controller.IsExhausted, Is.True);
+            }
+            finally { playerCombat.AttackExecuted -= capture; }
+        }
     }
 
     public sealed class OnlineSlapComboTests : LobbyTestFixture
@@ -743,6 +814,85 @@ namespace SmallArena.Tests.PlayMode
             yield return Until(() => confirmedEvents.Count == 1);
             Assert.That(target.CurrentHealth, Is.EqualTo(8), "Online Broom front arc must hit 40 deg off-center target for 2 damage.");
             Assert.That(confirmedEvents[0].Kind, Is.EqualTo(WeaponKind.Broom));
+        }
+
+        [UnityTest]
+        public IEnumerator Online_RmbSlapCombo_SpendsFiveFiveTenStamina_RejectsWhenLowOrExhausted_AndEnforcesFinisherCooldown()
+        {
+            yield return BootOnlineStageZero();
+            var adapter = shooter.GetComponent<NetworkShotIntentAdapter>();
+            var combat = shooter.GetComponent<NetworkCombat>();
+            var movement = shooter.GetComponent<NetworkMovement>();
+            var serverMovement = shooter.GetComponent<ServerPlayerMovement>();
+            Assert.That(movement.Stamina, Is.EqualTo(50));
+
+            var steps = new List<SlapComboStep>();
+            Action<AttackExecutedEvent> capture = e => steps.Add(e.ComboStep);
+            combat.AttackExecuted += capture;
+            try
+            {
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                yield return Until(() => steps.Count == 1);
+                Assert.That(steps[0], Is.EqualTo(SlapComboStep.LeftSlap));
+                Assert.That(movement.Stamina, Is.EqualTo(45));
+
+                yield return new WaitForSeconds(0.25f);
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                yield return Until(() => steps.Count == 2);
+                Assert.That(steps[1], Is.EqualTo(SlapComboStep.RightSlap));
+                Assert.That(movement.Stamina, Is.EqualTo(40));
+
+                yield return new WaitForSeconds(0.25f);
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                yield return Until(() => steps.Count == 3);
+                Assert.That(steps[2], Is.EqualTo(SlapComboStep.DoubleClap));
+                Assert.That(movement.Stamina, Is.EqualTo(30));
+
+                // Finisher recovery must block RMB past old 0.85s until 1.80s elapses.
+                yield return new WaitForSeconds(1.10f);
+                var staminaBeforeBlocked = movement.Stamina;
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                for (var i = 0; i < 4; i++) yield return null;
+                Assert.That(steps.Count, Is.EqualTo(3), "Online RMB must remain blocked before 1.80s finisher recovery.");
+                Assert.That(movement.Stamina, Is.GreaterThanOrEqualTo(staminaBeforeBlocked));
+
+                yield return new WaitForSeconds(0.80f);
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                yield return Until(() => steps.Count == 4);
+                Assert.That(steps[3], Is.EqualTo(SlapComboStep.LeftSlap));
+
+                // Drain remaining stamina down to 14 so hit 2 leaves 9 and hit 3 (cost 10) is rejected.
+                var drainToFourteen = movement.Stamina - 14;
+                Assert.That(drainToFourteen, Is.GreaterThan(0));
+                Assert.That(serverMovement.TrySpendStamina(drainToFourteen), Is.True);
+                Assert.That(movement.Stamina, Is.EqualTo(14));
+
+                yield return new WaitForSeconds(0.25f);
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                yield return Until(() => steps.Count == 5);
+                Assert.That(steps[4], Is.EqualTo(SlapComboStep.RightSlap));
+                Assert.That(movement.Stamina, Is.EqualTo(9));
+
+                yield return new WaitForSeconds(0.25f);
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                for (var i = 0; i < 4; i++) yield return null;
+                Assert.That(steps.Count, Is.EqualTo(5), "Online DoubleClap must be rejected when stamina < 10.");
+                Assert.That(movement.Stamina, Is.EqualTo(9));
+
+                // Exhausted player cannot RMB, but LMB remains free (0 stamina).
+                Assert.That(serverMovement.TrySpendStamina(9), Is.True);
+                Assert.That(movement.Stamina, Is.Zero);
+                Assert.That(movement.IsExhausted, Is.True);
+                adapter.SubmitSecondarySlap(0f, 0f, 1f);
+                for (var i = 0; i < 4; i++) yield return null;
+                Assert.That(steps.Count, Is.EqualTo(5), "Online RMB must be rejected while exhausted.");
+
+                adapter.SubmitAim(0f, 1f);
+                yield return Until(() => steps.Count == 6);
+                Assert.That(movement.Stamina, Is.Zero);
+                Assert.That(movement.IsExhausted, Is.True);
+            }
+            finally { combat.AttackExecuted -= capture; }
         }
     }
 }

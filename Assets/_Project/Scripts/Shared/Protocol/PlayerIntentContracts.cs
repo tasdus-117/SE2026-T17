@@ -39,5 +39,6 @@ namespace SmallArena.Protocol
     public interface ISprintStateSource
     {
         bool IsSprinting { get; }
+        bool TrySpendStamina(double cost);
     }
 }

@@ -5,12 +5,12 @@ namespace SmallArena.Domain
     /// <summary>One budget per actor. Only advance on active gameplay ticks.</summary>
     public sealed class SprintStamina
     {
-        public const double Maximum = 100;
-        public const double RecoveryThreshold = 30;
+        public const double Maximum = 50;
+        public const double RecoveryThreshold = 15;
         private const double CostPerSecond = 20;
         private const double RegenPerSecond = 20;
         private const double RegenDelay = 1;
-        // Fixed delta is a float: 250 ticks of .02f fall just short of five seconds.
+        // Fixed delta is a float: 125 ticks of .02f fall just short of 2.5 seconds.
         private const double Epsilon = .0001;
         private double delay;
         public double Current { get; private set; } = Maximum;
@@ -21,6 +21,21 @@ namespace SmallArena.Domain
             Current = Maximum;
             delay = 0;
             Exhausted = false;
+        }
+
+        public bool TrySpend(double cost)
+        {
+            if (double.IsNaN(cost) || double.IsInfinity(cost) || cost < 0 || Exhausted || Current + Epsilon < cost)
+                return false;
+            if (cost == 0) return true;
+            Current -= cost;
+            delay = RegenDelay;
+            if (Current <= Epsilon)
+            {
+                Current = 0;
+                Exhausted = true;
+            }
+            return true;
         }
 
         public bool Step(bool held, double x, double z, double seconds)

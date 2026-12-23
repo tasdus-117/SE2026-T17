@@ -123,6 +123,14 @@ namespace SmallArena.Server.Simulation
             hasSequence = false; lastSequence = lastJumpSequence = 0;
         }
 
+        public bool TrySpendStamina(double cost)
+        {
+            if (!isServer || !stamina.TrySpend(cost)) return false;
+            if (stamina.Exhausted) IsSprinting = false;
+            bridge.PublishSprint(stamina, IsSprinting);
+            return true;
+        }
+
         private void ReceiveInput(MovementInput input)
         {
             if (!isServer || !isActiveAndEnabled) return;
