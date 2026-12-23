@@ -19,7 +19,7 @@ namespace SmallArena.Networking
 
         public event Action<MovementInput> ServerInputReceived;
 
-        [SyncVar] private byte stamina = 100;
+        [SyncVar] private byte stamina = (byte)SmallArena.Domain.SprintStamina.Maximum;
         [SyncVar] private bool exhausted;
         [SyncVar] private bool sprinting;
         public byte Stamina => stamina;

@@ -116,7 +116,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(track.rect.height / hp.rect.height, Is.InRange(.55f, .65f));
             Assert.That(track.TransformPoint(track.rect.max).y, Is.LessThan(hp.TransformPoint(hp.rect.min).y));
             Assert.That(row.GetComponentsInChildren<Graphic>().Any(g => g.raycastTarget), Is.False);
-            Assert.That(label.text, Is.EqualTo("100/100"));
+            Assert.That(label.text, Is.EqualTo("50/50"));
             Assert.That(fill.color, Is.EqualTo((Color)new Color32(56, 189, 248, 255)));
             Assert.That(row.Find("Lightning").GetComponent<Image>().sprite, Is.Not.Null);
 
@@ -131,11 +131,11 @@ namespace SmallArena.Tests.PlayMode
             }
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             Assert.That(sawAmber, Is.True);
-            Assert.That(label.text, Is.EqualTo("LOCKED 0/100"));
+            Assert.That(label.text, Is.EqualTo("LOCKED 0/50"));
             Assert.That(fill.color, Is.EqualTo(PartyUiTheme.SoftCoral));
             yield return Until(() => fill.rectTransform.anchorMax.x > .05f && fill.rectTransform.anchorMax.x < .2f);
             Assert.That(label.text, Does.StartWith("LOCKED"));
-            yield return Until(() => label.text == "100/100");
+            yield return Until(() => label.text == "50/50");
             var menu = Object.FindAnyObjectByType<InGameMenuController>();
             menu.OpenMenu(); yield return null;
             Assert.That(row.gameObject.activeInHierarchy, Is.False);

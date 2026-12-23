@@ -434,7 +434,7 @@ namespace SmallArena.Domain
             p.SlapCombo.Reset();
             return true;
         }
-        public bool TryAttack(string id, long lifeId, double now, bool isSecondarySlap, out SlapComboStep comboStep)
+        public bool TryAttack(string id, long lifeId, double now, bool isSecondarySlap, out SlapComboStep comboStep, Func<double, bool> trySpendStamina = null)
         {
             comboStep = SlapComboStep.None;
             Observe(now); var p = ByParticipant(id);
@@ -445,7 +445,7 @@ namespace SmallArena.Domain
             double? cooldownOverride = null;
             if (slapEnabled)
             {
-                if (!p.SlapCombo.TryAdvance(now, isSecondarySlap, out comboStep)) return false;
+                if (!p.SlapCombo.TryAdvance(now, isSecondarySlap, out comboStep, trySpendStamina)) return false;
                 if (isSecondarySlap) cooldownOverride = SlapComboRules.CooldownAfter(comboStep);
             }
             else p.SlapCombo.Reset();

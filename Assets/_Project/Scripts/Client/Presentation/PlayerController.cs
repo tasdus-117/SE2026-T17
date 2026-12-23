@@ -44,6 +44,13 @@ namespace SmallArena.Client
             ? networkMovement != null && networkMovement.CanAct : gameplayAllowed);
         internal event System.Action OfflineJumped;
 
+        public bool TrySpendStamina(double cost)
+        {
+            if (!stamina.TrySpend(cost)) return false;
+            if (stamina.Exhausted) IsSprinting = false;
+            return true;
+        }
+
         public void EndMatch() { IsSprinting = false; enabled = false; }
         public void SetGameplayAllowed(bool allowed)
         {

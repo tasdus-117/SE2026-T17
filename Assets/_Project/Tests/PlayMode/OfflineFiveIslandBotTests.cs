@@ -85,15 +85,15 @@ namespace SmallArena.Tests.PlayMode
             yield return null;
             var controller = player.GetComponent<SmallArena.Client.PlayerController>();
             var bot = coordinator.Combatants[1].BotBrain;
-            Assert.That(controller.Stamina, Is.EqualTo(100));
+            Assert.That(controller.Stamina, Is.EqualTo(50));
             for (var life = 0; life < 2; life++)
             {
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.RightShift));
                 for (int i = 0; i < 8; i++) yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
-                Assert.That(controller.Stamina, Is.LessThan(100));
-                Assert.That(bot.Stamina, Is.EqualTo(100), "Frozen bots do not spend the local budget.");
+                Assert.That(controller.Stamina, Is.LessThan(50));
+                Assert.That(bot.Stamina, Is.EqualTo(50), "Frozen bots do not spend the local budget.");
                 if (life == 0)
                 {
                     Assert.That(playerHealth.TakeDamage(10), Is.True);
@@ -106,7 +106,7 @@ namespace SmallArena.Tests.PlayMode
                     Assert.That(coordinator.StageIndex, Is.EqualTo(1));
                     Assert.That(controller.IsSprinting, Is.False);
                 }
-                Assert.That(controller.Stamina, Is.EqualTo(100));
+                Assert.That(controller.Stamina, Is.EqualTo(50));
             }
         }
 

@@ -44,6 +44,13 @@ namespace SmallArena.Server.Combat
         public float Stamina => (float)stamina.Current;
         public bool IsSprinting { get; private set; }
 
+        public bool TrySpendStamina(double cost)
+        {
+            if (!stamina.TrySpend(cost)) return false;
+            if (stamina.Exhausted) IsSprinting = false;
+            return true;
+        }
+
         public void Configure(OfflineMatchCoordinator owner, int slot, bool isRuntimeSpawned, Health botHealth, CombatController botCombat)
         {
             coordinator = owner;

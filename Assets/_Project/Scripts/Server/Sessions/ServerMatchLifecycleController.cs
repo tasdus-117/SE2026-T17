@@ -158,7 +158,11 @@ namespace SmallArena.Server.Sessions
             comboStep = SlapComboStep.None;
             // Sample the monotonic server clock once for both eligibility and commit.
             var now = ServerNow;
-            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now, isSecondarySlap, out comboStep)) return false;
+            ServerPlayerMovement movement = null;
+            if (isSecondarySlap && actors.TryGetValue(participant.ConnectionId, out var actor) && actor != null)
+                movement = actor.GetComponent<ServerPlayerMovement>();
+            if (manager.IsDedicatedDraining || Session == null || !Session.TryAttack(participant.ParticipantId, participant.LifeId, now, isSecondarySlap, out comboStep,
+                    movement != null ? (System.Func<double, bool>)movement.TrySpendStamina : null)) return false;
             Publish();
             return true;
         }

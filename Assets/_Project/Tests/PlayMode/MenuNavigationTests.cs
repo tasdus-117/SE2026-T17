@@ -525,7 +525,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(player.Stamina, Is.EqualTo(SprintStamina.Maximum));
             Assert.That(player.IsExhausted, Is.False);
             Assert.That(row.gameObject.activeInHierarchy, Is.True);
-            Assert.That(row.Find("Value").GetComponent<TMP_Text>().text, Is.EqualTo("100/100"));
+            Assert.That(row.Find("Value").GetComponent<TMP_Text>().text, Is.EqualTo("50/50"));
         }
 
         private static void PlaceTrainingPlayer(TutorialArena arena, Vector3 position)
