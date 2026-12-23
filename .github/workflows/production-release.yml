@@ -74,6 +74,15 @@ jobs:
           dotnet publish Artifacts/ProbeProject/AdmissionProbe.csproj --artifacts-path Artifacts/ProbeBuild -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o Artifacts/Probe
           cp Artifacts/Probe/admission-probe Artifacts/ProductionRelease/admission-probe
           (cd Artifacts/ProductionRelease && sha256sum admission-probe >> SHA256SUMS.txt)
+      - name: Run isolated Linux release smoke gate
+        run: |
+          checksum=$(sha256sum Artifacts/ProductionRelease/deployment.tar.gz | cut -d ' ' -f1)
+          python3 tools/production/smoke_release.py \
+            --bundle Artifacts/ProductionRelease/deployment.tar.gz \
+            --sha256 "$checksum" \
+            --commit "$GITHUB_SHA" \
+            --probe Artifacts/ProductionRelease/admission-probe \
+            --timeout 120
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: production-release-${{ github.sha }}

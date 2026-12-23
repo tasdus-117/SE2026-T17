@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,23 @@ using kcp2k;
 // Fail closed if a future protocol changes; never print packets or credentials.
 static class Probe
 {
+    const int ProbeSchema = 1;
+    const int SupportedProtocol = 13;
+    const int SupportedDirectoryProtocol = 5;
+    const int SupportedOwnerClaim = 2;
+    const string SupportedDirectoryApi = "v1";
+
+    sealed class AllocationUnavailableException : Exception { }
+
+    static string ContractJson() => JsonSerializer.Serialize(new
+    {
+        probe_schema = ProbeSchema,
+        protocols = new[] { SupportedProtocol },
+        directory_protocols = new[] { SupportedDirectoryProtocol },
+        owner_claims = new[] { SupportedOwnerClaim },
+        directory_api = SupportedDirectoryApi
+    });
+
     static ushort Id(string name)
     {
         uint hash = 0x811c9dc5;
@@ -79,12 +97,25 @@ static class Probe
             Var(w, generation);
         });
 
-    static async Task<JsonElement> Post(HttpClient http, string path, object payload)
+    static TimeSpan Remaining(TimeSpan budget, Stopwatch clock, TimeSpan cap)
     {
-        using var response = await http.PostAsJsonAsync(path, payload);
+        TimeSpan left = budget - clock.Elapsed;
+        if (left <= TimeSpan.Zero) throw new TimeoutException("Probe deadline exceeded");
+        return left < cap ? left : cap;
+    }
+
+    static async Task<JsonElement> Post(HttpClient http, string path, object payload, TimeSpan budget, Stopwatch clock,
+        TimeSpan cap, CancellationToken outer, bool allowUnavailable = false)
+    {
+        TimeSpan timeout = Remaining(budget, clock, cap);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(outer);
+        linked.CancelAfter(timeout);
+        using var response = await http.PostAsJsonAsync(path, payload, linked.Token);
+        if (allowUnavailable && response.StatusCode == HttpStatusCode.ServiceUnavailable)
+            throw new AllocationUnavailableException();
         response.EnsureSuccessStatusCode();
-        if (response.StatusCode == System.Net.HttpStatusCode.NoContent) return default;
-        return await response.Content.ReadFromJsonAsync<JsonElement>();
+        if (response.StatusCode == HttpStatusCode.NoContent) return default;
+        return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: linked.Token);
     }
 
     static void Need(bool result)
@@ -92,11 +123,14 @@ static class Probe
         if (!result) throw new InvalidOperationException("Probe contract failed");
     }
 
-    static async Task Exchange(string host, ushort port, string roomId, string code, string userId, byte[] admission, Action tickServer = null)
+    static async Task Exchange(string host, ushort port, string roomId, string code, string userId, byte[] admission,
+        TimeSpan budget, Stopwatch clock, CancellationToken ct, Action onAdmitted = null, Action onLeft = null, Action tickServer = null)
     {
         bool admitted = false, left = false, failed = false;
         KcpClient client = null;
         void Send(byte[] data) => client.Send(new ArraySegment<byte>(data), KcpChannel.Reliable);
+        TimeSpan exchangeCap = Remaining(budget, clock, TimeSpan.FromSeconds(12));
+        int kcpTimeoutMs = Math.Clamp((int)exchangeCap.TotalMilliseconds, 1000, 10000);
         client = new KcpClient(() => Send(admission), (data, channel) =>
         {
             try
@@ -133,35 +167,167 @@ static class Probe
                         }
                         Need(ownMember && stream.Position == end);
                         admitted = true;
+                        onAdmitted?.Invoke();
                         Send(Batch("VoluntaryLeaveMessage"));
                     }
-                    else if (id == Id("VoluntaryLeaveAck") && admitted) left = true;
+                    else if (id == Id("VoluntaryLeaveAck") && admitted)
+                    {
+                        left = true;
+                        onLeft?.Invoke();
+                    }
                     else if (id == Id("LobbyRejection")) failed = true;
                     stream.Position = end;
                 }
             }
             catch { failed = true; }
         }, () => { if (!left) failed = true; }, (_, _) => failed = true,
-            new KcpConfig(SendWindowSize: 4096, ReceiveWindowSize: 4096, Timeout: 10000));
+            new KcpConfig(SendWindowSize: 4096, ReceiveWindowSize: 4096, Timeout: kcpTimeoutMs));
         try
         {
             client.Connect(host, port);
-            var clock = Stopwatch.StartNew();
-            while (!left && !failed && clock.Elapsed < TimeSpan.FromSeconds(12))
+            var step = Stopwatch.StartNew();
+            while (!left && !failed && !ct.IsCancellationRequested && step.Elapsed < exchangeCap && clock.Elapsed < budget)
             {
                 tickServer?.Invoke(); client.TickIncoming(); client.TickOutgoing();
                 await Task.Delay(10);
+            }
+            if (admitted && !left && client.connected)
+            {
+                // Best-effort voluntary leave before disconnecting an admitted session.
+                Send(Batch("VoluntaryLeaveMessage"));
+                var leaveRetry = Stopwatch.StartNew();
+                while (!left && client.connected && leaveRetry.Elapsed < TimeSpan.FromMilliseconds(500))
+                {
+                    tickServer?.Invoke(); client.TickIncoming(); client.TickOutgoing();
+                    await Task.Delay(10);
+                }
             }
             Need(admitted && left && !failed);
         }
         finally { client.Disconnect(); }
     }
 
+    static async Task Run(string configPath, string manifestPath, TimeSpan totalBudget, bool allowLoopbackHttp)
+    {
+        var totalClock = Stopwatch.StartNew();
+        TimeSpan cleanupReserve = TimeSpan.FromSeconds(Math.Clamp(totalBudget.TotalSeconds * 0.2, 1.5, 5.0));
+        TimeSpan workBudget = totalBudget - cleanupReserve;
+        Need(workBudget >= TimeSpan.FromSeconds(1));
+
+        var config = JsonDocument.Parse(File.ReadAllText(configPath)).RootElement;
+        var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath)).RootElement;
+        var url = new Uri(config.GetProperty("url").GetString());
+        Need(string.IsNullOrEmpty(url.UserInfo) && (url.Scheme == "https" || (allowLoopbackHttp && url.IsLoopback && url.Scheme == "http")));
+
+        int protocol = manifest.GetProperty("protocol").GetInt32();
+        int directory = manifest.GetProperty("directory_protocol").GetInt32();
+        int owner = manifest.GetProperty("owner_claim").GetInt32();
+        string directoryApi = manifest.GetProperty("directory_api").GetString();
+        Need(protocol == SupportedProtocol && directory == SupportedDirectoryProtocol
+            && owner == SupportedOwnerClaim && directoryApi == SupportedDirectoryApi);
+
+        using var workCts = new CancellationTokenSource(workBudget);
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            { BaseAddress = url, Timeout = Timeout.InfiniteTimeSpan };
+        var auth = await Post(http, "/v1/auth/login", new
+        {
+            username = config.GetProperty("username").GetString(),
+            password = config.GetProperty("password").GetString(),
+            clientFingerprint = "production-readiness-probe"
+        }, workBudget, totalClock, TimeSpan.FromSeconds(10), workCts.Token);
+        http.DefaultRequestHeaders.Authorization = new("Bearer", auth.GetProperty("accessToken").GetString());
+
+        bool allocated = false, admitted = false, released = false;
+        string code = null;
+        int leaseSeconds = 30;
+        try
+        {
+            var allocation = await Post(http, "/v1/rooms/allocate", new
+            {
+                protocolVersion = directory,
+                visibility = "private",
+                roomName = "Readiness Probe"
+            }, workBudget, totalClock, TimeSpan.FromSeconds(10), workCts.Token, allowUnavailable: true);
+            allocated = true;
+            var room = allocation;
+            string roomId = room.GetProperty("roomId").GetString();
+            code = room.GetProperty("roomCode").GetString();
+            if (room.TryGetProperty("leaseExpiresInSeconds", out var leaseProp) && leaseProp.TryGetInt32(out int parsedLease) && parsedLease > 0)
+                leaseSeconds = parsedLease;
+            Need(room.GetProperty("protocolVersion").GetInt32() == directory &&
+                 room.GetProperty("currentPlayers").GetInt32() == 0 &&
+                 room.GetProperty("visibility").GetString() == "private");
+            // Pin endpoint to the operator's expected dedicated server, even if Directory responds differently.
+            Need(room.GetProperty("host").GetString() == config.GetProperty("gameHost").GetString() &&
+                 room.GetProperty("port").GetInt32() == config.GetProperty("gamePort").GetInt32());
+            var admission = Admission(protocol, owner, roomId, Guid.NewGuid().ToString("N"),
+                allocation.GetProperty("ownerKey").GetString(), allocation.GetProperty("admissionTicket").GetString(),
+                allocation.GetProperty("allocationGeneration").GetUInt64());
+            await Exchange(config.GetProperty("gameHost").GetString(), config.GetProperty("gamePort").GetUInt16(),
+                roomId, code, auth.GetProperty("user").GetProperty("id").GetString(), admission,
+                workBudget, totalClock, workCts.Token, () => admitted = true);
+            // The server acknowledges voluntary leave; verify old code is no longer joinable.
+            var cleanup = Stopwatch.StartNew();
+            while (cleanup.Elapsed < TimeSpan.FromSeconds(12) && totalClock.Elapsed < workBudget && !workCts.IsCancellationRequested)
+            {
+                TimeSpan stepCap = Remaining(workBudget, totalClock, TimeSpan.FromSeconds(5));
+                using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(workCts.Token);
+                reqCts.CancelAfter(stepCap);
+                using var response = await http.GetAsync("/v1/rooms/code/" + Uri.EscapeDataString(code), reqCts.Token);
+                if (response.StatusCode == HttpStatusCode.NotFound) { released = true; break; }
+                TimeSpan wait = workBudget - totalClock.Elapsed;
+                if (wait <= TimeSpan.Zero) break;
+                await Task.Delay(wait < TimeSpan.FromSeconds(1) ? wait : TimeSpan.FromSeconds(1), workCts.Token);
+            }
+            Need(released);
+        }
+        finally
+        {
+            TimeSpan remainingTotal = totalBudget - totalClock.Elapsed;
+            TimeSpan cleanupBudget = remainingTotal > TimeSpan.FromSeconds(1)
+                ? (remainingTotal < cleanupReserve ? remainingTotal : cleanupReserve)
+                : TimeSpan.FromSeconds(1);
+            var cleanupClock = Stopwatch.StartNew();
+            using var cleanupCts = new CancellationTokenSource(cleanupBudget);
+            if (admitted && !released && !string.IsNullOrEmpty(code))
+            {
+                try
+                {
+                    using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(cleanupCts.Token);
+                    reqCts.CancelAfter(Remaining(cleanupBudget, cleanupClock, TimeSpan.FromSeconds(2)));
+                    using var response = await http.GetAsync("/v1/rooms/code/" + Uri.EscapeDataString(code), reqCts.Token);
+                    if (response.StatusCode == HttpStatusCode.NotFound) released = true;
+                }
+                catch { }
+            }
+            if (allocated && !admitted)
+            {
+                // Directory has no client cancel API; unclaimed private leases expire server-side at lease.expires (30s).
+                Console.Error.WriteLine($"Probe allocation failed before admission; server lease TTL <= {leaseSeconds}s");
+            }
+            try
+            {
+                await Post(http, "/v1/auth/logout", new { }, cleanupBudget, cleanupClock, TimeSpan.FromSeconds(3), cleanupCts.Token);
+            }
+            catch { }
+        }
+    }
+
     static async Task SelfTest()
     {
+        // 1) Contract metadata and wire-vector compatibility.
+        var contract = JsonDocument.Parse(ContractJson()).RootElement;
+        Need(contract.GetProperty("probe_schema").GetInt32() == ProbeSchema);
+        Need(contract.GetProperty("protocols")[0].GetInt32() == SupportedProtocol);
+        Need(contract.GetProperty("directory_protocols")[0].GetInt32() == SupportedDirectoryProtocol);
+        Need(contract.GetProperty("owner_claims")[0].GetInt32() == SupportedOwnerClaim);
+        Need(contract.GetProperty("directory_api").GetString() == SupportedDirectoryApi);
+
         byte[] admission = Admission(13, 2, "room-id", "request", "owner", "ticket", 7);
         Need(Convert.ToHexString(admission) == "000000000000000026ABC01A040800726F6F6D2D696408007265717565737406006F776E657207007469636B657407");
-        foreach (int mode in new[] { 0, 1, 2 })
+
+        // 2) KCP loopback vectors: valid admission, rejection, forged user, and wire-evolution extra trailing byte.
+        foreach (int mode in new[] { 0, 1, 2, 3 })
         {
             bool reject = mode != 0;
             KcpServer server = null;
@@ -178,6 +344,7 @@ static class Probe
                         Var(w, 2); w.Write(false); Var(w, 2);
                         Var(w, 2); Var(w, 0); w.Write(false); w.Write(true);
                         String(w, "player-session"); String(w, mode == 2 ? "forged" : "user-id"); String(w, "probe"); String(w, "Probe"); w.Write(false);
+                        if (mode == 3) w.Write((byte)0x99); // Simulated wire-format evolution.
                     });
                     if (mode == 0) Need(Convert.ToHexString(reply) == "00000000000000004E729507004142433233340800726F6F6D2D6964080073657373696F6E000101020002020000010F00706C617965722D73657373696F6E0800757365722D6964060070726F6265060050726F626500");
                     server.Send(id, new ArraySegment<byte>(reply), KcpChannel.Reliable);
@@ -194,8 +361,8 @@ static class Probe
                 bool passed = false;
                 try
                 {
-                    await Exchange("127.0.0.1", (ushort)((System.Net.IPEndPoint)server.LocalEndPoint).Port,
-                        "room-id", "ABC234", "user-id", admission, server.Tick);
+                    await Exchange("127.0.0.1", (ushort)((IPEndPoint)server.LocalEndPoint).Port,
+                        "room-id", "ABC234", "user-id", admission, TimeSpan.FromSeconds(10), Stopwatch.StartNew(), CancellationToken.None, tickServer: server.Tick);
                     passed = true;
                 }
                 catch (InvalidOperationException) when (reject) {}
@@ -203,54 +370,149 @@ static class Probe
             }
             finally { server.Stop(); }
         }
-        Console.WriteLine("KCP loopback admission, rejection and leave vectors verified");
+
+        // 3) End-to-end Run failure cleanup, bounded deadlines, and protocol mismatch tests on loopback.
+        await SelfTestRunPaths();
+        Console.WriteLine("KCP loopback, wire evolution, failure cleanup and deadline budgets verified");
     }
 
-    static async Task Run(string configPath, string manifestPath)
+    static async Task SelfTestRunPaths()
     {
-        var config = JsonDocument.Parse(File.ReadAllText(configPath)).RootElement;
-        var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath)).RootElement;
-        var url = new Uri(config.GetProperty("url").GetString());
-        Need(url.Scheme == "https" && string.IsNullOrEmpty(url.UserInfo));
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-            { BaseAddress = url, Timeout = TimeSpan.FromSeconds(10) };
-        var auth = await Post(http, "/v1/auth/login", new {
-            username = config.GetProperty("username").GetString(),
-            password = config.GetProperty("password").GetString(),
-            clientFingerprint = "production-readiness-probe"
-        });
-        http.DefaultRequestHeaders.Authorization = new("Bearer", auth.GetProperty("accessToken").GetString());
-        try
+        foreach (string scenario in new[] { "ok", "protocol-mismatch", "endpoint-mismatch", "kcp-reject", "no-ack-timeout", "slow-http" })
         {
-            int directory = manifest.GetProperty("directory_protocol").GetInt32();
-            var allocation = await Post(http, "/v1/rooms/allocate", new { protocolVersion = directory, visibility = "private", roomName = "Readiness Probe" });
-            var room = allocation;
-            string roomId = room.GetProperty("roomId").GetString();
-            string code = room.GetProperty("roomCode").GetString();
-            Need(room.GetProperty("protocolVersion").GetInt32() == directory &&
-                 room.GetProperty("currentPlayers").GetInt32() == 0 &&
-                 room.GetProperty("visibility").GetString() == "private");
-            // Pin endpoint to the operator's expected dedicated server, even if Directory responds differently.
-            Need(room.GetProperty("host").GetString() == config.GetProperty("gameHost").GetString() &&
-                 room.GetProperty("port").GetInt32() == config.GetProperty("gamePort").GetInt32());
-            int protocol = manifest.GetProperty("protocol").GetInt32();
-            int owner = manifest.GetProperty("owner_claim").GetInt32();
-            var admission = Admission(protocol, owner, roomId, Guid.NewGuid().ToString("N"),
-                allocation.GetProperty("ownerKey").GetString(), allocation.GetProperty("admissionTicket").GetString(),
-                allocation.GetProperty("allocationGeneration").GetUInt64());
-            await Exchange(config.GetProperty("gameHost").GetString(), config.GetProperty("gamePort").GetUInt16(), roomId, code, auth.GetProperty("user").GetProperty("id").GetString(), admission);
-            // The server acknowledges voluntary leave; verify old code is no longer joinable.
-            var cleanup = Stopwatch.StartNew();
-            bool released = false;
-            while (cleanup.Elapsed < TimeSpan.FromSeconds(12))
+            using var listener = new HttpListener();
+            int httpPort = FreeTcpPort();
+            listener.Prefixes.Add($"http://127.0.0.1:{httpPort}/");
+            listener.Start();
+
+            int kcpConnects = 0, leaveCount = 0, logoutCount = 0;
+            KcpServer kcp = null;
+            kcp = new KcpServer((_, _) => kcpConnects++, (id, data, _) =>
             {
-                using var response = await http.GetAsync("/v1/rooms/code/" + Uri.EscapeDataString(code));
-                if (response.StatusCode == System.Net.HttpStatusCode.NotFound) { released = true; break; }
-                await Task.Delay(1000);
+                if (data.SequenceEqual(Batch("VoluntaryLeaveMessage")))
+                {
+                    leaveCount++;
+                    if (scenario != "no-ack-timeout")
+                        kcp.Send(id, new ArraySegment<byte>(Batch("VoluntaryLeaveAck")), KcpChannel.Reliable);
+                    return;
+                }
+                byte[] reply = scenario == "kcp-reject" ? Batch("LobbyRejection") : Batch("LobbySnapshot", w =>
+                {
+                    String(w, "ABC234"); String(w, "room-id"); String(w, "session");
+                    w.Write(false); w.Write(true); w.Write((byte)1);
+                    Var(w, 2); w.Write(false); Var(w, 2);
+                    Var(w, 2); Var(w, 0); w.Write(false); w.Write(true);
+                    String(w, "player-session"); String(w, "user-1"); String(w, "probe"); String(w, "Probe"); w.Write(false);
+                });
+                kcp.Send(id, new ArraySegment<byte>(reply), KcpChannel.Reliable);
+            }, _ => {}, (_, _, _) => {}, new KcpConfig());
+            kcp.Start(0);
+            ushort gamePort = (ushort)((IPEndPoint)kcp.LocalEndPoint).Port;
+
+            using var pumpCts = new CancellationTokenSource();
+            var kcpTask = Task.Run(async () =>
+            {
+                while (!pumpCts.IsCancellationRequested) { kcp.Tick(); await Task.Delay(5); }
+            });
+            var httpTask = Task.Run(async () =>
+            {
+                while (!pumpCts.IsCancellationRequested)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = await listener.GetContextAsync(); }
+                    catch { break; }
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            string path = ctx.Request.Url.AbsolutePath;
+                            if (path == "/v1/auth/login")
+                            {
+                                byte[] body = Encoding.UTF8.GetBytes("{\"accessToken\":\"tok\",\"user\":{\"id\":\"user-1\"}}");
+                                ctx.Response.StatusCode = 200; ctx.Response.ContentType = "application/json";
+                                await ctx.Response.OutputStream.WriteAsync(body);
+                            }
+                            else if (path == "/v1/rooms/allocate")
+                            {
+                                if (scenario == "slow-http") await Task.Delay(TimeSpan.FromSeconds(15), pumpCts.Token);
+                                int advertisedPort = scenario == "endpoint-mismatch" ? gamePort + 1 : gamePort;
+                                string json = $"{{\"roomId\":\"room-id\",\"roomCode\":\"ABC234\",\"host\":\"127.0.0.1\",\"port\":{advertisedPort},\"protocolVersion\":5,\"currentPlayers\":0,\"visibility\":\"private\",\"ownerKey\":\"owner\",\"admissionTicket\":\"ticket\",\"allocationGeneration\":7,\"leaseExpiresInSeconds\":30}}";
+                                byte[] body = Encoding.UTF8.GetBytes(json);
+                                ctx.Response.StatusCode = 200; ctx.Response.ContentType = "application/json";
+                                await ctx.Response.OutputStream.WriteAsync(body);
+                            }
+                            else if (path.StartsWith("/v1/rooms/code/"))
+                            {
+                                ctx.Response.StatusCode = 404;
+                            }
+                            else if (path == "/v1/auth/logout")
+                            {
+                                Interlocked.Increment(ref logoutCount);
+                                ctx.Response.StatusCode = 204;
+                            }
+                            else ctx.Response.StatusCode = 404;
+                            ctx.Response.Close();
+                        }
+                        catch { try { ctx.Response.Abort(); } catch { } }
+                    });
+                }
+            });
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "probe-selftest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string cfgPath = Path.Combine(tempDir, "probe.json");
+                string manifestPath = Path.Combine(tempDir, "manifest.json");
+                File.WriteAllText(cfgPath, JsonSerializer.Serialize(new
+                {
+                    url = $"http://127.0.0.1:{httpPort}",
+                    username = "probe",
+                    password = "synthetic-password-15",
+                    gameHost = "127.0.0.1",
+                    gamePort
+                }));
+                File.WriteAllText(manifestPath, JsonSerializer.Serialize(new
+                {
+                    protocol = scenario == "protocol-mismatch" ? SupportedProtocol + 1 : SupportedProtocol,
+                    directory_protocol = SupportedDirectoryProtocol,
+                    owner_claim = SupportedOwnerClaim,
+                    directory_api = SupportedDirectoryApi
+                }));
+
+                var sw = Stopwatch.StartNew();
+                bool ok = false;
+                try
+                {
+                    await Run(cfgPath, manifestPath, TimeSpan.FromSeconds(4), allowLoopbackHttp: true);
+                    ok = true;
+                }
+                catch (Exception) when (scenario != "ok") { }
+                sw.Stop();
+
+                Need(ok == (scenario == "ok"));
+                Need(sw.Elapsed < TimeSpan.FromSeconds(7)); // Bounded end-to-end including cleanup.
+                if (scenario == "protocol-mismatch") Need(logoutCount == 0 && kcpConnects == 0);
+                else Need(logoutCount == 1);
+                if (scenario == "endpoint-mismatch") Need(kcpConnects == 0);
+                if (scenario == "no-ack-timeout") Need(leaveCount >= 2); // Initial leave + bounded best-effort retry.
             }
-            Need(released);
+            finally
+            {
+                pumpCts.Cancel();
+                listener.Stop();
+                kcp.Stop();
+                await Task.WhenAll(kcpTask, httpTask);
+                Directory.Delete(tempDir, true);
+            }
         }
-        finally { await Post(http, "/v1/auth/logout", new {}); }
+    }
+
+    static int FreeTcpPort()
+    {
+        using var tcp = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        tcp.Start();
+        return ((IPEndPoint)tcp.LocalEndpoint).Port;
     }
 
     static async Task<int> Main(string[] args)
@@ -259,16 +521,39 @@ static class Probe
         try
         {
             if (args.Length == 1 && args[0] == "--self-test") { await SelfTest(); return 0; }
+            if (args.Length == 1 && args[0] == "--contract") { Console.WriteLine(ContractJson()); return 0; }
             if (args.Length == 1 && args[0] == "--wire-vector")
             {
                 Console.WriteLine(Convert.ToHexString(Admission(13, 2, "room-id", "request", "owner", "ticket", 7)));
                 return 0;
             }
-            Need(args.Length == 2);
-            await Run(args[0], args[1]);
+            TimeSpan timeout = TimeSpan.FromSeconds(55);
+            bool allowLoopbackHttp = false;
+            var positional = new List<string>();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--allow-loopback-http") allowLoopbackHttp = true;
+                else if (args[i] == "--timeout" && i + 1 < args.Length)
+                {
+                    Need(int.TryParse(args[++i], out int seconds) && seconds >= 5 && seconds <= 60);
+                    timeout = TimeSpan.FromSeconds(seconds);
+                }
+                else positional.Add(args[i]);
+            }
+            Need(positional.Count == 2);
+            await Run(positional[0], positional[1], timeout, allowLoopbackHttp);
             Console.WriteLine("Authenticated admission and voluntary leave verified");
             return 0;
         }
-        catch { Console.Error.WriteLine("Authenticated readiness probe failed"); return 1; }
+        catch (AllocationUnavailableException)
+        {
+            Console.Error.WriteLine("Authenticated readiness probe: no available rooms");
+            return 2;
+        }
+        catch
+        {
+            Console.Error.WriteLine("Authenticated readiness probe failed");
+            return 1;
+        }
     }
 }

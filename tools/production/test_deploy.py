@@ -202,6 +202,69 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_versioned_probe_lifecycle_and_rollback_compatibility(self):
+        import json
+        from release import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p13 = root / "admission-probe-p13"
+            p14 = root / "admission-probe-p14"
+            outside = root / "untrusted" / "probe"
+            outside.parent.mkdir()
+            for item in (p13, p14, outside):
+                item.write_bytes(b"probe-" + item.name.encode())
+                item.chmod(0o755)
+            m13 = dict(protocol=13, directory_protocol=5, owner_claim=2, directory_api="v1")
+            m14 = dict(protocol=14, directory_protocol=5, owner_claim=2, directory_api="v1")
+            single_cfg = dict(probe=str(p13), probe_sha256=digest(p13))
+            versioned_cfg = dict(probes={
+                "13": dict(path=str(p13), sha256=digest(p13)),
+                "14": dict(path=str(p14), sha256=digest(p14)),
+            })
+            def fake_contract(probe, timeout=5):
+                proto = 14 if probe.name.endswith("p14") else 13
+                return dict(probe_schema=1, protocols=[proto], directory_protocols=[5], owner_claims=[2], directory_api="v1")
+            with patch.object(deploy, "PROBE_DIR", root), patch.object(deploy, "PROBE", p13), patch.object(deploy, "secure_path"), patch.object(deploy, "probe_contract", side_effect=fake_contract):
+                self.assertEqual(deploy.select_probe(single_cfg, m13), p13)
+                # Single p13 probe rejects p14 candidate fail-closed.
+                with self.assertRaises(ValueError):
+                    deploy.select_probe(single_cfg, m14)
+                # Versioned config resolves p13 for rollback and p14 for candidate.
+                self.assertEqual(deploy.select_probe(versioned_cfg, m13), p13)
+                self.assertEqual(deploy.select_probe(versioned_cfg, m14), p14)
+                # Untrusted probe path outside PROBE_DIR is rejected.
+                bad_path_cfg = dict(probes={"13": dict(path=str(outside), sha256=digest(outside))})
+                with self.assertRaises(ValueError):
+                    deploy.select_probe(bad_path_cfg, m13)
+                # Checksum mismatch is rejected.
+                bad_hash_cfg = dict(probes={"13": dict(path=str(p13), sha256="0" * 64)})
+                with self.assertRaises(ValueError):
+                    deploy.select_probe(bad_hash_cfg, m13)
+
+    def test_health_enforces_remaining_time_budget_on_slow_systemctl(self):
+        import json
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = root / "releases" / ("a" * 40)
+            rel.mkdir(parents=True)
+            (rel / "manifest.json").write_text(json.dumps(dict(
+                protocol=13, directory_protocol=5, owner_claim=2, directory_api="v1")))
+            observed_timeouts = []
+            def slow_cmd(*args, timeout=90):
+                observed_timeouts.append(timeout)
+                time.sleep(min(timeout, 0.25))
+                raise subprocess.TimeoutExpired(args, timeout)
+            with patch.object(deploy, "secure_path"), patch.object(deploy, "select_probe", return_value=root / "probe"), patch.object(deploy, "command", side_effect=slow_cmd), patch.object(deploy.syslog, "syslog"):
+                start = time.monotonic()
+                with self.assertRaises(RuntimeError):
+                    deploy.health({"https_health": "https://example.test/healthz"}, rel, timeout=0.6, probe_timeout=10)
+                elapsed = time.monotonic() - start
+                self.assertLess(elapsed, 1.5)
+                self.assertTrue(observed_timeouts)
+                self.assertTrue(all(0 < t <= 0.6 for t in observed_timeouts))
+
 
 if __name__ == "__main__":
     unittest.main()
