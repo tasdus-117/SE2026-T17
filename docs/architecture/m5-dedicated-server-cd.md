@@ -368,13 +368,12 @@ mode 0600, chứa đường dẫn DB thực tế, HTTPS URL và executable probe
   Authorization ký payload domain-separated gồm run, full commit, bundle SHA256,
   expiry; host OpenSSL xác minh với trust root cố định. Sudo wrapper nhận RUN,
   COMMIT, SHA256, EXPIRY, maintenance-approved. Chữ ký upload cùng artifact.
-- Probe được build từ `tools/production/probe/AdmissionProbe.csproj` (.NET 10,
-  vendor KCP của Mirror), publish self-contained Linux x64 trong release artifact.
+- Probe được build từ `tools/production/probe/AdmissionProbe.csproj.in` (.NET 10,
+  vendor KCP của Mirror), sinh project chỉ trong Artifacts/ProbeProject để tuân thủ Scaffold, publish self-contained Linux x64 trong release artifact.
   Admin kiểm chứng provenance/checksum trước khi cài root-owned mode 0755 tại
   /usr/local/lib/smallarena/admission-probe. Tạo user chuyên biệt
   `sudo useradd --system --no-create-home --shell /usr/sbin/nologin smallarena-probe`.
-  Cấp quyền đọc cấu hình riêng qua `sudo chown root:smallarena-probe /etc/smallarena`
-  và `sudo chmod 0750 /etc/smallarena`; probe.json root:smallarena-probe mode 0640.
+  Tạo thư mục credentials riêng qua `sudo install -d -o root -g smallarena-probe -m 0750 /etc/smallarena-probe`; /etc/smallarena-probe/probe.json root:smallarena-probe mode 0640. Giữ nguyên quyền thư mục config dịch vụ hiện hữu.
   deploy.json vẫn 0600 root; probe_sha256 phải khớp checksum binary đã xác minh từ artifact. Host từ chối probe path/hash khác. Dùng tài khoản kiểm thử hợp lệ, không bao giờ log
   credentials, không dùng token management. Cấu hình probe.json (điền tại host):
 

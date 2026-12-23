@@ -21,7 +21,7 @@ ROOT = Path("/opt/smallarena")
 CONFIG = Path("/etc/smallarena/deploy.json")
 TRUST_KEY = Path("/etc/smallarena/release-signing.pub")
 PROBE = Path("/usr/local/lib/smallarena/admission-probe")
-PROBE_CREDENTIALS = Path("/etc/smallarena/probe.json")
+PROBE_CREDENTIALS = Path("/etc/smallarena-probe/probe.json")
 STAGING = Path("/home/smallarena-deploy/deploy")
 SERVICES = ("smallarena-directory.service", "smallarena-dedicated.service")
 

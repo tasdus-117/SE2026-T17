@@ -8,6 +8,7 @@
     <AssemblyName>admission-probe</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../Assets/Mirror/Transports/KCP/kcp2k/**/*.cs" />
+    <Compile Include="../../tools/production/probe/Program.cs" />
+    <Compile Include="../../Assets/Mirror/Transports/KCP/kcp2k/**/*.cs" />
   </ItemGroup>
 </Project>

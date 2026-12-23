@@ -69,7 +69,9 @@ jobs:
           python tools/production/release.py pack --commit "$GITHUB_SHA" --ci-run "$CI_RUN" --windows Artifacts/WindowsStandalone --server Builds/LinuxDedicatedServer --directory Artifacts/room-directory --migrations services/room-directory/internal/auth/migrations --out Artifacts/ProductionRelease
       - name: Publish authenticated admission probe
         run: |
-          dotnet publish tools/production/probe/AdmissionProbe.csproj --artifacts-path Artifacts/ProbeBuild -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o Artifacts/Probe
+          mkdir -p Artifacts/ProbeProject
+          cp tools/production/probe/AdmissionProbe.csproj.in Artifacts/ProbeProject/AdmissionProbe.csproj
+          dotnet publish Artifacts/ProbeProject/AdmissionProbe.csproj --artifacts-path Artifacts/ProbeBuild -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o Artifacts/Probe
           cp Artifacts/Probe/admission-probe Artifacts/ProductionRelease/admission-probe
           (cd Artifacts/ProductionRelease && sha256sum admission-probe >> SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
