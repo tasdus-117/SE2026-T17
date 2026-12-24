@@ -580,17 +580,10 @@ def ensure_user(name, system=False, home_dir=None):
 _SAFE_DEPLOY_HOME_FILES = frozenset({".bashrc", ".profile", ".bash_logout", ".bash_history"})
 
 
-def _inspect_deploy_home_fd(home_fd, deploy_acct, home_path):
-    """Validate an existing deploy home directory via its opened O_NOFOLLOW fd."""
-    meta = os.fstat(home_fd)
-    require(stat.S_ISDIR(meta.st_mode), f"Deploy home is not a directory: {home_path}")
-    require(not (meta.st_mode & 0o022), f"Deploy home is group/other writable: {home_path}")
-    if meta.st_uid == 0:
-        require(meta.st_gid == 0, f"Root-owned deploy home has unexpected group: {home_path}")
-        return True  # Already root-owned
-    require(meta.st_uid == deploy_acct.pw_uid and meta.st_gid == deploy_acct.pw_gid,
-            f"Untrusted deploy home ownership ({meta.st_uid}:{meta.st_gid}): {home_path}")
-    # Strictly inspect every entry before adopting a user-owned home directory into root ownership.
+def _validate_deploy_home_contents_fd(home_fd, deploy_acct, staging_dir):
+    """Shared validation of deploy home entries (including staging & .ssh) for both dry-run and post-boundary check."""
+    home_path = staging_dir.parent
+    stage_name = staging_dir.name
     for name in os.listdir(home_fd):
         st = os.lstat(name, dir_fd=home_fd)
         if stat.S_ISLNK(st.st_mode):
@@ -599,7 +592,8 @@ def _inspect_deploy_home_fd(home_fd, deploy_acct, home_path):
             require(stat.S_ISREG(st.st_mode) and st.st_uid in (0, deploy_acct.pw_uid) and not (st.st_mode & 0o022),
                     f"Unsafe skeleton file in deploy home: {name}")
         elif name == ".ssh":
-            require(stat.S_ISDIR(st.st_mode) and st.st_uid == deploy_acct.pw_uid and not (st.st_mode & 0o077),
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == deploy_acct.pw_uid
+                    and st.st_gid == deploy_acct.pw_gid and not (st.st_mode & 0o077),
                     f"Unsafe .ssh directory in deploy home: {home_path}/.ssh")
             ssh_fd = os.open(".ssh", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
             try:
@@ -610,17 +604,20 @@ def _inspect_deploy_home_fd(home_fd, deploy_acct, home_path):
                             f"Unsafe entry in deploy .ssh directory: {sub}")
             finally:
                 os.close(ssh_fd)
-        elif name == deploy.STAGING.name:
+        elif name == stage_name:
             require(stat.S_ISDIR(st.st_mode) and st.st_uid == deploy_acct.pw_uid
                     and st.st_gid == deploy_acct.pw_gid and not (st.st_mode & 0o077),
-                    f"Unsafe staging directory in deploy home: {name}")
+                    f"Untrusted staging directory ownership/permissions: {staging_dir}")
         else:
             raise ValueError(f"Unexpected entry in deploy home (refusing adoption): {name}")
-    return False  # Needs atomic fchown/fchmod adoption
+
+
+def _post_boundary_hook():
+    """No-op hook invoked immediately after home_fd transitions to root:root 0755 (used by race tests)."""
 
 
 def provision_deploy_home(deploy_acct, staging_dir, dry_run=False):
-    """Establish root:root 0755 deploy home and user:user 0700 staging directory without symlink/rename races."""
+    """Establish root:root 0755 deploy home BEFORE final content validation, then ensure 0700 user staging."""
     home_dir = staging_dir.parent
     require(deploy_acct.pw_uid > 0, f"Deploy user must not be root: {deploy_acct.pw_name}")
     require(Path(deploy_acct.pw_dir) == home_dir,
@@ -637,6 +634,7 @@ def provision_deploy_home(deploy_acct, staging_dir, dry_run=False):
         try:
             os.fchown(home_fd, 0, 0)
             os.fchmod(home_fd, 0o755)
+            deploy.sync_directory(home_dir.parent)
         finally:
             os.close(home_fd)
     else:
@@ -644,25 +642,44 @@ def provision_deploy_home(deploy_acct, staging_dir, dry_run=False):
 
     home_fd = os.open(home_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        already_root = _inspect_deploy_home_fd(home_fd, deploy_acct, home_dir)
+        meta = os.fstat(home_fd)
+        require(stat.S_ISDIR(meta.st_mode), f"Deploy home is not a directory: {home_dir}")
+        require(not (meta.st_mode & 0o022), f"Deploy home is group/other writable: {home_dir}")
+        if meta.st_uid == 0:
+            require(meta.st_gid == 0, f"Root-owned deploy home has unexpected group: {home_dir}")
+        else:
+            require(meta.st_uid == deploy_acct.pw_uid and meta.st_gid == deploy_acct.pw_gid,
+                    f"Untrusted deploy home ownership ({meta.st_uid}:{meta.st_gid}): {home_dir}")
+
         if dry_run:
+            _validate_deploy_home_contents_fd(home_fd, deploy_acct, staging_dir)
             return
-        if not already_root or stat.S_IMODE(os.fstat(home_fd).st_mode) != 0o755:
+
+        # R01-01: Establish root:root 0755 boundary BEFORE final authoritative content validation!
+        # Once owned by root 0755, unprivileged deploy-user processes can no longer create/rename/unlink entries here.
+        if meta.st_uid != 0 or meta.st_gid != 0 or stat.S_IMODE(meta.st_mode) != 0o755:
             os.fchown(home_fd, 0, 0)
             os.fchmod(home_fd, 0o755)
-        deploy.sync_directory(home_dir.parent)
+            deploy.sync_directory(home_dir.parent)
+        _post_boundary_hook()
 
-        # Create or validate staging directory via home_fd (O_NOFOLLOW) with exact 0700 user:user ownership.
+        # Authoritative post-boundary validation catches any entry raced in before fchown(0, 0).
+        # If this fails, home_dir stays safely locked as root:root 0755 (never blindly reverted to user ownership).
+        _validate_deploy_home_contents_fd(home_fd, deploy_acct, staging_dir)
+
+        # R01-02: Explicitly distinguish newly created empty staging dir from pre-existing staging dir.
         stage_name = staging_dir.name
+        created = False
         try:
             os.mkdir(stage_name, 0o700, dir_fd=home_fd)
+            created = True
         except FileExistsError:
             pass
         stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
         try:
             st_meta = os.fstat(stage_fd)
             require(stat.S_ISDIR(st_meta.st_mode), f"Staging path is not a directory: {staging_dir}")
-            if st_meta.st_uid == 0 and st_meta.st_gid == 0:
+            if created:
                 os.fchown(stage_fd, deploy_acct.pw_uid, deploy_acct.pw_gid)
                 os.fchmod(stage_fd, 0o700)
                 st_meta = os.fstat(stage_fd)
