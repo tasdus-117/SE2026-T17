@@ -108,9 +108,11 @@ namespace SmallArena.Tools
                     throw new InvalidOperationException("Install " + (server ? "Linux Dedicated Server (Mono)" : "Windows") + " Build Support for this Unity Editor.");
                 if (server)
                 {
-                    var support = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_mono");
-                    if (!Directory.Exists(support))
-                        throw new InvalidOperationException("Install Linux Dedicated Server Build Support (Mono) for " + Application.unityVersion + "; missing " + support);
+                    var support = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_nondevelopment_mono");
+                    if (!Directory.Exists(Path.Combine(support, "Data"))
+                        || !File.Exists(Path.Combine(support, "LinuxPlayer"))
+                        || !File.Exists(Path.Combine(support, "UnityPlayer.so")))
+                        throw new InvalidOperationException("Install Linux Dedicated Server Build Support (Mono) for " + Application.unityVersion + "; require LinuxPlayer, UnityPlayer.so and Data in " + support);
                 }
                 var backend = PlayerSettings.GetScriptingBackend(server ? NamedBuildTarget.Server : NamedBuildTarget.Standalone);
                 if (backend != ScriptingImplementation.Mono2x)

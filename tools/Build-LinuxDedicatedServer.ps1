@@ -7,9 +7,15 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $ProjectPath).FullName
 & (Join-Path $PSScriptRoot 'Assert-WindowsStandaloneBuild.ps1') -ProjectPath $root -ScenesOnly
 $EditorRoot = & (Join-Path $PSScriptRoot 'Resolve-UnityEditor.ps1') -EditorRoot $EditorRoot
-$support = Join-Path $EditorRoot 'Data/PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_mono'
-if (-not (Test-Path -LiteralPath $support -PathType Container)) {
-    throw "Install Linux Dedicated Server Build Support (Mono) for Unity 6000.6.8f1 through Unity Hub. Missing: $support"
+$support = Join-Path $EditorRoot 'Data/PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_nondevelopment_mono'
+if (-not (Test-Path -LiteralPath (Join-Path $support 'Data') -PathType Container)) {
+    throw "Install Linux Dedicated Server Build Support (Mono) for Unity 6000.6.8f1 through Unity Hub. Missing: $support/Data"
+}
+foreach ($file in @('LinuxPlayer', 'UnityPlayer.so')) {
+    $path = Join-Path $support $file
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+        throw "Missing Linux Dedicated Server Mono release requirement: $path"
+    }
 }
 $entry = Join-Path $root 'Assets/_Project/Scripts/Editor/Build/SmallArenaBuildPipeline.cs'
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'Missing SmallArenaBuildPipeline Editor entry point.' }
