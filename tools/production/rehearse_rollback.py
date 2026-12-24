@@ -26,13 +26,25 @@ def dump_service_status(services, secrets_to_redact=()):
         print(f"=== {service} status (rc={res.returncode}) ===\n{text}", flush=True)
 
 
+def choose_secure_base():
+    for candidate in ("/var/lib", "/srv", "/opt"):
+        path = Path(candidate)
+        try:
+            deploy.secure_path(path, directory=True)
+            return path
+        except (OSError, ValueError):
+            continue
+    raise RuntimeError("No root-owned non-group-writable base directory available for rehearsal")
+
+
 def rehearsal(artifact, commit, user):
     require(os.geteuid() == 0 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
             "Rollback rehearsal requires a disposable GitHub-hosted Linux runner")
     account = pwd.getpwnam(user)
     require(account.pw_uid > 0, "Rehearsal services require an unprivileged user")
     manifest = verify_artifact(artifact, commit)
-    with tempfile.TemporaryDirectory(prefix="smallarena-audit-", dir="/opt") as tmp:
+    base = choose_secure_base()
+    with tempfile.TemporaryDirectory(prefix="smallarena-audit-", dir=str(base)) as tmp:
         root = Path(tmp)
         root.chmod(0o755)
         deploy.ROOT = root
@@ -141,4 +153,8 @@ if __name__ == "__main__":
     parser.add_argument("--commit", required=True)
     parser.add_argument("--user", required=True)
     args = parser.parse_args()
-    rehearsal(args.artifact.resolve(), args.commit, args.user)
+    try:
+        rehearsal(args.artifact.resolve(), args.commit, args.user)
+    except Exception as exc:
+        print(f"::error::Rollback rehearsal failed ({type(exc).__name__}): {exc}", flush=True)
+        raise
