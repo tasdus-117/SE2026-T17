@@ -295,8 +295,14 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Live(postMatch: 30); var actor = NetworkServer.connections[2].identity; var netId = actor.netId;
             var local = NetworkClient.localPlayer.GetComponent<NetworkHealth>();
+            var acknowledged = false;
+            transport.MessageToVirtual += (connection, id, _) =>
+            {
+                if (connection == 2 && id == NetworkMessages.GetId<VoluntaryLeaveAck>()) acknowledged = true;
+            };
             transport.SendFromVirtual(2, new VoluntaryLeaveMessage());
-            yield return Until(() => !NetworkServer.spawned.ContainsKey(netId) && local.Result == PlayerMatchResult.Victory);
+            yield return Until(() => acknowledged && !NetworkServer.connections.ContainsKey(2)
+                && !NetworkServer.spawned.ContainsKey(netId) && local.Result == PlayerMatchResult.Victory);
             Assert.That(server.Room.Count, Is.EqualTo(1)); Assert.That(reconnect.Tracker.ReservedCount, Is.EqualTo(1));
             Assert.That(lifecycle.Session.WinnerParticipantId, Is.EqualTo(local.ParticipantId));
             var result = UnityEngine.Object.FindAnyObjectByType<MatchResultHudView>();

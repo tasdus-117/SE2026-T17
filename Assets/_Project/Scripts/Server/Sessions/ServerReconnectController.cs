@@ -21,7 +21,7 @@ namespace SmallArena.Server.Sessions
             public RetainedPlayerSession Session;
             public NetworkConnectionToClient Connection, Reservation;
             public NetworkIdentity Actor;
-            public bool SnapshotSent;
+            public bool SnapshotSent, VoluntaryLeave;
             public MatchBaselineSnapshot LastSnapshot;
             public int MemberConnectionId;
             public string ParticipantId => Actor != null ? Actor.GetComponent<NetworkHealth>().ParticipantId : "";
@@ -114,12 +114,12 @@ namespace SmallArena.Server.Sessions
             var wire = reason == ReconnectRejectedReason.SessionNotFound || reason == ReconnectRejectedReason.RoomMismatch
                 ? ReconnectRejectedReason.InvalidToken : reason;
             connection.Send(new ReconnectRejectedMessage { Reason = wire });
-            StartCoroutine(DisconnectDenied(connection));
+            StartCoroutine(DisconnectAfterFlush(connection));
         }
-        private System.Collections.IEnumerator DisconnectDenied(NetworkConnectionToClient connection)
+        private System.Collections.IEnumerator DisconnectAfterFlush(NetworkConnectionToClient connection)
         {
             yield return new WaitForSecondsRealtime(.25f);
-            if (NetworkServer.connections.TryGetValue(connection.connectionId, out var current) && ReferenceEquals(current, connection)) connection.Disconnect();
+            if (NetworkServer.active && NetworkServer.connections.TryGetValue(connection.connectionId, out var current) && ReferenceEquals(current, connection)) connection.Disconnect();
         }
         private void Update()
         {
@@ -231,6 +231,7 @@ namespace SmallArena.Server.Sessions
         {
             var binding = Find(connection);
             if (binding == null || tracker == null || binding.Session.State == SessionConnectionState.Expired) return;
+            binding.VoluntaryLeave = true;
             tracker.Expire(binding.Session);
             lifecycle?.ExpireReconnect(binding.ParticipantId);
             if (binding.Actor != null) binding.Actor.GetComponent<NetworkHealth>().PublishBinding(binding.Session.BindingGeneration, false, SessionConnectionState.Expired);
@@ -245,7 +246,16 @@ namespace SmallArena.Server.Sessions
             if (binding.Actor != null && NetworkServer.active) NetworkServer.Destroy(binding.Actor.gameObject);
             binding.Actor = null; binding.Connection = null; manager.ReleaseRetainedSpawn(binding.Reservation);
             lobby.ForgetConnection(binding.Reservation); lobby.Room.RemoveSession(binding.Session.PlayerSessionId); bindings.Remove(binding.Session.PlayerSessionId); lobby.PublishRoomState();
-            if (connection != null && NetworkServer.connections.TryGetValue(connection.connectionId, out var current) && ReferenceEquals(current, connection)) connection.Disconnect();
+            if (connection != null && NetworkServer.connections.TryGetValue(connection.connectionId, out var current) && ReferenceEquals(current, connection))
+            {
+                if (binding.VoluntaryLeave)
+                {
+                    // The session is gone, but KCP still needs to flush the batched VoluntaryLeaveAck.
+                    connection.isAuthenticated = connection.isReady = false;
+                    StartCoroutine(DisconnectAfterFlush(connection));
+                }
+                else connection.Disconnect();
+            }
         }
         private void Close()
         {

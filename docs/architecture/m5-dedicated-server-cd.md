@@ -319,6 +319,11 @@ sau đó tải lại bundle để xác minh và diễn tập systemd trên runne
 Rehearsal tạo unit riêng, cài payload đã xác minh, tiêm một candidate lỗi và kiểm
 tra phục hồi con trỏ, process cùng bản sao SQLite. Diễn tập dùng Directory
 loopback, tách khỏi SSH, Caddy và credential production.
+Smoke chạy trên artifact thật đã bắt được lỗi ngắt KCP trước khi gửi
+`VoluntaryLeaveAck`. Khi người chơi rời, server vẫn thu hồi session và quyền
+input ngay, nhưng dành cửa sổ ngắn cho ACK ra transport trước khi đóng kết nối.
+Probe chỉ retry lỗi `no_available_rooms` và yêu cầu logout thành công sau khi
+xác minh admission và leave.
 
 ### Bootstrap có kiểm soát — admin thực hiện sau PO duyệt
 

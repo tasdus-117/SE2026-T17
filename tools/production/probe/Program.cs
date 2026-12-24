@@ -206,7 +206,13 @@ static class Probe
                     await Task.Delay(10);
                 }
             }
-            Need(admitted && left && !failed);
+            if (!admitted || !left || failed)
+            {
+                Console.Error.WriteLine(!admitted ? "Probe did not verify the authenticated lobby snapshot"
+                    : !left ? "Probe did not receive the voluntary leave acknowledgement"
+                    : "Probe detected an invalid network exchange after acknowledgement");
+                throw new InvalidOperationException("Probe exchange contract failed");
+            }
         }
         finally { client.Disconnect(); }
     }
