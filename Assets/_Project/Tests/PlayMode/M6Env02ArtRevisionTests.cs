@@ -647,6 +647,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(rimDecor.GetComponent<MeshFilter>().sharedMesh.subMeshCount, Is.EqualTo(2));
         }
 
+#if !UNITY_SERVER
         [UnityTest]
         public IEnumerator TerrainTemplateMaterials_ExistInResourcesWithUrpLitKeywords_AndPreserveSharedTemplates()
         {
@@ -706,6 +707,7 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(meadowTemplate.GetColor("_BaseColor"), Is.EqualTo(meadowColorBefore));
             Assert.That(meadowTemplate.GetFloat("_BumpScale"), Is.EqualTo(meadowBumpScaleBefore));
         }
+#endif
 
         private static void AssertMeadowGroundMaterial(Material mat)
         {
