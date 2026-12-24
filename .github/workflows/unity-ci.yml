@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' || inputs.release_validation }}
+  cancel-in-progress: ${{ github.event_name != 'push' || inputs.release_validation == true }}
 
 jobs:
   diff:
@@ -283,7 +283,7 @@ jobs:
       - name: Upload verified Windows player
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.release_validation && 'validation-windows-standalone' || 'windows-standalone' }}-${{ github.sha }}
+          name: ${{ inputs.release_validation == true && 'validation-windows-standalone' || 'windows-standalone' }}-${{ github.sha }}
           path: Artifacts/WindowsStandalone
           if-no-files-found: error
           compression-level: 0
