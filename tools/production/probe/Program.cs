@@ -112,7 +112,11 @@ static class Probe
         linked.CancelAfter(timeout);
         using var response = await http.PostAsJsonAsync(path, payload, linked.Token);
         if (allowUnavailable && response.StatusCode == HttpStatusCode.ServiceUnavailable)
-            throw new AllocationUnavailableException();
+        {
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: linked.Token);
+            if (error.TryGetProperty("code", out var code) && code.GetString() == "no_available_rooms")
+                throw new AllocationUnavailableException();
+        }
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == HttpStatusCode.NoContent) return default;
         return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: linked.Token);
@@ -173,6 +177,7 @@ static class Probe
                     else if (id == Id("VoluntaryLeaveAck") && admitted)
                     {
                         left = true;
+                        Send(Batch("VoluntaryLeaveConfirm"));
                         onLeft?.Invoke();
                     }
                     else if (id == Id("LobbyRejection")) failed = true;
@@ -202,7 +207,20 @@ static class Probe
                     await Task.Delay(10);
                 }
             }
-            Need(admitted && left && !failed);
+            if (!admitted || !left || failed)
+            {
+                Console.Error.WriteLine(!admitted ? "Probe did not verify the authenticated lobby snapshot"
+                    : !left ? "Probe did not receive the voluntary leave acknowledgement"
+                    : "Probe detected an invalid network exchange after acknowledgement");
+                throw new InvalidOperationException("Probe exchange contract failed");
+            }
+            // Flush VoluntaryLeaveConfirm reliably before closing KCP.
+            var confirmFlush = Stopwatch.StartNew();
+            while (client.connected && confirmFlush.Elapsed < TimeSpan.FromMilliseconds(60))
+            {
+                tickServer?.Invoke(); client.TickIncoming(); client.TickOutgoing();
+                await Task.Delay(10);
+            }
         }
         finally { client.Disconnect(); }
     }
@@ -237,7 +255,7 @@ static class Probe
         }, workBudget, totalClock, TimeSpan.FromSeconds(10), workCts.Token);
         http.DefaultRequestHeaders.Authorization = new("Bearer", auth.GetProperty("accessToken").GetString());
 
-        bool allocated = false, admitted = false, released = false;
+        bool allocated = false, admitted = false, released = false, completed = false;
         string code = null;
         int leaseSeconds = 30;
         try
@@ -280,6 +298,7 @@ static class Probe
                 await Task.Delay(wait < TimeSpan.FromSeconds(1) ? wait : TimeSpan.FromSeconds(1), workCts.Token);
             }
             Need(released);
+            completed = true;
         }
         finally
         {
@@ -307,9 +326,10 @@ static class Probe
             }
             try
             {
-                await Post(http, "/v1/auth/logout", new { }, cleanupBudget, cleanupClock, TimeSpan.FromSeconds(3), cleanupCts.Token);
+                var logout = await Post(http, "/v1/auth/logout", new { }, cleanupBudget, cleanupClock, TimeSpan.FromSeconds(3), cleanupCts.Token);
+                Need(logout.ValueKind == JsonValueKind.Undefined);
             }
-            catch { }
+            catch when (!completed) { }
         }
     }
 
@@ -371,14 +391,119 @@ static class Probe
             finally { server.Stop(); }
         }
 
-        // 3) End-to-end Run failure cleanup, bounded deadlines, and protocol mismatch tests on loopback.
+        // 3) Real KCP UDP impairment test: 120ms latency + dropping first 2 VoluntaryLeaveAck datagrams.
+        await SelfTestImpairedKcpVoluntaryLeave(admission);
+
+        // 4) End-to-end Run failure cleanup, bounded deadlines, and protocol mismatch tests on loopback.
         await SelfTestRunPaths();
-        Console.WriteLine("KCP loopback, wire evolution, failure cleanup and deadline budgets verified");
+        Console.WriteLine("KCP loopback, wire evolution, impaired leave confirmation, failure cleanup and deadline budgets verified");
+    }
+
+    static async Task SelfTestImpairedKcpVoluntaryLeave(byte[] admission)
+    {
+        bool confirmed = false, leaveSeen = false;
+        int droppedServerDatagrams = 0;
+        KcpServer server = null;
+        server = new KcpServer((_, _) => {}, (id, data, _) =>
+        {
+            if (data.SequenceEqual(admission))
+            {
+                byte[] reply = Batch("LobbySnapshot", w =>
+                {
+                    String(w, "ABC234"); String(w, "room-id"); String(w, "session");
+                    w.Write(false); w.Write(true); w.Write((byte)1);
+                    Var(w, 2); w.Write(false); Var(w, 2);
+                    Var(w, 2); Var(w, 0); w.Write(false); w.Write(true);
+                    String(w, "player-session"); String(w, "user-id"); String(w, "probe"); String(w, "Probe"); w.Write(false);
+                });
+                server.Send(id, new ArraySegment<byte>(reply), KcpChannel.Reliable);
+            }
+            else if (data.SequenceEqual(Batch("VoluntaryLeaveMessage")))
+            {
+                leaveSeen = true;
+                server.Send(id, new ArraySegment<byte>(Batch("VoluntaryLeaveAck")), KcpChannel.Reliable);
+            }
+            else if (data.SequenceEqual(Batch("VoluntaryLeaveConfirm")))
+            {
+                confirmed = true;
+                server.Disconnect(id);
+            }
+        }, _ => {}, (_, _, _) => {}, new KcpConfig(SendWindowSize: 4096, ReceiveWindowSize: 4096, Timeout: 10000));
+        server.Start(0);
+        var serverEp = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)server.LocalEndPoint).Port);
+        using var clientFacing = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var serverFacing = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        ushort proxyPort = (ushort)((IPEndPoint)clientFacing.Client.LocalEndPoint).Port;
+        IPEndPoint clientEp = null;
+        using var cts = new CancellationTokenSource();
+        var c2s = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var rx = await clientFacing.ReceiveAsync(cts.Token);
+                    clientEp = rx.RemoteEndPoint;
+                    byte[] buf = rx.Buffer;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(60, cts.Token);
+                        await serverFacing.SendAsync(buf, buf.Length, serverEp);
+                    });
+                }
+                catch { break; }
+            }
+        });
+        var s2c = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var rx = await serverFacing.ReceiveAsync(cts.Token);
+                    if (clientEp == null) continue;
+                    // Drop the first 2 server datagrams after VoluntaryLeaveMessage so KCP must retransmit beyond 250ms.
+                    if (Volatile.Read(ref leaveSeen) && Interlocked.Increment(ref droppedServerDatagrams) <= 2) continue;
+                    byte[] buf = rx.Buffer;
+                    var dest = clientEp;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(60, cts.Token);
+                        await clientFacing.SendAsync(buf, buf.Length, dest);
+                    });
+                }
+                catch { break; }
+            }
+        });
+        var pump = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested) { server.Tick(); await Task.Delay(10); }
+        });
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            await Exchange("127.0.0.1", proxyPort, "room-id", "ABC234", "user-id", admission,
+                TimeSpan.FromSeconds(10), Stopwatch.StartNew(), CancellationToken.None);
+            sw.Stop();
+            Need(leaveSeen && droppedServerDatagrams >= 2 && sw.Elapsed > TimeSpan.FromMilliseconds(250));
+            var waitConfirm = Stopwatch.StartNew();
+            while (!confirmed && waitConfirm.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(10);
+            Need(confirmed);
+        }
+        finally
+        {
+            cts.Cancel();
+            clientFacing.Close();
+            serverFacing.Close();
+            server.Stop();
+            await Task.WhenAll(c2s, s2c, pump);
+        }
     }
 
     static async Task SelfTestRunPaths()
     {
-        foreach (string scenario in new[] { "ok", "protocol-mismatch", "endpoint-mismatch", "kcp-reject", "no-ack-timeout", "slow-http" })
+        foreach (string scenario in new[] { "ok", "protocol-mismatch", "endpoint-mismatch", "kcp-reject", "no-ack-timeout", "slow-http",
+                                            "no_available_rooms", "allocation_not_ready", "logout-failed" })
         {
             using var listener = new HttpListener();
             int httpPort = FreeTcpPort();
@@ -389,6 +514,11 @@ static class Probe
             KcpServer kcp = null;
             kcp = new KcpServer((_, _) => kcpConnects++, (id, data, _) =>
             {
+                if (data.SequenceEqual(Batch("VoluntaryLeaveConfirm")))
+                {
+                    kcp.Disconnect(id);
+                    return;
+                }
                 if (data.SequenceEqual(Batch("VoluntaryLeaveMessage")))
                 {
                     leaveCount++;
@@ -434,6 +564,14 @@ static class Probe
                             }
                             else if (path == "/v1/rooms/allocate")
                             {
+                                if (scenario is "no_available_rooms" or "allocation_not_ready")
+                                {
+                                    ctx.Response.StatusCode = 503;
+                                    ctx.Response.ContentType = "application/json";
+                                    await ctx.Response.OutputStream.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(new { code = scenario }));
+                                    ctx.Response.Close();
+                                    return;
+                                }
                                 if (scenario == "slow-http") await Task.Delay(TimeSpan.FromSeconds(15), pumpCts.Token);
                                 int advertisedPort = scenario == "endpoint-mismatch" ? gamePort + 1 : gamePort;
                                 string json = $"{{\"roomId\":\"room-id\",\"roomCode\":\"ABC234\",\"host\":\"127.0.0.1\",\"port\":{advertisedPort},\"protocolVersion\":5,\"currentPlayers\":0,\"visibility\":\"private\",\"ownerKey\":\"owner\",\"admissionTicket\":\"ticket\",\"allocationGeneration\":7,\"leaseExpiresInSeconds\":30}}";
@@ -448,7 +586,7 @@ static class Probe
                             else if (path == "/v1/auth/logout")
                             {
                                 Interlocked.Increment(ref logoutCount);
-                                ctx.Response.StatusCode = 204;
+                                ctx.Response.StatusCode = scenario == "logout-failed" ? 500 : 204;
                             }
                             else ctx.Response.StatusCode = 404;
                             ctx.Response.Close();
@@ -482,15 +620,19 @@ static class Probe
 
                 var sw = Stopwatch.StartNew();
                 bool ok = false;
+                bool noRoom = false;
                 try
                 {
                     await Run(cfgPath, manifestPath, TimeSpan.FromSeconds(4), allowLoopbackHttp: true);
                     ok = true;
                 }
+                catch (AllocationUnavailableException) { noRoom = true; }
                 catch (Exception) when (scenario != "ok") { }
                 sw.Stop();
 
                 Need(ok == (scenario == "ok"));
+                Need(noRoom == (scenario == "no_available_rooms"));
+                if (scenario == "logout-failed") Need(leaveCount == 1 && logoutCount == 1);
                 Need(sw.Elapsed < TimeSpan.FromSeconds(7)); // Bounded end-to-end including cleanup.
                 if (scenario == "protocol-mismatch") Need(logoutCount == 0 && kcpConnects == 0);
                 else Need(logoutCount == 1);

@@ -6,7 +6,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
+import provenance
 import release
 
 COMMIT = "a" * 40
@@ -14,6 +16,100 @@ ELF = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_resolve_latest_exact_main_sha_and_pin_artifact_attempt(self):
+        run = dict(path=".github/workflows/unity-ci.yml", event="push", head_branch="main",
+                   head_repository={"full_name": "example/repo"}, conclusion="success",
+                   head_sha=COMMIT, workflow_id=42, run_attempt=2, run_started_at="2026-12-24T12:00:00Z")
+        jobs = {"jobs": [
+            {"id": idx + 100, "name": name, "conclusion": "success", "run_attempt": 2,
+             "started_at": "2026-12-24T12:00:00Z", "completed_at": "2026-12-24T12:10:00Z"}
+            for idx, name in enumerate((
+                "Git diff", "Go auth and room directory", "Static quality (ubuntu-24.04)",
+                "Static quality (windows-2022)", "Unity EditMode, Static Gates and Windows Build",
+                "Unity PlayMode (Shard 1/2)", "Unity PlayMode (Shard 2/2)", "CI Quality Gate"))]}
+        artifact = dict(id=12, name="windows-standalone-" + COMMIT, expired=False,
+                        size_in_bytes=100, created_at="2026-12-24T12:05:00Z")
+        pages = [{"workflow_runs": [dict(id=8, head_sha=COMMIT, created_at="2026-12-24T10:00:00Z")]},
+                 {"workflow_runs": [dict(id=9, head_sha=COMMIT, created_at="2026-12-24T10:00:00Z"),
+                                    dict(id=11, head_sha="b" * 40, created_at="2026-12-24T11:00:00Z")]}]
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}), patch.object(provenance.subprocess, "run"):
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, pages, run, jobs,
+                                                              {"artifacts": [artifact]}, run]) as api:
+                self.assertEqual(provenance.resolve(COMMIT),
+                                 dict(run_id=9, attempt=2, producer_attempt=2, producer_job_id=104,
+                                      artifact_id=12, commit=COMMIT))
+                self.assertTrue(api.call_args_list[3].args[0].endswith("/runs/9/jobs?filter=latest&per_page=100"))
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, pages, run, jobs,
+                                                              {"artifacts": [dict(artifact, expired=True)]},
+                                                              run, jobs, {"artifacts": [artifact]}, run]):
+                self.assertEqual(provenance.resolve(COMMIT)["run_id"], 8)
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, [{"workflow_runs": []}]]):
+                with self.assertRaisesRegex(ValueError, "No successful Unity CI main push"):
+                    provenance.resolve(COMMIT)
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, dict(run, workflow_id=43)]):
+                with self.assertRaisesRegex(ValueError, "trusted"):
+                    provenance.resolve(COMMIT, "9")
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, run, jobs,
+                                                              {"artifacts": [artifact]}, dict(run, run_attempt=3)]):
+                with self.assertRaisesRegex(ValueError, "changed attempts"):
+                    provenance.resolve(COMMIT, "9")
+
+    def test_partial_rerun_and_windows_job_rerun_provenance(self):
+        run = dict(path=".github/workflows/unity-ci.yml", event="push", head_branch="main",
+                   head_repository={"full_name": "example/repo"}, conclusion="success",
+                   head_sha=COMMIT, workflow_id=42, run_attempt=2, run_started_at="2026-12-24T12:00:00Z")
+        # 1) Failed-jobs-only rerun: Windows Build succeeded in attempt 1, Shard 2 + Gate reran in attempt 2.
+        partial_jobs = {"jobs": [
+            {"id": 101, "name": "Git diff", "conclusion": "success", "run_attempt": 1,
+             "started_at": "2026-12-24T10:00:00Z", "completed_at": "2026-12-24T10:01:00Z"},
+            {"id": 102, "name": "Go auth and room directory", "conclusion": "success", "run_attempt": 1,
+             "started_at": "2026-12-24T10:00:00Z", "completed_at": "2026-12-24T10:02:00Z"},
+            {"id": 103, "name": "Static quality (ubuntu-24.04)", "conclusion": "success", "run_attempt": 1,
+             "started_at": "2026-12-24T10:00:00Z", "completed_at": "2026-12-24T10:02:00Z"},
+            {"id": 104, "name": "Static quality (windows-2022)", "conclusion": "success", "run_attempt": 1,
+             "started_at": "2026-12-24T10:00:00Z", "completed_at": "2026-12-24T10:02:00Z"},
+            {"id": 105, "name": "Unity EditMode, Static Gates and Windows Build", "conclusion": "success", "run_attempt": 1,
+             "started_at": "2026-12-24T10:01:00Z", "completed_at": "2026-12-24T10:15:00Z"},
+            {"id": 106, "name": "Unity PlayMode (Shard 1/2)", "conclusion": "success", "run_attempt": 1,
+             "started_at": "2026-12-24T10:01:00Z", "completed_at": "2026-12-24T10:18:00Z"},
+            {"id": 207, "name": "Unity PlayMode (Shard 2/2)", "conclusion": "success", "run_attempt": 2,
+             "started_at": "2026-12-24T12:00:00Z", "completed_at": "2026-12-24T12:15:00Z"},
+            {"id": 208, "name": "CI Quality Gate", "conclusion": "success", "run_attempt": 2,
+             "started_at": "2026-12-24T12:15:00Z", "completed_at": "2026-12-24T12:16:00Z"},
+        ]}
+        a1 = dict(id=51, name="windows-standalone-" + COMMIT, expired=False,
+                  size_in_bytes=100, created_at="2026-12-24T10:14:00Z")
+        a2 = dict(id=52, name="windows-standalone-" + COMMIT, expired=False,
+                  size_in_bytes=100, created_at="2026-12-24T12:12:00Z")
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}), patch.object(provenance.subprocess, "run"):
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, run, partial_jobs,
+                                                              {"artifacts": [a1]}, run]):
+                self.assertEqual(provenance.resolve(COMMIT, "9"),
+                                 dict(run_id=9, attempt=2, producer_attempt=1, producer_job_id=105,
+                                      artifact_id=51, commit=COMMIT))
+            # 2) Windows build job reran in attempt 2: both a1 and a2 exist -> selects a2 bound to attempt 2.
+            win_rerun_jobs = {"jobs": [
+                dict(j, id=205, run_attempt=2, started_at="2026-12-24T12:01:00Z", completed_at="2026-12-24T12:14:00Z")
+                if j["name"] == provenance.WINDOWS_PRODUCER_JOB else j
+                for j in partial_jobs["jobs"]
+            ]}
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, run, win_rerun_jobs,
+                                                              {"artifacts": [a1, a2]}, run]):
+                self.assertEqual(provenance.resolve(COMMIT, "9"),
+                                 dict(run_id=9, attempt=2, producer_attempt=2, producer_job_id=205,
+                                      artifact_id=52, commit=COMMIT))
+            # 3) Windows build reran in attempt 2, but only stale a1 exists -> fail closed.
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, run, win_rerun_jobs,
+                                                              {"artifacts": [a1]}]):
+                with self.assertRaisesRegex(provenance.ArtifactUnavailable, "full rerun required"):
+                    provenance.resolve(COMMIT, "9")
+            # 4) Two artifacts within the same producing job window -> ambiguous fail closed.
+            a2_dup = dict(a2, id=53, created_at="2026-12-24T12:13:00Z")
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, run, win_rerun_jobs,
+                                                              {"artifacts": [a2, a2_dup]}]):
+                with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                    provenance.resolve(COMMIT, "9")
+
     def test_roundtrip_and_rejection(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -32,14 +128,23 @@ class ReleaseTests(unittest.TestCase):
             (windows / "source-commit.txt").write_text(COMMIT)
             (windows / "SHA256SUMS.txt").write_text(release.digest(archive))
             report.update(Target="StandaloneLinux64", Subtarget="Server", GitCommit=COMMIT)
-            for name in release.REQUIRED - {release.DIRECTORY}:
-                path = root / name
+            # Relative CopyFiles paths observed in production release 51590395163.
+            for name in (
+                "SmallArenaServer.x86_64", "UnityPlayer.so", "build-report.json",
+                "SmallArenaServer_Data/globalgamemanagers", "SmallArenaServer_Data/level0",
+                "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libmonobdwgc-2.0.so",
+                "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libmono-native.so",
+                "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libMonoPosixHelper.so",
+                "SmallArenaServer_Data/MonoBleedingEdge/etc/mono/config",
+                "SmallArenaServer_Data/Managed/mscorlib.dll",
+                "SmallArenaServer_Data/Managed/SmallArena.Networking.dll",
+                "SmallArenaServer_Data/Managed/SmallArena.Server.dll",
+                "SmallArenaServer_Data/Managed/Mirror.dll",
+            ):
+                path = server / name
                 path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(ELF if name == release.SERVER else
+                path.write_bytes(ELF if name.endswith((".so", ".x86_64")) else
                                  json.dumps(report).encode() if name.endswith(".json") else b"x")
-            mono = server / "MonoBleedingEdge"
-            mono.mkdir()
-            (mono / "runtime.so").write_bytes(b"runtime")
             directory = root / "go"
             directory.write_bytes(ELF)
             migrations = root / "migrations"
@@ -63,10 +168,29 @@ class ReleaseTests(unittest.TestCase):
             for checksum_line in (out / "SHA256SUMS.txt").read_text().splitlines():
                 expected, name = checksum_line.split()
                 self.assertEqual(release.digest(out / name), expected)
+            sums = out / "SHA256SUMS.txt"
+            original = sums.read_text()
+            probe = out / "admission-probe"
+            probe.write_bytes(ELF)
+            with self.assertRaisesRegex(ValueError, "Incomplete artifact checksum"):
+                release.verify_artifact(out, COMMIT)
+            sums.write_text(original + f"{release.digest(probe)}  admission-probe\n")
+            self.assertEqual(release.verify_artifact(out, COMMIT), manifest)
+            probe.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch: admission-probe"):
+                release.verify_artifact(out, COMMIT)
             with self.assertRaises(ValueError):
                 release.verify(bundle, "b" * 64, COMMIT)
             with self.assertRaises(ValueError):
                 release.verify(bundle, checksum, "b" * 40)
+            mono = server / "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libmonobdwgc-2.0.so"
+            mono.unlink()
+            with self.assertRaisesRegex(ValueError, "libmonobdwgc"):
+                release.pack(args)
+            mono.write_bytes(b"not ELF")
+            with self.assertRaisesRegex(ValueError, "ELF: .*libmonobdwgc"):
+                release.pack(args)
+            mono.write_bytes(ELF)
             for field, value in (("GitCommit", None), ("GitCommit", "unknown"), ("GitCommit", ""),
                                  ("GitCommit", COMMIT[:7]), ("GitCommit", "b" * 40),
                                  ("Backend", "IL2CPP"), ("Bytes", "100"),
@@ -127,10 +251,15 @@ class ReleaseTests(unittest.TestCase):
         import provenance
         run = dict(path=".github/workflows/production-release.yml", event="workflow_dispatch", head_branch="main",
                    head_repository={"full_name": "example/repo"}, conclusion="success", head_sha=COMMIT)
-        artifact = dict(name="production-release-"+COMMIT, expired=False, size_in_bytes=12)
+        release_jobs = {"jobs": [{"id": 77, "name": "release", "conclusion": "success", "run_attempt": 1,
+                                  "started_at": "2026-12-23T09:50:00Z", "completed_at": "2026-12-23T10:10:00Z"}]}
+        artifact = dict(id=1, name="production-release-"+COMMIT, expired=False, size_in_bytes=12,
+                        created_at="2026-12-23T10:05:00Z")
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}):
-            for candidates in ([], [dict(artifact, expired=True)], [artifact, artifact], [artifact]):
-                with patch.object(provenance.subprocess, "check_output", side_effect=[json.dumps(run).encode(), json.dumps({"artifacts": candidates}).encode()]), patch.object(provenance.subprocess, "run"):
+            for candidates in ([], [dict(artifact, expired=True)], [artifact, dict(artifact, id=2)], [artifact]):
+                with patch.object(provenance.subprocess, "check_output", side_effect=[
+                    json.dumps(run).encode(), json.dumps(release_jobs).encode(), json.dumps({"artifacts": candidates}).encode()
+                ]), patch.object(provenance.subprocess, "run"):
                     if candidates == [artifact]:
                         self.assertEqual(provenance.check("123", "production-release.yml", "workflow_dispatch"), COMMIT)
                     else:
@@ -144,8 +273,13 @@ class ReleaseTests(unittest.TestCase):
         run = dict(path=".github/workflows/production-release.yml", event="workflow_dispatch", head_branch="main",
                    head_repository={"full_name": "example/repo"}, conclusion="success", head_sha=COMMIT,
                    run_attempt=2, run_started_at="2026-12-23T10:00:00Z")
-        artifact = dict(name="production-release-"+COMMIT, expired=False, size_in_bytes=12, created_at="2026-12-23T09:00:00Z")
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}), patch.object(provenance.subprocess, "check_output", side_effect=[json.dumps(run).encode(), json.dumps({"artifacts": [artifact]}).encode()]):
+        release_jobs = {"jobs": [{"id": 88, "name": "release", "conclusion": "success", "run_attempt": 2,
+                                  "started_at": "2026-12-23T10:00:00Z", "completed_at": "2026-12-23T10:20:00Z"}]}
+        artifact = dict(id=1, name="production-release-"+COMMIT, expired=False, size_in_bytes=12,
+                        created_at="2026-12-23T09:00:00Z")
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}), patch.object(provenance.subprocess, "check_output", side_effect=[
+            json.dumps(run).encode(), json.dumps(release_jobs).encode(), json.dumps({"artifacts": [artifact]}).encode()
+        ]):
             with self.assertRaises(ValueError):
                 provenance.check("123", "production-release.yml", "workflow_dispatch")
 

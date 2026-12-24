@@ -1,37 +1,77 @@
 name: Production release
 on:
+  push:
+    branches: [fix/m7-production-cicd-comprehensive-audit]
   workflow_dispatch:
     inputs:
       ci_run:
-        description: Successful Unity CI main push run ID (same commit)
-        required: true
+        description: Optional Unity CI main push run ID (same commit)
+        required: false
         type: string
 permissions:
   contents: read
   actions: read
 jobs:
+  validation-ci:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/unity-ci.yml
+    with:
+      release_validation: true
+    secrets:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
   release:
-    if: github.ref == 'refs/heads/main'
+    needs: validation-ci
+    if: >-
+      ${{ !cancelled() &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/fix/m7-production-cicd-comprehensive-audit' &&
+            needs.validation-ci.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      validation_artifact: validation-release-${{ github.sha }}-a${{ github.run_attempt }}
+    env:
+      CI_RUN: ${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify CI provenance and download Windows player
+      - name: Resolve trusted Unity CI Windows artifact
+        if: github.event_name == 'workflow_dispatch'
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-          CI_RUN: ${{ inputs.ci_run }}
+          CI_OVERRIDE: ${{ inputs.ci_run }}
         run: |
-          python tools/production/provenance.py "$CI_RUN" unity-ci.yml push "$GITHUB_SHA"
-          gh run download "$CI_RUN" --name "windows-standalone-$GITHUB_SHA" --dir Artifacts/WindowsStandalone
+          selection=$(python tools/production/provenance.py resolve "$GITHUB_SHA" "$CI_OVERRIDE")
+          echo "$selection"
+          run_id=$(jq -er .run_id <<< "$selection")
+          echo "CI_RUN=$run_id" >> "$GITHUB_ENV"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "artifact_id=$(jq -er .artifact_id <<< "$selection")" >> "$GITHUB_OUTPUT"
+      - name: Download selected Windows player by immutable artifact ID
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci.outputs.run_id }}
+          artifact-ids: ${{ steps.ci.outputs.artifact_id }}
+          merge-multiple: true
+          path: Artifacts/WindowsStandalone
+      - name: Download exact-commit Windows validation player
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: validation-windows-standalone-${{ github.sha }}
+          path: Artifacts/WindowsStandalone
       - name: Resolve and validate Linux Dedicated Mono image
         id: image
         run: |
-          image=unityci/editor:ubuntu-6000.6.8f1-linux-il2cpp-3
-          docker pull "$image"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
+          digest=unityci/editor@sha256:a39a8efb01ee27972979a7a090e92034ad049cc521ad910b36b92f9ac04883e6
+          docker pull "$digest"
           docker run --rm --entrypoint sh --workdir /github/workspace \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/github/workspace,readonly" \
             --env GITHUB_WORKSPACE=/github/workspace --env GITHUB_SHA "$digest" -eu -c '
@@ -84,9 +124,17 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../../Artifacts/room-directory ./cmd/room-directory
           go version -m ../../Artifacts/room-directory | grep -F "vcs.revision=$GITHUB_SHA"
           go version -m ../../Artifacts/room-directory | grep -F "CGO_ENABLED=0"
+      - name: Record Linux runtime inventory
+        if: always() && !cancelled()
+        run: |
+          mkdir -p Artifacts/ReleaseDiagnostics
+          if test -d Builds/LinuxDedicatedServer; then
+            find Builds/LinuxDedicatedServer -printf '%y %m %s %P\n' | LC_ALL=C sort > Artifacts/ReleaseDiagnostics/linux-runtime.txt
+            if test -f Builds/LinuxDedicatedServer/build-report.json; then
+              cp Builds/LinuxDedicatedServer/build-report.json Artifacts/ReleaseDiagnostics/
+            fi
+          fi
       - name: Package verified release
-        env:
-          CI_RUN: ${{ inputs.ci_run }}
         run: |
           python tools/production/release.py pack --commit "$GITHUB_SHA" --ci-run "$CI_RUN" --windows Artifacts/WindowsStandalone --server Builds/LinuxDedicatedServer --directory Artifacts/room-directory --migrations services/room-directory/internal/auth/migrations --out Artifacts/ProductionRelease
       - name: Publish authenticated admission probe
@@ -96,6 +144,14 @@ jobs:
           dotnet publish Artifacts/ProbeProject/AdmissionProbe.csproj --artifacts-path Artifacts/ProbeBuild -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o Artifacts/Probe
           cp Artifacts/Probe/admission-probe Artifacts/ProductionRelease/admission-probe
           (cd Artifacts/ProductionRelease && sha256sum admission-probe >> SHA256SUMS.txt)
+      - name: Retain verified build package for diagnosis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-intermediate-${{ github.sha }}-a${{ github.run_attempt }}
+          path: Artifacts/ProductionRelease/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
       - name: Run isolated Linux release smoke gate
         run: |
           checksum=$(sha256sum Artifacts/ProductionRelease/deployment.tar.gz | cut -d ' ' -f1)
@@ -105,10 +161,49 @@ jobs:
             --commit "$GITHUB_SHA" \
             --probe Artifacts/ProductionRelease/admission-probe \
             --timeout 120
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Upload runtime diagnostics
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-diagnostics-${{ github.sha }}-a${{ github.run_attempt }}
+          path: Artifacts/ReleaseDiagnostics/
+          retention-days: 3
+      - name: Upload verified release
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: production-release-${{ github.sha }}
           path: Artifacts/ProductionRelease/
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+      - name: Upload non-deployable validation bundle
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: validation-release-${{ github.sha }}-a${{ github.run_attempt }}
+          path: Artifacts/ProductionRelease/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  verify-validation-download:
+    if: github.event_name == 'push'
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.release.outputs.validation_artifact }}
+          path: Artifacts/ValidationDownload
+      - name: Verify downloaded files and release contract
+        run: python tools/production/release.py verify-artifact --dir Artifacts/ValidationDownload --commit "$GITHUB_SHA"
+      - name: Rehearse rollback using disposable systemd units
+        run: |
+          sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3 -B tools/production/rehearse_rollback.py \
+            --artifact Artifacts/ValidationDownload --commit "$GITHUB_SHA" --user "$(id -un)"
+      - name: Exercise deployment recovery and failure fixtures
+        run: python3 -B -m unittest discover -s tools/production -p test_deploy.py -v

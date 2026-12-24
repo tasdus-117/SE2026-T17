@@ -1,6 +1,18 @@
 name: Unity CI
 
 on:
+  workflow_call:
+    inputs:
+      release_validation:
+        type: boolean
+        required: true
+    secrets:
+      UNITY_LICENSE:
+        required: false
+      UNITY_EMAIL:
+        required: false
+      UNITY_PASSWORD:
+        required: false
   pull_request:
     branches: [main]
   push:
@@ -11,7 +23,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  cancel-in-progress: ${{ github.event_name != 'push' || inputs.release_validation }}
 
 jobs:
   diff:
@@ -28,7 +40,9 @@ jobs:
       - name: Check patch for whitespace errors and conflict markers
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: git diff --check "$BASE_SHA" HEAD --
+        run: |
+          if [[ "$BASE_SHA" =~ ^0+$ ]]; then BASE_SHA=$(git merge-base origin/main HEAD); fi
+          git diff --check "$BASE_SHA" HEAD --
       - name: Classify changes requiring Unity verification
         id: changes
         env:
@@ -269,7 +283,7 @@ jobs:
       - name: Upload verified Windows player
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-standalone-${{ github.sha }}
+          name: ${{ inputs.release_validation && 'validation-windows-standalone' || 'windows-standalone' }}-${{ github.sha }}
           path: Artifacts/WindowsStandalone
           if-no-files-found: error
           compression-level: 0

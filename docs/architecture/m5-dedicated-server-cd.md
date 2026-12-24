@@ -286,10 +286,12 @@ commit đang chạy, server pool thực tế và Caddy routing. Source Go Regist
 ### Release
 
 1. Chờ Unity CI trên main thành công (quality gate và Windows artifact).
-2. Chọn main trong workflow **Production release**, nhập ID của Unity CI cùng SHA.
+2. Chọn main trong workflow **Production release**. Workflow tự chọn Unity CI push
+   thành công mới nhất cho SHA đã dispatch. Có thể nhập CI run ID để chọn chủ động,
+   nhưng workflow vẫn yêu cầu cùng SHA/nhánh/workflow và artifact thuộc attempt hợp lệ.
    Windows ZIP được lấy lại theo SHA và checksum, Linux Server Mono build trên runner
    Ubuntu riêng với GameCI image digest. Image chính thức ubuntu-6000.6.8f1-linux-il2cpp-3 (tag 3.2.2 đã xác minh cùng digest a39a8efb01ee27972979a7a090e92034ad049cc521ad910b36b92f9ac04883e6); GameCI cài module linux-server cho Linux. Build backend vẫn Mono2x. HF02 kiểm tra đúng linux64_server_nondevelopment_mono (LinuxPlayer, UnityPlayer.so, Data), ghi Unity path/version và danh sách variations; fail-closed nếu thiếu. Layout xác minh từ archive linux-server chính thức Unity 6000.6.8f1, revision 237b6593792b. Không dùng đường dẫn linux64_server_mono cũ; C# builder và PowerShell wrapper dùng cùng variation.
-   Go build Linux amd64 CGO=0. Image/module, license và build thực tế còn cần CI xác nhận. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
+   Go build Linux amd64 CGO=0. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
    Windows artifact có hạn 3 ngày, release artifact 30 ngày.
 3. Artifact `production-release-<SHA>` gồm Windows ZIP, deployment.tar.gz, manifest.json,
    SHA256SUMS.txt và admission-probe Linux self-contained. Manifest chứa SHA, CI run, timestamp build, Unity, target,
@@ -300,6 +302,28 @@ commit đang chạy, server pool thực tế và Caddy routing. Source Go Regist
 4. `python3 tools/production/release.py verify --bundle deployment.tar.gz --sha256 <HASH> --commit <SHA>`
    kiểm tra tar, checksum, member regular file, path, kích thước, runtime, ELF,
    report, protocol. Không dùng tar extractall. Giữ nguyên các CI gate cũ.
+
+Unity Linux 6000.6.8f1 đặt `UnityPlayer.so` cạnh executable và đặt Mono trong
+`SmallArenaServer_Data/MonoBleedingEdge`, theo CopyFiles của release 51590395163.
+Kiểm tra chính xác bộ thư viện x64 và cấu hình Mono, cùng managed assemblies trong
+`SmallArenaServer_Data/Managed`. Khi điều tra lỗi, dùng `release-diagnostics-<SHA>-a<attempt>`
+để xem tên, kích thước và mode của runtime cùng build report. Gói
+`release-intermediate-<SHA>-a<attempt>` giữ ba ngày để tái chạy smoke với đúng SHA;
+xác minh bằng `release.py verify-artifact --dir <dir> --commit <SHA>` trước khi dùng.
+Intermediate và `validation-release-<SHA>-a<attempt>` không được production deploy chấp nhận.
+Trước khi dùng layout mới trên VPS, admin cập nhật bản `release.py` root-owned
+theo bước bootstrap đã duyệt. Bản cũ tìm Mono sai đường dẫn và sẽ từ chối bundle.
+
+Validation trên nhánh audit dùng chính các bước build, pack và smoke của release,
+sau đó tải lại bundle để xác minh và diễn tập systemd trên runner dùng một lần.
+Rehearsal tạo unit riêng, cài payload đã xác minh, tiêm một candidate lỗi và kiểm
+tra phục hồi con trỏ, process cùng bản sao SQLite. Diễn tập dùng Directory
+loopback, tách khỏi SSH, Caddy và credential production.
+Smoke chạy trên artifact thật đã bắt được lỗi ngắt KCP trước khi gửi
+`VoluntaryLeaveAck`. Khi người chơi rời, server vẫn thu hồi session và quyền
+input ngay, nhưng dành cửa sổ ngắn cho ACK ra transport trước khi đóng kết nối.
+Probe chỉ retry lỗi `no_available_rooms` và yêu cầu logout thành công sau khi
+xác minh admission và leave.
 
 ### Bootstrap có kiểm soát — admin thực hiện sau PO duyệt
 
@@ -454,3 +478,18 @@ HF04: Trước khi dựng Linux Server, Unity xác minh Git HEAD đầy đủ tr
   Quy trình nâng cấp an toàn khi tăng protocol: admin xác minh provenance + `SHA256SUMS.txt` của `production-release-<SHA>`, cài song song binary mới vào `/usr/local/lib/smallarena/admission-probe-p<N>`, khai báo cả bản cũ và bản mới trong `deploy.json`, chạy deploy (host kiểm tra hợp đồng `--contract` cho cả `previous` lẫn `candidate` trước khi dừng dịch vụ, nên cả activation lẫn rollback đều dùng đúng probe tương thích), và chỉ gỡ bản cũ sau khi không còn khả năng rollback.
 - **R02-03 (End-to-end deadlines & bounded cleanup):** `deploy.py` dùng ngân sách thời gian còn lại (`remaining_budget`) cho từng lệnh `systemctl` (cap `10s`), HTTP health (cap `5s`) và sleep retry trong tổng hạn `90s`, truyền `--timeout` (mặc định `55s`) cho probe dưới hạn ngoài `65s`. `Program.cs` dùng đồng hồ tổng + dự trữ cleanup (`1.5–5s`), mọi HTTP/KCP đều bị ràng buộc bởi `CancellationToken` theo thời gian còn lại và logout luôn bounded.
 - **R02-04 (Isolated Linux release artifact smoke gate):** `tools/production/smoke_release.py` chạy ngay trong `production-release.yml` **trước** bước `upload-artifact`: giải nén an toàn `deployment.tar.gz` bằng `release.verify`, kiểm tra `admission-probe --contract`, khởi chạy `room-directory` đóng gói cùng SQLite tạm + token ngẫu nhiên và `SmallArenaServer.x86_64` đóng gói trên cổng loopback tự do, chạy `admission-probe --allow-loopback-http` với tài khoản tổng hợp (không dùng production credentials), xác minh dọn phòng sạch (`GET /v1/rooms` rỗng) và dừng sạch cả hai tiến trình. Thực thi release thật trên `main` diễn ra sau khi PR merge; không tạo phụ thuộc vòng.
+
+### M7.1-AUDIT R01 — Partial rerun, VoluntaryLeaveConfirm và ranh giới nghiệm thu
+
+- **R01-01 (Partial rerun provenance):** `provenance.py` đọc `jobs?filter=latest&per_page=100` để đánh giá trạng thái hiệu lực của từng job bắt buộc trên mọi attempt (hỗ trợ `Re-run failed jobs` và rerun từng job riêng lẻ), sau đó gắn artifact (`windows-standalone-<SHA>` / `production-release-<SHA>`) đúng vào cửa sổ thực thi (`started_at..completed_at`) của job tạo artifact (`Unity EditMode, Static Gates and Windows Build` hoặc `release`). `production-release.yml` truyền `needs.release.outputs.validation_artifact` để rerun riêng `verify-validation-download` vẫn tải đúng bundle của attempt đã tạo. **Bắt buộc full rerun** khi: (1) Windows artifact đã hết hạn (>3 ngày), (2) job tạo artifact đã rerun nhưng artifact mới không tồn tại, (3) xuất hiện nhiều hơn 1 artifact cùng tên trong cùng cửa sổ attempt tạo artifact, hoặc (4) phát hiện concurrent rerun đổi `run_attempt` giữa lúc chọn artifact. Không bao giờ fallback sang commit khác.
+- **R01-02 (`VoluntaryLeaveAck` + `VoluntaryLeaveConfirm`):** Khi nhận `VoluntaryLeaveMessage`, server thu hồi `RetainedPlayerSession`, hủy `Actor`, xóa member khỏi `lobby.Room` & `bindings`, gán `isAuthenticated = isReady = false` ngay lập tức, gửi `VoluntaryLeaveAck` trên KCP Reliable và đưa connection vào `pendingVoluntaryDisconnects` với hạn tối đa `2.0s` (không dùng sleep mù `250ms`). Client và `AdmissionProbe` gửi `VoluntaryLeaveConfirm` ngay khi nhận `VoluntaryLeaveAck`; server ngắt kết nối ngay khi nhận `VoluntaryLeaveConfirm`, khi peer tự ngắt (tương thích ngược v13), hoặc khi hết hạn `2.0s`. Reconnect 15s khi ngắt đột ngột và luật Victory giữ nguyên.
+- **R01-03 (4 tầng kiểm chứng & nâng cấp verifier trước deploy):**
+
+| Tầng kiểm chứng | Phạm vi & Bằng chứng | Thay thế được nghiệm thu VPS thật? |
+|---|---|---|
+| 1. Fixture / Unit | `test_release.py`, `test_deploy.py`, `test_smoke_release.py`, `AdmissionProbe --self-test` (gồm KCP delay/loss) | Không |
+| 2. Isolated Runtime | `smoke_release.py` chạy `SmallArenaServer.x86_64` + `room-directory` đóng gói + SQLite tạm + KCP probe loopback | Không |
+| 3. Disposable Rehearsal | `rehearse_rollback.py` trên runner `ubuntu-24.04` (`/var/lib`, systemd tạm, RSA auth, tamper rejection, probe `--contract`, activation/rollback, SQLite backup) | Không — dùng loopback health & key tạm |
+| 4. Real VPS Acceptance | **PENDING / BLOCKED** tới sau merge `main` + `workflow_dispatch` + maintenance window PO duyệt (SSH/sudoers, Caddy HTTPS, live probe, đo RAM 887 MiB) | Bắt buộc trước khi bật `PROD_DEPLOY_ENABLED=true` |
+
+  **Nâng cấp verifier trước deploy:** Trước khi kích hoạt release dùng bố cục `SmallArenaServer_Data/MonoBleedingEdge`, admin bắt buộc cập nhật `/usr/local/lib/smallarena/{release.py,deploy.py}` từ commit `main` đã review (`root:root 0644`) và cài đặt `admission-probe` mới đã xác minh SHA-256 vào `/usr/local/lib/smallarena/` rồi khai báo trong `/etc/smallarena/deploy.json` (`0600`).

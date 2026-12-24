@@ -13,9 +13,16 @@ from pathlib import Path, PurePosixPath
 MAX_BYTES = 8 * 1024**3
 SERVER = "server/SmallArenaServer.x86_64"
 DIRECTORY = "directory/room-directory"
-REQUIRED = {SERVER, DIRECTORY, "server/UnityPlayer.so",
-            "server/SmallArenaServer_Data/globalgamemanagers",
-            "server/SmallArenaServer_Data/level0", "server/build-report.json"}
+DATA = "server/SmallArenaServer_Data/"
+# Unity 6000.6 player output observed in release run 51590395163.
+MONO = DATA + "MonoBleedingEdge/"
+NATIVE = {SERVER, DIRECTORY, "server/UnityPlayer.so",
+          *(MONO + "x86_64/" + name for name in
+            ("libmonobdwgc-2.0.so", "libmono-native.so", "libMonoPosixHelper.so"))}
+REQUIRED = NATIVE | {"server/build-report.json", DATA + "globalgamemanagers",
+                     DATA + "level0", MONO + "etc/mono/config",
+                     *(DATA + "Managed/" + name for name in
+                       ("mscorlib.dll", "SmallArena.Networking.dll", "SmallArena.Server.dll", "Mirror.dll"))}
 
 
 def require(condition, message):
@@ -39,11 +46,14 @@ def safe_name(name):
     return name
 
 
-def elf(path):
-    with path.open("rb") as stream:
-        header = stream.read(20)
+def elf(header, name):
     require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\x00",
-            "Expected Linux x86-64 ELF")
+            f"Expected Linux x86-64 ELF: {name}")
+
+
+def check_runtime(files):
+    missing = sorted(REQUIRED - files.keys())
+    require(not missing, "Incomplete Linux Server runtime: " + ", ".join(missing))
 
 
 def report(data, commit, target, subtarget, *, full_commit=False):
@@ -105,10 +115,10 @@ def pack(args):
         if path.is_file():
             files[safe_name("server/" + path.relative_to(args.server).as_posix())] = path
     files[DIRECTORY] = args.directory
-    require(REQUIRED <= files.keys(), "Incomplete runtime")
-    require(any(n.startswith("server/MonoBleedingEdge/") for n in files), "Missing Mono runtime")
-    for n in (SERVER, DIRECTORY):
-        elf(files[n])
+    check_runtime(files)
+    for name in sorted(NATIVE):
+        with files[name].open("rb") as stream:
+            elf(stream.read(20), name)
     migrations = {p.name: digest(p) for p in sorted(args.migrations.glob("*.sql"))}
     require(migrations, "No database migrations")
     directory_protocol, owner_claim = compatibility(Path(__file__).resolve().parents[2])
@@ -176,20 +186,18 @@ def verify(bundle, checksum, commit, destination=None):
         require(datetime.datetime.fromisoformat(manifest["built_at"].replace("Z", "+00:00")).tzinfo is not None,
                 "Missing build timestamp timezone")
         files = manifest["files"]
-        require(set(files) == set(members) - {"manifest.json"} and REQUIRED <= files.keys()
-                and any(n.startswith("server/MonoBleedingEdge/") for n in files),
-                "Incomplete/unexpected runtime")
+        check_runtime(members)
+        require(set(files) == set(members) - {"manifest.json"}, "Manifest/archive file list mismatch")
         for name, meta in files.items():
             member = members[name]
-            require(member.size == meta["size"] and (member.size > 0 or name not in REQUIRED), "File size mismatch")
+            require(member.size == meta["size"] and (member.size > 0 or name not in REQUIRED), f"File size mismatch: {name}")
             with tar.extractfile(member) as stream:
                 require(hashlib.file_digest(stream, "sha256").hexdigest() == meta["sha256"],
-                        "File checksum mismatch")
-            if name in (SERVER, DIRECTORY):
+                        f"File checksum mismatch: {name}")
+            if name in NATIVE:
                 with tar.extractfile(member) as stream:
-                    header = stream.read(20)
-                require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\x00"
-                        and member.mode & 0o111, "Invalid executable")
+                    elf(stream.read(20), name)
+                require(member.mode & 0o111, f"Missing executable mode: {name}")
         data = json.load(tar.extractfile(members["server/build-report.json"]))
         require(report(data, commit, "StandaloneLinux64", "Server") == manifest["protocol"],
                 "Server protocol mismatch")
@@ -201,6 +209,29 @@ def verify(bundle, checksum, commit, destination=None):
                 with tar.extractfile(member) as source, path.open("xb") as output:
                     shutil.copyfileobj(source, output)
                 path.chmod(0o755 if member.mode & 0o111 else 0o644)
+    return manifest
+
+
+def verify_artifact(root, commit):
+    names = {"deployment.tar.gz", "SmallArena-Windows-x64.zip", "manifest.json", "admission-probe"}
+    paths = list(root.iterdir())
+    require({path.name for path in paths} == names | {"SHA256SUMS.txt"}
+            and all(path.is_file() and not path.is_symlink() for path in paths),
+            "Unexpected or missing release artifact files")
+    checksums = {}
+    for line in (root / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9_.-]+)", line)
+        require(match is not None, "Malformed artifact checksum entry")
+        checksum, name = match.groups()
+        require(name in names and name not in checksums, f"Unexpected or duplicate checksum: {name}")
+        require(digest(root / name) == checksum, f"Artifact checksum mismatch: {name}")
+        checksums[name] = checksum
+    require(checksums.keys() == names, "Incomplete artifact checksum inventory")
+    with (root / "admission-probe").open("rb") as stream:
+        elf(stream.read(20), "admission-probe")
+    manifest = verify(root / "deployment.tar.gz", checksums["deployment.tar.gz"], commit)
+    require(json.loads((root / "manifest.json").read_text()) == manifest, "External manifest mismatch")
+    require(checksums["SmallArena-Windows-x64.zip"] == manifest["windows_sha256"], "Windows release mismatch")
     return manifest
 
 
@@ -218,9 +249,15 @@ if __name__ == "__main__":
     p.add_argument("--commit", required=True)
     p.add_argument("--manifest", type=Path)
     p.add_argument("--windows", type=Path)
+    p = commands.add_parser("verify-artifact")
+    p.add_argument("--dir", type=Path, required=True)
+    p.add_argument("--commit", required=True)
     args = parser.parse_args()
     if args.command == "pack":
         pack(args)
+    elif args.command == "verify-artifact":
+        verify_artifact(args.dir, args.commit)
+        print("Release artifact verified")
     else:
         manifest = verify(args.bundle, args.sha256, args.commit)
         if args.manifest:

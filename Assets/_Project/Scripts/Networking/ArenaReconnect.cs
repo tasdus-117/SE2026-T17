@@ -15,7 +15,8 @@ namespace SmallArena.Networking
         public Func<bool> ServerHasRetainedSlots;
         public Action<NetworkConnectionToClient, ReconnectAttemptRequest> ServerResumeRequested;
         public Action<NetworkConnectionToClient, MatchBaselineAckMessage> ServerBaselineAcknowledged;
-        public Action<NetworkConnectionToClient> ServerVoluntaryLeave;
+        public Func<NetworkConnectionToClient, bool> ServerVoluntaryLeave;
+        public Action<NetworkConnectionToClient> ServerVoluntaryLeaveConfirmed;
         public event Action<NetworkConnectionToClient> ServerConnectionRetained;
         public event Action ClientReconnectChanged;
         public bool IsReconnecting { get; private set; }
@@ -44,7 +45,12 @@ namespace SmallArena.Networking
             });
             NetworkServer.RegisterHandler<ReconnectAckMessage>((conn, message) => ServerBaselineAcknowledged?.Invoke(conn, message.Value));
             NetworkServer.RegisterHandler<VoluntaryLeaveMessage>((conn, _) =>
-            { closingPeers.Remove(conn); ServerVoluntaryLeave?.Invoke(conn); conn.Send(new VoluntaryLeaveAck()); });
+            {
+                closingPeers.Remove(conn);
+                if (ServerVoluntaryLeave != null && ServerVoluntaryLeave(conn))
+                    conn.Send(new VoluntaryLeaveAck());
+            }, false);
+            NetworkServer.RegisterHandler<VoluntaryLeaveConfirm>((conn, _) => ServerVoluntaryLeaveConfirmed?.Invoke(conn), false);
         }
         private void RegisterReconnectClientMessages()
         {
@@ -70,7 +76,12 @@ namespace SmallArena.Networking
                 ReconnectRejectedReason.BaselineTimeout => "Session synchronization timed out.",
                 _ => "Unable to resume this session."
             }), false);
-            NetworkClient.RegisterHandler<VoluntaryLeaveAck>(_ => leavingAcknowledged = true);
+            NetworkClient.RegisterHandler<VoluntaryLeaveAck>(_ =>
+            {
+                leavingAcknowledged = true;
+                if (NetworkClient.isConnected && !NetworkClient.activeHost)
+                    NetworkClient.Send(new VoluntaryLeaveConfirm());
+            });
             NetworkClient.RegisterHandler<HostedRoomClosedMessage>(message =>
             {
                 var showNotice = RoomDisconnectPolicy.ShowConnectionLost(lobbyAdmitted, clientMatchPhase,
@@ -109,7 +120,7 @@ namespace SmallArena.Networking
         }
         public IEnumerator WaitForVoluntaryLeave()
         {
-            var deadline = Time.realtimeSinceStartupAsDouble + .5;
+            var deadline = Time.realtimeSinceStartupAsDouble + 2.0;
             while (Time.realtimeSinceStartupAsDouble < deadline
                 && (closingPeers.Count > 0 && NetworkServer.active || !leavingAcknowledged && NetworkClient.isConnected && !NetworkClient.activeHost)) yield return null;
             closingPeers.Clear();

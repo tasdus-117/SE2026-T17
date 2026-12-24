@@ -13,4 +13,5 @@ namespace SmallArena.Networking
     public struct HostedRoomClosedMessage : NetworkMessage { public bool MatchEnded; }
     public struct VoluntaryLeaveMessage : NetworkMessage { }
     public struct VoluntaryLeaveAck : NetworkMessage { }
+    public struct VoluntaryLeaveConfirm : NetworkMessage { }
 }
