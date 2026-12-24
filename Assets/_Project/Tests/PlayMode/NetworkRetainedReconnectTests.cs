@@ -295,14 +295,18 @@ namespace SmallArena.Tests.PlayMode
         {
             yield return Live(postMatch: 30); var actor = NetworkServer.connections[2].identity; var netId = actor.netId;
             var local = NetworkClient.localPlayer.GetComponent<NetworkHealth>();
-            var acknowledged = false;
+            var ackCount = 0;
             transport.MessageToVirtual += (connection, id, _) =>
             {
-                if (connection == 2 && id == NetworkMessages.GetId<VoluntaryLeaveAck>()) acknowledged = true;
+                if (connection == 2 && id == NetworkMessages.GetId<VoluntaryLeaveAck>())
+                {
+                    ackCount++;
+                    if (ackCount == 1) transport.SendFromVirtual(2, new VoluntaryLeaveConfirm());
+                }
             };
             transport.SendFromVirtual(2, new VoluntaryLeaveMessage());
             transport.SendFromVirtual(2, new VoluntaryLeaveMessage());
-            yield return Until(() => acknowledged && !NetworkServer.connections.ContainsKey(2)
+            yield return Until(() => ackCount >= 1 && !NetworkServer.connections.ContainsKey(2)
                 && !NetworkServer.spawned.ContainsKey(netId) && local.Result == PlayerMatchResult.Victory);
             Assert.That(reconnect.Tracker.Find(credentials[2].PlayerSessionId).State, Is.EqualTo(SessionConnectionState.Expired));
             Assert.That(server.Room.Count, Is.EqualTo(1)); Assert.That(reconnect.Tracker.ReservedCount, Is.EqualTo(1));

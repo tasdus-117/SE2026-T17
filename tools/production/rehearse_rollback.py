@@ -1,5 +1,6 @@
 """Exercise rollback with the downloaded player on a disposable CI Linux runner."""
 import argparse
+import json
 import os
 import pwd
 import secrets
@@ -59,6 +60,79 @@ def rehearsal(artifact, commit, user):
         for item in installed.rglob("*"):
             if item.is_dir():
                 item.chmod(0o755)
+        # 1) Verify signed deployment authorization (valid + tampered/expired rejection) using disposable RSA key.
+        auth_dir = root / "auth-rehearsal"
+        auth_dir.mkdir(mode=0o700)
+        priv_key, pub_key, sig_path = auth_dir / "key.pem", auth_dir / "pub.pem", auth_dir / "auth.sig"
+        subprocess.run(["/usr/bin/openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(priv_key)],
+                       check=True, capture_output=True, timeout=15)
+        subprocess.run(["/usr/bin/openssl", "pkey", "-in", str(priv_key), "-pubout", "-out", str(pub_key)],
+                       check=True, capture_output=True, timeout=10)
+        pub_key.chmod(0o644)
+        bundle_sha = digest(bundle)
+        expiry = str(int(time.time()) + 120)
+        payload = f"smallarena-production-v1\n999\n{commit}\n{bundle_sha}\n{expiry}\n".encode("ascii")
+        subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(priv_key), "-out", str(sig_path)],
+                       input=payload, check=True, capture_output=True, timeout=10)
+        orig_trust = deploy.TRUST_KEY
+        try:
+            deploy.TRUST_KEY = pub_key
+            deploy.authorized("999", commit, bundle_sha, expiry, sig_path)
+            for bad in (("998", commit, bundle_sha, expiry), ("999", "0" * 40, bundle_sha, expiry),
+                        ("999", commit, "0" * 64, expiry), ("999", commit, bundle_sha, "1")):
+                try:
+                    deploy.authorized(*bad, sig_path)
+                except ValueError:
+                    pass
+                else:
+                    raise RuntimeError("Tampered or expired authorization unexpectedly accepted")
+        finally:
+            deploy.TRUST_KEY = orig_trust
+
+        # 2) Verify tampered bundle rejection fail-closed.
+        tampered = auth_dir / "tampered.tar.gz"
+        raw = bytearray(bundle.read_bytes())
+        raw[-1] ^= 0xFF
+        tampered.write_bytes(raw)
+        try:
+            verify(tampered, bundle_sha, commit)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Tampered release bundle unexpectedly passed verification")
+
+        # 3) Verify installed probe checksum and --contract compatibility gate (fail-closed on mismatch).
+        probe_dir = root / "probe-bin"
+        probe_dir.mkdir(mode=0o755)
+        installed_probe = probe_dir / "admission-probe"
+        installed_probe.write_bytes((artifact / "admission-probe").read_bytes())
+        installed_probe.chmod(0o755)
+        probe_sha = digest(installed_probe)
+        orig_probe_dir, orig_probe = deploy.PROBE_DIR, deploy.PROBE
+        try:
+            deploy.PROBE_DIR, deploy.PROBE = probe_dir, installed_probe
+            probe_cfg = {"probe": str(installed_probe), "probe_sha256": probe_sha}
+            orig_contract = deploy.probe_contract
+            try:
+                deploy.probe_contract = lambda p, timeout=5: json.loads(
+                    subprocess.check_output([str(p), "--contract"], text=True, timeout=timeout))
+                require(deploy.select_probe(probe_cfg, manifest) == installed_probe, "Probe contract selection failed")
+                for bad_cfg, bad_manifest in (
+                    ({"probe": str(installed_probe), "probe_sha256": "0" * 64}, manifest),
+                    (probe_cfg, {**manifest, "protocol": manifest["protocol"] + 1}),
+                ):
+                    try:
+                        deploy.select_probe(bad_cfg, bad_manifest)
+                    except ValueError:
+                        pass
+                    else:
+                        raise RuntimeError("Incompatible or tampered probe unexpectedly accepted")
+            finally:
+                deploy.probe_contract = orig_contract
+        finally:
+            deploy.PROBE_DIR, deploy.PROBE = orig_probe_dir, orig_probe
+        print("Rehearsal: RSA authorization, tamper rejection and probe contract gate verified", flush=True)
+
         deploy.secure_release(installed)
         deploy.activate("current", installed)
         state = root / "state"

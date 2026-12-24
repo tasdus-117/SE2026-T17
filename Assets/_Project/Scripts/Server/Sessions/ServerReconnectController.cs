@@ -26,7 +26,9 @@ namespace SmallArena.Server.Sessions
             public int MemberConnectionId;
             public string ParticipantId => Actor != null ? Actor.GetComponent<NetworkHealth>().ParticipantId : "";
         }
+        public const double VoluntaryLeaveConfirmTimeoutSeconds = 2.0;
         private readonly Dictionary<string, Binding> bindings = new Dictionary<string, Binding>();
+        private readonly Dictionary<NetworkConnectionToClient, double> pendingVoluntaryDisconnects = new Dictionary<NetworkConnectionToClient, double>();
         private readonly ConditionalWeakTable<NetworkConnectionToClient, Key> keys = new ConditionalWeakTable<NetworkConnectionToClient, Key>();
         private long nextKey;
         private double clock;
@@ -44,7 +46,8 @@ namespace SmallArena.Server.Sessions
             manager.ServerStarted += Open; manager.ServerStopped += Close; manager.ServerDisconnected += TerminalDisconnect;
             manager.ServerPlayerSpawned += Spawned;
             manager.ServerTryRetainConnection = Retain; manager.ServerHasRetainedSlots = () => bindings.Values.Any(b => b.Session.State == SessionConnectionState.DisconnectedGrace || b.Session.State == SessionConnectionState.AwaitingBaselineAck);
-            manager.ServerResumeRequested = Resume; manager.ServerBaselineAcknowledged = Acknowledge; manager.ServerVoluntaryLeave = Voluntary;
+            manager.ServerResumeRequested = Resume; manager.ServerBaselineAcknowledged = Acknowledge;
+            manager.ServerVoluntaryLeave = Voluntary; manager.ServerVoluntaryLeaveConfirmed = ConfirmVoluntaryLeave;
             manager.ServerPlayerSession = connection => Find(connection)?.Session;
         }
         private void Open() { tracker = new RetainedSessionTracker(lifecycle != null ? lifecycle.ReconnectGraceSeconds : 15); }
@@ -121,9 +124,27 @@ namespace SmallArena.Server.Sessions
             yield return new WaitForSecondsRealtime(.25f);
             if (NetworkServer.active && NetworkServer.connections.TryGetValue(connection.connectionId, out var current) && ReferenceEquals(current, connection)) connection.Disconnect();
         }
+        private void FlushPendingVoluntaryDisconnects(double now)
+        {
+            if (pendingVoluntaryDisconnects.Count == 0) return;
+            foreach (var entry in pendingVoluntaryDisconnects.ToArray())
+            {
+                var connection = entry.Key;
+                var live = NetworkServer.active && NetworkServer.connections.TryGetValue(connection.connectionId, out var current)
+                    && ReferenceEquals(current, connection);
+                if (!live) { pendingVoluntaryDisconnects.Remove(connection); continue; }
+                if (now >= entry.Value)
+                {
+                    pendingVoluntaryDisconnects.Remove(connection);
+                    connection.Disconnect();
+                }
+            }
+        }
         private void Update()
         {
             if (!NetworkServer.active || tracker == null) return;
+            var now = Now;
+            FlushPendingVoluntaryDisconnects(now);
             if (manager.IsDedicatedDraining)
             {
                 // Clean up voluntarily departed peers even while draining so shutdown can complete cleanly.
@@ -131,7 +152,6 @@ namespace SmallArena.Server.Sessions
                     if (binding.Session.State == SessionConnectionState.Expired) Expire(binding);
                 return;
             }
-            var now = Now;
             foreach (var record in tracker.Due(now))
             {
                 var binding = bindings[record.PlayerSessionId];
@@ -227,17 +247,29 @@ namespace SmallArena.Server.Sessions
             lobby.Room.CommitBinding(binding.Session.PlayerSessionId); lobby.PublishRoomState();
             connection.Send(new ReconnectCommitMessage { Value = ack });
         }
-        private void Voluntary(NetworkConnectionToClient connection)
+        private bool Voluntary(NetworkConnectionToClient connection)
         {
+            if (connection == null) return false;
+            if (pendingVoluntaryDisconnects.ContainsKey(connection)) return true;
             var binding = Find(connection);
-            if (binding == null || tracker == null || binding.Session.State == SessionConnectionState.Expired) return;
+            if (binding == null || tracker == null || binding.Session.State == SessionConnectionState.Expired) return false;
             binding.VoluntaryLeave = true;
             tracker.Expire(binding.Session);
             lifecycle?.ExpireReconnect(binding.ParticipantId);
             if (binding.Actor != null) binding.Actor.GetComponent<NetworkHealth>().PublishBinding(binding.Session.BindingGeneration, false, SessionConnectionState.Expired);
+            return true;
+        }
+        private void ConfirmVoluntaryLeave(NetworkConnectionToClient connection)
+        {
+            if (connection == null || !pendingVoluntaryDisconnects.Remove(connection)) return;
+            if (NetworkServer.active && NetworkServer.connections.TryGetValue(connection.connectionId, out var current) && ReferenceEquals(current, connection))
+                connection.Disconnect();
         }
         private void TerminalDisconnect(NetworkConnectionToClient connection)
-        { var binding = Find(connection); if (binding != null) Expire(binding); }
+        {
+            if (connection != null) pendingVoluntaryDisconnects.Remove(connection);
+            var binding = Find(connection); if (binding != null) Expire(binding);
+        }
         private void Expire(Binding binding)
         {
             if (binding.Session.State == SessionConnectionState.Expired && binding.Connection == null && binding.Actor == null) return;
@@ -250,9 +282,9 @@ namespace SmallArena.Server.Sessions
             {
                 if (binding.VoluntaryLeave)
                 {
-                    // The session is gone, but KCP still needs to flush the batched VoluntaryLeaveAck.
+                    // Session is invalidated immediately; keep transport open up to a bounded deadline until VoluntaryLeaveConfirm or peer disconnect.
                     connection.isAuthenticated = connection.isReady = false;
-                    StartCoroutine(DisconnectAfterFlush(connection));
+                    pendingVoluntaryDisconnects[connection] = Now + VoluntaryLeaveConfirmTimeoutSeconds;
                 }
                 else connection.Disconnect();
             }
@@ -263,6 +295,7 @@ namespace SmallArena.Server.Sessions
                 if (binding.Actor != null && binding.Actor.connectionToClient == null && NetworkServer.active)
                     NetworkServer.Destroy(binding.Actor.gameObject);
             tracker?.Clear(); bindings.Clear();
+            if (!NetworkServer.active) pendingVoluntaryDisconnects.Clear();
         }
         public void ResetForIdle()
         {
@@ -275,8 +308,9 @@ namespace SmallArena.Server.Sessions
             {
                 manager.ServerStarted -= Open; manager.ServerStopped -= Close; manager.ServerDisconnected -= TerminalDisconnect; manager.ServerPlayerSpawned -= Spawned;
                 manager.ServerTryRetainConnection = null; manager.ServerHasRetainedSlots = null; manager.ServerResumeRequested = null;
-                manager.ServerBaselineAcknowledged = null; manager.ServerVoluntaryLeave = null; manager.ServerPlayerSession = null;
+                manager.ServerBaselineAcknowledged = null; manager.ServerVoluntaryLeave = null; manager.ServerVoluntaryLeaveConfirmed = null; manager.ServerPlayerSession = null;
             }
+            pendingVoluntaryDisconnects.Clear();
             Close();
         }
     }

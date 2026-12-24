@@ -177,6 +177,7 @@ static class Probe
                     else if (id == Id("VoluntaryLeaveAck") && admitted)
                     {
                         left = true;
+                        Send(Batch("VoluntaryLeaveConfirm"));
                         onLeft?.Invoke();
                     }
                     else if (id == Id("LobbyRejection")) failed = true;
@@ -212,6 +213,13 @@ static class Probe
                     : !left ? "Probe did not receive the voluntary leave acknowledgement"
                     : "Probe detected an invalid network exchange after acknowledgement");
                 throw new InvalidOperationException("Probe exchange contract failed");
+            }
+            // Flush VoluntaryLeaveConfirm reliably before closing KCP.
+            var confirmFlush = Stopwatch.StartNew();
+            while (client.connected && confirmFlush.Elapsed < TimeSpan.FromMilliseconds(60))
+            {
+                tickServer?.Invoke(); client.TickIncoming(); client.TickOutgoing();
+                await Task.Delay(10);
             }
         }
         finally { client.Disconnect(); }
@@ -383,9 +391,113 @@ static class Probe
             finally { server.Stop(); }
         }
 
-        // 3) End-to-end Run failure cleanup, bounded deadlines, and protocol mismatch tests on loopback.
+        // 3) Real KCP UDP impairment test: 120ms latency + dropping first 2 VoluntaryLeaveAck datagrams.
+        await SelfTestImpairedKcpVoluntaryLeave(admission);
+
+        // 4) End-to-end Run failure cleanup, bounded deadlines, and protocol mismatch tests on loopback.
         await SelfTestRunPaths();
-        Console.WriteLine("KCP loopback, wire evolution, failure cleanup and deadline budgets verified");
+        Console.WriteLine("KCP loopback, wire evolution, impaired leave confirmation, failure cleanup and deadline budgets verified");
+    }
+
+    static async Task SelfTestImpairedKcpVoluntaryLeave(byte[] admission)
+    {
+        bool confirmed = false, leaveSeen = false;
+        int droppedServerDatagrams = 0;
+        KcpServer server = null;
+        server = new KcpServer((_, _) => {}, (id, data, _) =>
+        {
+            if (data.SequenceEqual(admission))
+            {
+                byte[] reply = Batch("LobbySnapshot", w =>
+                {
+                    String(w, "ABC234"); String(w, "room-id"); String(w, "session");
+                    w.Write(false); w.Write(true); w.Write((byte)1);
+                    Var(w, 2); w.Write(false); Var(w, 2);
+                    Var(w, 2); Var(w, 0); w.Write(false); w.Write(true);
+                    String(w, "player-session"); String(w, "user-id"); String(w, "probe"); String(w, "Probe"); w.Write(false);
+                });
+                server.Send(id, new ArraySegment<byte>(reply), KcpChannel.Reliable);
+            }
+            else if (data.SequenceEqual(Batch("VoluntaryLeaveMessage")))
+            {
+                leaveSeen = true;
+                server.Send(id, new ArraySegment<byte>(Batch("VoluntaryLeaveAck")), KcpChannel.Reliable);
+            }
+            else if (data.SequenceEqual(Batch("VoluntaryLeaveConfirm")))
+            {
+                confirmed = true;
+                server.Disconnect(id);
+            }
+        }, _ => {}, (_, _, _) => {}, new KcpConfig(SendWindowSize: 4096, ReceiveWindowSize: 4096, Timeout: 10000));
+        server.Start(0);
+        var serverEp = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)server.LocalEndPoint).Port);
+        using var clientFacing = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var serverFacing = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        ushort proxyPort = (ushort)((IPEndPoint)clientFacing.Client.LocalEndPoint).Port;
+        IPEndPoint clientEp = null;
+        using var cts = new CancellationTokenSource();
+        var c2s = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var rx = await clientFacing.ReceiveAsync(cts.Token);
+                    clientEp = rx.RemoteEndPoint;
+                    byte[] buf = rx.Buffer;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(60, cts.Token);
+                        await serverFacing.SendAsync(buf, buf.Length, serverEp);
+                    });
+                }
+                catch { break; }
+            }
+        });
+        var s2c = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var rx = await serverFacing.ReceiveAsync(cts.Token);
+                    if (clientEp == null) continue;
+                    // Drop the first 2 server datagrams after VoluntaryLeaveMessage so KCP must retransmit beyond 250ms.
+                    if (Volatile.Read(ref leaveSeen) && Interlocked.Increment(ref droppedServerDatagrams) <= 2) continue;
+                    byte[] buf = rx.Buffer;
+                    var dest = clientEp;
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(60, cts.Token);
+                        await clientFacing.SendAsync(buf, buf.Length, dest);
+                    });
+                }
+                catch { break; }
+            }
+        });
+        var pump = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested) { server.Tick(); await Task.Delay(10); }
+        });
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            await Exchange("127.0.0.1", proxyPort, "room-id", "ABC234", "user-id", admission,
+                TimeSpan.FromSeconds(10), Stopwatch.StartNew(), CancellationToken.None);
+            sw.Stop();
+            Need(leaveSeen && droppedServerDatagrams >= 2 && sw.Elapsed > TimeSpan.FromMilliseconds(250));
+            var waitConfirm = Stopwatch.StartNew();
+            while (!confirmed && waitConfirm.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(10);
+            Need(confirmed);
+        }
+        finally
+        {
+            cts.Cancel();
+            clientFacing.Close();
+            serverFacing.Close();
+            server.Stop();
+            await Task.WhenAll(c2s, s2c, pump);
+        }
     }
 
     static async Task SelfTestRunPaths()
@@ -402,6 +514,11 @@ static class Probe
             KcpServer kcp = null;
             kcp = new KcpServer((_, _) => kcpConnects++, (id, data, _) =>
             {
+                if (data.SequenceEqual(Batch("VoluntaryLeaveConfirm")))
+                {
+                    kcp.Disconnect(id);
+                    return;
+                }
                 if (data.SequenceEqual(Batch("VoluntaryLeaveMessage")))
                 {
                     leaveCount++;
