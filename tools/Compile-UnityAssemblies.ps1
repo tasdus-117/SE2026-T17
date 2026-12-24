@@ -1,12 +1,16 @@
 param(
     [string]$EditorRoot = '',
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [switch]$DedicatedServer
 )
 
 $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path -Parent $PSScriptRoot
 $EditorRoot = & (Join-Path $PSScriptRoot 'Resolve-UnityEditor.ps1') -EditorRoot $EditorRoot
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $taskRoot 'TestResults/Compilation' }
+if (-not $OutputDirectory) {
+    $OutputDirectory = Join-Path $taskRoot 'TestResults/Compilation'
+    if ($DedicatedServer) { $OutputDirectory = Join-Path $OutputDirectory 'DedicatedServer' }
+}
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (-not $output.StartsWith($taskRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Compiler output must remain in the workspace.' }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
@@ -37,6 +41,10 @@ if (@($definitions.Keys | Where-Object { $_ -like 'SmallArena.*' }).Count -ne $o
 $order = @('Mirror.CompilerSymbols', 'Mirror') + $order
 $compiled = @{}
 $report = @()
+$defines = 'UNITY_EDITOR;UNITY_INCLUDE_TESTS'
+# The Editor compiles test assemblies while switching to the Linux Server subtarget.
+if ($DedicatedServer) { $defines += ';UNITY_SERVER;UNITY_STANDALONE;UNITY_STANDALONE_LINUX;UNITY_64;ENABLE_MONO' }
+Write-Output "Roslyn compilation defines: $defines"
 foreach ($name in $order) {
     $entry = $definitions[$name]
     if (-not $entry) { throw "Missing assembly: $name" }
@@ -86,13 +94,15 @@ foreach ($name in $order) {
     $references = @($references | Select-Object -Unique)
     $binary = Join-Path $output ($name + '.dll')
     $response = Join-Path $output ($name + '.rsp')
-    $arguments = @('/nologo', '/nostdlib+', '/langversion:9.0', '/warnaserror+', '/target:library', '/define:UNITY_EDITOR;UNITY_INCLUDE_TESTS', ('/out:"' + $binary + '"'))
+    $arguments = @('/nologo', '/nostdlib+', '/langversion:9.0', '/warnaserror+', '/target:library', ('/out:"' + $binary + '"'))
+    $assemblyDefines = $defines
     if ($definition.allowUnsafeCode) { $arguments += '/unsafe+' }
     if ($name -like 'Mirror*') {
         # Vendor warnings are retained in the log; only project warnings are errors.
         $arguments += '/warnaserror-'
-        $arguments += '/define:UNITY_EDITOR;UNITY_INCLUDE_TESTS;UNITY_2020_1_OR_NEWER;UNITY_2020_3_OR_NEWER;UNITY_2021_2_OR_NEWER;UNITY_2021_3_OR_NEWER;UNITY_2022_2_OR_NEWER;UNITY_6000_0_OR_NEWER'
+        $assemblyDefines += ';UNITY_2020_1_OR_NEWER;UNITY_2020_3_OR_NEWER;UNITY_2021_2_OR_NEWER;UNITY_2021_3_OR_NEWER;UNITY_2022_2_OR_NEWER;UNITY_6000_0_OR_NEWER'
     }
+    $arguments += '/define:' + $assemblyDefines
     $arguments += @($references | ForEach-Object { '/reference:"' + $_ + '"' })
     $arguments += @($sources | ForEach-Object { '"' + $_ + '"' })
     [IO.File]::WriteAllLines($response, $arguments, $utf8)
