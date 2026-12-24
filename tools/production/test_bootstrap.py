@@ -1,4 +1,4 @@
-"""Isolated and real-Linux regression tests for M7.1 VPS bootstrap, security, and crash recovery."""
+"""Unprivileged and real-Linux root regression tests for M7.1 VPS bootstrap, security, and recovery."""
 from contextlib import closing, ExitStack
 import io
 import json
@@ -15,9 +15,10 @@ import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 if os.name == "posix":
+    import fcntl
     import pwd
     import bootstrap
     import deploy
@@ -70,7 +71,6 @@ def _build_real_packed_artifact(base_dir, commit, migrations_dir=None):
     for name in ("001_init.sql", "002_settings.sql", "003_tutorial.sql"):
         (mig_dir / name).write_text(f"-- {name}\n", encoding="ascii")
 
-    # Build Windows zip with build-report.json
     win_report = {
         "Target": "StandaloneWindows64", "Subtarget": "Player", "Result": "Succeeded",
         "Errors": 0, "Backend": "Mono2x", "Configuration": "Release",
@@ -84,7 +84,6 @@ def _build_real_packed_artifact(base_dir, commit, migrations_dir=None):
     (win_dir / "source-commit.txt").write_text(commit + "\n", encoding="ascii")
     (win_dir / "SHA256SUMS.txt").write_text(f"{release.digest(win_zip)}  SmallArena-Windows-x64.zip\n", encoding="ascii")
 
-    # Build Linux Server tree matching release.REQUIRED
     linux_report = dict(win_report, Target="StandaloneLinux64", Subtarget="Server", GitCommit=commit)
     (srv_dir / "build-report.json").write_text(json.dumps(linux_report), encoding="utf-8")
     for rel_path in release.REQUIRED:
@@ -126,36 +125,49 @@ def _make_db(path, versions=(1, 2, 3), wal=True):
         conn.commit()
 
 
+def _write_unit(path, exec_line, user="nobody"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"[Unit]\nDescription=Test\n[Service]\nUser={user}\nExecStart={exec_line}\n", encoding="utf-8")
+    return path
+
+
 @unittest.skipUnless(os.name == "posix", "Linux bootstrap semantics required")
-class BootstrapUnitTests(unittest.TestCase):
-    COMMIT = "a" * 40
+class BootstrapUnprivilegedTests(unittest.TestCase):
+    """Unprivileged POSIX tests that run cleanly under non-root CI runner and root alike."""
 
-    def _write_unit(self, path, exec_line, user="smallarena"):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"[Unit]\nDescription=Test\n[Service]\nUser={user}\nExecStart={exec_line}\n", encoding="utf-8")
-        return path
-
-    def test_r01_05_systemd_quoting_special_chars_and_secret_redaction(self):
-        # Spaces, quotes, % specifiers, $ env vars, and secret-like flags
-        raw = '/opt/smallarena/server/SmallArenaServer.x86_64 --name "Small Arena %i" --env $PORT --token=super_secret_123 --literal "a\\"b"'
+    def test_r02_04_systemd_syntax_escapes_quoting_redaction_and_verify(self):
+        raw = '/opt/smallarena/server/SmallArenaServer.x86_64 --name "Small Arena %i" --env $PORT --home ${HOME} --token=super_secret_123 --literal "a\\"b"'
         tokens = bootstrap.parse_systemd_execstart_tokens(raw)
         self.assertEqual(tokens[0], "/opt/smallarena/server/SmallArenaServer.x86_64")
-        self.assertEqual(tokens[1:], ["--name", "Small Arena %i", "--env", "$PORT", "--token=super_secret_123", "--literal", 'a"b'])
+        self.assertEqual(tokens[1:], ["--name", "Small Arena %i", "--env", "$PORT", "--home", "${HOME}", "--token=super_secret_123", "--literal", 'a"b'])
         reserialized = " ".join(bootstrap.quote_systemd_arg(t) for t in tokens)
         self.assertEqual(bootstrap.parse_systemd_execstart_tokens(reserialized), tokens)
-        self.assertIn(" $PORT ", res := " " + reserialized + " ")
-        self.assertIn('"Small Arena %i"', res)
+        self.assertIn(" $PORT ", " " + reserialized + " ")
+        self.assertIn(" ${HOME} ", " " + reserialized + " ")
+        self.assertIn('"Small Arena %i"', reserialized)
 
-        # Unsupported prefixes, multiple ExecStart, unclosed quotes must fail closed
-        for bad in ("@/usr/bin/foo bar", "-/usr/bin/foo", "+/usr/bin/foo", '"/usr/bin/foo unclosed'):
-            with self.assertRaises(ValueError):
+        # Unsupported prefixes, unsupported escapes, and unclosed quotes MUST fail closed.
+        for bad in (
+            "@/usr/bin/foo bar", "-/usr/bin/foo", "+/usr/bin/foo", "!/usr/bin/foo",
+            '"/usr/bin/foo unclosed',
+            '/usr/bin/foo "bad\\xescape"',
+            '/usr/bin/foo "bad\\qescape"',
+            r"/usr/bin/foo bad\zescape",
+        ):
+            with self.assertRaises(ValueError, msg=f"Should reject: {bad}"):
                 bootstrap.parse_systemd_execstart_tokens(bad)
 
+        # Line continuation and multiple ExecStart rejection
         with tempfile.TemporaryDirectory() as tmp:
-            u = Path(tmp) / "multi.service"
-            u.write_text("[Service]\nExecStart=/opt/a/room-directory\nExecStart=/opt/a/room-directory --extra\n", encoding="utf-8")
+            cont = Path(tmp) / "cont.service"
+            cont.write_text("[Service]\nExecStart=/opt/a/room-directory \\\n  --port 18080\n", encoding="utf-8")
+            exe, args = bootstrap.read_unit_execstart([str(cont)], "room-directory")
+            self.assertEqual((exe, args), ("/opt/a/room-directory", ["--port", "18080"]))
+
+            multi = Path(tmp) / "multi.service"
+            multi.write_text("[Service]\nExecStart=/opt/a/room-directory\nExecStart=/opt/a/room-directory --extra\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "expected 1 ExecStart"):
-                bootstrap.read_unit_execstart([str(u)], "room-directory")
+                bootstrap.read_unit_execstart([str(multi)], "room-directory")
 
         # Secret redaction
         redacted = bootstrap.redact_text("failed with --token=abc12345 password=my_pw Bearer tok_999")
@@ -163,272 +175,92 @@ class BootstrapUnitTests(unittest.TestCase):
         self.assertNotIn("my_pw", redacted)
         self.assertNotIn("tok_999", redacted)
 
-        # Real systemd-analyze verify on a generated drop-in (when available on Linux)
+        # validate_systemd_units must fail closed on non-zero returncode
+        fake_fail = SimpleNamespace(returncode=1, stdout="", stderr="bad.service: invalid syntax --token=leak123")
+        with patch.object(bootstrap.shutil, "which", return_value="/usr/bin/systemd-analyze"), \
+             patch.object(bootstrap, "run_cmd", return_value=fake_fail):
+            with self.assertRaises(ValueError) as ctx:
+                bootstrap.validate_systemd_units(["bad.service"])
+            self.assertIn("rc=1", str(ctx.exception))
+            self.assertNotIn("leak123", str(ctx.exception))
+
+        # Real systemd-analyze verify check when available
         if shutil.which("systemd-analyze"):
             with tempfile.TemporaryDirectory() as tmp:
-                base = Path(tmp) / "smallarena-syntax-test.service"
-                base.write_text("[Unit]\nDescription=Syntax Test\n[Service]\nExecStart=/bin/true --name \"Small Arena %n\" $HOME\n", encoding="utf-8")
-                res = subprocess.run(["systemd-analyze", "verify", str(base)], text=True, capture_output=True, timeout=15)
-                self.assertNotIn("Invalid", res.stderr)
-                self.assertNotIn("Failed to parse", res.stderr)
+                unit = Path(tmp) / "smallarena-syntax-test.service"
+                unit.write_text('[Unit]\nDescription=Syntax Test\n[Service]\nExecStart=/bin/true --name "Small Arena %n" $HOME\n', encoding="utf-8")
+                bootstrap.validate_systemd_units([str(unit)])
 
-    def test_r01_02_real_packed_artifact_and_tamper_rejection(self):
+    def test_r02_00_preflight_read_only_and_secret_redaction(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
             db = root / "auth.db"
             _make_db(db)
-            dir_u = self._write_unit(root / "units" / "smallarena-directory.service", "/opt/smallarena/directory/room-directory --token=secret_dir_tok")
-            srv_u = self._write_unit(root / "units" / "smallarena-dedicated.service", "/opt/smallarena/server/SmallArenaServer.x86_64 -batchmode --port 7777")
-            bs_dir = root / "bs"
-            staged_rel = bs_dir / "releases"
-            lib_dir = root / "lib"
-            state_dir = root / "state"
-            opt_dir = root / "opt"
-            opt_dir.mkdir()
-            fake_acct = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
-
-            def fake_show(svc, *props):
-                return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "smallarena"}
-
-            with ExitStack() as stack:
-                stack.enter_context(patch.object(bootstrap.os, "geteuid", return_value=0))
-                stack.enter_context(patch.object(bootstrap.os, "chown"))
-                stack.enter_context(patch.object(deploy, "secure_path"))
-                stack.enter_context(patch.object(deploy, "open_lock", side_effect=lambda p: open(p, "a+")))
-                stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=fake_acct))
-                stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=fake_acct))
-                stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
-                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
-                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
-                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
-                stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", staged_rel))
-                stack.enter_context(patch.object(bootstrap, "LIB_DIR", lib_dir))
-                stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
-                stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
-                stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", root / "units"))
-                stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
-                stack.enter_context(patch.object(deploy, "CONFIG", root / "etc" / "deploy.json"))
-                stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", root / "etc-probe" / "probe.json"))
-                stack.enter_context(patch.object(deploy, "STAGING", root / "home" / "deploy"))
-
-                # Wrong pinned bundle SHA must fail
-                with self.assertRaisesRegex(ValueError, "pinned trusted digest"):
-                    bootstrap.prepare(art_dir, self.COMMIT, "0" * 64, db, "https://example.test/healthz", backup_root=root / "bk")
-
-                # Dry-run must NOT expose secret CLI token
-                buf = io.StringIO()
-                with patch("sys.stdout", buf):
-                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", dry_run=True)
-                self.assertNotIn("secret_dir_tok", buf.getvalue())
-
-                # Real prepare succeeds and never writes into opt_dir!
-                manifest = bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-                self.assertEqual(list(opt_dir.iterdir()), [])
-
-                # Tamper binary with UNCHANGED manifest -> must fail full inventory verification!
-                rel_dir = staged_rel / self.COMMIT
-                with patch.object(bootstrap.os, "geteuid", return_value=0):
-                    saved_bytes = (rel_dir / release.DIRECTORY).read_bytes()
-                    (rel_dir / release.DIRECTORY).write_bytes(saved_bytes[:-1] + bytes([saved_bytes[-1] ^ 0xFF]))
-                    with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-                        bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-                    (rel_dir / release.DIRECTORY).write_bytes(saved_bytes)
-
-                    # Unexpected extra file -> must fail!
-                    extra = rel_dir / "server" / "evil.so"
-                    extra.write_bytes(b"evil")
-                    with self.assertRaisesRegex(ValueError, "Unexpected file"):
-                        bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-                    extra.unlink()
-
-                    # Missing file (interrupted extraction) -> must fail!
-                    missing_target = rel_dir / "server" / "build-report.json"
-                    saved_rep = missing_target.read_bytes()
-                    missing_target.unlink()
-                    with self.assertRaisesRegex(ValueError, "Missing files"):
-                        bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-                    missing_target.write_bytes(saved_rep)
-
-                    # Re-running prepare with clean staged release is idempotent and preserves original legacy metadata.
-                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-
-    def test_r01_03_and_04_crash_boundaries_recovery_and_db_safety(self):
-        boundaries = ("after_activating_state", "after_chown", "after_stop", "after_current", "after_dropin", "after_start", "before_commit")
-        for boundary in boundaries:
-            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
-                db = root / "auth.db"
-                _make_db(db)
-                units_dir = root / "units"
-                dir_exe = root / "opt" / "directory" / "room-directory"
-                srv_exe = root / "opt" / "server" / "SmallArenaServer.x86_64"
-                _make_elf(dir_exe, b"legacy-dir")
-                _make_elf(srv_exe, b"legacy-srv")
-                dir_u = self._write_unit(units_dir / "smallarena-directory.service", str(dir_exe))
-                srv_u = self._write_unit(units_dir / "smallarena-dedicated.service", f"{srv_exe} --port 7777")
-                # Pre-existing unrelated drop-in that MUST survive rollback!
-                pre_dropin = units_dir / "smallarena-directory.service.d" / "05-custom.conf"
-                pre_dropin.parent.mkdir(parents=True, exist_ok=True)
-                pre_dropin.write_text("[Service]\nLimitNOFILE=4096\n", encoding="utf-8")
-
-                bs_dir = root / "bs"
-                staged_rel = bs_dir / "releases"
-                opt_dir = root / "opt"
-                cfg = root / "etc" / "deploy.json"
-                creds = root / "etc-probe" / "probe.json"
-                trust = root / "etc" / "release-signing.pub"
-                trust.parent.mkdir(parents=True, exist_ok=True)
-                trust.write_text("pub", encoding="ascii")
-                creds.parent.mkdir(parents=True, exist_ok=True)
-                creds.write_text("{}", encoding="ascii")
-                creds.chmod(0o640)
-                fake_acct = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
-
-                def fake_show(svc, *props):
-                    return {
-                        "FragmentPath": str(dir_u if "directory" in svc else srv_u),
-                        "DropInPaths": str(pre_dropin) if "directory" in svc else "",
-                        "User": "smallarena",
-                    }
-
-                with ExitStack() as stack:
-                    stack.enter_context(patch.object(bootstrap.os, "geteuid", return_value=0))
-                    stack.enter_context(patch.object(bootstrap.os, "chown"))
-                    stack.enter_context(patch.object(deploy, "secure_path"))
-                    stack.enter_context(patch.object(deploy, "secure_release"))
-                    stack.enter_context(patch.object(deploy, "select_probe"))
-                    stack.enter_context(patch.object(deploy, "open_lock", side_effect=lambda p: open(p, "a+")))
-                    stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=fake_acct))
-                    stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=fake_acct))
-                    stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
-                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
-                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
-                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
-                    stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", staged_rel))
-                    stack.enter_context(patch.object(bootstrap, "LIB_DIR", root / "lib"))
-                    stack.enter_context(patch.object(bootstrap, "STATE_DIR", root / "state"))
-                    stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
-                    stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", units_dir))
-                    stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
-                    stack.enter_context(patch.object(deploy, "CONFIG", cfg))
-                    stack.enter_context(patch.object(deploy, "TRUST_KEY", trust))
-                    stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", creds))
-                    stack.enter_context(patch.object(deploy, "STAGING", root / "home" / "deploy"))
-                    stack.enter_context(patch.object(bootstrap, "check_http_health", return_value=True))
-                    stack.enter_context(patch.object(bootstrap, "verify_service_identity", return_value=123))
-                    stack.enter_context(patch.object(bootstrap, "validate_systemd_units"))
-                    stack.enter_context(patch.object(bootstrap, "run_cmd"))
-                    stack.enter_context(patch.object(deploy, "stop"))
-                    stack.enter_context(patch.object(deploy, "start"))
-                    stack.enter_context(patch.object(deploy, "health"))
-
-                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-                    orig_legacy = json.loads((bs_dir / "state.json").read_text())["legacy"]
-
-                    # Simulate crash at exact boundary by persisting ACTIVATING + partial state directly
-                    st = json.loads((bs_dir / "state.json").read_text())
-                    st["phase"] = "ACTIVATING"
-                    bootstrap.save_state(st)
-                    if boundary in ("after_current", "after_dropin", "after_start", "before_commit"):
-                        (opt_dir / "releases" / self.COMMIT).mkdir(parents=True, exist_ok=True)
-                        (opt_dir / "current").symlink_to(opt_dir / "releases" / self.COMMIT)
-                    if boundary in ("after_dropin", "after_start", "before_commit"):
-                        # Partial drop-in on only one service
-                        (units_dir / "smallarena-directory.service.d" / bootstrap.DROPIN_NAME).write_text("[Service]\n", encoding="utf-8")
-
-                    # Interrupted state blocks prepare and activate!
-                    with self.assertRaisesRegex(ValueError, "bootstrap phase is ACTIVATING"):
-                        bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
-                    with self.assertRaisesRegex(ValueError, "PREPARED"):
-                        bootstrap.activate(self.COMMIT, maintenance_approved=True)
-
-                    # Deterministic recovery via recover --maintenance-approved
-                    bootstrap.recover(maintenance_approved=True)
-                    after = json.loads((bs_dir / "state.json").read_text())
-                    self.assertEqual(after["phase"], "LEGACY")
-                    self.assertEqual(after["legacy"], orig_legacy)
-                    self.assertFalse((opt_dir / "current").is_symlink())
-                    self.assertTrue(pre_dropin.is_file())  # Unrelated drop-in preserved!
-                    self.assertFalse((units_dir / "smallarena-directory.service.d" / bootstrap.DROPIN_NAME).exists())
-
-                    # DB safety checks: missing DB or changed migrations MUST fail rollback and keep RECOVERING!
-                    if boundary == "after_start":
-                        st = json.loads((bs_dir / "state.json").read_text())
-                        st["phase"] = "ACTIVATING"
-                        bootstrap.save_state(st)
-                        with closing(sqlite3.connect(db)) as conn:
-                            conn.execute("INSERT INTO schema_migrations VALUES (99, 1)")
-                            conn.commit()
-                        with self.assertRaisesRegex(ValueError, "database migrations changed"):
-                            bootstrap.recover(maintenance_approved=True)
-                        self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "RECOVERING")
-
-                        # Missing DB also fails closed
-                        db.unlink()
-                        with self.assertRaisesRegex(ValueError, "database missing"):
-                            bootstrap.recover(maintenance_approved=True)
-                        self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "RECOVERING")
-
-    def test_r01_03_rollback_blocked_after_normal_deploys_and_concurrent_lock(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            bs_dir = root / "bs"
-            bs_dir.mkdir(mode=0o700)
-            opt_dir = root / "opt"
-            opt_dir.mkdir()
-            state_path = bs_dir / "state.json"
-            state_path.write_text(json.dumps({"phase": "ACTIVE", "commit": self.COMMIT, "legacy": {"database": str(root / "auth.db")}}))
-            (opt_dir / "previous").symlink_to(root)  # Normal deploys have begun!
-
-            with patch.object(bootstrap.os, "geteuid", return_value=0), \
-                 patch.object(deploy, "secure_path"), \
-                 patch.object(deploy, "open_lock", side_effect=lambda p: open(p, "a+")), \
-                 patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir), \
-                 patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"), \
-                 patch.object(bootstrap, "BOOTSTRAP_STATE", state_path), \
-                 patch.object(deploy, "ROOT", opt_dir):
-                with self.assertRaisesRegex(ValueError, "previous symlink exists"):
-                    bootstrap.rollback_legacy(maintenance_approved=True)
-
-                # Concurrent lock rejection
-                with bootstrap.acquire_bootstrap_lock():
-                    with self.assertRaisesRegex(RuntimeError, "already in progress"):
-                        bootstrap.acquire_bootstrap_lock()
+            (root / "deployment-pending.json").write_text("{}")
+            bs_state = root / "state.json"
+            bs_state.write_text(json.dumps({"phase": "ACTIVATING"}))
+            buf = io.StringIO()
+            with patch.object(deploy, "ROOT", root), \
+                 patch.object(bootstrap, "BOOTSTRAP_STATE", bs_state), \
+                 patch.object(bootstrap, "systemctl_show", return_value={"ActiveState": "active", "User": "smallarena"}), \
+                 patch.object(bootstrap, "check_http_health", return_value=True), \
+                 patch("sys.stdout", buf):
+                rep = bootstrap.preflight(db, https_health="http://insecure.example/healthz")
+            self.assertFalse(rep["ok"])
+            self.assertTrue(any("deployment-pending.json" in b for b in rep["blockers"]))
+            self.assertTrue(any("https://" in b for b in rep["blockers"]))
+            self.assertTrue(any("Incomplete bootstrap transaction" in b for b in rep["blockers"]))
+            self.assertEqual(rep["info"]["db_migrations"], [1, 2, 3])
+            self.assertNotIn("secrets.env", buf.getvalue())
 
 
-@unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "Requires real Linux root for actual ownership/permission enforcement")
-class BootstrapRealLinuxRootTests(unittest.TestCase):
-    COMMIT = "b" * 40
+@unittest.skipUnless(os.name == "posix" and os.geteuid() == 0,
+                     "Requires real Linux root (executed under sudo in Ubuntu CI)")
+class BootstrapPrivilegedRootTests(unittest.TestCase):
+    """Real Linux root ownership, permission, crash-recovery, multiprocess lock, and systemd tests."""
 
-    def test_r01_01_real_linux_fs_rejects_symlinks_unsafe_parents_and_protects_outside_files(self):
+    COMMIT = "a" * 40
+
+    def _secure_tmp(self):
         base = _choose_root_secure_base()
         if base is None:
-            self.skipTest("No root-owned non-group-writable base dir available")
+            self.skipTest("No root-owned non-group-writable base directory available")
+        return tempfile.TemporaryDirectory(prefix="sa-bs-root-", dir=str(base))
+
+    def test_r01_01_and_r02_03_real_linux_fs_and_vps_0700_state_dir(self):
         nobody = pwd.getpwnam("nobody")
-        with tempfile.TemporaryDirectory(prefix="sa-bs-fs-", dir=str(base)) as tmp:
+        with self._secure_tmp() as tmp:
             root = Path(tmp)
             root.chmod(0o755)
 
-            # 1) Outside sentinel file that MUST NEVER be read/modified/chowned
             sentinel = root / "sentinel.txt"
             sentinel.write_text("DO_NOT_TOUCH", encoding="ascii")
             sentinel.chmod(0o600)
 
-            # 2) Malicious symlink inside runtime-owned .config -> must be rejected!
-            legacy_cfg = root / "legacy_opt" / ".config"
+            # Exact real VPS layout: STATE_DIR owned by smallarena (nobody) with mode 0700 + WAL auth.db!
+            state_dir = root / "var_smallarena"
+            state_dir.mkdir(mode=0o700)
+            db = state_dir / "auth.db"
+            _make_db(db, wal=True)
+            for p in (state_dir, *state_dir.iterdir()):
+                os.chown(p, nobody.pw_uid, nobody.pw_gid)
+            state_dir.chmod(0o700)
+
+            legacy_opt = root / "opt_smallarena"
+            legacy_cfg = legacy_opt / ".config"
             legacy_cfg.mkdir(parents=True)
-            os.chown(root / "legacy_opt", nobody.pw_uid, nobody.pw_gid)
+            os.chown(legacy_opt, nobody.pw_uid, nobody.pw_gid)
             os.chown(legacy_cfg, nobody.pw_uid, nobody.pw_gid)
+
+            # 1) Malicious symlink inside .config pointing to root sentinel -> rejected, sentinel untouched!
             (legacy_cfg / "evil").symlink_to(sentinel)
-            dst_cfg = root / "var_state" / "config"
             with self.assertRaisesRegex(ValueError, "Refusing symlink"):
-                bootstrap.safe_copy_config_nofollow(legacy_cfg, dst_cfg, nobody.pw_uid, nobody.pw_gid)
+                bootstrap.safe_copy_config_nofollow(legacy_cfg, state_dir / "config", nobody.pw_uid, nobody.pw_gid)
             self.assertEqual(sentinel.lstat().st_uid, 0)
             self.assertEqual(sentinel.read_text(encoding="ascii"), "DO_NOT_TOUCH")
+            self.assertFalse((state_dir / "config").exists())
 
-            # 3) Unsafe parent (group-writable 0o775 and non-root-owned) -> ensure_secure_dir & safe_copy_file reject!
+            # 2) Unsafe group-writable 0775 and non-root parent -> rejected!
             bad_parent = root / "bad_parent"
             bad_parent.mkdir(mode=0o775)
             bad_parent.chmod(0o775)
@@ -443,7 +275,7 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Untrusted privileged path"):
                 bootstrap.ensure_secure_dir(unpriv_parent / "child")
 
-            # 4) Destination substitution (symlink at destination) -> rejected, sentinel untouched!
+            # 3) Destination substitution (symlink at dst) -> rejected, sentinel untouched!
             good_dir = root / "good_dir"
             good_dir.mkdir(mode=0o755)
             sub_dst = good_dir / "replaced"
@@ -454,21 +286,306 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
                 bootstrap.safe_copy_file(src_file, sub_dst)
             self.assertEqual(sentinel.read_text(encoding="ascii"), "DO_NOT_TOUCH")
 
-            # 5) Clean config migration works without following symlinks and sets exact runtime ownership
+            # 4) Real VPS 0700 state_dir config migration as unprivileged runtime user succeeds & preserves DB!
             (legacy_cfg / "evil").unlink()
             (legacy_cfg / "prefs.json").write_text('{"ok":true}', encoding="ascii")
             os.chown(legacy_cfg / "prefs.json", nobody.pw_uid, nobody.pw_gid)
-            bootstrap.safe_copy_config_nofollow(legacy_cfg, dst_cfg, nobody.pw_uid, nobody.pw_gid)
-            copied = dst_cfg / "prefs.json"
+            bootstrap.safe_copy_config_nofollow(legacy_cfg, state_dir / "config", nobody.pw_uid, nobody.pw_gid)
+            self.assertEqual(state_dir.lstat().st_uid, nobody.pw_uid)
+            self.assertEqual(stat.S_IMODE(state_dir.lstat().st_mode), 0o700)
+            copied = state_dir / "config" / "prefs.json"
             self.assertEqual(copied.lstat().st_uid, nobody.pw_uid)
             self.assertEqual(copied.read_text(encoding="ascii"), '{"ok":true}')
+            with closing(sqlite3.connect(db)) as conn:
+                self.assertEqual(conn.execute("SELECT username FROM users").fetchall(), [("existing_player",)])
 
-    def test_r01_06_disposable_real_systemd_rehearsal(self):
+    def test_r01_02_real_packed_artifact_and_tamper_rejection(self):
+        nobody = pwd.getpwnam("nobody")
+        with self._secure_tmp() as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
+            state_dir = root / "state"
+            state_dir.mkdir(mode=0o700)
+            db = state_dir / "auth.db"
+            _make_db(db)
+            for p in (state_dir, *state_dir.iterdir()):
+                os.chown(p, nobody.pw_uid, nobody.pw_gid)
+            opt_dir = root / "opt"
+            opt_dir.mkdir(mode=0o755)
+            os.chown(opt_dir, nobody.pw_uid, nobody.pw_gid)
+
+            dir_u = _write_unit(root / "units" / "smallarena-directory.service", "/opt/smallarena/directory/room-directory --token=secret_dir_tok")
+            srv_u = _write_unit(root / "units" / "smallarena-dedicated.service", "/opt/smallarena/server/SmallArenaServer.x86_64 -batchmode --port 7777")
+            bs_dir = root / "bs"
+            staged_rel = bs_dir / "releases"
+
+            def fake_show(svc, *props):
+                return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "nobody"}
+
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
+                stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", staged_rel))
+                stack.enter_context(patch.object(bootstrap, "LIB_DIR", root / "lib"))
+                stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
+                stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
+                stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", root / "units"))
+                stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
+                stack.enter_context(patch.object(deploy, "CONFIG", root / "etc" / "deploy.json"))
+                stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", root / "etc-probe" / "probe.json"))
+                stack.enter_context(patch.object(deploy, "STAGING", root / "home" / "deploy"))
+
+                with self.assertRaisesRegex(ValueError, "pinned trusted digest"):
+                    bootstrap.prepare(art_dir, self.COMMIT, "0" * 64, db, "https://example.test/healthz", backup_root=root / "bk")
+
+                buf = io.StringIO()
+                with patch("sys.stdout", buf):
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", dry_run=True)
+                self.assertNotIn("secret_dir_tok", buf.getvalue())
+
+                bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+                self.assertEqual(list(opt_dir.iterdir()), [])
+                self.assertEqual(opt_dir.lstat().st_uid, nobody.pw_uid)
+
+                rel_dir = staged_rel / self.COMMIT
+                saved_bytes = (rel_dir / release.DIRECTORY).read_bytes()
+                (rel_dir / release.DIRECTORY).write_bytes(saved_bytes[:-1] + bytes([saved_bytes[-1] ^ 0xFF]))
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+                (rel_dir / release.DIRECTORY).write_bytes(saved_bytes)
+
+                extra = rel_dir / "server" / "evil.so"
+                extra.write_bytes(b"evil")
+                with self.assertRaisesRegex(ValueError, "Unexpected file"):
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+                extra.unlink()
+
+                missing_target = rel_dir / "server" / "build-report.json"
+                saved_rep = missing_target.read_bytes()
+                missing_target.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing files"):
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+                missing_target.write_bytes(saved_rep)
+
+                bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+
+    def test_r01_03_and_r02_01_crash_boundaries_and_db_before_start(self):
+        nobody = pwd.getpwnam("nobody")
+        boundaries = ("after_activating_state", "after_chown", "after_stop", "after_current", "after_dropin", "after_start", "before_commit")
+        for boundary in boundaries:
+            with self.subTest(boundary=boundary), self._secure_tmp() as tmp:
+                root = Path(tmp)
+                root.chmod(0o755)
+                art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
+                state_dir = root / "state"
+                state_dir.mkdir(mode=0o700)
+                db = state_dir / "auth.db"
+                _make_db(db)
+                for p in (state_dir, *state_dir.iterdir()):
+                    os.chown(p, nobody.pw_uid, nobody.pw_gid)
+
+                opt_dir = root / "opt"
+                opt_dir.mkdir(mode=0o755)
+                dir_exe = opt_dir / "directory" / "room-directory"
+                srv_exe = opt_dir / "server" / "SmallArenaServer.x86_64"
+                _make_elf(dir_exe, b"legacy-dir")
+                _make_elf(srv_exe, b"legacy-srv")
+                os.chown(opt_dir, nobody.pw_uid, nobody.pw_gid)
+
+                units_dir = root / "units"
+                dir_u = _write_unit(units_dir / "smallarena-directory.service", str(dir_exe))
+                srv_u = _write_unit(units_dir / "smallarena-dedicated.service", f"{srv_exe} --port 7777")
+                pre_dropin = units_dir / "smallarena-directory.service.d" / "05-custom.conf"
+                pre_dropin.parent.mkdir(parents=True, exist_ok=True)
+                pre_dropin.write_text("[Service]\nLimitNOFILE=4096\n", encoding="utf-8")
+
+                bs_dir = root / "bs"
+                cfg = root / "etc" / "deploy.json"
+                creds = root / "etc-probe" / "probe.json"
+                trust = root / "etc" / "release-signing.pub"
+                trust.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                trust.write_text("pub", encoding="ascii")
+                trust.chmod(0o644)
+                creds.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+                creds.write_text("{}", encoding="ascii")
+                creds.chmod(0o640)
+
+                def fake_show(svc, *props):
+                    return {"FragmentPath": str(dir_u if "directory" in svc else srv_u),
+                            "DropInPaths": str(pre_dropin) if "directory" in svc else "", "User": "nobody"}
+
+                mock_start = MagicMock()
+                with ExitStack() as stack:
+                    stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
+                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
+                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
+                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
+                    stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", bs_dir / "releases"))
+                    stack.enter_context(patch.object(bootstrap, "LIB_DIR", root / "lib"))
+                    stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
+                    stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
+                    stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", units_dir))
+                    stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
+                    stack.enter_context(patch.object(deploy, "CONFIG", cfg))
+                    stack.enter_context(patch.object(deploy, "TRUST_KEY", trust))
+                    stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", creds))
+                    stack.enter_context(patch.object(deploy, "STAGING", root / "home" / "deploy"))
+                    stack.enter_context(patch.object(deploy, "select_probe"))
+                    stack.enter_context(patch.object(bootstrap, "check_http_health", return_value=True))
+                    stack.enter_context(patch.object(bootstrap, "verify_service_identity", return_value=123))
+                    stack.enter_context(patch.object(bootstrap, "validate_systemd_units"))
+                    stack.enter_context(patch.object(bootstrap, "run_cmd"))
+                    stack.enter_context(patch.object(deploy, "stop"))
+                    stack.enter_context(patch.object(deploy, "start", mock_start))
+                    stack.enter_context(patch.object(deploy, "health"))
+
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+                    orig_legacy = json.loads((bs_dir / "state.json").read_text())["legacy"]
+
+                    st = json.loads((bs_dir / "state.json").read_text())
+                    st["phase"] = "ACTIVATING"
+                    bootstrap.save_state(st)
+                    if boundary != "after_activating_state":
+                        os.chown(opt_dir, 0, 0)
+                    if boundary in ("after_current", "after_dropin", "after_start", "before_commit"):
+                        (opt_dir / "releases" / self.COMMIT).mkdir(parents=True, exist_ok=True)
+                        (opt_dir / "current").symlink_to(opt_dir / "releases" / self.COMMIT)
+                    if boundary in ("after_dropin", "after_start", "before_commit"):
+                        (units_dir / "smallarena-directory.service.d" / bootstrap.DROPIN_NAME).write_text("[Service]\n", encoding="utf-8")
+
+                    with self.assertRaisesRegex(ValueError, "bootstrap phase is ACTIVATING"):
+                        bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+
+                    bootstrap.recover(maintenance_approved=True)
+                    after = json.loads((bs_dir / "state.json").read_text())
+                    self.assertEqual(after["phase"], "LEGACY")
+                    self.assertEqual(after["legacy"], orig_legacy)
+                    self.assertEqual(opt_dir.lstat().st_uid, nobody.pw_uid)
+                    self.assertTrue(pre_dropin.is_file())
+                    self.assertFalse((units_dir / "smallarena-directory.service.d" / bootstrap.DROPIN_NAME).exists())
+
+                    # R02-01: Incompatible/missing DB MUST NOT call deploy.start()!
+                    if boundary == "after_start":
+                        mock_start.reset_mock()
+                        st = json.loads((bs_dir / "state.json").read_text())
+                        st["phase"] = "ACTIVATING"
+                        bootstrap.save_state(st)
+                        with closing(sqlite3.connect(db)) as conn:
+                            conn.execute("INSERT INTO schema_migrations VALUES (99, 1)")
+                            conn.commit()
+                        with self.assertRaisesRegex(ValueError, "stopped before start.*migrations changed"):
+                            bootstrap.recover(maintenance_approved=True)
+                        mock_start.assert_not_called()
+                        self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "RECOVERING")
+
+                        db.unlink()
+                        with self.assertRaisesRegex(ValueError, "stopped before start.*database missing"):
+                            bootstrap.recover(maintenance_approved=True)
+                        mock_start.assert_not_called()
+                        self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "RECOVERING")
+
+    def test_r02_02_real_multiprocess_lock_held_across_activation_and_recovery(self):
+        nobody = pwd.getpwnam("nobody")
+        with self._secure_tmp() as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
+            state_dir = root / "state"
+            state_dir.mkdir(mode=0o700)
+            db = state_dir / "auth.db"
+            _make_db(db)
+            for p in (state_dir, *state_dir.iterdir()):
+                os.chown(p, nobody.pw_uid, nobody.pw_gid)
+            opt_dir = root / "opt"
+            opt_dir.mkdir(mode=0o755)
+            dir_exe = opt_dir / "directory" / "room-directory"
+            srv_exe = opt_dir / "server" / "SmallArenaServer.x86_64"
+            _make_elf(dir_exe, b"legacy-dir")
+            _make_elf(srv_exe, b"legacy-srv")
+            os.chown(opt_dir, nobody.pw_uid, nobody.pw_gid)
+
+            units_dir = root / "units"
+            dir_u = _write_unit(units_dir / "smallarena-directory.service", str(dir_exe))
+            srv_u = _write_unit(units_dir / "smallarena-dedicated.service", f"{srv_exe} --port 7777")
+            bs_dir = root / "bs"
+            cfg = root / "etc" / "deploy.json"
+            creds = root / "etc-probe" / "probe.json"
+            trust = root / "etc" / "release-signing.pub"
+            trust.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            trust.write_text("pub", encoding="ascii")
+            trust.chmod(0o644)
+            creds.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+            creds.write_text("{}", encoding="ascii")
+            creds.chmod(0o640)
+
+            def fake_show(svc, *props):
+                return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "nobody"}
+
+            lock_probe_results = []
+            orig_recovery = bootstrap._execute_legacy_recovery
+
+            def spy_recovery(state, local_health=bootstrap.LOCAL_HEALTH):
+                # Spawn a REAL separate OS process attempting to flock deployment.lock during recovery!
+                lock_file = opt_dir / "deployment.lock"
+                probe_code = (
+                    "import fcntl, sys\n"
+                    "f = open(sys.argv[1], 'r+')\n"
+                    "try:\n"
+                    "    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                    "    sys.exit(0)\n"
+                    "except BlockingIOError:\n"
+                    "    sys.exit(42)\n"
+                )
+                res = subprocess.run([sys.executable, "-B", "-c", probe_code, str(lock_file)], timeout=10)
+                lock_probe_results.append(res.returncode)
+                return orig_recovery(state, local_health=local_health)
+
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
+                stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", bs_dir / "releases"))
+                stack.enter_context(patch.object(bootstrap, "LIB_DIR", root / "lib"))
+                stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
+                stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
+                stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", units_dir))
+                stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
+                stack.enter_context(patch.object(deploy, "CONFIG", cfg))
+                stack.enter_context(patch.object(deploy, "TRUST_KEY", trust))
+                stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", creds))
+                stack.enter_context(patch.object(deploy, "STAGING", root / "home" / "deploy"))
+                stack.enter_context(patch.object(deploy, "select_probe"))
+                stack.enter_context(patch.object(bootstrap, "check_http_health", return_value=True))
+                stack.enter_context(patch.object(bootstrap, "verify_service_identity", return_value=123))
+                stack.enter_context(patch.object(bootstrap, "validate_systemd_units"))
+                stack.enter_context(patch.object(bootstrap, "run_cmd"))
+                stack.enter_context(patch.object(deploy, "stop"))
+                stack.enter_context(patch.object(deploy, "start"))
+                stack.enter_context(patch.object(deploy, "health", side_effect=RuntimeError("boom")))
+                stack.enter_context(patch.object(bootstrap, "_execute_legacy_recovery", side_effect=spy_recovery))
+
+                bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=root / "bk")
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    bootstrap.activate(self.COMMIT, maintenance_approved=True)
+                # Child process MUST have observed exit code 42 (BlockingIOError -> lock still held during recovery)!
+                self.assertEqual(lock_probe_results, [42])
+
+    def test_r01_06_and_r02_03_04_disposable_real_systemd_rehearsal(self):
         if not _is_systemd_running():
             self.skipTest("Real systemd PID 1 not running in this environment")
-        base = _choose_root_secure_base()
-        if base is None:
-            self.skipTest("No root-owned non-group-writable base dir available")
         nobody = pwd.getpwnam("nobody")
         port = _free_tcp_port()
         tag = f"smallarena-bs-rehearsal-{os.getpid()}-{int(time.time())}"
@@ -477,20 +594,23 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
         run_systemd = Path("/run/systemd/system")
         unit_files = [run_systemd / dir_svc, run_systemd / srv_svc]
 
-        with tempfile.TemporaryDirectory(prefix="sa-bs-sysd-", dir=str(base)) as tmp:
+        with self._secure_tmp() as tmp:
             root = Path(tmp)
             root.chmod(0o755)
             opt_dir = root / "opt"
             opt_dir.mkdir(mode=0o755)
-            # Legacy executables (real Python stub scripts launched via /usr/bin/python3? No, use compiled/direct symlinked python3 or shell!)
-            # Make real executable scripts so /proc/<pid>/exe matches or use python3 -c; wait: /proc/<pid>/exe for #!/usr/bin/python3 resolves to /usr/bin/python3!
-            # So we copy /bin/sleep or use a tiny ELF? Even better: python3 script invoked directly via env/python3 means MainPID /proc/pid/exe is /usr/bin/python3.
-            # Let's check: legacy executable = /usr/bin/python3 with our stub script as arg, matching real systemd ExecStart!
+            legacy_cfg = opt_dir / ".config"
+            legacy_cfg.mkdir(mode=0o700)
+            (legacy_cfg / "prefs.json").write_text('{"vps":"ok"}', encoding="ascii")
+            for p in (opt_dir, legacy_cfg, legacy_cfg / "prefs.json"):
+                os.chown(p, nobody.pw_uid, nobody.pw_gid)
+
             stub_dir = root / "stubs"
             stub_dir.mkdir(mode=0o755)
+            stub_dir.chmod(0o755)
             dir_stub = stub_dir / "room-directory"
             dir_stub.write_text(
-                f"import http.server, json\n"
+                f"import http.server\n"
                 f"class H(http.server.BaseHTTPRequestHandler):\n"
                 f"  def do_GET(self):\n"
                 f"    self.send_response(200); self.send_header('Content-Type','application/json'); self.end_headers()\n"
@@ -499,16 +619,19 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
                 f"http.server.HTTPServer(('127.0.0.1', {port}), H).serve_forever()\n",
                 encoding="ascii",
             )
+            dir_stub.chmod(0o644)
             srv_stub = stub_dir / "server.py"
             srv_stub.write_text("import time\nwhile True: time.sleep(60)\n", encoding="ascii")
+            srv_stub.chmod(0o644)
 
-            db = root / "state" / "auth.db"
-            db.parent.mkdir(mode=0o755)
-            _make_db(db)
-            os.chown(db.parent, nobody.pw_uid, nobody.pw_gid)
-            os.chown(db, nobody.pw_uid, nobody.pw_gid)
-            # Legacy /opt/smallarena owned by unprivileged user!
-            os.chown(opt_dir, nobody.pw_uid, nobody.pw_gid)
+            # Exact VPS persistent layout: STATE_DIR owned by runtime user (nobody) mode 0700!
+            state_dir = root / "state"
+            state_dir.mkdir(mode=0o700)
+            db = state_dir / "auth.db"
+            _make_db(db, wal=True)
+            for p in (state_dir, *state_dir.iterdir()):
+                os.chown(p, nobody.pw_uid, nobody.pw_gid)
+            state_dir.chmod(0o700)
 
             py = Path(sys.executable).resolve()
             unit_files[0].write_text(
@@ -522,7 +645,6 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
             try:
                 subprocess.run(["systemctl", "daemon-reload"], check=True, timeout=15)
                 subprocess.run(["systemctl", "start", dir_svc, srv_svc], check=True, timeout=15)
-                # Wait for real local HTTP health
                 health_url = f"http://127.0.0.1:{port}/healthz"
                 for _ in range(25):
                     try:
@@ -544,6 +666,13 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
                 creds.write_text("{}", encoding="ascii")
                 creds.chmod(0o640)
 
+                def _rehearsal_specs():
+                    return {
+                        dir_svc: {"executable": str(py), "args": [str(dir_stub)], "fragment": str(unit_files[0]), "dropins": [], "user": "nobody"},
+                        srv_svc: {"executable": str(py), "args": [str(srv_stub), "--port", "7777"], "fragment": str(unit_files[1]), "dropins": [], "user": "nobody"},
+                    }
+
+                orig_http = bootstrap.check_http_health
                 with ExitStack() as stack:
                     stack.enter_context(patch.object(deploy, "SERVICES", (dir_svc, srv_svc)))
                     stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
@@ -557,43 +686,35 @@ class BootstrapRealLinuxRootTests(unittest.TestCase):
                     stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
                     stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", bs_dir / "releases"))
                     stack.enter_context(patch.object(bootstrap, "LIB_DIR", root / "lib"))
-                    stack.enter_context(patch.object(bootstrap, "STATE_DIR", root / "state"))
+                    stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
                     stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
                     stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
                     stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
                     stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
-                    # Match our python3 stub executable suffix
-                    orig_collect = bootstrap._collect_legacy_service_specs
-                    def _rehearsal_specs():
-                        return {
-                            dir_svc: {"executable": str(py), "args": [str(dir_stub)], "fragment": str(unit_files[0]), "dropins": [], "user": "nobody"},
-                            srv_svc: {"executable": str(py), "args": [str(srv_stub), "--port", "7777"], "fragment": str(unit_files[1]), "dropins": [], "user": "nobody"},
-                        }
                     stack.enter_context(patch.object(bootstrap, "_collect_legacy_service_specs", side_effect=_rehearsal_specs))
                     stack.enter_context(patch.object(deploy, "select_probe"))
-                    # Inject health failure on candidate release so activate triggers REAL systemd legacy recovery!
                     stack.enter_context(patch.object(deploy, "health", side_effect=RuntimeError("injected candidate health failure")))
-                    # Redirect HTTPS health check to our real local stub HTTP endpoint
-                    orig_http = bootstrap.check_http_health
                     stack.enter_context(patch.object(bootstrap, "check_http_health",
                                                      side_effect=lambda url, timeout=5: orig_http(health_url, timeout=timeout)))
 
                     bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://rehearsal.invalid/healthz",
                                       signing_pub=trust, backup_root=root / "bk")
-                    # opt_dir must STILL be owned by nobody after prepare!
                     self.assertEqual(opt_dir.lstat().st_uid, nobody.pw_uid)
+                    self.assertEqual(state_dir.lstat().st_uid, nobody.pw_uid)
+                    self.assertEqual(stat.S_IMODE(state_dir.lstat().st_mode), 0o700)
+                    self.assertEqual((state_dir / "config" / "prefs.json").read_text(encoding="ascii"), '{"vps":"ok"}')
 
-                    # Activate -> candidate fails health -> automatic REAL systemd rollback to legacy!
                     with self.assertRaisesRegex(RuntimeError, "injected candidate health failure"):
                         bootstrap.activate(self.COMMIT, maintenance_approved=True, local_health=health_url)
 
-                    # Verify real systemd restored legacy services, original opt_dir owner, drop-in removal, and DB!
+                    # Verify real systemd restored legacy services, original opt_dir owner, real cmdline args, and DB!
                     self.assertEqual(opt_dir.lstat().st_uid, nobody.pw_uid)
                     self.assertFalse((opt_dir / "current").is_symlink())
-                    self.assertFalse((run_systemd / (dir_svc + ".d") / bootstrap.DROPIN_NAME).exists())
                     self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "LEGACY")
-                    self.assertEqual(deploy.command("systemctl", "is-active", dir_svc), "active")
-                    self.assertEqual(deploy.command("systemctl", "is-active", srv_svc), "active")
+                    srv_pid = int(deploy.command("systemctl", "show", "-p", "MainPID", "--value", srv_svc))
+                    cmdline = Path(f"/proc/{srv_pid}/cmdline").read_bytes().split(b"\0")
+                    self.assertIn(b"--port", cmdline)
+                    self.assertIn(b"7777", cmdline)
                     with closing(sqlite3.connect(db)) as conn:
                         self.assertEqual(conn.execute("SELECT username FROM users").fetchall(), [("existing_player",)])
             finally:

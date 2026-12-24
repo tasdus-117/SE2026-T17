@@ -110,69 +110,81 @@ def safe_copy_file(src, dst, mode=0o644, uid=0, gid=0, max_bytes=None):
 
 
 def safe_copy_config_nofollow(src_dir, dst_dir, uid, gid):
-    """Migrate legacy runtime .config without following symlinks or touching outside files."""
+    """Migrate legacy runtime .config as the unprivileged runtime user without following symlinks."""
     if not (src_dir.exists() or src_dir.is_symlink()):
         return
     src_meta = src_dir.lstat()
     require(stat.S_ISDIR(src_meta.st_mode) and not stat.S_ISLNK(src_meta.st_mode),
             f"Refusing to migrate non-directory legacy config: {src_dir}")
-    ensure_secure_dir(dst_dir.parent, mode=0o755, uid=0, gid=0)
-    if not (dst_dir.exists() or dst_dir.is_symlink()):
-        os.mkdir(dst_dir, 0o700)
-        os.chown(dst_dir, uid, gid)
-    dst_meta = dst_dir.lstat()
-    require(stat.S_ISDIR(dst_meta.st_mode) and not stat.S_ISLNK(dst_meta.st_mode) and dst_meta.st_uid == uid,
-            f"Untrusted runtime config directory: {dst_dir}")
-    if any(dst_dir.iterdir()):
+    # Parent of STATE_DIR (e.g., /var/lib) must be root-owned; STATE_DIR itself is runtime-owned (0700 smallarena).
+    deploy.secure_path(dst_dir.parent.parent, directory=True)
+    state_meta = dst_dir.parent.lstat()
+    require(stat.S_ISDIR(state_meta.st_mode) and not stat.S_ISLNK(state_meta.st_mode)
+            and state_meta.st_uid in (uid, 0),
+            f"Untrusted persistent state directory: {dst_dir.parent}")
+    if dst_dir.is_symlink():
+        raise ValueError(f"Refusing symlink runtime config destination: {dst_dir}")
+    if dst_dir.is_dir() and any(dst_dir.iterdir()):
         return
 
-    def _walk(s_fd, d_fd):
-        for name in os.listdir(s_fd):
-            st = os.lstat(name, dir_fd=s_fd)
-            if stat.S_ISLNK(st.st_mode):
-                raise ValueError(f"Refusing symlink in legacy runtime config: {name}")
-            if stat.S_ISDIR(st.st_mode):
-                child_s = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=s_fd)
-                try:
-                    os.mkdir(name, 0o700, dir_fd=d_fd)
-                    child_d = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=d_fd)
-                    try:
-                        os.fchown(child_d, uid, gid)
-                        _walk(child_s, child_d)
-                    finally:
-                        os.close(child_d)
-                finally:
-                    os.close(child_s)
-            elif stat.S_ISREG(st.st_mode):
-                in_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=s_fd)
-                try:
-                    require(stat.S_ISREG(os.fstat(in_fd).st_mode), f"Non-regular file during config copy: {name}")
-                    out_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=d_fd)
-                    try:
-                        with os.fdopen(in_fd, "rb") as src_f, os.fdopen(out_fd, "wb") as dst_f:
-                            in_fd = out_fd = -1
-                            shutil.copyfileobj(src_f, dst_f, 1024 * 1024)
-                            dst_f.flush()
-                            os.fsync(dst_f.fileno())
-                            os.fchown(dst_f.fileno(), uid, gid)
-                    finally:
-                        if out_fd >= 0:
-                            os.close(out_fd)
-                finally:
-                    if in_fd >= 0:
-                        os.close(in_fd)
-            else:
-                raise ValueError(f"Refusing special file in legacy runtime config: {name}")
-
-    s_root = os.open(src_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        d_root = os.open(dst_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            _walk(s_root, d_root)
-        finally:
-            os.close(d_root)
-    finally:
-        os.close(s_root)
+    # Execute copy inside a privilege-dropped child process so root never writes under runtime-owned STATE_DIR.
+    helper = (
+        "import os, shutil, stat, sys\n"
+        "from pathlib import Path\n"
+        "src_dir, dst_dir = Path(sys.argv[1]), Path(sys.argv[2])\n"
+        "tmp_dir = dst_dir.parent / f'.config-migrating-{os.getpid()}'\n"
+        "if tmp_dir.exists() or tmp_dir.is_symlink(): raise ValueError('Stale staging dir')\n"
+        "def walk(s_fd, d_fd):\n"
+        "    for name in os.listdir(s_fd):\n"
+        "        st = os.lstat(name, dir_fd=s_fd)\n"
+        "        if stat.S_ISLNK(st.st_mode): raise ValueError(f'Refusing symlink in legacy runtime config: {name}')\n"
+        "        if stat.S_ISDIR(st.st_mode):\n"
+        "            cs = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=s_fd)\n"
+        "            try:\n"
+        "                os.mkdir(name, 0o700, dir_fd=d_fd)\n"
+        "                cd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=d_fd)\n"
+        "                try: walk(cs, cd)\n"
+        "                finally: os.close(cd)\n"
+        "            finally: os.close(cs)\n"
+        "        elif stat.S_ISREG(st.st_mode):\n"
+        "            inf = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=s_fd)\n"
+        "            try:\n"
+        "                if not stat.S_ISREG(os.fstat(inf).st_mode): raise ValueError(f'Non-regular file: {name}')\n"
+        "                outf = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=d_fd)\n"
+        "                try:\n"
+        "                    with os.fdopen(inf, 'rb') as sf, os.fdopen(outf, 'wb') as df:\n"
+        "                        inf = outf = -1\n"
+        "                        shutil.copyfileobj(sf, df, 1024 * 1024)\n"
+        "                        df.flush(); os.fsync(df.fileno())\n"
+        "                finally:\n"
+        "                    if outf >= 0: os.close(outf)\n"
+        "            finally:\n"
+        "                if inf >= 0: os.close(inf)\n"
+        "        else:\n"
+        "            raise ValueError(f'Refusing special file in legacy runtime config: {name}')\n"
+        "os.mkdir(tmp_dir, 0o700)\n"
+        "try:\n"
+        "    sr = os.open(src_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)\n"
+        "    try:\n"
+        "        dr = os.open(tmp_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)\n"
+        "        try: walk(sr, dr)\n"
+        "        finally: os.close(dr)\n"
+        "    finally: os.close(sr)\n"
+        "    if dst_dir.exists() or dst_dir.is_symlink():\n"
+        "        if dst_dir.is_symlink() or not dst_dir.is_dir(): raise ValueError('Invalid dst_dir')\n"
+        "        if any(dst_dir.iterdir()): shutil.rmtree(tmp_dir); sys.exit(0)\n"
+        "        dst_dir.rmdir()\n"
+        "    os.rename(tmp_dir, dst_dir)\n"
+        "except Exception:\n"
+        "    shutil.rmtree(tmp_dir, ignore_errors=True)\n"
+        "    raise\n"
+    )
+    run_kwargs = dict(text=True, capture_output=True, timeout=60, check=False)
+    if os.geteuid() == 0 and uid != 0:
+        run_kwargs.update(user=uid, group=gid, extra_groups=[])
+    res = subprocess.run([sys.executable, "-B", "-c", helper, str(src_dir), str(dst_dir)], **run_kwargs)
+    if res.returncode != 0:
+        raise ValueError(f"Legacy runtime config migration failed: {redact_text((res.stderr or res.stdout).strip())}")
 
 
 def copy_artifact_to_staging(artifact_dir, dest_dir):
@@ -314,8 +326,10 @@ def parse_systemd_execstart_tokens(raw_value):
             if ch == "\\":
                 require(i + 1 < n, "Trailing backslash in quoted ExecStart")
                 nxt = s[i + 1]
-                escapes = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "'": "'", "s": " "}
-                buf.append(escapes.get(nxt, nxt))
+                escapes = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+                           "v": "\v", "\\": "\\", '"': '"', "'": "'", "s": " "}
+                require(nxt in escapes, f"Unsupported systemd escape sequence: \\{nxt}")
+                buf.append(escapes[nxt])
                 i += 2
                 continue
             buf.append(ch)
@@ -335,7 +349,9 @@ def parse_systemd_execstart_tokens(raw_value):
             continue
         if ch == "\\":
             require(i + 1 < n, "Trailing backslash in ExecStart")
-            buf.append(s[i + 1])
+            nxt = s[i + 1]
+            require(nxt in (" ", "\t", "\\", '"', "'", ";"), f"Unsupported unquoted systemd escape: \\{nxt}")
+            buf.append(nxt)
             i += 2
             continue
         buf.append(ch)
@@ -817,17 +833,14 @@ def write_dropins(legacy_services):
 
 
 def validate_systemd_units(services=None):
-    """Run systemd-analyze verify when available and fail closed on syntax/unit errors."""
+    """Run systemd-analyze verify when available and fail closed on any non-zero exit status."""
     if shutil.which("systemd-analyze") is None:
         return
     targets = list(services or deploy.SERVICES)
     res = run_cmd(["systemd-analyze", "verify", *targets], timeout=20, check=False)
-    # Fail closed if systemd-analyze reports errors referencing our units.
-    combined = (res.stdout or "") + "\n" + (res.stderr or "")
-    for svc in targets:
-        for line in combined.splitlines():
-            if svc in line and ("Failed" in line or "Invalid" in line or "Unknown" in line or "Missing" in line):
-                raise ValueError(f"systemd-analyze verify failed for {svc}: {redact_text(line)}")
+    if res.returncode != 0:
+        combined = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+        raise ValueError(f"systemd-analyze verify failed (rc={res.returncode}): {redact_text(combined)}")
 
 
 def _execute_legacy_recovery(state, local_health=LOCAL_HEALTH):
@@ -859,16 +872,17 @@ def _execute_legacy_recovery(state, local_health=LOCAL_HEALTH):
     deploy.ROOT.chmod(int(legacy["root_mode"]))
 
     run_cmd(["systemctl", "daemon-reload"], timeout=15)
-    deploy.start()
 
-    # Post-recovery verification: never claim success unless legacy identity, DB, and health all pass!
+    # R02-01: Validate DB existence, integrity, and legacy migration compatibility BEFORE starting legacy services!
     db_path = Path(legacy["database"])
     require(db_path.is_absolute() and db_path.is_file() and not db_path.is_symlink(),
-            f"Legacy recovery failed: persistent database missing at {db_path}")
+            f"Legacy recovery stopped before start: persistent database missing at {db_path}")
     actual_versions = inspect_sqlite(db_path)
     require(actual_versions == legacy["db_migrations"],
-            f"Legacy recovery stopped: database migrations changed ({actual_versions} != {legacy['db_migrations']}); "
+            f"Legacy recovery stopped before start: database migrations changed ({actual_versions} != {legacy['db_migrations']}); "
             f"operator-approved recovery plan required (backup preserved at {legacy.get('db_backup')})")
+
+    deploy.start()
 
     deadline = time.monotonic() + 60
     last_err = "readiness timeout"
@@ -1003,17 +1017,27 @@ def activate(commit, maintenance_approved, dry_run=False, local_health=LOCAL_HEA
         state["phase"] = "ACTIVATING"
         save_state(state)
 
-        try:
-            # Non-recursively switch /opt/smallarena to root:root 0755 so deploy.py ancestor checks pass.
-            os.chown(deploy.ROOT, 0, 0)
-            deploy.ROOT.chmod(0o755)
+        with ExitStack() as lock_stack:
+            try:
+                # Non-recursively switch /opt/smallarena to root:root 0755 so deploy.py ancestor checks pass.
+                os.chown(deploy.ROOT, 0, 0)
+                deploy.ROOT.chmod(0o755)
 
-            ensure_secure_dir(deploy.ROOT / "releases", mode=0o755, uid=0, gid=0)
-            ensure_secure_dir(deploy.ROOT / "backups", mode=0o700, uid=0, gid=0)
+                ensure_secure_dir(deploy.ROOT / "releases", mode=0o755, uid=0, gid=0)
+                ensure_secure_dir(deploy.ROOT / "backups", mode=0o700, uid=0, gid=0)
 
-            # Serialize with deploy.py via deployment.lock now that deploy.ROOT is root-owned.
-            with deploy.open_lock(deploy.ROOT / "deployment.lock") as d_lock:
+                # R02-02: Hold deployment.lock across BOTH activation and automatic recovery (zero unlocked gap).
+                d_lock = lock_stack.enter_context(deploy.open_lock(deploy.ROOT / "deployment.lock"))
                 fcntl.flock(d_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                # Revalidate pointers & pending journal AFTER acquiring deployment.lock.
+                require(not (deploy.ROOT / "deployment-pending.json").exists(),
+                        "Pending deployment journal exists after lock acquisition; aborting activation")
+                require(not ((deploy.ROOT / "current").exists() or (deploy.ROOT / "current").is_symlink()),
+                        "Active /opt/smallarena/current appeared before lock acquisition; aborting activation")
+                require(not ((deploy.ROOT / "previous").exists() or (deploy.ROOT / "previous").is_symlink()),
+                        "Unexpected /opt/smallarena/previous appeared before lock acquisition; aborting activation")
+
                 release_dir = deploy.ROOT / "releases" / commit
                 if release_dir.exists() or release_dir.is_symlink():
                     verify_extracted_release(release_dir, manifest)
@@ -1029,23 +1053,30 @@ def activate(commit, maintenance_approved, dry_run=False, local_health=LOCAL_HEA
                 write_dropins(legacy["services"])
                 run_cmd(["systemctl", "daemon-reload"], timeout=15)
                 validate_systemd_units()
-                for svc in deploy.SERVICES:
-                    eff = systemctl_show(svc, "User", "DropInPaths")
+                for svc, binary in ((deploy.SERVICES[0], DIRECTORY), (deploy.SERVICES[1], SERVER)):
+                    eff = systemctl_show(svc, "User", "Group", "WorkingDirectory", "EnvironmentFiles", "DropInPaths", "ExecStart")
                     if eff.get("User"):
                         require(eff["User"] == legacy["services"][svc]["user"],
                                 f"Effective User changed for {svc}: {eff['User']}")
+                    if eff.get("WorkingDirectory"):
+                        expected_wd = str(deploy.ROOT / "current" / binary.split("/", 1)[0])
+                        require(eff["WorkingDirectory"] == expected_wd,
+                                f"Effective WorkingDirectory mismatch for {svc}: {eff['WorkingDirectory']}")
                     if eff.get("DropInPaths"):
                         require(DROPIN_NAME in eff["DropInPaths"],
                                 f"Managed drop-in {DROPIN_NAME} not loaded for {svc}")
+                    if eff.get("ExecStart"):
+                        require(str(deploy.ROOT / "current" / binary) in eff["ExecStart"],
+                                f"Effective ExecStart does not reference active release for {svc}")
                 deploy.start()
                 deploy.health(config, release_dir)
 
                 state["phase"] = "ACTIVE"
                 state["activated_at"] = int(time.time())
                 save_state(state)
-        except Exception:
-            _execute_legacy_recovery(state, local_health=local_health)
-            raise
+            except Exception:
+                _execute_legacy_recovery(state, local_health=local_health)
+                raise
 
         print(f"Bootstrapped and verified initial release {commit}")
 

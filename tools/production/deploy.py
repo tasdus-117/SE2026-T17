@@ -319,6 +319,12 @@ def deploy(run, commit, checksum, expiry):
     journal_path = ROOT / "deployment-pending.json"
     with open_lock(ROOT / "deployment.lock") as lock, ExitStack() as resources:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        bootstrap_state = Path("/var/lib/smallarena-bootstrap/state.json")
+        if bootstrap_state.exists() or bootstrap_state.is_symlink():
+            secure_path(bootstrap_state)
+            bs_phase = json.loads(bootstrap_state.read_text()).get("phase")
+            require(bs_phase not in ("ACTIVATING", "RECOVERING"),
+                    f"Bootstrap transaction incomplete (phase={bs_phase}); run bootstrap recover first")
         # Open each untrusted staging component without following symlinks.
         stage_fd = os.open(STAGING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
