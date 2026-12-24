@@ -32,7 +32,9 @@ jobs:
           image=unityci/editor:ubuntu-6000.6.8f1-linux-il2cpp-3
           docker pull "$image"
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
-          docker run --rm --entrypoint sh "$digest" -eu -c '
+          docker run --rm --entrypoint sh --workdir /github/workspace \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/github/workspace,readonly" \
+            --env GITHUB_WORKSPACE=/github/workspace --env GITHUB_SHA "$digest" -eu -c '
             echo "UNITY_PATH=${UNITY_PATH:-<unset>}"
             test -n "${UNITY_PATH:-}" || { echo "Missing UNITY_PATH in GameCI image" >&2; exit 1; }
             test -d "$UNITY_PATH/Editor" || { echo "Missing Editor directory: $UNITY_PATH/Editor" >&2; exit 1; }
@@ -50,6 +52,8 @@ jobs:
             test -x "$support/LinuxPlayer" || { echo "LinuxPlayer is not executable: $support/LinuxPlayer" >&2; exit 1; }
             test -d "$support/Data" || { echo "Missing Linux Dedicated Server Mono data: $support/Data" >&2; exit 1; }
             echo "PASS: Linux Dedicated Server Mono release support at $support"
+            commit=$(sh tools/production/read-build-commit.sh)
+            echo "PASS: Linux build workspace Git HEAD is $commit"
           '
           echo "image=$digest" >> "$GITHUB_OUTPUT"
           df -h
@@ -68,7 +72,7 @@ jobs:
           buildsPath: Builds
           buildMethod: SmallArena.Tools.SmallArenaBuildPipeline.BuildLinuxDedicatedServer
           versioning: None
-          customParameters: -standaloneBuildSubtarget Server -job-worker-count 2
+          customParameters: -standaloneBuildSubtarget Server -job-worker-count 2 -requireReleaseProvenance
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: services/room-directory/go.mod

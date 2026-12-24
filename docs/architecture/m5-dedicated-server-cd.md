@@ -440,6 +440,8 @@ Nguồn module runner: [GameCI Dockerfile](https://github.com/game-ci/docker/blo
 
 R01 provenance: checkout full history; release chỉ nhận CI push main exact SHA. Artifact phải unique, non-expired, non-empty; rerun từ chối artifact cũ hơn attempt hiện hành. Deploy kiểm chứng CI job gốc và SHA từ release manifest, không cần tải lại Windows CI artifact đã được đóng gói (CI proof vẫn hợp lệ khi artifact 3 ngày hết hạn). Cần main CI xanh và chạy release thực tế sau review/merge.
 
+HF04: Trước khi dựng Linux Server, Unity xác minh Git HEAD đầy đủ trong checkout GameCI với `GITHUB_SHA`. Ngoại lệ ownership chỉ áp dụng cho checkout đó trong lệnh đọc HEAD. Packaging yêu cầu SHA 40 ký tự trong report Linux mới, đồng thời đối chiếu SHA nguồn đầy đủ và report của Windows CI. Khi có lỗi report, xem tên platform và field trong log `Package verified release`.
+
 ### M7.1 R02 — Probe lifecycle, cleanup, deadlines và Linux artifact smoke gate
 
 - **R02-01 (Probe failure cleanup & TTL):** Go Directory không có client cancel API; mỗi allocation private tạo lease + ticket + user quota với TTL phía server `30s` (`pruneLocked` giải phóng tự động khi hết hạn). Khi probe đã KCP-admitted nhưng lỗi/hết hạn trước `VoluntaryLeaveAck`, probe gửi best-effort `VoluntaryLeaveMessage` và kiểm tra `/v1/rooms/code/<code>` về `404` trong ngân sách cleanup; khi lỗi trước admission (sai endpoint/rejection/timeout), probe không kết nối KCP tới endpoint lạ, ghi chẩn đoán redacted về TTL `<= 30s` và luôn chạy logout có giới hạn thời gian mà không che lỗi chính.

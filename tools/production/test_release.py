@@ -1,5 +1,7 @@
 import argparse
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -29,7 +31,7 @@ class ReleaseTests(unittest.TestCase):
                 z.writestr("build-report.json", json.dumps(report))
             (windows / "source-commit.txt").write_text(COMMIT)
             (windows / "SHA256SUMS.txt").write_text(release.digest(archive))
-            report.update(Target="StandaloneLinux64", Subtarget="Server")
+            report.update(Target="StandaloneLinux64", Subtarget="Server", GitCommit=COMMIT)
             for name in release.REQUIRED - {release.DIRECTORY}:
                 path = root / name
                 path.parent.mkdir(exist_ok=True, parents=True)
@@ -54,14 +56,53 @@ class ReleaseTests(unittest.TestCase):
             manifest = release.verify(bundle, checksum, COMMIT, root / "extracted")
             self.assertEqual(manifest["protocol"], 13)
             self.assertEqual((root / "extracted" / release.SERVER).read_bytes(), ELF)
+            if os.name == "posix":
+                for name in (release.SERVER, release.DIRECTORY, "server/UnityPlayer.so"):
+                    self.assertEqual((root / "extracted" / name).stat().st_mode & 0o777, 0o755)
+            self.assertEqual(json.loads((out / "manifest.json").read_text()), manifest)
+            for checksum_line in (out / "SHA256SUMS.txt").read_text().splitlines():
+                expected, name = checksum_line.split()
+                self.assertEqual(release.digest(out / name), expected)
             with self.assertRaises(ValueError):
                 release.verify(bundle, "b" * 64, COMMIT)
             with self.assertRaises(ValueError):
                 release.verify(bundle, checksum, "b" * 40)
-            report["ProtocolVersion"] = 14
-            (server / "build-report.json").write_text(json.dumps(report))
-            with self.assertRaises(ValueError):
-                release.pack(args)
+            for field, value in (("GitCommit", None), ("GitCommit", "unknown"), ("GitCommit", ""),
+                                 ("GitCommit", COMMIT[:7]), ("GitCommit", "b" * 40),
+                                 ("Backend", "IL2CPP"), ("Bytes", "100"),
+                                 ("ProtocolVersion", 0), ("ProtocolVersion", 14)):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, field):
+                    (server / "build-report.json").write_text(json.dumps({**report, field: value}))
+                    release.pack(args)
+
+    @unittest.skipUnless(os.name == "posix", "GameCI Linux ownership fixture")
+    def test_release_build_commit_bypasses_ownership_only_for_workflow_workspace(self):
+        script = Path(__file__).resolve().with_name("read-build-commit.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            git = ["git", "-C", str(root)]
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            subprocess.run(git + ["init", "-q"], check=True, env=env)
+            subprocess.run(git + ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                  "commit", "--allow-empty", "-qm", "fixture"], check=True, env=env)
+            commit = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True, env=env).strip()
+            env.update(GITHUB_WORKSPACE=str(root), GITHUB_SHA=commit, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+            failure = subprocess.run(git + ["rev-parse", "HEAD"], text=True, capture_output=True, env=env)
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertIn("dubious ownership", failure.stderr)
+            cmd = ["sh", str(script)]
+            self.assertEqual(subprocess.check_output(cmd, cwd=root, text=True, env=env).strip(), commit)
+            for overrides, message in (({"GITHUB_SHA": ""}, "full lowercase GITHUB_SHA"),
+                                       ({"GITHUB_SHA": commit[:7]}, "full lowercase GITHUB_SHA"),
+                                       ({"GITHUB_SHA": COMMIT}, "HEAD mismatch"),
+                                       ({"GITHUB_WORKSPACE": str(root / "other")}, "checked-out GITHUB_WORKSPACE")):
+                with self.subTest(overrides=overrides):
+                    result = subprocess.run(cmd, cwd=root, text=True, capture_output=True, env={**env, **overrides})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
+            after = subprocess.run(git + ["rev-parse", "HEAD"], text=True, capture_output=True, env=env)
+            self.assertIn("dubious ownership", after.stderr)
 
     def test_provenance_rejects_wrong_branch_and_missing_gate(self):
         import os

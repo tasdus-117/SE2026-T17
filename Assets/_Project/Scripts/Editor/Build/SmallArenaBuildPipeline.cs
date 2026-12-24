@@ -40,7 +40,7 @@ namespace SmallArena.Tools
             public string[] Scenes;
         }
 
-        private static string ReadGitCommit(string root)
+        private static string ReadGitCommit(string root, bool requireReleaseProvenance)
         {
             try
             {
@@ -48,20 +48,29 @@ namespace SmallArena.Tools
                 {
                     process.StartInfo = new System.Diagnostics.ProcessStartInfo
                     {
-                        FileName = "git",
-                        Arguments = "rev-parse --short HEAD",
+                        FileName = requireReleaseProvenance ? "/bin/sh" : "git",
+                        Arguments = requireReleaseProvenance ? "tools/production/read-build-commit.sh" : "rev-parse --short HEAD",
                         WorkingDirectory = root,
                         UseShellExecute = false,
                         RedirectStandardOutput = true,
                         CreateNoWindow = true
                     };
-                    if (!process.Start()) return "unknown";
-                    var output = process.StandardOutput.ReadToEnd().Trim();
-                    process.WaitForExit(3000);
-                    return process.ExitCode == 0 && output.Length > 0 ? output : "unknown";
+                    if (!process.Start()) throw new InvalidOperationException("Could not start Git provenance check.");
+                    var stdout = process.StandardOutput.ReadToEndAsync();
+                    if (!process.WaitForExit(5000))
+                    {
+                        process.Kill();
+                        throw new TimeoutException("Git provenance check timed out.");
+                    }
+                    var output = stdout.GetAwaiter().GetResult().Trim();
+                    if (process.ExitCode != 0 || output.Length == 0
+                        || (requireReleaseProvenance && (output.Length != 40
+                            || output != Environment.GetEnvironmentVariable("GITHUB_SHA"))))
+                        throw new InvalidOperationException("Could not verify build Git HEAD. See the provenance check output above.");
+                    return output;
                 }
             }
-            catch { return "unknown"; }
+            catch when (!requireReleaseProvenance) { return "unknown"; }
         }
 
         public static void BuildWindowsStandalone()
@@ -94,6 +103,8 @@ namespace SmallArena.Tools
             File.WriteAllText(log, $"Unity {Application.unityVersion}; {target}; server={server}\n");
             try
             {
+                var requireReleaseProvenance = server && Environment.GetCommandLineArgs().Contains("-requireReleaseProvenance");
+                var gitCommit = ReadGitCommit(root, requireReleaseProvenance);
                 var scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).ToArray();
                 var paths = scenes.Select(scene => scene.path).ToArray();
                 if (!paths.SequenceEqual(RequiredScenes))
@@ -145,7 +156,7 @@ namespace SmallArena.Tools
                     Bytes = summary.totalSize,
                     ProtocolVersion = SmallArena.Protocol.ReconnectProtocol.Version,
                     BuiltAtUtc = DateTime.UtcNow.ToString("O"),
-                    GitCommit = ReadGitCommit(root),
+                    GitCommit = gitCommit,
                     Configuration = (summary.options & BuildOptions.Development) != 0 ? "Development" : "Release",
                     ExecutableName = exeName,
                     ExecutableBytes = File.Exists(exePath) ? new FileInfo(exePath).Length : 0,

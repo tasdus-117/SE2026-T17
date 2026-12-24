@@ -150,11 +150,13 @@ def run_smoke(bundle, sha256, commit, probe, timeout=120):
             while True:
                 require(dir_proc.poll() is None, "Packaged Directory exited during smoke")
                 require(srv_proc.poll() is None, "Packaged Dedicated Server exited during smoke")
-                probe_budget = max(5, min(55, int(remaining(deadline, cap=55))))
+                probe_budget = int(remaining(deadline, cap=55))
+                if probe_budget < 5:
+                    raise TimeoutError("Insufficient smoke time for the admission probe")
                 result = subprocess.run(
                     [str(probe), "--allow-loopback-http", "--timeout", str(probe_budget),
                      str(probe_cfg), str(extracted / "manifest.json")],
-                    timeout=probe_budget + 10,
+                    timeout=remaining(deadline, cap=probe_budget + 10),
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
