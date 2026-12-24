@@ -129,6 +129,49 @@ sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
   --signing-pub ~/m7-bootstrap/release-signing.pub
 ```
 
+### 5.1 Khắc phục khi `prepare` trước đó dừng giữa chừng với lỗi `/home/smallarena-deploy` (HF01)
+
+- **Nguyên nhân:** Ở phiên bản trước HF01, `useradd --create-home` trên Ubuntu 24.04 tạo `/home/smallarena-deploy` thuộc `smallarena-deploy:smallarena-deploy` (`0750`) kèm file skeleton `.bashrc`, `.profile`, `.bash_logout`, khiến kiểm tra `root:root 0755` ngay sau đó từ chối và dừng `prepare` trước khi ghi `state.json`.
+- **Không cần rebuild Production Release** (dùng nguyên artifact run `51657630547`, commit `14d605a3956df66770d4e97d29588cb237010458`, `--bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c`).
+- **Tuyệt đối KHÔNG xóa:** `/var/lib/smallarena/auth.db`, bản backup cũ `/var/backups/smallarena-bootstrap-*`, tài khoản `smallarena-deploy`/`smallarena-probe`, hay thư mục artifact đã xác minh.
+- **Trình tự phục hồi & chạy lại `prepare`:**
+
+```bash
+# 1) [MUTATES VPS] Chép bản script đã sửa HF01 từ máy trạm lên VPS
+scp tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py \
+    azureuser@<VPS_HOST>:~/m7-bootstrap/tools/
+
+# 2) Dry-run xác nhận trạng thái partial có thể nhận lại an toàn (không sửa VPS)
+sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
+  --artifact ~/m7-bootstrap/artifact \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c \
+  --database /var/lib/smallarena/auth.db \
+  --https-health https://<PUBLIC_DOMAIN>/healthz \
+  --signing-pub ~/m7-bootstrap/release-signing.pub \
+  --dry-run
+
+# 3) [MUTATES VPS] Chạy lại prepare: tự kiểm tra /home/smallarena-deploy (chỉ cho phép skeleton sạch),
+#    chuyển nguyên tử sang root:root 0755 qua O_NOFOLLOW fd, tạo /home/smallarena-deploy/deploy (0700),
+#    giữ nguyên backup cũ & dịch vụ đang chạy, và ghi state.json = PREPARED.
+sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
+  --artifact ~/m7-bootstrap/artifact \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c \
+  --database /var/lib/smallarena/auth.db \
+  --https-health https://<PUBLIC_DOMAIN>/healthz \
+  --signing-pub ~/m7-bootstrap/release-signing.pub
+
+# 4) Nghiệm thu sau prepare (chỉ đọc)
+stat -c '%U:%G %a %n' \
+  /home/smallarena-deploy /home/smallarena-deploy/deploy \
+  /usr/local/lib/smallarena /etc/smallarena-probe /var/lib/smallarena-bootstrap /var/lib/smallarena-bootstrap/state.json
+sudo python3 -c 'import json; s=json.load(open("/var/lib/smallarena-bootstrap/state.json")); print(s["phase"], s["commit"])'
+```
+
+- **Giá trị kỳ vọng sau `prepare`:** `/home/smallarena-deploy` `root:root 755`, `/home/smallarena-deploy/deploy` `smallarena-deploy:smallarena-deploy 700`, `/usr/local/lib/smallarena` `root:root 755`, `/etc/smallarena-probe` `root:smallarena-probe 750`, `/var/lib/smallarena-bootstrap` `root:root 700`, `state.json` `root:root 600` (`phase = PREPARED`).
+- **Điều kiện phải DỪNG ngay:** `prepare` báo có file lạ/symlink trong `/home/smallarena-deploy`, sai `home` của `smallarena-deploy`, `state.json` đang ở `ACTIVATING`/`RECOVERING`, hoặc `db_migrations` không khớp `[1, 2, 3]`.
+
 ---
 
 ## 6. Cấu hình SSH/sudo tối thiểu cho `smallarena-deploy` & tạo tài khoản probe an toàn

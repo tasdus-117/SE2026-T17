@@ -323,10 +323,13 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
             def fake_show(svc, *props):
                 return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "nobody"}
 
+            deploy_acct = SimpleNamespace(pw_name="nobody", pw_uid=nobody.pw_uid, pw_gid=nobody.pw_gid, pw_dir=str(root / "home"))
             with ExitStack() as stack:
                 stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
                 stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
                 stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=deploy_acct))
+                stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=deploy_acct))
                 stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
                 stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
                 stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
@@ -421,10 +424,13 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                             "DropInPaths": str(pre_dropin) if "directory" in svc else "", "User": "nobody"}
 
                 mock_start = MagicMock()
+                deploy_acct = SimpleNamespace(pw_name="nobody", pw_uid=nobody.pw_uid, pw_gid=nobody.pw_gid, pw_dir=str(root / "home"))
                 with ExitStack() as stack:
                     stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
                     stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
                     stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=deploy_acct))
+                    stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=deploy_acct))
                     stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
                     stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
                     stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
@@ -549,10 +555,13 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                 lock_probe_results.append(res.returncode)
                 return orig_recovery(state, local_health=local_health)
 
+            deploy_acct = SimpleNamespace(pw_name="nobody", pw_uid=nobody.pw_uid, pw_gid=nobody.pw_gid, pw_dir=str(root / "home"))
             with ExitStack() as stack:
                 stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
                 stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
                 stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=deploy_acct))
+                stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=deploy_acct))
                 stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
                 stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
                 stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
@@ -673,6 +682,7 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                     }
 
                 orig_http = bootstrap.check_http_health
+                deploy_acct = SimpleNamespace(pw_name="nobody", pw_uid=nobody.pw_uid, pw_gid=nobody.pw_gid, pw_dir=str(root / "home"))
                 with ExitStack() as stack:
                     stack.enter_context(patch.object(deploy, "SERVICES", (dir_svc, srv_svc)))
                     stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
@@ -691,6 +701,8 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                     stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
                     stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
                     stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=deploy_acct))
+                    stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=deploy_acct))
                     stack.enter_context(patch.object(bootstrap, "_collect_legacy_service_specs", side_effect=_rehearsal_specs))
                     stack.enter_context(patch.object(deploy, "select_probe"))
                     stack.enter_context(patch.object(deploy, "health", side_effect=RuntimeError("injected candidate health failure")))
@@ -723,6 +735,163 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                     u.unlink(missing_ok=True)
                     shutil.rmtree(run_systemd / (u.name + ".d"), ignore_errors=True)
                 subprocess.run(["systemctl", "daemon-reload"], check=False, timeout=15)
+
+    def test_hf01_real_useradd_partial_vps_retry_and_permissions(self):
+        if shutil.which("useradd") is None or shutil.which("userdel") is None:
+            self.skipTest("useradd/userdel not available")
+        nobody = pwd.getpwnam("nobody")
+        tmp_user = f"sahf01_{os.getpid()}"
+        with self._secure_tmp() as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            home_dir = root / "homes" / tmp_user
+            home_dir.parent.mkdir(mode=0o755)
+            home_dir.parent.chmod(0o755)
+            staging_dir = home_dir / "deploy"
+            try:
+                # 1) Fresh real Linux account creation via ensure_user (no user-owned home created)
+                acct = bootstrap.ensure_user(tmp_user, system=False, home_dir=home_dir)
+                self.assertGreater(acct.pw_uid, 0)
+                self.assertEqual(Path(acct.pw_dir), home_dir)
+                self.assertFalse(home_dir.exists())
+                bootstrap.provision_deploy_home(acct, staging_dir, dry_run=False)
+                self.assertEqual(home_dir.lstat().st_uid, 0)
+                self.assertEqual(stat.S_IMODE(home_dir.lstat().st_mode), 0o755)
+                self.assertEqual(staging_dir.lstat().st_uid, acct.pw_uid)
+                self.assertEqual(stat.S_IMODE(staging_dir.lstat().st_mode), 0o700)
+
+                # 2) Exact partial production VPS state: user-owned 0750 home with Ubuntu skel files, no deploy/,
+                #    pre-existing LIB_DIR, etc-probe, bootstrap.lock (no state.json), and prior backup dir!
+                shutil.rmtree(home_dir)
+                home_dir.mkdir(mode=0o750)
+                for skel in (".bashrc", ".profile", ".bash_logout"):
+                    p = home_dir / skel
+                    p.write_text("# ubuntu skel\n", encoding="ascii")
+                    os.chown(p, acct.pw_uid, acct.pw_gid)
+                    p.chmod(0o644)
+                os.chown(home_dir, acct.pw_uid, acct.pw_gid)
+                home_dir.chmod(0o750)
+
+                art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
+                state_dir = root / "state"
+                state_dir.mkdir(mode=0o700)
+                db = state_dir / "auth.db"
+                _make_db(db, wal=True)
+                for p in (state_dir, *state_dir.iterdir()):
+                    os.chown(p, nobody.pw_uid, nobody.pw_gid)
+                state_dir.chmod(0o700)
+                opt_dir = root / "opt"
+                opt_dir.mkdir(mode=0o755)
+                os.chown(opt_dir, nobody.pw_uid, nobody.pw_gid)
+                lib_dir = root / "lib"
+                lib_dir.mkdir(mode=0o755)
+                lib_dir.chmod(0o755)
+                etc_probe = root / "etc-probe"
+                etc_probe.mkdir(mode=0o750)
+                os.chown(etc_probe, 0, nobody.pw_gid)
+                etc_probe.chmod(0o750)
+                bs_dir = root / "bs"
+                bs_dir.mkdir(mode=0o700)
+                bs_dir.chmod(0o700)
+                (bs_dir / "bootstrap.lock").write_text("", encoding="ascii")
+                (bs_dir / "bootstrap.lock").chmod(0o600)
+                bk_root = root / "bk"
+                bk_root.mkdir(mode=0o755)
+                bk_root.chmod(0o755)
+                prior_bk = bk_root / f"smallarena-bootstrap-{self.COMMIT[:12]}-1798150512181819302"
+                prior_bk.mkdir(mode=0o700)
+                (prior_bk / "marker.txt").write_text("prior-backup", encoding="ascii")
+
+                units_dir = root / "units"
+                dir_u = _write_unit(units_dir / "smallarena-directory.service", "/opt/smallarena/directory/room-directory")
+                srv_u = _write_unit(units_dir / "smallarena-dedicated.service", "/opt/smallarena/server/SmallArenaServer.x86_64 --port 7777")
+                orig_dir_unit = dir_u.read_text(encoding="utf-8")
+
+                def fake_show(svc, *props):
+                    return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "nobody"}
+
+                with ExitStack() as stack:
+                    stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", tmp_user))
+                    stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                    stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
+                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
+                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
+                    stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
+                    stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", bs_dir / "releases"))
+                    stack.enter_context(patch.object(bootstrap, "LIB_DIR", lib_dir))
+                    stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
+                    stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
+                    stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", units_dir))
+                    stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
+                    stack.enter_context(patch.object(deploy, "CONFIG", root / "etc" / "deploy.json"))
+                    stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", etc_probe / "probe.json"))
+                    stack.enter_context(patch.object(deploy, "STAGING", staging_dir))
+
+                    # 3) Dry-run succeeds without mutating home_dir
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", dry_run=True, backup_root=bk_root)
+                    self.assertEqual(home_dir.lstat().st_uid, acct.pw_uid)
+
+                    # 4) Actual Prepare retry adopts home_dir safely, preserves prior backup, DB & units!
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=bk_root)
+                    self.assertEqual(home_dir.lstat().st_uid, 0)
+                    self.assertEqual(stat.S_IMODE(home_dir.lstat().st_mode), 0o755)
+                    self.assertEqual(staging_dir.lstat().st_uid, acct.pw_uid)
+                    self.assertEqual(stat.S_IMODE(staging_dir.lstat().st_mode), 0o700)
+                    self.assertEqual((prior_bk / "marker.txt").read_text(encoding="ascii"), "prior-backup")
+                    self.assertEqual(dir_u.read_text(encoding="utf-8"), orig_dir_unit)
+                    self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "PREPARED")
+
+                    # 5) Repeated Prepare execution succeeds idempotently
+                    bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=bk_root)
+
+                    # 6) Real permission check as tmp_user: CAN write staging, CANNOT modify home_dir or LIB_DIR!
+                    ok_write = subprocess.run(
+                        [sys.executable, "-B", "-c", "open(r'" + str(staging_dir / "ok.txt") + "', 'w').write('1')"],
+                        user=acct.pw_uid, group=acct.pw_gid, extra_groups=[], capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(ok_write.returncode, 0)
+                    for forbidden in (home_dir / "bad.txt", lib_dir / "bad.py"):
+                        denied = subprocess.run(
+                            [sys.executable, "-B", "-c", "open(r'" + str(forbidden) + "', 'w').write('1')"],
+                            user=acct.pw_uid, group=acct.pw_gid, extra_groups=[], capture_output=True, timeout=10,
+                        )
+                        self.assertNotEqual(denied.returncode, 0)
+                        self.assertFalse(forbidden.exists())
+
+                    # 7) Verify copy_release_tree enforces 0755 on subdirs even under active umask 0077!
+                    rel_parent = root / "rel_check"
+                    rel_parent.mkdir(mode=0o755)
+                    rel_parent.chmod(0o755)
+                    copied_rel = rel_parent / self.COMMIT
+                    bootstrap.copy_release_tree(bs_dir / "releases" / self.COMMIT, copied_rel)
+                    self.assertEqual(stat.S_IMODE((copied_rel / "server").lstat().st_mode), 0o755)
+                    self.assertEqual(stat.S_IMODE((copied_rel / "directory").lstat().st_mode), 0o755)
+
+                    # 8) Negative security checks: wrong home path, root uid, symlink, suspicious file, 0775 mode
+                    with self.assertRaisesRegex(ValueError, "home mismatch"):
+                        bootstrap.provision_deploy_home(acct, root / "homes" / "other" / "deploy")
+                    with self.assertRaisesRegex(ValueError, "must not be root"):
+                        bootstrap.provision_deploy_home(SimpleNamespace(pw_name="root", pw_uid=0, pw_gid=0, pw_dir=str(home_dir)), staging_dir)
+
+                    shutil.rmtree(home_dir)
+                    home_dir.mkdir(mode=0o750)
+                    os.chown(home_dir, acct.pw_uid, acct.pw_gid)
+                    (home_dir / "evil.sh").write_text("echo bad\n", encoding="ascii")
+                    with self.assertRaisesRegex(ValueError, "Unexpected entry"):
+                        bootstrap.provision_deploy_home(acct, staging_dir)
+                    (home_dir / "evil.sh").unlink()
+
+                    (home_dir / "link").symlink_to("/etc/passwd")
+                    with self.assertRaisesRegex(ValueError, "Refusing symlink"):
+                        bootstrap.provision_deploy_home(acct, staging_dir)
+                    (home_dir / "link").unlink()
+
+                    home_dir.chmod(0o775)
+                    with self.assertRaisesRegex(ValueError, "group/other writable"):
+                        bootstrap.provision_deploy_home(acct, staging_dir)
+            finally:
+                subprocess.run(["userdel", tmp_user], check=False, capture_output=True, timeout=15)
 
 
 if __name__ == "__main__":
