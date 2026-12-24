@@ -1202,7 +1202,7 @@ def activate(commit, maintenance_approved, dry_run=False, local_health=LOCAL_HEA
                 state["activated_at"] = int(time.time())
                 save_state(state)
             except Exception as exc:
-                print(f"Activation failed ({redact_text(exc)}); starting automatic legacy rollback")
+                print(f"Activation failed (error={type(exc).__name__}); starting automatic legacy rollback")
                 _execute_legacy_recovery(state, local_health=local_health)
                 raise
 

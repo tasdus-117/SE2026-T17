@@ -268,8 +268,58 @@ class DeploymentTests(unittest.TestCase):
     def test_hf02_gameplay_readiness_retries_exit_2_respects_deadline_and_fails_closed(self):
         import io
         import json
-        import time
+        import socket
+        import subprocess
         from types import SimpleNamespace
+
+        class VirtualClock:
+            def __init__(self, now=1000.0):
+                self.now = float(now)
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += max(0.0, float(seconds))
+
+        class GoAuthThrottleModel:
+            """Faithful model of services/room-directory/internal/auth/throttle.go (5 logins/IP/60s, incl. successes)."""
+            def __init__(self, pre_existing_logins=0, window_start=1000.0):
+                self.count = pre_existing_logins
+                self.expires = window_start + 60.0 if pre_existing_logins > 0 else 0.0
+
+            def login_allowed(self, now):
+                if self.count > 0 and now >= self.expires:
+                    self.count = 0
+                if self.count >= 5:
+                    return False
+                if self.count == 0:
+                    self.expires = now + 60.0
+                self.count += 1
+                return True
+
+        def assert_valid_probe_cli(cmd, kwargs):
+            idx = cmd.index("--timeout") + 1
+            val = int(cmd[idx])
+            self.assertTrue(5 <= val <= 60, f"Invalid probe --timeout {val} (contract is [5, 60])")
+            self.assertGreaterEqual(kwargs["timeout"], val + deploy.PROBE_CLEANUP_MARGIN - 1e-6)
+            return val
+
+        # 0) Direct compute_probe_timeouts contract boundaries
+        self.assertIsNone(deploy.compute_probe_timeouts(0.0))
+        self.assertIsNone(deploy.compute_probe_timeouts(4.9))
+        self.assertIsNone(deploy.compute_probe_timeouts(5.0))
+        self.assertIsNone(deploy.compute_probe_timeouts(7.99))
+        self.assertEqual(deploy.compute_probe_timeouts(8.0), (5, 8.0))
+        self.assertEqual(deploy.compute_probe_timeouts(8.9), (5, 8.9))
+        self.assertEqual(deploy.compute_probe_timeouts(120.0, probe_timeout=65), (60, 65.0))
+
+        # 0b) Real Linux /proc/<pid>/fd + /proc/<pid>/net/udp listener check
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            self.assertTrue(deploy._pid_listens_udp_port(os.getpid(), port))
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             rel = root / "releases" / ("a" * 40)
@@ -278,55 +328,128 @@ class DeploymentTests(unittest.TestCase):
                 protocol=13, directory_protocol=5, owner_claim=2, directory_api="v1")))
             cfg = {"https_health": "https://example.test/healthz"}
 
-            # 1) Multiple exit-code-2 (no_available_rooms) followed by success -> passes & budgets shrink monotonically
-            codes = iter([2, 2, 0])
-            probe_budgets = []
-            recheck_calls = []
+            # 1) Delayed Dedicated Server readiness (15s and 40s) with pre-existing login + Go throttle -> PASS, no 429!
+            for udp_ready_at, room_ready_at, pre_logins in ((12.0, 15.0, 0), (35.0, 40.0, 1)):
+                with self.subTest(udp_ready_at=udp_ready_at, room_ready_at=room_ready_at, pre_logins=pre_logins):
+                    clock = VirtualClock(1000.0)
+                    throttle = GoAuthThrottleModel(pre_existing_logins=pre_logins, window_start=1000.0)
+                    probe_calls = []
 
-            def fake_run(cmd, **kwargs):
-                idx = cmd.index("--timeout") + 1
-                probe_budgets.append((int(cmd[idx]), kwargs["timeout"]))
-                time.sleep(0.05)
-                return SimpleNamespace(returncode=next(codes))
+                    def fake_run(cmd, **kwargs):
+                        val = assert_valid_probe_cli(cmd, kwargs)
+                        probe_calls.append((clock.now - 1000.0, val))
+                        if not throttle.login_allowed(clock.now):
+                            return SimpleNamespace(returncode=1)  # HTTP 429 -> non-retryable failure!
+                        clock.now += 0.5
+                        return SimpleNamespace(returncode=0 if (clock.now - 1000.0) >= room_ready_at else 2)
 
-            buf = io.StringIO()
-            with patch.object(deploy, "secure_path"), \
-                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
-                 patch.object(deploy, "_check_services_and_http", side_effect=lambda *a, **k: recheck_calls.append(1) or "ok"), \
-                 patch.object(deploy.subprocess, "run", side_effect=fake_run), \
-                 patch.object(deploy.syslog, "syslog"), \
-                 patch("sys.stdout", buf):
-                deploy.health(cfg, rel, timeout=4.0, probe_timeout=65, retry_interval=0.05)
+                    buf = io.StringIO()
+                    with patch.object(deploy, "secure_path"), \
+                         patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                         patch.object(deploy, "_read_probe_game_port", return_value=7777), \
+                         patch.object(deploy, "_pid_listens_udp_port", side_effect=lambda p, pt: (clock.now - 1000.0) >= udp_ready_at), \
+                         patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                         patch.object(deploy.time, "monotonic", side_effect=clock.monotonic), \
+                         patch.object(deploy.time, "sleep", side_effect=clock.sleep), \
+                         patch.object(deploy.subprocess, "run", side_effect=fake_run), \
+                         patch.object(deploy.syslog, "syslog"), \
+                         patch("sys.stdout", buf):
+                        deploy.health(cfg, rel, timeout=90.0, probe_timeout=65)
+                    self.assertLessEqual(len(probe_calls), deploy.PROBE_MAX_ATTEMPTS)
+                    self.assertIn("stage=gameplay_admission status=ok", buf.getvalue())
 
-            self.assertEqual(len(probe_budgets), 3)
-            self.assertEqual(len(recheck_calls), 3)
-            self.assertTrue(all(b <= 4 and st <= 4.0 for b, st in probe_budgets))
-            self.assertGreaterEqual(probe_budgets[0][1], probe_budgets[-1][1])
-            out = buf.getvalue()
-            self.assertIn("transient no_available_rooms (exit=2", out)
-            self.assertIn("gameplay admission verified (attempt=3", out)
-
-            # 2) Persistent exit-code-2 until deadline -> fails closed (HTTP health alone never yields success!)
-            with patch.object(deploy, "secure_path"), \
-                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
-                 patch.object(deploy, "_check_services_and_http", return_value="ok"), \
-                 patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=2)), \
-                 patch.object(deploy.syslog, "syslog"):
-                start = time.monotonic()
-                with self.assertRaisesRegex(RuntimeError, "no_available_rooms before deadline"):
-                    deploy.health(cfg, rel, timeout=1.2, probe_timeout=65, retry_interval=0.1)
-                self.assertLess(time.monotonic() - start, 2.5)
-
-            # 3) Non-retryable exit code (e.g. exit=1 auth/protocol error) -> immediate fail-closed (1 attempt only!)
+            # 2) Persistent exit-code-2 until deadline with 1 pre-existing login -> never triggers 429, fails closed!
+            clock = VirtualClock(2000.0)
+            throttle = GoAuthThrottleModel(pre_existing_logins=1, window_start=2000.0)
             attempts = []
+
+            def always_no_rooms(cmd, **kwargs):
+                assert_valid_probe_cli(cmd, kwargs)
+                attempts.append(clock.now)
+                self.assertTrue(throttle.login_allowed(clock.now), "Must never self-induce HTTP 429!")
+                clock.now += 0.5
+                return SimpleNamespace(returncode=2)
+
             with patch.object(deploy, "secure_path"), \
                  patch.object(deploy, "select_probe", return_value=root / "probe"), \
-                 patch.object(deploy, "_check_services_and_http", return_value="ok"), \
-                 patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: attempts.append(1) or SimpleNamespace(returncode=1)), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                 patch.object(deploy.time, "monotonic", side_effect=clock.monotonic), \
+                 patch.object(deploy.time, "sleep", side_effect=clock.sleep), \
+                 patch.object(deploy.subprocess, "run", side_effect=always_no_rooms), \
                  patch.object(deploy.syslog, "syslog"):
-                with self.assertRaisesRegex(RuntimeError, "exited with code 1"):
-                    deploy.health(cfg, rel, timeout=10.0, probe_timeout=65, retry_interval=0.1)
-            self.assertEqual(len(attempts), 1)
+                with self.assertRaisesRegex(RuntimeError, "error=no_available_rooms"):
+                    deploy.health(cfg, rel, timeout=90.0, probe_timeout=65)
+            self.assertEqual(len(attempts), 4)
+
+            # 3) Non-retryable exit=1 -> immediate fail-closed (1 attempt), SubprocessTimeout, and post-deadline success!
+            clock = VirtualClock(3000.0)
+            one_call = []
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                 patch.object(deploy.time, "monotonic", side_effect=clock.monotonic), \
+                 patch.object(deploy.subprocess, "run", side_effect=lambda c, **k: (assert_valid_probe_cli(c, k), one_call.append(1), SimpleNamespace(returncode=1))[2]), \
+                 patch.object(deploy.syslog, "syslog"):
+                with self.assertRaisesRegex(RuntimeError, "exit_code=1"):
+                    deploy.health(cfg, rel, timeout=30.0, probe_timeout=65)
+            self.assertEqual(len(one_call), 1)
+
+            # Insufficient budget (< 8s) must NOT spawn probe
+            spawned = []
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                 patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: spawned.append(1)), \
+                 patch.object(deploy.syslog, "syslog"):
+                with self.assertRaisesRegex(RuntimeError, "InsufficientBudget"):
+                    deploy.health(cfg, rel, timeout=6.0, probe_timeout=65)
+            self.assertEqual(spawned, [])
+
+            # SubprocessTimeout and probe returning 0 AFTER deadline must both fail closed
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                 patch.object(deploy.subprocess, "run", side_effect=subprocess.TimeoutExpired("probe", 10)), \
+                 patch.object(deploy.syslog, "syslog"):
+                with self.assertRaisesRegex(RuntimeError, "SubprocessTimeout"):
+                    deploy.health(cfg, rel, timeout=20.0, probe_timeout=65)
+
+            clock = VirtualClock(4000.0)
+            def late_ok(cmd, **kwargs):
+                assert_valid_probe_cli(cmd, kwargs)
+                clock.now += 25.0  # Exceeds 20s deadline!
+                return SimpleNamespace(returncode=0)
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                 patch.object(deploy.time, "monotonic", side_effect=clock.monotonic), \
+                 patch.object(deploy.subprocess, "run", side_effect=late_ok), \
+                 patch.object(deploy.syslog, "syslog"):
+                with self.assertRaisesRegex(RuntimeError, "DeadlineExceeded"):
+                    deploy.health(cfg, rel, timeout=20.0, probe_timeout=65)
+
+            # 4) Safe diagnostics: secret sentinels in exceptions must NEVER appear in stdout, syslog, or raised message!
+            secrets_sentinels = ("SECRET_PW_999", "BEARER_TOK_888", "ADMISSION_TICKET_777")
+            syslog_msgs = []
+            buf = io.StringIO()
+            clock = VirtualClock(5000.0)
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_check_services_and_http", side_effect=OSError(" ".join(secrets_sentinels))), \
+                 patch.object(deploy.time, "monotonic", side_effect=clock.monotonic), \
+                 patch.object(deploy.time, "sleep", side_effect=clock.sleep), \
+                 patch.object(deploy.syslog, "syslog", side_effect=lambda lvl, m: syslog_msgs.append(m)), \
+                 patch("sys.stdout", buf):
+                with self.assertRaises(RuntimeError) as ctx:
+                    deploy.health(cfg, rel, timeout=5.0, probe_timeout=65, retry_interval=2.0)
+            combined = buf.getvalue() + "\n" + "\n".join(syslog_msgs) + "\n" + str(ctx.exception)
+            for secret in secrets_sentinels:
+                self.assertNotIn(secret, combined)
 
 
 if __name__ == "__main__":

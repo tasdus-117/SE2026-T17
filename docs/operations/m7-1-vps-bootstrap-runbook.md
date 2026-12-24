@@ -313,17 +313,48 @@ sudo python3 -B /usr/local/lib/smallarena/bootstrap.py recover --maintenance-app
 
 ### 9.1 Nâng cấp tooling & thử kích hoạt lại sau khi đã rollback thành công về `LEGACY` (HF02)
 
-Khi bản sửa chỉ nằm ở production tooling (`deploy.py`, `bootstrap.py`), **KHÔNG cần rebuild Production Release** (`51657630547` / `14d605a3956df66770d4e97d29588cb237010458`), **KHÔNG sửa tay `state.json`**, **KHÔNG xóa release đã stage hay backup cũ**, và **KHÔNG khôi phục DB cũ**.
+Khi bản sửa chỉ nằm ở production tooling (`deploy.py`, `bootstrap.py`), **KHÔNG cần rebuild Production Release** (`51657630547` / `14d605a3956df66770d4e97d29588cb237010458`), **KHÔNG sửa tay `state.json`**, **KHÔNG xóa release đã stage hay backup cũ**, **KHÔNG tạo lại khóa ký/tài khoản probe**, và **KHÔNG khôi phục DB cũ**.
+
+#### Bước A — Trên máy trạm Windows (PowerShell): xác minh commit đã merge, tính SHA-256 & truyền qua SSH đã ghim `known_hosts`
+
+```powershell
+# 1) Cập nhật origin/main sau khi PR HF02 đã merge và kiểm tra đúng revision
+git fetch origin --prune
+git checkout origin/main -- tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py
+git rev-parse origin/main
+
+# 2) Tính SHA-256 cục bộ cho 3 script trước khi chuyển lên VPS
+Get-FileHash tools/production/release.py,tools/production/deploy.py,tools/production/bootstrap.py -Algorithm SHA256 | Format-Table -AutoSize
+
+# 3) [MUTATES VPS] Chép 3 script lên VPS bằng SSH host-key verification nghiêm ngặt (dùng file vps-known-hosts.txt đã ghim)
+scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=.\vps-known-hosts.txt `
+  tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py `
+  azureuser@<VPS_HOST>:~/m7-bootstrap/tools/
+```
+
+#### Bước B — Trên Ubuntu VPS (`azureuser`): đối chiếu SHA-256, kiểm trạng thái `LEGACY`, `prepare` & `activate`
 
 ```bash
-# 1) [MUTATES VPS] Chép bản script đã cập nhật HF02 từ máy trạm lên VPS
-scp tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py \
-    azureuser@<VPS_HOST>:~/m7-bootstrap/tools/
+# 1) Đối chiếu SHA-256 trên VPS khớp 100% với kết quả ở Bước A trước khi chạy sudo
+sha256sum ~/m7-bootstrap/tools/release.py ~/m7-bootstrap/tools/deploy.py ~/m7-bootstrap/tools/bootstrap.py
 
-# 2) [MUTATES VPS] Chạy lại prepare từ trạng thái LEGACY:
-#    cài đặt bản deploy.py/bootstrap.py mới vào /usr/local/lib/smallarena/,
-#    xác minh lại toàn bộ file release đã stage, bảo toàn bản ghi legacy gốc & backup cũ,
-#    và chuyển trạng thái LEGACY -> PREPARED (dịch vụ vẫn chạy bình thường).
+# 2) Kiểm tra trạng thái hiện tại là LEGACY, khóa ký & probe.json nguyên vẹn (KHÔNG in nội dung probe.json) và dịch vụ legacy đang khỏe
+sudo python3 -c 'import json; s=json.load(open("/var/lib/smallarena-bootstrap/state.json")); print(s["phase"], s["commit"])'
+stat -c '%U:%G %a %n' /etc/smallarena/release-signing.pub /etc/smallarena-probe/probe.json
+sudo systemctl is-active smallarena-directory smallarena-dedicated caddy
+curl -fsS http://127.0.0.1:18080/healthz && echo
+curl -fsS https://<PUBLIC_DOMAIN>/healthz && echo
+
+# 3) Dry-run rồi [MUTATES VPS] chạy prepare từ LEGACY (cập nhật /usr/local/lib/smallarena/*,
+#    tái xác minh staged release, bảo toàn legacy metadata & backup cũ, chuyển LEGACY -> PREPARED)
+sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
+  --artifact ~/m7-bootstrap/artifact \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c \
+  --database /var/lib/smallarena/auth.db \
+  --https-health https://<PUBLIC_DOMAIN>/healthz \
+  --dry-run
+
 sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
   --artifact ~/m7-bootstrap/artifact \
   --commit 14d605a3956df66770d4e97d29588cb237010458 \
@@ -331,7 +362,7 @@ sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
   --database /var/lib/smallarena/auth.db \
   --https-health https://<PUBLIC_DOMAIN>/healthz
 
-# 3) Dry-run rồi [MUTATES VPS] kích hoạt lại trong cửa sổ bảo trì (PREPARED -> ACTIVATING -> ACTIVE)
+# 4) Đóng VS Code Remote/Copilot để giải phóng RAM, chạy Activation Dry-run rồi [MUTATES VPS] kích hoạt
 sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
   --commit 14d605a3956df66770d4e97d29588cb237010458 \
   --maintenance-approved \
@@ -341,6 +372,12 @@ sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
   --commit 14d605a3956df66770d4e97d29588cb237010458 \
   --maintenance-approved
 ```
+
+- **Chẩn đoán kỳ vọng khi kích hoạt:**
+  - `Readiness: stage=http_health status=ok remaining=...s`
+  - `Readiness: stage=dedicated_udp_listener status=ok port=7777 remaining=...s` (chờ Unity mở cổng UDP 7777 mà không tiêu tốn lượt đăng nhập)
+  - `Readiness: stage=gameplay_admission status=ok attempt=1 remaining=...s` (nếu phòng chưa kịp đăng ký sẽ thử lại tối đa 4 lần theo nhịp `5s → 15s → 25s`, không vượt giới hạn 5 lần đăng nhập/phút/IP).
+- **Khi có lỗi:** `activate` tự động rollback về `LEGACY`, giữ nguyên `auth.db` và in `stage=` + `error=` đã lọc sạch secret; xem thêm `sudo journalctl -u smallarena-dedicated -n 50 --no-pager` để chẩn đoán.
 
 ---
 

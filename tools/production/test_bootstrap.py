@@ -1206,24 +1206,31 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
             def fake_show(svc, *props):
                 return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "nobody"}
 
-            # First activate fails readiness (simulating premature exit code 2); second succeeds after 2 transient exit=2 retries!
+            # First activate fails readiness (persistent exit=2); second succeeds after 2 transient exit=2 retries (valid [5,60] CLI)!
             health_phase = {"mode": "fail"}
             orig_health = deploy.health
 
             def staged_health(c, path):
+                def checked_run(cmd, **kwargs):
+                    val = int(cmd[cmd.index("--timeout") + 1])
+                    self.assertTrue(5 <= val <= 60, f"Invalid probe --timeout {val}")
+                    return SimpleNamespace(returncode=2 if health_phase["mode"] == "fail" else next(codes))
+
                 if health_phase["mode"] == "fail":
                     with patch.object(deploy, "select_probe", return_value=root / "probe"), \
-                         patch.object(deploy, "_check_services_and_http", return_value="ok"), \
-                         patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=2)), \
+                         patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                         patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                         patch.object(deploy.subprocess, "run", side_effect=checked_run), \
                          patch.object(deploy.syslog, "syslog"):
-                        orig_health(c, path, timeout=1.1, probe_timeout=5, retry_interval=0.1)
+                        orig_health(c, path, timeout=20.0, probe_timeout=15, retry_delays=(0.05, 0.05, 0.05))
                 else:
                     codes = iter([2, 2, 0])
                     with patch.object(deploy, "select_probe", return_value=root / "probe"), \
-                         patch.object(deploy, "_check_services_and_http", return_value="ok"), \
-                         patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: SimpleNamespace(returncode=next(codes))), \
+                         patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                         patch.object(deploy, "_check_services_and_http", return_value=("ok", {deploy.SERVICES[1]: 4242})), \
+                         patch.object(deploy.subprocess, "run", side_effect=checked_run), \
                          patch.object(deploy.syslog, "syslog"):
-                        orig_health(c, path, timeout=5.0, probe_timeout=5, retry_interval=0.05)
+                        orig_health(c, path, timeout=20.0, probe_timeout=15, retry_delays=(0.05, 0.05, 0.05))
 
             with ExitStack() as stack:
                 stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
@@ -1259,7 +1266,7 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                 orig_legacy = json.loads((bs_dir / "state.json").read_text())["legacy"]
 
                 # 2) First activate fails readiness -> automatic rollback to LEGACY
-                with self.assertRaisesRegex(RuntimeError, "no_available_rooms before deadline"):
+                with self.assertRaisesRegex(RuntimeError, "error=no_available_rooms"):
                     bootstrap.activate(self.COMMIT, maintenance_approved=True)
                 self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "LEGACY")
                 self.assertEqual(opt_dir.lstat().st_uid, nobody.pw_uid)
