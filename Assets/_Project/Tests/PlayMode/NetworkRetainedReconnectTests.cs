@@ -301,8 +301,10 @@ namespace SmallArena.Tests.PlayMode
                 if (connection == 2 && id == NetworkMessages.GetId<VoluntaryLeaveAck>()) acknowledged = true;
             };
             transport.SendFromVirtual(2, new VoluntaryLeaveMessage());
+            transport.SendFromVirtual(2, new VoluntaryLeaveMessage());
             yield return Until(() => acknowledged && !NetworkServer.connections.ContainsKey(2)
                 && !NetworkServer.spawned.ContainsKey(netId) && local.Result == PlayerMatchResult.Victory);
+            Assert.That(reconnect.Tracker.Find(credentials[2].PlayerSessionId).State, Is.EqualTo(SessionConnectionState.Expired));
             Assert.That(server.Room.Count, Is.EqualTo(1)); Assert.That(reconnect.Tracker.ReservedCount, Is.EqualTo(1));
             Assert.That(lifecycle.Session.WinnerParticipantId, Is.EqualTo(local.ParticipantId));
             var result = UnityEngine.Object.FindAnyObjectByType<MatchResultHudView>();
