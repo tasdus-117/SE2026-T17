@@ -100,6 +100,8 @@ class SmokeReleaseTests(unittest.TestCase):
             return proc
 
         def fake_run(cmd, **kwargs):
+            self.assertGreaterEqual(int(cmd[3]), 5)
+            self.assertLessEqual(kwargs["timeout"], 30)
             probe_calls.append(cmd)
             code = 2 if len(probe_calls) == 1 else 0
             return subprocess.CompletedProcess(cmd, code)
@@ -128,6 +130,18 @@ class SmokeReleaseTests(unittest.TestCase):
                 self.assertIn("--allow-loopback-http", probe_calls[0])
                 self.assertEqual(len(registered), 1)
                 self.assertTrue(registered[0]["username"].startswith("smoke_"))
+
+                procs.clear()
+                with patch.object(smoke_release, "verify", return_value=self._manifest()), \
+                     patch.object(smoke_release, "free_tcp_port", return_value=port), \
+                     patch.object(smoke_release.subprocess, "check_output", return_value=good_contract), \
+                     patch.object(smoke_release.subprocess, "Popen", side_effect=fake_popen), \
+                     patch.object(smoke_release.subprocess, "run") as probe:
+                    with self.assertRaisesRegex(TimeoutError, "Insufficient smoke time"):
+                        smoke_release.run_smoke(root / "b.tar.gz", "a" * 64, "b" * 40, root / "probe", timeout=4)
+                probe.assert_not_called()
+                self.assertEqual(len(procs), 2)
+                self.assertTrue(all(p.terminated for _, p in procs))
 
                 # Failure path: leaked public room fails gate and still tears down both services.
                 procs.clear()

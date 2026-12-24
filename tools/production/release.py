@@ -46,13 +46,24 @@ def elf(path):
             "Expected Linux x86-64 ELF")
 
 
-def report(data, commit, target, subtarget):
-    require(data["Target"] == target and data["Subtarget"] == subtarget
-            and data["Result"] == "Succeeded" and data["Errors"] == 0
-            and data["Backend"] == "Mono2x" and data["Configuration"] == "Release"
-            and data["Bytes"] > 0 and data["UnityVersion"] == "6000.6.8f1"
-            and re.fullmatch(r"[0-9a-f]{7,40}", data["GitCommit"])
-            and commit.startswith(data["GitCommit"]), "Incompatible Unity build report")
+def report(data, commit, target, subtarget, *, full_commit=False):
+    prefix = f"Incompatible Unity build report ({target}/{subtarget})"
+    require(isinstance(data, dict), f"{prefix}: expected a JSON object")
+    for field, expected in {"Target": target, "Subtarget": subtarget, "Result": "Succeeded",
+                            "Errors": 0, "Backend": "Mono2x", "Configuration": "Release",
+                            "UnityVersion": "6000.6.8f1"}.items():
+        actual = data.get(field)
+        require(type(actual) is type(expected) and actual == expected,
+                f"{prefix}: {field} must be {expected}")
+    for field in ("Bytes", "ProtocolVersion"):
+        value = data.get(field)
+        require(type(value) is int and value > 0, f"{prefix}: {field} must be a positive integer")
+    actual = data.get("GitCommit")
+    if full_commit:
+        require(actual == commit, f"{prefix}: GitCommit must equal the full workflow commit")
+    else:
+        require(isinstance(actual, str) and re.fullmatch(r"[0-9a-f]{7,40}", actual)
+                and commit.startswith(actual), f"{prefix}: GitCommit must match the workflow commit")
     return data["ProtocolVersion"]
 
 
@@ -85,9 +96,9 @@ def pack(args):
         require("SmallArena.exe" in archive.namelist(), "Missing Windows executable")
         win = json.loads(archive.read("build-report.json"))
     linux = json.loads((args.server / "build-report.json").read_text(encoding="utf-8-sig"))
-    protocol = report(linux, commit, "StandaloneLinux64", "Server")
+    protocol = report(linux, commit, "StandaloneLinux64", "Server", full_commit=True)
     require(report(win, commit, "StandaloneWindows64", "Player") == protocol,
-            "Client/server protocol mismatch")
+            "Incompatible Unity build reports: ProtocolVersion differs between Windows and Linux")
     files = {}
     for path in args.server.rglob("*"):
         require(not path.is_symlink(), "Unexpected server symlink")
