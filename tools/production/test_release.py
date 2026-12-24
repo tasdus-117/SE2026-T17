@@ -314,6 +314,41 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         release.verify(bundle, release.digest(bundle), COMMIT)
 
+    def test_workflow_concurrency_expressions_evaluate_to_booleans(self):
+        import re
+        workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        for wf in sorted(workflows.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            for match in re.finditer(r"^\s*cancel-in-progress:\s*(.+)$", text, re.MULTILINE):
+                value = match.group(1).strip()
+                if value in ("true", "false"):
+                    continue
+                self.assertRegex(value, r"^\$\{\{.+\}\}$", f"Unexpected cancel-in-progress in {wf.name}: {value}")
+                # Bare inputs.<name> on the RHS of || evaluates to '' (non-boolean) when event is direct push.
+                self.assertNotRegex(value, r"\|\|\s*inputs\.[A-Za-z0-9_]+\s*\}\}",
+                                    f"Non-boolean inputs fallback in {wf.name}: {value}")
+
+        unity_ci = (workflows / "unity-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: ${{ github.event_name != 'push' || inputs.release_validation == true }}", unity_ci)
+
+        # Simulate GitHub Actions || semantics (returns RHS value when LHS is false; missing input is '').
+        def gha_cancel(event_name, release_validation=""):
+            lhs = event_name != "push"
+            rhs = release_validation is True
+            return True if lhs else rhs
+
+        cases = [
+            ("pull_request", "", True),
+            ("push", "", False),
+            ("push", True, True),
+            ("push", False, False),
+            ("workflow_dispatch", "", True),
+        ]
+        for event_name, flag, expected in cases:
+            result = gha_cancel(event_name, flag)
+            self.assertIsInstance(result, bool)
+            self.assertEqual(result, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
