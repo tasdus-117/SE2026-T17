@@ -1163,6 +1163,123 @@ class BootstrapPrivilegedRootTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f"Runtime UID check failed: {res.stderr}")
                 self.assertTrue((state_dir / "config" / "runtime_write_ok.txt").is_file())
 
+    def test_hf02_legacy_rollback_then_supported_retry_to_active(self):
+        """Exact VPS sequence: PREPARED -> ACTIVATING -> readiness fail -> LEGACY -> supported prepare retry -> ACTIVE."""
+        nobody = pwd.getpwnam("nobody")
+        with self._secure_tmp() as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            art_dir, bundle_sha = _build_real_packed_artifact(root, self.COMMIT)
+            state_dir = root / "state"
+            state_dir.mkdir(mode=0o700)
+            db = state_dir / "auth.db"
+            _make_db(db, wal=True)
+            for p in (state_dir, *state_dir.iterdir()):
+                os.chown(p, nobody.pw_uid, nobody.pw_gid)
+            state_dir.chmod(0o700)
+
+            opt_dir = root / "opt"
+            opt_dir.mkdir(mode=0o755)
+            dir_exe = opt_dir / "directory" / "room-directory"
+            srv_exe = opt_dir / "server" / "SmallArenaServer.x86_64"
+            _make_elf(dir_exe, b"legacy-dir")
+            _make_elf(srv_exe, b"legacy-srv")
+            os.chown(opt_dir, nobody.pw_uid, nobody.pw_gid)
+
+            units_dir = root / "units"
+            dir_u = _write_unit(units_dir / "smallarena-directory.service", str(dir_exe))
+            srv_u = _write_unit(units_dir / "smallarena-dedicated.service", f"{srv_exe} --port 7777")
+            bs_dir = root / "bs"
+            bk_root = root / "bk"
+            home_dir = root / "home"
+            cfg = root / "etc" / "deploy.json"
+            creds = root / "etc-probe" / "probe.json"
+            trust = root / "etc" / "release-signing.pub"
+            trust.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            trust.write_text("pub", encoding="ascii")
+            trust.chmod(0o644)
+            creds.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+            creds.write_text("{}", encoding="ascii")
+            creds.chmod(0o640)
+            deploy_acct = SimpleNamespace(pw_name="nobody", pw_uid=nobody.pw_uid, pw_gid=nobody.pw_gid, pw_dir=str(home_dir))
+
+            def fake_show(svc, *props):
+                return {"FragmentPath": str(dir_u if "directory" in svc else srv_u), "DropInPaths": "", "User": "nobody"}
+
+            # First activate fails readiness (simulating premature exit code 2); second succeeds after 2 transient exit=2 retries!
+            health_phase = {"mode": "fail"}
+            orig_health = deploy.health
+
+            def staged_health(c, path):
+                if health_phase["mode"] == "fail":
+                    with patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                         patch.object(deploy, "_check_services_and_http", return_value="ok"), \
+                         patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=2)), \
+                         patch.object(deploy.syslog, "syslog"):
+                        orig_health(c, path, timeout=1.1, probe_timeout=5, retry_interval=0.1)
+                else:
+                    codes = iter([2, 2, 0])
+                    with patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                         patch.object(deploy, "_check_services_and_http", return_value="ok"), \
+                         patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: SimpleNamespace(returncode=next(codes))), \
+                         patch.object(deploy.syslog, "syslog"):
+                        orig_health(c, path, timeout=5.0, probe_timeout=5, retry_interval=0.05)
+
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(bootstrap, "RUNTIME_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "DEPLOY_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "PROBE_USER", "nobody"))
+                stack.enter_context(patch.object(bootstrap, "ensure_user", return_value=deploy_acct))
+                stack.enter_context(patch.object(bootstrap.pwd, "getpwnam", return_value=deploy_acct))
+                stack.enter_context(patch.object(bootstrap, "systemctl_show", side_effect=fake_show))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_DIR", bs_dir))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_LOCK", bs_dir / "bootstrap.lock"))
+                stack.enter_context(patch.object(bootstrap, "BOOTSTRAP_STATE", bs_dir / "state.json"))
+                stack.enter_context(patch.object(bootstrap, "STAGED_RELEASES", bs_dir / "releases"))
+                stack.enter_context(patch.object(bootstrap, "LIB_DIR", root / "lib"))
+                stack.enter_context(patch.object(bootstrap, "STATE_DIR", state_dir))
+                stack.enter_context(patch.object(bootstrap, "WRAPPER", root / "sbin" / "smallarena-deploy"))
+                stack.enter_context(patch.object(bootstrap, "SYSTEMD_DIR", units_dir))
+                stack.enter_context(patch.object(deploy, "ROOT", opt_dir))
+                stack.enter_context(patch.object(deploy, "CONFIG", cfg))
+                stack.enter_context(patch.object(deploy, "TRUST_KEY", trust))
+                stack.enter_context(patch.object(deploy, "PROBE_CREDENTIALS", creds))
+                stack.enter_context(patch.object(deploy, "STAGING", home_dir / "deploy"))
+                stack.enter_context(patch.object(deploy, "select_probe"))
+                stack.enter_context(patch.object(bootstrap, "check_http_health", return_value=True))
+                stack.enter_context(patch.object(bootstrap, "verify_service_identity", return_value=123))
+                stack.enter_context(patch.object(bootstrap, "validate_systemd_units"))
+                stack.enter_context(patch.object(bootstrap, "run_cmd"))
+                stack.enter_context(patch.object(deploy, "stop"))
+                stack.enter_context(patch.object(deploy, "start"))
+                stack.enter_context(patch.object(deploy, "health", side_effect=staged_health))
+
+                # 1) Initial prepare -> PREPARED
+                bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=bk_root)
+                orig_legacy = json.loads((bs_dir / "state.json").read_text())["legacy"]
+
+                # 2) First activate fails readiness -> automatic rollback to LEGACY
+                with self.assertRaisesRegex(RuntimeError, "no_available_rooms before deadline"):
+                    bootstrap.activate(self.COMMIT, maintenance_approved=True)
+                self.assertEqual(json.loads((bs_dir / "state.json").read_text())["phase"], "LEGACY")
+                self.assertEqual(opt_dir.lstat().st_uid, nobody.pw_uid)
+                self.assertFalse((opt_dir / "current").is_symlink())
+
+                # 3) Supported retry from LEGACY (no manual state.json edits!): prepare -> PREPARED, activate -> ACTIVE!
+                health_phase["mode"] = "succeed_after_retries"
+                bootstrap.prepare(art_dir, self.COMMIT, bundle_sha, db, "https://example.test/healthz", backup_root=bk_root)
+                st_prep = json.loads((bs_dir / "state.json").read_text())
+                self.assertEqual(st_prep["phase"], "PREPARED")
+                self.assertEqual(st_prep["legacy"], orig_legacy)  # Original legacy metadata preserved!
+
+                bootstrap.activate(self.COMMIT, maintenance_approved=True)
+                st_active = json.loads((bs_dir / "state.json").read_text())
+                self.assertEqual(st_active["phase"], "ACTIVE")
+                self.assertEqual((opt_dir / "current").resolve(), (opt_dir / "releases" / self.COMMIT).resolve())
+                self.assertFalse((opt_dir / "previous").exists())
+                with closing(sqlite3.connect(db)) as conn:
+                    self.assertEqual(conn.execute("SELECT username FROM users").fetchall(), [("existing_player",)])
+
 
 if __name__ == "__main__":
     unittest.main()

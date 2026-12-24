@@ -209,11 +209,11 @@ sudo bash -c '
   export PROBE_URL="https://<PUBLIC_DOMAIN>"
   export GAME_HOST="<EXPECTED_ADVERTISED_HOST>"
 
-  # Đăng ký tài khoản probe qua Directory nội bộ (không in token/body)
+  # Đăng ký tài khoản probe qua public HTTPS endpoint (HTTP :18080 trả 403 https_required trên VPS production)
   python3 - << "PY"
 import json, os, urllib.request
 req = urllib.request.Request(
-    "http://127.0.0.1:18080/v1/auth/register",
+    os.environ["PROBE_URL"].rstrip("/") + "/v1/auth/register",
     data=json.dumps({
         "username": os.environ["PROBE_USER"],
         "displayName": "Readiness Probe",
@@ -224,7 +224,7 @@ req = urllib.request.Request(
 )
 with urllib.request.urlopen(req, timeout=10) as resp:
     assert resp.status in (200, 201), f"Unexpected HTTP {resp.status}"
-print("Registered probe account (HTTP", resp.status, ")")
+print("Registered probe account via HTTPS (HTTP", resp.status, ")")
 PY
 
   # Ghi /etc/smallarena-probe/probe.json quyền 0640 root:smallarena-probe
@@ -309,6 +309,37 @@ Tiếp theo, chạy **Windows Client** từ artifact `17798256526` kết nối t
 # khôi phục owner/mode gốc của /opt/smallarena, khởi động lại bản legacy,
 # rồi kiểm chứng lại executable MainPID, AUTH_DB_PATH, DB migrations và HTTP/HTTPS health.
 sudo python3 -B /usr/local/lib/smallarena/bootstrap.py recover --maintenance-approved
+```
+
+### 9.1 Nâng cấp tooling & thử kích hoạt lại sau khi đã rollback thành công về `LEGACY` (HF02)
+
+Khi bản sửa chỉ nằm ở production tooling (`deploy.py`, `bootstrap.py`), **KHÔNG cần rebuild Production Release** (`51657630547` / `14d605a3956df66770d4e97d29588cb237010458`), **KHÔNG sửa tay `state.json`**, **KHÔNG xóa release đã stage hay backup cũ**, và **KHÔNG khôi phục DB cũ**.
+
+```bash
+# 1) [MUTATES VPS] Chép bản script đã cập nhật HF02 từ máy trạm lên VPS
+scp tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py \
+    azureuser@<VPS_HOST>:~/m7-bootstrap/tools/
+
+# 2) [MUTATES VPS] Chạy lại prepare từ trạng thái LEGACY:
+#    cài đặt bản deploy.py/bootstrap.py mới vào /usr/local/lib/smallarena/,
+#    xác minh lại toàn bộ file release đã stage, bảo toàn bản ghi legacy gốc & backup cũ,
+#    và chuyển trạng thái LEGACY -> PREPARED (dịch vụ vẫn chạy bình thường).
+sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
+  --artifact ~/m7-bootstrap/artifact \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c \
+  --database /var/lib/smallarena/auth.db \
+  --https-health https://<PUBLIC_DOMAIN>/healthz
+
+# 3) Dry-run rồi [MUTATES VPS] kích hoạt lại trong cửa sổ bảo trì (PREPARED -> ACTIVATING -> ACTIVE)
+sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --maintenance-approved \
+  --dry-run
+
+sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --maintenance-approved
 ```
 
 ---

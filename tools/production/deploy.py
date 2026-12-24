@@ -169,7 +169,29 @@ def start():
         command("systemctl", "start", service)
 
 
-def health(config, path, timeout=90, probe_timeout=65):
+PROBE_ALLOCATION_UNAVAILABLE = 2
+
+
+def _check_services_and_http(config, path, deadline, check_http=True):
+    check = "service readiness"
+    for service, binary in zip(SERVICES, ("directory/room-directory", "server/SmallArenaServer.x86_64")):
+        check = service + " state/identity"
+        require(command("systemctl", "is-active", service,
+                        timeout=remaining_budget(deadline, cap=10)) == "active", "Inactive service")
+        pid = int(command("systemctl", "show", "-p", "MainPID", "--value", service,
+                          timeout=remaining_budget(deadline, cap=10)))
+        require(pid > 0 and Path(f"/proc/{pid}/exe").resolve() == path / binary,
+                "Wrong executable identity")
+    if check_http:
+        for url in ("http://127.0.0.1:18080/healthz", config["https_health"]):
+            check = "public HTTPS" if url.startswith("https:") else "local Directory"
+            with urllib.request.urlopen(url, timeout=remaining_budget(deadline, cap=5)) as response:
+                require(response.status == 200 and response.geturl() == url
+                        and json.load(response)["status"] == "ok", "API unhealthy")
+    return check
+
+
+def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0):
     secure_path(path / "manifest.json")
     manifest = json.loads((path / "manifest.json").read_text())
     probe = select_probe(config, manifest)
@@ -177,22 +199,11 @@ def health(config, path, timeout=90, probe_timeout=65):
     check = "service readiness"
     while time.monotonic() < deadline:
         try:
-            for service, binary in zip(SERVICES, ("directory/room-directory", "server/SmallArenaServer.x86_64")):
-                check = service + " state/identity"
-                require(command("systemctl", "is-active", service,
-                                timeout=remaining_budget(deadline, cap=10)) == "active", "Inactive service")
-                pid = int(command("systemctl", "show", "-p", "MainPID", "--value", service,
-                                  timeout=remaining_budget(deadline, cap=10)))
-                require(pid > 0 and Path(f"/proc/{pid}/exe").resolve() == path / binary,
-                        "Wrong executable identity")
-            for url in ("http://127.0.0.1:18080/healthz", config["https_health"]):
-                check = "public HTTPS" if url.startswith("https:") else "local Directory"
-                with urllib.request.urlopen(url, timeout=remaining_budget(deadline, cap=5)) as response:
-                    require(response.status == 200 and response.geturl() == url
-                            and json.load(response)["status"] == "ok", "API unhealthy")
+            check = _check_services_and_http(config, path, deadline, check_http=True)
             break
-        except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError):
-            pause = min(2.0, deadline - time.monotonic())
+        except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
+            check = str(exc) or check
+            pause = min(retry_interval, deadline - time.monotonic())
             if pause <= 0:
                 break
             time.sleep(pause)
@@ -202,11 +213,42 @@ def health(config, path, timeout=90, probe_timeout=65):
     if time.monotonic() >= deadline:
         syslog.syslog(syslog.LOG_ERR, "smallarena readiness failed: " + check)
         raise RuntimeError("Release readiness failed: " + check)
-    # Run once after service readiness to avoid repeated account login/allocation after failure.
-    probe_budget = max(5, min(60, int(probe_timeout) - 10))
-    subprocess.run(["/usr/sbin/runuser", "-u", "smallarena-probe", "--", str(probe),
-                    "--timeout", str(probe_budget), str(PROBE_CREDENTIALS), str(path / "manifest.json")],
-                   check=True, timeout=probe_timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    rem = max(0.0, deadline - time.monotonic())
+    print(f"Readiness: services active and HTTP/HTTPS health verified (remaining={rem:.1f}s)")
+
+    # Phase 2: Gameplay readiness via authenticated KCP admission probe.
+    # Retry ONLY explicit transient exit code 2 (HTTP 503 no_available_rooms while Dedicated Server finishes startup).
+    attempt = 0
+    while time.monotonic() < deadline:
+        attempt += 1
+        if attempt > 1:
+            _check_services_and_http(config, path, deadline, check_http=True)
+        sub_timeout = remaining_budget(deadline, cap=float(probe_timeout))
+        probe_budget = max(1, min(60, int(sub_timeout) - 2 if sub_timeout > 6 else int(sub_timeout)))
+        result = subprocess.run(
+            ["/usr/sbin/runuser", "-u", "smallarena-probe", "--", str(probe),
+             "--timeout", str(probe_budget), str(PROBE_CREDENTIALS), str(path / "manifest.json")],
+            check=False, timeout=sub_timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode == 0:
+            rem = max(0.0, deadline - time.monotonic())
+            syslog.syslog(syslog.LOG_NOTICE, f"smallarena gameplay readiness verified on attempt {attempt}")
+            print(f"Readiness: gameplay admission verified (attempt={attempt}, remaining={rem:.1f}s)")
+            return
+        if result.returncode != PROBE_ALLOCATION_UNAVAILABLE:
+            msg = f"Release gameplay readiness failed: admission probe exited with code {result.returncode} (attempt {attempt})"
+            syslog.syslog(syslog.LOG_ERR, msg)
+            raise RuntimeError(msg)
+        rem = max(0.0, deadline - time.monotonic())
+        print(f"Readiness: attempt {attempt} transient no_available_rooms (exit=2, remaining={rem:.1f}s)")
+        pause = min(retry_interval, deadline - time.monotonic())
+        if pause <= 0 or (deadline - time.monotonic() - pause) < 1.0:
+            break
+        time.sleep(pause)
+
+    msg = f"Release gameplay readiness failed: no_available_rooms before deadline ({attempt} attempts)"
+    syslog.syslog(syslog.LOG_ERR, msg)
+    raise RuntimeError(msg)
 
 
 def backup(database, destination, migrations):

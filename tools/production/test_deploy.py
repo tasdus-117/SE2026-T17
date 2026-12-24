@@ -265,6 +265,69 @@ class DeploymentTests(unittest.TestCase):
                 self.assertTrue(observed_timeouts)
                 self.assertTrue(all(0 < t <= 0.6 for t in observed_timeouts))
 
+    def test_hf02_gameplay_readiness_retries_exit_2_respects_deadline_and_fails_closed(self):
+        import io
+        import json
+        import time
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = root / "releases" / ("a" * 40)
+            rel.mkdir(parents=True)
+            (rel / "manifest.json").write_text(json.dumps(dict(
+                protocol=13, directory_protocol=5, owner_claim=2, directory_api="v1")))
+            cfg = {"https_health": "https://example.test/healthz"}
+
+            # 1) Multiple exit-code-2 (no_available_rooms) followed by success -> passes & budgets shrink monotonically
+            codes = iter([2, 2, 0])
+            probe_budgets = []
+            recheck_calls = []
+
+            def fake_run(cmd, **kwargs):
+                idx = cmd.index("--timeout") + 1
+                probe_budgets.append((int(cmd[idx]), kwargs["timeout"]))
+                time.sleep(0.05)
+                return SimpleNamespace(returncode=next(codes))
+
+            buf = io.StringIO()
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_check_services_and_http", side_effect=lambda *a, **k: recheck_calls.append(1) or "ok"), \
+                 patch.object(deploy.subprocess, "run", side_effect=fake_run), \
+                 patch.object(deploy.syslog, "syslog"), \
+                 patch("sys.stdout", buf):
+                deploy.health(cfg, rel, timeout=4.0, probe_timeout=65, retry_interval=0.05)
+
+            self.assertEqual(len(probe_budgets), 3)
+            self.assertEqual(len(recheck_calls), 3)
+            self.assertTrue(all(b <= 4 and st <= 4.0 for b, st in probe_budgets))
+            self.assertGreaterEqual(probe_budgets[0][1], probe_budgets[-1][1])
+            out = buf.getvalue()
+            self.assertIn("transient no_available_rooms (exit=2", out)
+            self.assertIn("gameplay admission verified (attempt=3", out)
+
+            # 2) Persistent exit-code-2 until deadline -> fails closed (HTTP health alone never yields success!)
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_check_services_and_http", return_value="ok"), \
+                 patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=2)), \
+                 patch.object(deploy.syslog, "syslog"):
+                start = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, "no_available_rooms before deadline"):
+                    deploy.health(cfg, rel, timeout=1.2, probe_timeout=65, retry_interval=0.1)
+                self.assertLess(time.monotonic() - start, 2.5)
+
+            # 3) Non-retryable exit code (e.g. exit=1 auth/protocol error) -> immediate fail-closed (1 attempt only!)
+            attempts = []
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_check_services_and_http", return_value="ok"), \
+                 patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: attempts.append(1) or SimpleNamespace(returncode=1)), \
+                 patch.object(deploy.syslog, "syslog"):
+                with self.assertRaisesRegex(RuntimeError, "exited with code 1"):
+                    deploy.health(cfg, rel, timeout=10.0, probe_timeout=65, retry_interval=0.1)
+            self.assertEqual(len(attempts), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
