@@ -35,6 +35,10 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(provenance.resolve(COMMIT),
                                  dict(run_id=9, attempt=2, artifact_id=12, commit=COMMIT))
                 self.assertTrue(api.call_args_list[3].args[0].endswith("/runs/9/attempts/2/jobs?per_page=100"))
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, pages, run, jobs,
+                                                              {"artifacts": [dict(artifact, expired=True)]},
+                                                              run, jobs, {"artifacts": [artifact]}, run]):
+                self.assertEqual(provenance.resolve(COMMIT)["run_id"], 8)
             with patch.object(provenance, "api", side_effect=[{"id": 42}, [{"workflow_runs": []}]]):
                 with self.assertRaisesRegex(ValueError, "No successful Unity CI main push"):
                     provenance.resolve(COMMIT)

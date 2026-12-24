@@ -112,7 +112,11 @@ static class Probe
         linked.CancelAfter(timeout);
         using var response = await http.PostAsJsonAsync(path, payload, linked.Token);
         if (allowUnavailable && response.StatusCode == HttpStatusCode.ServiceUnavailable)
-            throw new AllocationUnavailableException();
+        {
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: linked.Token);
+            if (error.TryGetProperty("code", out var code) && code.GetString() == "no_available_rooms")
+                throw new AllocationUnavailableException();
+        }
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == HttpStatusCode.NoContent) return default;
         return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: linked.Token);
@@ -237,7 +241,7 @@ static class Probe
         }, workBudget, totalClock, TimeSpan.FromSeconds(10), workCts.Token);
         http.DefaultRequestHeaders.Authorization = new("Bearer", auth.GetProperty("accessToken").GetString());
 
-        bool allocated = false, admitted = false, released = false;
+        bool allocated = false, admitted = false, released = false, completed = false;
         string code = null;
         int leaseSeconds = 30;
         try
@@ -280,6 +284,7 @@ static class Probe
                 await Task.Delay(wait < TimeSpan.FromSeconds(1) ? wait : TimeSpan.FromSeconds(1), workCts.Token);
             }
             Need(released);
+            completed = true;
         }
         finally
         {
@@ -307,9 +312,10 @@ static class Probe
             }
             try
             {
-                await Post(http, "/v1/auth/logout", new { }, cleanupBudget, cleanupClock, TimeSpan.FromSeconds(3), cleanupCts.Token);
+                var logout = await Post(http, "/v1/auth/logout", new { }, cleanupBudget, cleanupClock, TimeSpan.FromSeconds(3), cleanupCts.Token);
+                Need(logout.ValueKind == JsonValueKind.Undefined);
             }
-            catch { }
+            catch when (!completed) { }
         }
     }
 
@@ -378,7 +384,8 @@ static class Probe
 
     static async Task SelfTestRunPaths()
     {
-        foreach (string scenario in new[] { "ok", "protocol-mismatch", "endpoint-mismatch", "kcp-reject", "no-ack-timeout", "slow-http" })
+        foreach (string scenario in new[] { "ok", "protocol-mismatch", "endpoint-mismatch", "kcp-reject", "no-ack-timeout", "slow-http",
+                                            "no_available_rooms", "allocation_not_ready", "logout-failed" })
         {
             using var listener = new HttpListener();
             int httpPort = FreeTcpPort();
@@ -434,6 +441,14 @@ static class Probe
                             }
                             else if (path == "/v1/rooms/allocate")
                             {
+                                if (scenario is "no_available_rooms" or "allocation_not_ready")
+                                {
+                                    ctx.Response.StatusCode = 503;
+                                    ctx.Response.ContentType = "application/json";
+                                    await ctx.Response.OutputStream.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(new { code = scenario }));
+                                    ctx.Response.Close();
+                                    return;
+                                }
                                 if (scenario == "slow-http") await Task.Delay(TimeSpan.FromSeconds(15), pumpCts.Token);
                                 int advertisedPort = scenario == "endpoint-mismatch" ? gamePort + 1 : gamePort;
                                 string json = $"{{\"roomId\":\"room-id\",\"roomCode\":\"ABC234\",\"host\":\"127.0.0.1\",\"port\":{advertisedPort},\"protocolVersion\":5,\"currentPlayers\":0,\"visibility\":\"private\",\"ownerKey\":\"owner\",\"admissionTicket\":\"ticket\",\"allocationGeneration\":7,\"leaseExpiresInSeconds\":30}}";
@@ -448,7 +463,7 @@ static class Probe
                             else if (path == "/v1/auth/logout")
                             {
                                 Interlocked.Increment(ref logoutCount);
-                                ctx.Response.StatusCode = 204;
+                                ctx.Response.StatusCode = scenario == "logout-failed" ? 500 : 204;
                             }
                             else ctx.Response.StatusCode = 404;
                             ctx.Response.Close();
@@ -482,15 +497,19 @@ static class Probe
 
                 var sw = Stopwatch.StartNew();
                 bool ok = false;
+                bool noRoom = false;
                 try
                 {
                     await Run(cfgPath, manifestPath, TimeSpan.FromSeconds(4), allowLoopbackHttp: true);
                     ok = true;
                 }
+                catch (AllocationUnavailableException) { noRoom = true; }
                 catch (Exception) when (scenario != "ok") { }
                 sw.Stop();
 
                 Need(ok == (scenario == "ok"));
+                Need(noRoom == (scenario == "no_available_rooms"));
+                if (scenario == "logout-failed") Need(leaveCount == 1 && logoutCount == 1);
                 Need(sw.Elapsed < TimeSpan.FromSeconds(7)); // Bounded end-to-end including cleanup.
                 if (scenario == "protocol-mismatch") Need(logoutCount == 0 && kcpConnects == 0);
                 else Need(logoutCount == 1);

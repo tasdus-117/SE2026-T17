@@ -6,6 +6,10 @@ import subprocess
 import sys
 
 
+class ArtifactUnavailable(ValueError):
+    pass
+
+
 def api(path, *options):
     return json.loads(subprocess.check_output(["gh", "api", *options, path]))
 
@@ -38,10 +42,12 @@ def check(run, workflow, event, commit=None, mode="artifact", *, workflow_id=Non
         artifact_name = (("windows-standalone-" if workflow == "unity-ci.yml" else "production-release-") + sha)
         artifacts = api(f"{root}/artifacts?per_page=100")["artifacts"]
         matches = [item for item in artifacts if item["name"] == artifact_name and not item["expired"]]
-        if len(matches) != 1 or matches[0]["size_in_bytes"] <= 0:
-            raise ValueError("Missing, expired or ambiguous release artifact")
+        if len(matches) > 1:
+            raise ValueError("Ambiguous release artifact")
+        if not matches or matches[0]["size_in_bytes"] <= 0:
+            raise ArtifactUnavailable(f"Run {run} has no live, nonempty {artifact_name} artifact")
         if attempt > 1 and matches[0]["created_at"] < data["run_started_at"]:
-            raise ValueError("Artifact predates current workflow attempt")
+            raise ArtifactUnavailable(f"Artifact predates current workflow attempt for run {run}")
         if selection is not None:
             current = api(root)
             if current["run_attempt"] != attempt or current["conclusion"] != "success":
@@ -56,16 +62,26 @@ def resolve(commit, override=""):
         raise ValueError("CI resolution requires the full selected main SHA")
     workflow = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/unity-ci.yml"
     workflow_id = api(workflow)["id"]
-    if not override:
+    if override:
+        runs = [override]
+    else:
         pages = api(f"{workflow}/runs?branch=main&event=push&status=success&head_sha={commit}&per_page=100",
                     "--paginate", "--slurp")
         candidates = [run for page in pages for run in page["workflow_runs"] if run["head_sha"] == commit]
         if not candidates:
             raise ValueError(f"No successful Unity CI main push found for {commit}")
-        override = str(max(candidates, key=lambda run: (run["created_at"], run["id"]))["id"])
-    selection = {}
-    check(override, "unity-ci.yml", "push", commit, workflow_id=workflow_id, selection=selection)
-    return selection
+        runs = [str(run["id"]) for run in sorted(candidates, key=lambda run: (run["created_at"], run["id"]), reverse=True)]
+    for run in runs:
+        selection = {}
+        try:
+            check(run, "unity-ci.yml", "push", commit, workflow_id=workflow_id, selection=selection)
+        except ArtifactUnavailable as error:
+            if override:
+                raise
+            print(error, file=sys.stderr)
+        else:
+            return selection
+    raise ValueError(f"No usable exact-commit Windows artifact for {commit}")
 
 
 if __name__ == "__main__":

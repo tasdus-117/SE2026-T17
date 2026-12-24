@@ -199,5 +199,9 @@ jobs:
           path: Artifacts/ValidationDownload
       - name: Verify downloaded files and release contract
         run: python tools/production/release.py verify-artifact --dir Artifacts/ValidationDownload --commit "$GITHUB_SHA"
+      - name: Rehearse rollback using disposable systemd units
+        run: |
+          sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3 -B tools/production/rehearse_rollback.py \
+            --artifact Artifacts/ValidationDownload --commit "$GITHUB_SHA" --user "$(id -un)"
       - name: Exercise deployment recovery and failure fixtures
         run: python3 -B -m unittest discover -s tools/production -p test_deploy.py -v

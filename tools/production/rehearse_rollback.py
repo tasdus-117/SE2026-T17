@@ -1,0 +1,116 @@
+"""Exercise rollback with the downloaded player on a disposable CI Linux runner."""
+import argparse
+import os
+import pwd
+import secrets
+import sqlite3
+import subprocess
+import tempfile
+import time
+from contextlib import closing
+from pathlib import Path
+
+import deploy
+from release import DIRECTORY, SERVER, digest, require, verify, verify_artifact
+from smoke_release import free_tcp_port, free_udp_port, http_json, remaining
+
+
+def rehearsal(artifact, commit, user):
+    require(os.geteuid() == 0 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
+            "Rollback rehearsal requires a disposable GitHub-hosted Linux runner")
+    account = pwd.getpwnam(user)
+    require(account.pw_uid > 0, "Rehearsal services require an unprivileged user")
+    manifest = verify_artifact(artifact, commit)
+    with tempfile.TemporaryDirectory(prefix="smallarena-audit-", dir="/opt") as tmp:
+        root = Path(tmp)
+        root.chmod(0o755)
+        deploy.ROOT = root
+        deploy.SERVICES = (root.name + "-directory.service", root.name + "-server.service")
+        units = [Path("/run/systemd/system") / service for service in deploy.SERVICES]
+        releases = root / "releases"
+        releases.mkdir(mode=0o755)
+        installed = releases / commit
+        bundle = artifact / "deployment.tar.gz"
+        verify(bundle, digest(bundle), commit, installed)
+        installed.chmod(0o755)
+        deploy.secure_release(installed)
+        deploy.activate("current", installed)
+        state = root / "state"
+        state.mkdir(mode=0o700)
+        os.chown(state, account.pw_uid, account.pw_gid)
+        database = state / "audit.db"
+        port = free_tcp_port()
+        url = f"http://127.0.0.1:{port}"
+        token = secrets.token_hex(32)
+
+        def health(_, target):
+            deadline = time.monotonic() + 25
+            for service, binary in zip(deploy.SERVICES, (DIRECTORY, SERVER)):
+                pid = deploy.command("systemctl", "show", "-p", "MainPID", "--value", service, timeout=5)
+                require(pid.isdecimal() and int(pid) > 0 and Path("/proc", pid, "exe").resolve() == target / binary,
+                        "Rehearsal service is not running the active release: " + service)
+            while True:
+                try:
+                    status, response = http_json("GET", url + "/healthz", timeout=remaining(deadline, 2))
+                    require(status == 200 and response.get("status") == "ok", "Rehearsal Directory is unhealthy")
+                    return
+                except OSError:
+                    time.sleep(min(0.2, remaining(deadline)))
+
+        deploy.health = health  # Loopback health here; the mandatory release smoke runs authenticated KCP.
+        try:
+            for unit, program, environment in zip(
+                units,
+                (DIRECTORY, f"{SERVER} -batchmode -nographics --dedicated-server --port {free_udp_port()} "
+                            f"--public-host 127.0.0.1 --directory-url {url} -logFile {state}/server.log"),
+                (f"ROOM_DIRECTORY_ADDR=127.0.0.1:{port} ROOM_DIRECTORY_AUTH_TOKEN={token} AUTH_DB_PATH={database}",
+                 f"SMALLARENA_DIRECTORY_TOKEN={token}"),
+            ):
+                unit.write_text(f"[Service]\nType=exec\nUser={account.pw_uid}\nEnvironment={environment}\n"
+                                f"WorkingDirectory={root}/current/{program.split('/', 1)[0]}\n"
+                                f"ExecStart={root}/current/{program}\nTimeoutStopSec=30\n")
+                unit.chmod(0o600)
+            deploy.command("systemctl", "daemon-reload", timeout=15)
+            deploy.start()
+            health({}, installed)
+            status, _ = http_json("POST", url + "/v1/auth/register",
+                                  {"username": "rollback_actor", "displayName": "Rollback",
+                                   "password": "audit-only-" + secrets.token_hex(12)})
+            require(status == 201, "Rehearsal account registration failed")
+
+            # Inject a candidate with no executable. It is never a verified or uploadable artifact.
+            broken = root / "broken"
+            broken.mkdir()
+            candidate = releases / ("0" * 40)
+            journal = root / "deployment-pending.json"
+            backup = root / "backup.db"
+            try:
+                deploy.transaction({}, installed, candidate, broken, database, backup, manifest["migrations"], journal)
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise RuntimeError("Broken candidate unexpectedly started")
+            require(deploy.release_path("current") == installed and not candidate.exists() and not journal.exists(),
+                    "Rollback did not restore the previous release and clear the pending state")
+            health({}, installed)
+            for path in (backup, database):
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                    require(db.execute("SELECT COUNT(*) FROM users WHERE username = ?", ("rollback_actor",)).fetchone() == (1,),
+                            "Rollback or backup lost the synthetic account")
+            print("Disposable systemd rehearsal: activation, failed candidate, rollback and SQLite backup verified")
+        finally:
+            try:
+                deploy.stop()
+            finally:
+                for unit in units:
+                    unit.unlink(missing_ok=True)
+                deploy.command("systemctl", "daemon-reload", timeout=15)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--artifact", required=True, type=Path)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--user", required=True)
+    args = parser.parse_args()
+    rehearsal(args.artifact.resolve(), args.commit, args.user)

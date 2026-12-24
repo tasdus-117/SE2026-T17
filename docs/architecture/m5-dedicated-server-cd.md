@@ -311,6 +311,14 @@ Kiểm tra chính xác bộ thư viện x64 và cấu hình Mono, cùng managed 
 `release-intermediate-<SHA>-a<attempt>` giữ ba ngày để tái chạy smoke với đúng SHA;
 xác minh bằng `release.py verify-artifact --dir <dir> --commit <SHA>` trước khi dùng.
 Intermediate và `validation-release-<SHA>-a<attempt>` không được production deploy chấp nhận.
+Trước khi dùng layout mới trên VPS, admin cập nhật bản `release.py` root-owned
+theo bước bootstrap đã duyệt. Bản cũ tìm Mono sai đường dẫn và sẽ từ chối bundle.
+
+Validation trên nhánh audit dùng chính các bước build, pack và smoke của release,
+sau đó tải lại bundle để xác minh và diễn tập systemd trên runner dùng một lần.
+Rehearsal tạo unit riêng, cài payload đã xác minh, tiêm một candidate lỗi và kiểm
+tra phục hồi con trỏ, process cùng bản sao SQLite. Diễn tập dùng Directory
+loopback, tách khỏi SSH, Caddy và credential production.
 
 ### Bootstrap có kiểm soát — admin thực hiện sau PO duyệt
 
