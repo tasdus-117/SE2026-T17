@@ -256,6 +256,7 @@ def copy_release_tree(src_release, dst_release):
             if stat.S_ISDIR(meta.st_mode):
                 target.mkdir(mode=0o755, exist_ok=True)
                 os.chown(target, 0, 0)
+                os.chmod(target, 0o755)
             elif stat.S_ISREG(meta.st_mode):
                 mode = 0o755 if meta.st_mode & 0o111 else 0o644
                 safe_copy_file(item, target, mode=mode, uid=0, gid=0)
@@ -560,14 +561,137 @@ def preflight(database, https_health="", local_health=LOCAL_HEALTH):
     return report
 
 
-def ensure_user(name, system=False):
+def ensure_user(name, system=False, home_dir=None):
     try:
         return pwd.getpwnam(name)
     except KeyError:
-        cmd = (["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", name]
-               if system else ["useradd", "--create-home", "--shell", "/bin/bash", name])
+        if system:
+            cmd = ["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", name]
+        else:
+            # Never let useradd create a user-owned home directory that must be a root-owned trust boundary.
+            cmd = ["useradd", "--no-create-home", "--shell", "/bin/bash"]
+            if home_dir is not None:
+                cmd.extend(["--home-dir", str(home_dir)])
+            cmd.append(name)
         run_cmd(cmd, timeout=15)
         return pwd.getpwnam(name)
+
+
+_SAFE_DEPLOY_HOME_FILES = frozenset({".bashrc", ".profile", ".bash_logout", ".bash_history"})
+
+
+def _validate_deploy_home_contents_fd(home_fd, deploy_acct, staging_dir):
+    """Shared validation of deploy home entries (including staging & .ssh) for both dry-run and post-boundary check."""
+    home_path = staging_dir.parent
+    stage_name = staging_dir.name
+    for name in os.listdir(home_fd):
+        st = os.lstat(name, dir_fd=home_fd)
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"Refusing symlink inside deploy home: {name}")
+        if name in _SAFE_DEPLOY_HOME_FILES:
+            require(stat.S_ISREG(st.st_mode) and st.st_uid in (0, deploy_acct.pw_uid) and not (st.st_mode & 0o022),
+                    f"Unsafe skeleton file in deploy home: {name}")
+        elif name == ".ssh":
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == deploy_acct.pw_uid
+                    and st.st_gid == deploy_acct.pw_gid and not (st.st_mode & 0o077),
+                    f"Unsafe .ssh directory in deploy home: {home_path}/.ssh")
+            ssh_fd = os.open(".ssh", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+            try:
+                for sub in os.listdir(ssh_fd):
+                    sst = os.lstat(sub, dir_fd=ssh_fd)
+                    require(sub == "authorized_keys" and stat.S_ISREG(sst.st_mode)
+                            and sst.st_uid == deploy_acct.pw_uid and not (sst.st_mode & 0o077),
+                            f"Unsafe entry in deploy .ssh directory: {sub}")
+            finally:
+                os.close(ssh_fd)
+        elif name == stage_name:
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == deploy_acct.pw_uid
+                    and st.st_gid == deploy_acct.pw_gid and not (st.st_mode & 0o077),
+                    f"Untrusted staging directory ownership/permissions: {staging_dir}")
+        else:
+            raise ValueError(f"Unexpected entry in deploy home (refusing adoption): {name}")
+
+
+def _post_boundary_hook():
+    """No-op hook invoked immediately after home_fd transitions to root:root 0755 (used by race tests)."""
+
+
+def provision_deploy_home(deploy_acct, staging_dir, dry_run=False):
+    """Establish root:root 0755 deploy home BEFORE final content validation, then ensure 0700 user staging."""
+    home_dir = staging_dir.parent
+    require(deploy_acct.pw_uid > 0, f"Deploy user must not be root: {deploy_acct.pw_name}")
+    require(Path(deploy_acct.pw_dir) == home_dir,
+            f"Deploy user home mismatch ({deploy_acct.pw_dir} != {home_dir})")
+    require(home_dir.is_absolute(), f"Deploy home must be absolute: {home_dir}")
+    for ancestor in reversed(home_dir.parents):
+        deploy.secure_path(ancestor, directory=True)
+
+    if not (home_dir.exists() or home_dir.is_symlink()):
+        if dry_run:
+            return
+        os.mkdir(home_dir, 0o755)
+        home_fd = os.open(home_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchown(home_fd, 0, 0)
+            os.fchmod(home_fd, 0o755)
+            deploy.sync_directory(home_dir.parent)
+        finally:
+            os.close(home_fd)
+    else:
+        require(not home_dir.is_symlink(), f"Refusing symlink deploy home: {home_dir}")
+
+    home_fd = os.open(home_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        meta = os.fstat(home_fd)
+        require(stat.S_ISDIR(meta.st_mode), f"Deploy home is not a directory: {home_dir}")
+        require(not (meta.st_mode & 0o022), f"Deploy home is group/other writable: {home_dir}")
+        if meta.st_uid == 0:
+            require(meta.st_gid == 0, f"Root-owned deploy home has unexpected group: {home_dir}")
+        else:
+            require(meta.st_uid == deploy_acct.pw_uid and meta.st_gid == deploy_acct.pw_gid,
+                    f"Untrusted deploy home ownership ({meta.st_uid}:{meta.st_gid}): {home_dir}")
+
+        if dry_run:
+            _validate_deploy_home_contents_fd(home_fd, deploy_acct, staging_dir)
+            return
+
+        # R01-01: Establish root:root 0755 boundary BEFORE final authoritative content validation!
+        # Once owned by root 0755, unprivileged deploy-user processes can no longer create/rename/unlink entries here.
+        if meta.st_uid != 0 or meta.st_gid != 0 or stat.S_IMODE(meta.st_mode) != 0o755:
+            os.fchown(home_fd, 0, 0)
+            os.fchmod(home_fd, 0o755)
+            deploy.sync_directory(home_dir.parent)
+        _post_boundary_hook()
+
+        # Authoritative post-boundary validation catches any entry raced in before fchown(0, 0).
+        # If this fails, home_dir stays safely locked as root:root 0755 (never blindly reverted to user ownership).
+        _validate_deploy_home_contents_fd(home_fd, deploy_acct, staging_dir)
+
+        # R01-02: Explicitly distinguish newly created empty staging dir from pre-existing staging dir.
+        stage_name = staging_dir.name
+        created = False
+        try:
+            os.mkdir(stage_name, 0o700, dir_fd=home_fd)
+            created = True
+        except FileExistsError:
+            pass
+        stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+        try:
+            st_meta = os.fstat(stage_fd)
+            require(stat.S_ISDIR(st_meta.st_mode), f"Staging path is not a directory: {staging_dir}")
+            if created:
+                os.fchown(stage_fd, deploy_acct.pw_uid, deploy_acct.pw_gid)
+                os.fchmod(stage_fd, 0o700)
+                st_meta = os.fstat(stage_fd)
+            require(st_meta.st_uid == deploy_acct.pw_uid and st_meta.st_gid == deploy_acct.pw_gid
+                    and not (st_meta.st_mode & 0o077),
+                    f"Untrusted staging directory ownership/permissions: {staging_dir}")
+            os.fchmod(stage_fd, 0o700)
+        finally:
+            os.close(stage_fd)
+        deploy.sync_directory(home_dir)
+    finally:
+        os.close(home_fd)
 
 
 def snapshot_legacy(backup_dir, database, migrations):
@@ -649,6 +773,12 @@ def prepare(artifact_dir, commit, bundle_sha256, database, https_health, signing
             legacy_specs = _collect_legacy_service_specs()
 
             if dry_run:
+                try:
+                    existing_deploy = pwd.getpwnam(DEPLOY_USER)
+                except KeyError:
+                    existing_deploy = None
+                if existing_deploy is not None:
+                    provision_deploy_home(existing_deploy, deploy.STAGING, dry_run=True)
                 print(json.dumps({
                     "dry_run": True,
                     "commit": commit,
@@ -662,10 +792,9 @@ def prepare(artifact_dir, commit, bundle_sha256, database, https_health, signing
                 }, indent=2, sort_keys=True))
                 return manifest
 
-            ensure_user(DEPLOY_USER, system=False)
+            deploy_acct = ensure_user(DEPLOY_USER, system=False, home_dir=deploy.STAGING.parent)
             probe_acct = ensure_user(PROBE_USER, system=True)
             runtime_acct = pwd.getpwnam(RUNTIME_USER)
-            deploy_acct = pwd.getpwnam(DEPLOY_USER)
 
             # 1) Consistent SQLite Online Backup + legacy systemd snapshot outside mutable release dirs.
             b_root = backup_root or BACKUP_ROOT
@@ -683,14 +812,7 @@ def prepare(artifact_dir, commit, bundle_sha256, database, https_health, signing
             ensure_secure_dir(deploy.PROBE_CREDENTIALS.parent, mode=0o750, uid=0, gid=probe_acct.pw_gid)
             os.chown(deploy.PROBE_CREDENTIALS.parent, 0, probe_acct.pw_gid)
             deploy.PROBE_CREDENTIALS.parent.chmod(0o750)
-            ensure_secure_dir(deploy.STAGING.parent, mode=0o755, uid=0, gid=0)
-            if not (deploy.STAGING.exists() or deploy.STAGING.is_symlink()):
-                os.mkdir(deploy.STAGING, 0o700)
-                os.chown(deploy.STAGING, deploy_acct.pw_uid, deploy_acct.pw_gid)
-            else:
-                st_meta = deploy.STAGING.lstat()
-                require(stat.S_ISDIR(st_meta.st_mode) and st_meta.st_uid == deploy_acct.pw_uid,
-                        f"Untrusted staging directory: {deploy.STAGING}")
+            provision_deploy_home(deploy_acct, deploy.STAGING, dry_run=False)
 
             # 4) Install root-owned scripts, probe binary, sudo wrapper, signing key, deploy.json.
             for name in ("release.py", "deploy.py", "bootstrap.py"):
@@ -701,6 +823,8 @@ def prepare(artifact_dir, commit, bundle_sha256, database, https_health, signing
             require(digest(probe_dst) == probe_sha, "Installed admission probe digest mismatch")
 
             ensure_secure_dir(WRAPPER.parent, mode=0o755, uid=0, gid=0)
+            if WRAPPER.exists() or WRAPPER.is_symlink():
+                require(stat.S_ISREG(WRAPPER.lstat().st_mode), f"Refusing non-regular wrapper path: {WRAPPER}")
             with tempfile.NamedTemporaryFile(dir=WRAPPER.parent, prefix=".wrap-", mode="w", encoding="ascii", delete=False) as wf:
                 wrapper_tmp = Path(wf.name)
                 try:
@@ -725,6 +849,8 @@ def prepare(artifact_dir, commit, bundle_sha256, database, https_health, signing
                 "probe": str(probe_dst),
                 "probe_sha256": probe_sha,
             }
+            if deploy.CONFIG.exists() or deploy.CONFIG.is_symlink():
+                require(stat.S_ISREG(deploy.CONFIG.lstat().st_mode), f"Refusing non-regular config path: {deploy.CONFIG}")
             deploy.atomic_json(deploy.CONFIG, deploy_cfg)
             os.chown(deploy.CONFIG, 0, 0)
             deploy.CONFIG.chmod(0o600)
