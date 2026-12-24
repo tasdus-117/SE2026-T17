@@ -451,6 +451,142 @@ class DeploymentTests(unittest.TestCase):
             for secret in secrets_sentinels:
                 self.assertNotIn(secret, combined)
 
+    def test_hf02_r02_process_identity_bounded_http_and_traceback_sanitization(self):
+        import io
+        import json
+        import socket
+        import threading
+        import time
+        import traceback
+        from types import SimpleNamespace
+
+        # 0) Real Linux /proc/<pid>/stat starttime parser
+        st = deploy._process_start_time(os.getpid())
+        self.assertTrue(st.isdecimal() and int(st) > 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = root / "releases" / ("a" * 40)
+            rel.mkdir(parents=True)
+            (rel / "manifest.json").write_text(json.dumps(dict(
+                protocol=13, directory_protocol=5, owner_claim=2, directory_api="v1")))
+            cfg = {"https_health": "https://example.test/healthz"}
+
+            dir_svc, srv_svc = deploy.SERVICES
+            id_a = {dir_svc: (100, "1111"), srv_svc: (200, "2222")}
+            id_restart = {dir_svc: (100, "1111"), srv_svc: (201, "2299")}
+            id_pid_reuse = {dir_svc: (100, "1111"), srv_svc: (200, "9999")}
+
+            # 1) R02-01: Process restart and PID reuse between before-probe and final identity MUST fail closed!
+            for label, after_id in (("restart", id_restart), ("pid_reuse", id_pid_reuse)):
+                with self.subTest(case=label):
+                    seq = iter([("ok", id_a), ("ok", id_a), ("ok", after_id)])
+                    with patch.object(deploy, "secure_path"), \
+                         patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                         patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                         patch.object(deploy, "_check_services_and_http", side_effect=lambda *a, **k: next(seq)), \
+                         patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                         patch.object(deploy.syslog, "syslog"):
+                        with self.assertRaisesRegex(RuntimeError, "error=ProcessRestarted"):
+                            deploy.health(cfg, rel, timeout=20.0, probe_timeout=15)
+
+            # 1b) R02-01: Deadline exhausted DURING final identity check -> fails closed with final_deadline!
+            now = [1000.0]
+            def fake_check(*a, **k):
+                # Advance clock past deadline on the 3rd call (final identity check after probe)
+                fake_check.calls += 1
+                if fake_check.calls == 3:
+                    now[0] += 25.0
+                return ("ok", id_a)
+            fake_check.calls = 0
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", side_effect=fake_check), \
+                 patch.object(deploy.time, "monotonic", side_effect=lambda: now[0]), \
+                 patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(deploy.syslog, "syslog"):
+                with self.assertRaisesRegex(RuntimeError, "stage=final_deadline.*error=DeadlineExceeded"):
+                    deploy.health(cfg, rel, timeout=20.0, probe_timeout=15)
+
+            # 2) R02-02: Bounded HTTP health (slow headers, slow body, oversized response) + probe selection budget!
+            def run_tcp_stub(handler):
+                srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                srv.bind(("127.0.0.1", 0))
+                srv.listen(2)
+                port = srv.getsockname()[1]
+                def worker():
+                    try:
+                        conn, _ = srv.accept()
+                        with conn:
+                            handler(conn)
+                    except OSError:
+                        pass
+                    finally:
+                        srv.close()
+                t = threading.Thread(target=worker, daemon=True)
+                t.start()
+                return f"http://127.0.0.1:{port}/healthz", t
+
+            # 2a) Slow headers
+            url, t = run_tcp_stub(lambda c: (c.recv(1024), time.sleep(1.0)))
+            start = time.monotonic()
+            with self.assertRaises((OSError, TimeoutError)):
+                deploy._fetch_health_json(url, time.monotonic() + 0.25)
+            self.assertLess(time.monotonic() - start, 0.9)
+
+            # 2b) Slow response body
+            def slow_body(c):
+                c.recv(1024)
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n{\"stat")
+                time.sleep(1.0)
+            url, t = run_tcp_stub(slow_body)
+            start = time.monotonic()
+            with self.assertRaises((OSError, TimeoutError)):
+                deploy._fetch_health_json(url, time.monotonic() + 0.3)
+            self.assertLess(time.monotonic() - start, 0.9)
+
+            # 2c) Oversized response (> 16 KiB)
+            def huge_body(c):
+                c.recv(1024)
+                body = b'{"status":"' + (b"x" * (deploy.HEALTH_MAX_BYTES + 128)) + b'"}'
+                c.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+            url, t = run_tcp_stub(huge_body)
+            with self.assertRaisesRegex(ValueError, "Oversized health response"):
+                deploy._fetch_health_json(url, time.monotonic() + 2.0)
+
+            # 2d) select_probe receives bounded timeout from shared deadline
+            seen_probe_timeouts = []
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", side_effect=lambda c, m, timeout=5: (seen_probe_timeouts.append(timeout), root / "probe")[1]), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", return_value=("ok", id_a)), \
+                 patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(deploy.syslog, "syslog"):
+                deploy.health(cfg, rel, timeout=20.0, probe_timeout=15)
+            self.assertEqual(len(seen_probe_timeouts), 1)
+            self.assertTrue(0 < seen_probe_timeouts[0] <= 5.0)
+
+            # 3) R02-03: Full formatted traceback, stdout, stderr, syslog MUST NOT contain secret sentinels!
+            sentinels = ("SECRET_PW_999", "BEARER_TOK_888", "ADMISSION_TICKET_777")
+            syslog_msgs = []
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", side_effect=ValueError(" ".join(sentinels))), \
+                 patch.object(deploy.syslog, "syslog", side_effect=lambda lvl, m: syslog_msgs.append(m)), \
+                 patch("sys.stdout", out_buf), patch("sys.stderr", err_buf):
+                try:
+                    deploy.health(cfg, rel, timeout=5.0)
+                    self.fail("Expected RuntimeError")
+                except RuntimeError as exc:
+                    tb_text = traceback.format_exc()
+                    self.assertIsNone(exc.__cause__)
+                    self.assertTrue(exc.__suppress_context__)
+            all_diag = tb_text + "\n" + out_buf.getvalue() + "\n" + err_buf.getvalue() + "\n" + "\n".join(syslog_msgs)
+            for s in sentinels:
+                self.assertNotIn(s, all_diag)
+
 
 if __name__ == "__main__":
     unittest.main()

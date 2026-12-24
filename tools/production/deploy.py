@@ -94,7 +94,7 @@ def probe_contract(probe, timeout=5):
     return contract
 
 
-def select_probe(config, manifest):
+def select_probe(config, manifest, timeout=5):
     protocol = manifest["protocol"]
     probes = config.get("probes")
     if isinstance(probes, dict) and str(protocol) in probes:
@@ -109,7 +109,7 @@ def select_probe(config, manifest):
     require(os.access(probe, os.X_OK), "Install trusted admission probe before deployment")
     require(re.fullmatch(r"[0-9a-f]{64}", expected) and digest(probe) == expected,
             "Installed probe checksum mismatch")
-    contract = probe_contract(probe)
+    contract = probe_contract(probe, timeout=timeout)
     require(protocol in contract["protocols"]
             and manifest["directory_protocol"] in contract["directory_protocols"]
             and manifest["owner_claim"] in contract["owner_claims"]
@@ -174,6 +174,7 @@ PROBE_ALLOCATION_UNAVAILABLE = 2
 PROBE_MIN_TIMEOUT = 5
 PROBE_MAX_TIMEOUT = 60
 PROBE_CLEANUP_MARGIN = 3.0
+HEALTH_MAX_BYTES = 16 * 1024
 # Auth throttle in release 14d605a allows 5 logins/IP/min (including successes).
 # Cap admission probe attempts at 4 with stepped backoff so we leave headroom for 1 pre-existing login.
 PROBE_MAX_ATTEMPTS = 4
@@ -186,6 +187,40 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _HEALTH_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _process_start_time(pid):
+    """Read immutable process starttime (field 22) from /proc/<pid>/stat to detect restarts and PID reuse."""
+    raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
+    close_paren = raw.rfind(")")
+    require(close_paren > 0, "Malformed /proc stat")
+    fields = raw[close_paren + 2:].split()
+    require(len(fields) > 19 and fields[19].isdecimal(), "Missing /proc starttime")
+    return fields[19]
+
+
+def _fetch_health_json(url, deadline):
+    """Fetch health JSON within the absolute monotonic deadline and maximum response size."""
+    with _HEALTH_OPENER.open(url, timeout=remaining_budget(deadline, cap=5)) as response:
+        require(response.status == 200 and response.geturl() == url, "API unhealthy")
+        chunks = []
+        total = 0
+        raw_sock = getattr(getattr(response, "fp", None), "raw", None)
+        sock = getattr(raw_sock, "_sock", None)
+        while True:
+            rem = remaining_budget(deadline, cap=5)
+            if sock is not None and hasattr(sock, "settimeout"):
+                sock.settimeout(rem)
+            chunk = response.read(min(4096, HEALTH_MAX_BYTES + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            require(total <= HEALTH_MAX_BYTES, "Oversized health response")
+            chunks.append(chunk)
+        remaining_budget(deadline)
+        data = json.loads(b"".join(chunks).decode("utf-8"))
+        require(isinstance(data, dict) and data.get("status") == "ok", "API unhealthy")
+        return data
 
 
 def compute_probe_timeouts(remaining, probe_timeout=65):
@@ -237,7 +272,7 @@ def _pid_listens_udp_port(pid, port):
 
 def _check_services_and_http(config, path, deadline, check_http=True, stage_box=None):
     stage = "service_identity"
-    pids = {}
+    identities = {}
     for service, binary in zip(SERVICES, ("directory/room-directory", "server/SmallArenaServer.x86_64")):
         stage = f"service_identity:{service}"
         if stage_box is not None:
@@ -248,31 +283,34 @@ def _check_services_and_http(config, path, deadline, check_http=True, stage_box=
                           timeout=remaining_budget(deadline, cap=10)))
         require(pid > 0 and Path(f"/proc/{pid}/exe").resolve() == path / binary,
                 "Wrong executable identity")
-        pids[service] = pid
+        identities[service] = (pid, _process_start_time(pid))
     if check_http:
         for url in ("http://127.0.0.1:18080/healthz", config["https_health"]):
             stage = "public_https_health" if url.startswith("https:") else "local_directory_health"
             if stage_box is not None:
                 stage_box[0] = stage
-            with _HEALTH_OPENER.open(url, timeout=remaining_budget(deadline, cap=5)) as response:
-                require(response.status == 200 and response.geturl() == url
-                        and json.load(response)["status"] == "ok", "API unhealthy")
-    return stage, pids
+            _fetch_health_json(url, deadline)
+    return stage, identities
 
 
 def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry_delays=PROBE_RETRY_DELAYS):
+    deadline = time.monotonic() + timeout
     secure_path(path / "manifest.json")
     manifest = json.loads((path / "manifest.json").read_text())
-    probe = select_probe(config, manifest)
-    deadline = time.monotonic() + timeout
+    try:
+        probe = select_probe(config, manifest, timeout=remaining_budget(deadline, cap=5))
+    except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
+        msg = f"Release readiness failed: stage=probe_selection error={type(exc).__name__}"
+        syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
+        raise RuntimeError(msg) from None
     stage_box = ["service_readiness"]
     err_kind = "Timeout"
-    pids = {}
+    identities = {}
 
     # Stage 1: Process liveness, executable identity, and local/public HTTP health (0 login requests).
     while time.monotonic() < deadline:
         try:
-            _, pids = _check_services_and_http(config, path, deadline, check_http=True, stage_box=stage_box)
+            _, identities = _check_services_and_http(config, path, deadline, check_http=True, stage_box=stage_box)
             break
         except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
             err_kind = type(exc).__name__
@@ -283,30 +321,32 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
     else:
         msg = f"Release readiness failed: stage={stage_box[0]} error={err_kind}"
         syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-        raise RuntimeError(msg)
+        raise RuntimeError(msg) from None
     if time.monotonic() >= deadline:
         msg = f"Release readiness failed: stage={stage_box[0]} error={err_kind}"
         syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-        raise RuntimeError(msg)
+        raise RuntimeError(msg) from None
 
     rem = max(0.0, deadline - time.monotonic())
     print(f"Readiness: stage=http_health status=ok remaining={rem:.1f}s")
 
     # Stage 2: Non-mutating local UDP listener gate for Dedicated Server (0 login requests while Unity initializes).
     game_port = _read_probe_game_port()
-    dedicated_pid = pids.get(SERVICES[1], 0)
+    dedicated_id = identities.get(SERVICES[1])
+    dedicated_pid = dedicated_id[0] if isinstance(dedicated_id, tuple) else (dedicated_id or 0)
     if dedicated_pid > 0:
         stage = "dedicated_udp_listener"
         while time.monotonic() < deadline:
             if _pid_listens_udp_port(dedicated_pid, game_port):
                 break
             try:
-                _, pids = _check_services_and_http(config, path, deadline, check_http=False)
-                dedicated_pid = pids.get(SERVICES[1], 0)
+                _, identities = _check_services_and_http(config, path, deadline, check_http=False)
+                dedicated_id = identities.get(SERVICES[1])
+                dedicated_pid = dedicated_id[0] if isinstance(dedicated_id, tuple) else (dedicated_id or 0)
             except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
                 msg = f"Release readiness failed: stage={stage} error={type(exc).__name__}"
                 syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-                raise RuntimeError(msg)
+                raise RuntimeError(msg) from None
             pause = min(0.5, deadline - time.monotonic())
             if pause <= 0:
                 break
@@ -314,7 +354,7 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
         if time.monotonic() >= deadline or not _pid_listens_udp_port(dedicated_pid, game_port):
             msg = f"Release readiness failed: stage={stage} error=ListenerTimeout"
             syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-            raise RuntimeError(msg)
+            raise RuntimeError(msg) from None
         rem = max(0.0, deadline - time.monotonic())
         print(f"Readiness: stage=dedicated_udp_listener status=ok port={game_port} remaining={rem:.1f}s")
 
@@ -322,19 +362,20 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
     attempt = 0
     while attempt < PROBE_MAX_ATTEMPTS and time.monotonic() < deadline:
         attempt += 1
-        if attempt > 1:
-            try:
-                _check_services_and_http(config, path, deadline, check_http=True)
-            except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
-                msg = f"Release readiness failed: stage=revalidation attempt={attempt} error={type(exc).__name__}"
-                syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-                raise RuntimeError(msg)
+        # Capture fresh (PID, starttime) for BOTH Directory & Dedicated Server immediately before each probe attempt.
+        try:
+            _, before_ids = _check_services_and_http(config, path, deadline, check_http=(attempt > 1))
+        except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
+            msg = f"Release readiness failed: stage=revalidation attempt={attempt} error={type(exc).__name__}"
+            syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
+            raise RuntimeError(msg) from None
+
         rem = deadline - time.monotonic()
         budgets = compute_probe_timeouts(rem, probe_timeout=probe_timeout)
         if budgets is None:
             msg = f"Release gameplay readiness failed: stage=admission_budget attempt={attempt} error=InsufficientBudget"
             syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-            raise RuntimeError(msg)
+            raise RuntimeError(msg) from None
         probe_budget, sub_timeout = budgets
         try:
             result = subprocess.run(
@@ -344,19 +385,27 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
         except subprocess.TimeoutExpired:
             msg = f"Release gameplay readiness failed: stage=admission_probe attempt={attempt} error=SubprocessTimeout"
             syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-            raise RuntimeError(msg)
+            raise RuntimeError(msg) from None
 
         if result.returncode == 0:
             if time.monotonic() > deadline:
                 msg = f"Release gameplay readiness failed: stage=admission_deadline attempt={attempt} error=DeadlineExceeded"
                 syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-                raise RuntimeError(msg)
+                raise RuntimeError(msg) from None
             try:
-                _check_services_and_http(config, path, deadline, check_http=False)
+                _, after_ids = _check_services_and_http(config, path, deadline, check_http=False)
             except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
                 msg = f"Release gameplay readiness failed: stage=final_identity attempt={attempt} error={type(exc).__name__}"
                 syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-                raise RuntimeError(msg)
+                raise RuntimeError(msg) from None
+            if after_ids != before_ids:
+                msg = f"Release gameplay readiness failed: stage=final_identity attempt={attempt} error=ProcessRestarted"
+                syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
+                raise RuntimeError(msg) from None
+            if time.monotonic() > deadline:
+                msg = f"Release gameplay readiness failed: stage=final_deadline attempt={attempt} error=DeadlineExceeded"
+                syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
+                raise RuntimeError(msg) from None
             rem = max(0.0, deadline - time.monotonic())
             syslog.syslog(syslog.LOG_NOTICE, f"smallarena gameplay readiness verified attempt={attempt}")
             print(f"Readiness: stage=gameplay_admission status=ok attempt={attempt} remaining={rem:.1f}s")
@@ -365,7 +414,7 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
         if result.returncode != PROBE_ALLOCATION_UNAVAILABLE:
             msg = f"Release gameplay readiness failed: stage=admission_probe attempt={attempt} exit_code={result.returncode}"
             syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-            raise RuntimeError(msg)
+            raise RuntimeError(msg) from None
 
         rem = max(0.0, deadline - time.monotonic())
         print(f"Readiness: stage=gameplay_admission status=transient_no_available_rooms attempt={attempt} exit_code=2 remaining={rem:.1f}s")
@@ -379,7 +428,7 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
 
     msg = f"Release gameplay readiness failed: stage=gameplay_admission error=no_available_rooms attempts={attempt}"
     syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
-    raise RuntimeError(msg)
+    raise RuntimeError(msg) from None
 
 
 def backup(database, destination, migrations):
