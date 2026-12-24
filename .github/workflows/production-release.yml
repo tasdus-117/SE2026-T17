@@ -32,7 +32,25 @@ jobs:
           image=unityci/editor:ubuntu-6000.6.8f1-linux-il2cpp-3
           docker pull "$image"
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
-          docker run --rm --entrypoint sh "$digest" -c 'test -d "$UNITY_PATH/Editor/Data/PlaybackEngines/LinuxStandaloneSupport/Variations/linux64_server_mono"'
+          docker run --rm --entrypoint sh "$digest" -eu -c '
+            echo "UNITY_PATH=${UNITY_PATH:-<unset>}"
+            test -n "${UNITY_PATH:-}" || { echo "Missing UNITY_PATH in GameCI image" >&2; exit 1; }
+            test -d "$UNITY_PATH/Editor" || { echo "Missing Editor directory: $UNITY_PATH/Editor" >&2; exit 1; }
+            editor=$(readlink -f "$UNITY_PATH/Editor")
+            echo "Resolved Unity Editor: $editor"
+            test -x "$editor/Unity" || { echo "Missing executable: $editor/Unity" >&2; exit 1; }
+            test "$(cat "$UNITY_PATH/version")" = 6000.6.8f1 || { echo "Unexpected Unity version" >&2; exit 1; }
+            variations="$editor/Data/PlaybackEngines/LinuxStandaloneSupport/Variations"
+            echo "Available Linux player/server variations:"
+            if test -d "$variations"; then ls -1 "$variations"; else echo "(missing $variations)"; fi
+            support="$variations/linux64_server_nondevelopment_mono"
+            for path in "$support/LinuxPlayer" "$support/UnityPlayer.so"; do
+              test -s "$path" || { echo "Missing Linux Dedicated Server Mono release requirement: $path (install linux-server for 6000.6.8f1)" >&2; exit 1; }
+            done
+            test -x "$support/LinuxPlayer" || { echo "LinuxPlayer is not executable: $support/LinuxPlayer" >&2; exit 1; }
+            test -d "$support/Data" || { echo "Missing Linux Dedicated Server Mono data: $support/Data" >&2; exit 1; }
+            echo "PASS: Linux Dedicated Server Mono release support at $support"
+          '
           echo "image=$digest" >> "$GITHUB_OUTPUT"
           df -h
           free -h

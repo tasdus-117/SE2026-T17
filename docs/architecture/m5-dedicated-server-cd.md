@@ -288,7 +288,7 @@ commit đang chạy, server pool thực tế và Caddy routing. Source Go Regist
 1. Chờ Unity CI trên main thành công (quality gate và Windows artifact).
 2. Chọn main trong workflow **Production release**, nhập ID của Unity CI cùng SHA.
    Windows ZIP được lấy lại theo SHA và checksum, Linux Server Mono build trên runner
-   Ubuntu riêng với GameCI image digest (linux-il2cpp image có module linux-server; build backend vẫn Mono2x), kiểm tra module server trước khi chạy;
+   Ubuntu riêng với GameCI image digest. Image chính thức ubuntu-6000.6.8f1-linux-il2cpp-3 (tag 3.2.2 đã xác minh cùng digest a39a8efb01ee27972979a7a090e92034ad049cc521ad910b36b92f9ac04883e6); GameCI cài module linux-server cho Linux. Build backend vẫn Mono2x. HF02 kiểm tra đúng linux64_server_nondevelopment_mono (LinuxPlayer, UnityPlayer.so, Data), ghi Unity path/version và danh sách variations; fail-closed nếu thiếu. Layout xác minh từ archive linux-server chính thức Unity 6000.6.8f1, revision 237b6593792b. Không dùng đường dẫn linux64_server_mono cũ; C# builder và PowerShell wrapper dùng cùng variation.
    Go build Linux amd64 CGO=0. Image/module, license và build thực tế còn cần CI xác nhận. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
    Windows artifact có hạn 3 ngày, release artifact 30 ngày.
 3. Artifact `production-release-<SHA>` gồm Windows ZIP, deployment.tar.gz, manifest.json,
