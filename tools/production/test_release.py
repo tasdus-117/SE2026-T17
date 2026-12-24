@@ -6,7 +6,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
+import provenance
 import release
 
 COMMIT = "a" * 40
@@ -14,6 +16,36 @@ ELF = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_resolve_latest_exact_main_sha_and_pin_artifact_attempt(self):
+        run = dict(path=".github/workflows/unity-ci.yml", event="push", head_branch="main",
+                   head_repository={"full_name": "example/repo"}, conclusion="success",
+                   head_sha=COMMIT, workflow_id=42, run_attempt=2, run_started_at="2026-12-24T12:00:00Z")
+        jobs = {"jobs": [{"name": name, "conclusion": "success"} for name in (
+            "Git diff", "Go auth and room directory", "Static quality (ubuntu-24.04)",
+            "Static quality (windows-2022)", "Unity EditMode, Static Gates and Windows Build",
+            "Unity PlayMode (Shard 1/2)", "Unity PlayMode (Shard 2/2)", "CI Quality Gate")]}
+        artifact = dict(id=12, name="windows-standalone-" + COMMIT, expired=False,
+                        size_in_bytes=100, created_at="2026-12-24T12:05:00Z")
+        pages = [{"workflow_runs": [dict(id=8, head_sha=COMMIT, created_at="2026-12-24T10:00:00Z")]},
+                 {"workflow_runs": [dict(id=9, head_sha=COMMIT, created_at="2026-12-24T10:00:00Z"),
+                                    dict(id=11, head_sha="b" * 40, created_at="2026-12-24T11:00:00Z")]}]
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/repo"}), patch.object(provenance.subprocess, "run"):
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, pages, run, jobs,
+                                                              {"artifacts": [artifact]}, run]) as api:
+                self.assertEqual(provenance.resolve(COMMIT),
+                                 dict(run_id=9, attempt=2, artifact_id=12, commit=COMMIT))
+                self.assertTrue(api.call_args_list[3].args[0].endswith("/runs/9/attempts/2/jobs?per_page=100"))
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, [{"workflow_runs": []}]]):
+                with self.assertRaisesRegex(ValueError, "No successful Unity CI main push"):
+                    provenance.resolve(COMMIT)
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, dict(run, workflow_id=43)]):
+                with self.assertRaisesRegex(ValueError, "trusted"):
+                    provenance.resolve(COMMIT, "9")
+            with patch.object(provenance, "api", side_effect=[{"id": 42}, run, jobs,
+                                                              {"artifacts": [artifact]}, dict(run, run_attempt=3)]):
+                with self.assertRaisesRegex(ValueError, "changed attempts"):
+                    provenance.resolve(COMMIT, "9")
+
     def test_roundtrip_and_rejection(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -32,14 +64,23 @@ class ReleaseTests(unittest.TestCase):
             (windows / "source-commit.txt").write_text(COMMIT)
             (windows / "SHA256SUMS.txt").write_text(release.digest(archive))
             report.update(Target="StandaloneLinux64", Subtarget="Server", GitCommit=COMMIT)
-            for name in release.REQUIRED - {release.DIRECTORY}:
-                path = root / name
+            # Relative CopyFiles paths observed in production release 51590395163.
+            for name in (
+                "SmallArenaServer.x86_64", "UnityPlayer.so", "build-report.json",
+                "SmallArenaServer_Data/globalgamemanagers", "SmallArenaServer_Data/level0",
+                "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libmonobdwgc-2.0.so",
+                "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libmono-native.so",
+                "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libMonoPosixHelper.so",
+                "SmallArenaServer_Data/MonoBleedingEdge/etc/mono/config",
+                "SmallArenaServer_Data/Managed/mscorlib.dll",
+                "SmallArenaServer_Data/Managed/SmallArena.Networking.dll",
+                "SmallArenaServer_Data/Managed/SmallArena.Server.dll",
+                "SmallArenaServer_Data/Managed/Mirror.dll",
+            ):
+                path = server / name
                 path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(ELF if name == release.SERVER else
+                path.write_bytes(ELF if name.endswith((".so", ".x86_64")) else
                                  json.dumps(report).encode() if name.endswith(".json") else b"x")
-            mono = server / "MonoBleedingEdge"
-            mono.mkdir()
-            (mono / "runtime.so").write_bytes(b"runtime")
             directory = root / "go"
             directory.write_bytes(ELF)
             migrations = root / "migrations"
@@ -63,10 +104,29 @@ class ReleaseTests(unittest.TestCase):
             for checksum_line in (out / "SHA256SUMS.txt").read_text().splitlines():
                 expected, name = checksum_line.split()
                 self.assertEqual(release.digest(out / name), expected)
+            sums = out / "SHA256SUMS.txt"
+            original = sums.read_text()
+            probe = out / "admission-probe"
+            probe.write_bytes(ELF)
+            with self.assertRaisesRegex(ValueError, "Incomplete artifact checksum"):
+                release.verify_artifact(out, COMMIT)
+            sums.write_text(original + f"{release.digest(probe)}  admission-probe\n")
+            self.assertEqual(release.verify_artifact(out, COMMIT), manifest)
+            probe.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch: admission-probe"):
+                release.verify_artifact(out, COMMIT)
             with self.assertRaises(ValueError):
                 release.verify(bundle, "b" * 64, COMMIT)
             with self.assertRaises(ValueError):
                 release.verify(bundle, checksum, "b" * 40)
+            mono = server / "SmallArenaServer_Data/MonoBleedingEdge/x86_64/libmonobdwgc-2.0.so"
+            mono.unlink()
+            with self.assertRaisesRegex(ValueError, "libmonobdwgc"):
+                release.pack(args)
+            mono.write_bytes(b"not ELF")
+            with self.assertRaisesRegex(ValueError, "ELF: .*libmonobdwgc"):
+                release.pack(args)
+            mono.write_bytes(ELF)
             for field, value in (("GitCommit", None), ("GitCommit", "unknown"), ("GitCommit", ""),
                                  ("GitCommit", COMMIT[:7]), ("GitCommit", "b" * 40),
                                  ("Backend", "IL2CPP"), ("Bytes", "100"),

@@ -39,11 +39,10 @@ jobs:
         run: |
           commit=$(python tools/production/provenance.py "$RELEASE_RUN" production-release.yml workflow_dispatch)
           gh run download "$RELEASE_RUN" --name "production-release-$commit" --dir Release
-          (cd Release && sha256sum --check SHA256SUMS.txt)
+          python tools/production/release.py verify-artifact --dir Release --commit "$commit"
           ci_run=$(python -c 'import json; print(json.load(open("Release/manifest.json"))["ci_run"])')
           python tools/production/provenance.py "$ci_run" unity-ci.yml push "$commit" ci-proof
           checksum=$(sha256sum Release/deployment.tar.gz | cut -d ' ' -f1)
-          python tools/production/release.py verify --bundle Release/deployment.tar.gz --sha256 "$checksum" --commit "$commit" --manifest Release/manifest.json --windows Release/SmallArena-Windows-x64.zip
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
       - name: Upload and activate

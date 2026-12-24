@@ -286,10 +286,12 @@ commit đang chạy, server pool thực tế và Caddy routing. Source Go Regist
 ### Release
 
 1. Chờ Unity CI trên main thành công (quality gate và Windows artifact).
-2. Chọn main trong workflow **Production release**, nhập ID của Unity CI cùng SHA.
+2. Chọn main trong workflow **Production release**. Workflow tự chọn Unity CI push
+   thành công mới nhất cho SHA đã dispatch. Có thể nhập CI run ID để chọn chủ động,
+   nhưng workflow vẫn yêu cầu cùng SHA/nhánh/workflow và artifact thuộc attempt hợp lệ.
    Windows ZIP được lấy lại theo SHA và checksum, Linux Server Mono build trên runner
    Ubuntu riêng với GameCI image digest. Image chính thức ubuntu-6000.6.8f1-linux-il2cpp-3 (tag 3.2.2 đã xác minh cùng digest a39a8efb01ee27972979a7a090e92034ad049cc521ad910b36b92f9ac04883e6); GameCI cài module linux-server cho Linux. Build backend vẫn Mono2x. HF02 kiểm tra đúng linux64_server_nondevelopment_mono (LinuxPlayer, UnityPlayer.so, Data), ghi Unity path/version và danh sách variations; fail-closed nếu thiếu. Layout xác minh từ archive linux-server chính thức Unity 6000.6.8f1, revision 237b6593792b. Không dùng đường dẫn linux64_server_mono cũ; C# builder và PowerShell wrapper dùng cùng variation.
-   Go build Linux amd64 CGO=0. Image/module, license và build thực tế còn cần CI xác nhận. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
+   Go build Linux amd64 CGO=0. BuildReport Configuration đọc BuildSummary.options thay vì Debug.isDebugBuild của Editor.
    Windows artifact có hạn 3 ngày, release artifact 30 ngày.
 3. Artifact `production-release-<SHA>` gồm Windows ZIP, deployment.tar.gz, manifest.json,
    SHA256SUMS.txt và admission-probe Linux self-contained. Manifest chứa SHA, CI run, timestamp build, Unity, target,
@@ -300,6 +302,15 @@ commit đang chạy, server pool thực tế và Caddy routing. Source Go Regist
 4. `python3 tools/production/release.py verify --bundle deployment.tar.gz --sha256 <HASH> --commit <SHA>`
    kiểm tra tar, checksum, member regular file, path, kích thước, runtime, ELF,
    report, protocol. Không dùng tar extractall. Giữ nguyên các CI gate cũ.
+
+Unity Linux 6000.6.8f1 đặt `UnityPlayer.so` cạnh executable và đặt Mono trong
+`SmallArenaServer_Data/MonoBleedingEdge`, theo CopyFiles của release 51590395163.
+Kiểm tra chính xác bộ thư viện x64 và cấu hình Mono, cùng managed assemblies trong
+`SmallArenaServer_Data/Managed`. Khi điều tra lỗi, dùng `release-diagnostics-<SHA>-a<attempt>`
+để xem tên, kích thước và mode của runtime cùng build report. Gói
+`release-intermediate-<SHA>-a<attempt>` giữ ba ngày để tái chạy smoke với đúng SHA;
+xác minh bằng `release.py verify-artifact --dir <dir> --commit <SHA>` trước khi dùng.
+Intermediate và `validation-release-<SHA>-a<attempt>` không được production deploy chấp nhận.
 
 ### Bootstrap có kiểm soát — admin thực hiện sau PO duyệt
 

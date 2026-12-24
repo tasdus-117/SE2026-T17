@@ -118,6 +118,7 @@ def run_smoke(bundle, sha256, commit, probe, timeout=120):
                                   {"username": username, "password": password, "displayName": "Smoke"},
                                   timeout=remaining(deadline, cap=5))
             require(status in (200, 201), "Failed to register synthetic smoke account")
+            print("Smoke: Directory ready and synthetic account registered", flush=True)
 
             probe_cfg = root / "probe.json"
             probe_cfg.write_text(json.dumps({
@@ -157,8 +158,6 @@ def run_smoke(bundle, sha256, commit, probe, timeout=120):
                     [str(probe), "--allow-loopback-http", "--timeout", str(probe_budget),
                      str(probe_cfg), str(extracted / "manifest.json")],
                     timeout=remaining(deadline, cap=probe_budget + 10),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
                 )
                 if result.returncode == 0:
                     break
@@ -173,9 +172,12 @@ def run_smoke(bundle, sha256, commit, probe, timeout=120):
             require(status == 200 and rooms.get("rooms") == [], "Smoke left unexpected public rooms")
             status, health = http_json("GET", directory_url + "/healthz", timeout=remaining(deadline, cap=5))
             require(status == 200 and health.get("status") == "ok", "Directory unhealthy after smoke")
+            print("Smoke: admission, voluntary leave and Directory health confirmed", flush=True)
         finally:
-            terminate_process(srv_proc, grace=10)
-            terminate_process(dir_proc, grace=5)
+            try:
+                terminate_process(srv_proc, grace=10)
+            finally:
+                terminate_process(dir_proc, grace=5)
             require(srv_proc is None or srv_proc.poll() is not None, "Dedicated Server failed teardown")
             require(dir_proc is None or dir_proc.poll() is not None, "Directory failed teardown")
     print("Isolated Linux release artifact smoke gate verified")
