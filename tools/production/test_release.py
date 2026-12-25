@@ -151,14 +151,25 @@ class ReleaseTests(unittest.TestCase):
             migrations.mkdir()
             (migrations / "001_init.sql").write_text("SELECT 1;")
             out = root / "out"
+            source_win_sha = release.digest(archive)
             args = argparse.Namespace(commit=COMMIT, ci_run="123", windows=windows,
-                                      server=server, directory=directory, migrations=migrations, out=out)
+                                      server=server, directory=directory, migrations=migrations, out=out,
+                                      client_directory_url=release.PRODUCTION_DIRECTORY_URL)
             release.pack(args)
+            self.assertEqual(release.digest(archive), source_win_sha, "Source CI Windows zip must remain immutable")
             bundle = out / "deployment.tar.gz"
             checksum = release.digest(bundle)
+            out_win_sha = release.digest(out / archive.name)
+            self.assertNotEqual(out_win_sha, source_win_sha)
             release.pack(args)
             self.assertEqual(checksum, release.digest(bundle))
+            self.assertEqual(out_win_sha, release.digest(out / archive.name))
             manifest = release.verify(bundle, checksum, COMMIT, root / "extracted")
+            self.assertEqual(manifest["client_directory_url"], release.PRODUCTION_DIRECTORY_URL)
+            self.assertEqual(manifest["windows_sha256"], out_win_sha)
+            with zipfile.ZipFile(out / archive.name) as packaged:
+                cfg = json.loads(packaged.read(release.CLIENT_DIRECTORY_CONFIG).decode("utf-8"))
+                self.assertEqual(cfg, {"directoryUrl": release.PRODUCTION_DIRECTORY_URL})
             self.assertEqual(manifest["protocol"], 13)
             self.assertEqual((root / "extracted" / release.SERVER).read_bytes(), ELF)
             if os.name == "posix":
@@ -348,6 +359,65 @@ class ReleaseTests(unittest.TestCase):
             result = gha_cancel(event_name, flag)
             self.assertIsInstance(result, bool)
             self.assertEqual(result, expected)
+
+    def test_hf04_client_directory_packaging_validation_and_tamper_rejection(self):
+        # 1) Production URL validator rejects missing, non-HTTPS, loopback, path, query, credentials, whitespace.
+        self.assertEqual(
+            release.validate_production_directory_url(release.PRODUCTION_DIRECTORY_URL + "/"),
+            release.PRODUCTION_DIRECTORY_URL,
+        )
+        for bad_url in (
+            "", "   ", None,
+            "http://smallarena17.eastasia.cloudapp.azure.com",
+            "https://localhost", "https://127.0.0.1", "https://[::1]", "https://0.0.0.0",
+            "https://smallarena17.eastasia.cloudapp.azure.com/v1",
+            "https://smallarena17.eastasia.cloudapp.azure.com?x=1",
+            "https://smallarena17.eastasia.cloudapp.azure.com#frag",
+            "https://user:pass@smallarena17.eastasia.cloudapp.azure.com",
+            "https://smallarena17.eastasia.cloudapp.azure.com\\bad",
+            " https://smallarena17.eastasia.cloudapp.azure.com",
+        ):
+            with self.subTest(bad_url=bad_url), self.assertRaises(ValueError):
+                release.validate_production_directory_url(bad_url)
+
+        # 2) Pre-bundled ClientDirectory.json in CI artifact is rejected; tampered/extra-key packaged zip fails verify.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src.zip"
+            dst = root / "dst.zip"
+            with zipfile.ZipFile(src, "w") as z:
+                z.writestr("SmallArena.exe", b"client")
+                z.writestr(release.CLIENT_DIRECTORY_CONFIG, '{"directoryUrl":"https://other.example.com"}')
+            with self.assertRaisesRegex(ValueError, "must not pre-bundle"):
+                release._package_windows_client(src, dst, release.PRODUCTION_DIRECTORY_URL)
+
+            with zipfile.ZipFile(src, "w") as z:
+                z.writestr("SmallArena.exe", b"client")
+            release._package_windows_client(src, dst, release.PRODUCTION_DIRECTORY_URL)
+            self.assertEqual(
+                release.verify_windows_client_config(dst, release.PRODUCTION_DIRECTORY_URL),
+                release.PRODUCTION_DIRECTORY_URL,
+            )
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                release.verify_windows_client_config(dst, "https://other.example.com")
+
+            for label, payload in (
+                ("missing_cfg", None),
+                ("extra_secret", json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL, "token": "leak"})),
+                ("plain_http", json.dumps({"directoryUrl": "http://smallarena17.eastasia.cloudapp.azure.com"})),
+                ("bad_json", "{broken"),
+            ):
+                bad_zip = root / f"{label}.zip"
+                with zipfile.ZipFile(bad_zip, "w") as z:
+                    z.writestr("SmallArena.exe", b"client")
+                    if payload is not None:
+                        z.writestr(release.CLIENT_DIRECTORY_CONFIG, payload)
+                with self.subTest(label=label), self.assertRaises(ValueError):
+                    release.verify_windows_client_config(bad_zip, release.PRODUCTION_DIRECTORY_URL)
+
+        # 3) production-release.yml explicitly configures the official production endpoint.
+        wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "production-release.yml").read_text(encoding="utf-8")
+        self.assertIn(f'--client-directory-url "{release.PRODUCTION_DIRECTORY_URL}"', wf)
 
 
 if __name__ == "__main__":

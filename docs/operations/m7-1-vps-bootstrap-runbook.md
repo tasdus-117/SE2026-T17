@@ -297,6 +297,25 @@ rm -rf ~/m7-bootstrap
 
 Tiếp theo, chạy **Windows Client** từ artifact `17798256526` kết nối thật vào `https://<PUBLIC_DOMAIN>` và tạo/vào phòng KCP UDP `7777` để xác nhận tài khoản & settings cũ vẫn nguyên vẹn.
 
+### 8.1 Cấu hình Production Client & Nghiệm thu Extract-and-Play (HF04)
+
+- **Nguồn cấu hình phát hành:** `SmallArena_Data/StreamingAssets/ClientDirectory.json` (chỉ chứa `{"directoryUrl": "https://smallarena17.eastasia.cloudapp.azure.com"}`, tuyệt đối không chứa token, credential hay khóa ký). Tệp này được chèn xác định lúc đóng gói release bởi `tools/production/release.py pack --client-directory-url "https://smallarena17.eastasia.cloudapp.azure.com"` mà **không làm biến đổi** artifact CI gốc (`Artifacts/WindowsStandalone/SmallArena-Windows-x64.zip`).
+- **Thứ tự ưu tiên cấu hình (xác định):**
+  1. Tham số dòng lệnh `--directory-url <URL>` (cao nhất).
+  2. Biến môi trường `SMALLARENA_DIRECTORY_URL` (chuỗi rỗng `""` chủ động tắt fallback đóng gói).
+  3. Tệp cấu hình phát hành `SmallArena_Data/StreamingAssets/ClientDirectory.json`.
+  4. Chưa cấu hình (`""` → `AuthMenu` báo `"Service not configured"`).
+  - Nếu `--directory-url` hoặc `SMALLARENA_DIRECTORY_URL` không hợp lệ (ví dụ `http://` không phải loopback, có path/query/userinfo hoặc sai cú pháp), client **từ chối fail-closed** và không âm thầm fallback về production. Dedicated Server (`--dedicated-server` / `UNITY_SERVER`) bỏ qua hoàn toàn `ClientDirectory.json`.
+- **Cách người chơi khởi chạy bản production chính thức:** Giải nén `SmallArena-Windows-x64.zip` từ artifact `Production release` và mở trực tiếp `SmallArena.exe` (không cần truyền tham số dòng lệnh).
+- **Cách lập trình viên/QA ghi đè endpoint cho local/staging:**
+  - Qua CLI: `.\SmallArena.exe --directory-url http://127.0.0.1:18080`
+  - Qua biến môi trường: `$env:SMALLARENA_DIRECTORY_URL = 'http://127.0.0.1:18080'; .\SmallArena.exe` (hoặc `$env:SMALLARENA_DIRECTORY_URL = ''` để kiểm thử trạng thái chưa cấu hình).
+- **Kiểm tra ở cổng đóng gói release:** `release.py pack` yêu cầu `--client-directory-url` là origin `https://` hợp lệ (cấm `http://`, `localhost`, loopback/unspecified IP, userinfo, path, query, fragment), từ chối CI zip đã đóng sẵn `ClientDirectory.json`, ghi `client_directory_url` + `windows_sha256` của bản zip sau chèn vào `manifest.json` và `SHA256SUMS.txt`, rồi kiểm tra lại trong `release.py verify-artifact`.
+- **Nghiệm thu client hậu triển khai cho PO:**
+  1. Tải `production-release-<SHA>` từ workflow `Production release` mới (sau khi merge HF04) và chạy `python tools/production/release.py verify-artifact --dir <dir> --commit <SHA>`.
+  2. Giải nén `SmallArena-Windows-x64.zip` sang thư mục sạch và kiểm tra tồn tại `SmallArena_Data/StreamingAssets/ClientDirectory.json` với đúng `https://smallarena17.eastasia.cloudapp.azure.com`.
+  3. Mở trực tiếp `SmallArena.exe` **không có tham số**, xác nhận `AuthMenu` hiển thị `Online ready` (không hiện `"Service not configured"`), đăng nhập tài khoản hiện có, xác nhận settings đồng bộ và tạo/vào phòng Online KCP bình thường.
+
 ---
 
 ## 9. Pha 4 — Phục hồi khi giao dịch bootstrap bị gián đoạn (`recover`)

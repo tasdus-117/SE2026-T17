@@ -3,14 +3,19 @@ import argparse
 import datetime
 import gzip
 import hashlib
+import ipaddress
 import json
 import re
 import shutil
+import stat
 import tarfile
+import urllib.parse
 import zipfile
 from pathlib import Path, PurePosixPath
 
 MAX_BYTES = 8 * 1024**3
+CLIENT_DIRECTORY_CONFIG = "SmallArena_Data/StreamingAssets/ClientDirectory.json"
+PRODUCTION_DIRECTORY_URL = "https://smallarena17.eastasia.cloudapp.azure.com"
 SERVER = "server/SmallArenaServer.x86_64"
 DIRECTORY = "directory/room-directory"
 DATA = "server/SmallArenaServer_Data/"
@@ -93,10 +98,80 @@ def compatibility(root):
     return directory, owner
 
 
+def validate_production_directory_url(raw):
+    require(isinstance(raw, str) and raw != "" and raw == raw.strip(),
+            "Missing or whitespace-padded production client directory URL")
+    require(not any(ord(ch) < 32 or ch.isspace() or ch == "\\" for ch in raw),
+            "Invalid characters in production client directory URL")
+    parsed = urllib.parse.urlsplit(raw)
+    require(parsed.scheme == "https",
+            "Production client directory URL must use HTTPS")
+    require(bool(parsed.hostname) and "@" not in parsed.netloc
+            and parsed.username is None and parsed.password is None
+            and parsed.query == "" and parsed.fragment == ""
+            and parsed.path in ("", "/"),
+            "Production client directory URL must be an HTTPS origin without credentials, path, query or fragment")
+    host = parsed.hostname.lower()
+    require(host != "localhost", "Production client directory URL cannot target localhost")
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        require(not (addr.is_loopback or addr.is_unspecified),
+                "Production client directory URL cannot target loopback or unspecified IP")
+    return raw.rstrip("/")
+
+
+def _package_windows_client(source_zip, dest_zip, directory_url):
+    url = validate_production_directory_url(directory_url)
+    payload = (json.dumps({"directoryUrl": url}, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    with zipfile.ZipFile(source_zip, "r") as src, zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED) as dst:
+        seen = set()
+        for info in src.infolist():
+            name = info.filename
+            require("\\" not in name and not name.startswith("/"), f"Unsafe Windows zip path: {name}")
+            parts = [p for p in name.split("/") if p]
+            require(all(p not in (".", "..") for p in parts), f"Unsafe Windows zip traversal: {name}")
+            require(not stat.S_ISLNK(info.external_attr >> 16), f"Unexpected symlink in Windows zip: {name}")
+            require(name.lower() != CLIENT_DIRECTORY_CONFIG.lower(),
+                    f"Source CI Windows artifact must not pre-bundle {CLIENT_DIRECTORY_CONFIG}")
+            require(name not in seen, f"Duplicate entry in Windows zip: {name}")
+            seen.add(name)
+            copy_info = zipfile.ZipInfo(filename=name, date_time=info.date_time)
+            copy_info.compress_type = info.compress_type
+            copy_info.external_attr = info.external_attr
+            dst.writestr(copy_info, src.read(name))
+        cfg_info = zipfile.ZipInfo(filename=CLIENT_DIRECTORY_CONFIG, date_time=(2026, 1, 1, 0, 0, 0))
+        cfg_info.compress_type = zipfile.ZIP_DEFLATED
+        cfg_info.external_attr = 0o644 << 16
+        dst.writestr(cfg_info, payload)
+
+
+def verify_windows_client_config(windows_zip, expected_url):
+    expected = validate_production_directory_url(expected_url)
+    with zipfile.ZipFile(windows_zip, "r") as archive:
+        names = archive.namelist()
+        require("SmallArena.exe" in names, "Missing Windows executable")
+        require(CLIENT_DIRECTORY_CONFIG in names, f"Missing packaged client config: {CLIENT_DIRECTORY_CONFIG}")
+        raw = archive.read(CLIENT_DIRECTORY_CONFIG)
+        require(len(raw) <= 4096, "Oversized packaged client config")
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid JSON in packaged client config") from exc
+        require(isinstance(data, dict) and set(data.keys()) == {"directoryUrl"},
+                "Packaged client config must contain only directoryUrl")
+        actual = validate_production_directory_url(data["directoryUrl"])
+        require(actual == expected, "Packaged client directory URL mismatch")
+    return expected
+
+
 def pack(args):
     commit = args.commit
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "Full commit required")
     require(args.ci_run.isdecimal(), "Invalid CI run")
+    client_url = validate_production_directory_url(args.client_directory_url)
     windows = args.windows / "SmallArena-Windows-x64.zip"
     require((args.windows / "source-commit.txt").read_text().strip() == commit,
             "Windows source commit mismatch")
@@ -122,15 +197,19 @@ def pack(args):
     migrations = {p.name: digest(p) for p in sorted(args.migrations.glob("*.sql"))}
     require(migrations, "No database migrations")
     directory_protocol, owner_claim = compatibility(Path(__file__).resolve().parents[2])
+    args.out.mkdir(parents=True, exist_ok=True)
+    out_windows = args.out / windows.name
+    _package_windows_client(windows, out_windows, client_url)
+    verify_windows_client_config(out_windows, client_url)
     manifest = dict(schema=1, release=commit, commit=commit, ci_run=args.ci_run,
                     built_at=linux["BuiltAtUtc"], unity=linux["UnityVersion"],
                     platforms=["windows-x64-mono", "linux-x64-server-mono", "linux-x64-go"],
                     components={"client": commit, "server": commit, "directory": commit},
                     protocol=protocol, directory_api="v1", directory_protocol=directory_protocol, owner_claim=owner_claim, migrations=migrations,
-                    windows_sha256=digest(windows),
+                    client_directory_url=client_url,
+                    windows_sha256=digest(out_windows),
                     files={n: {"sha256": digest(p), "size": p.stat().st_size}
                            for n, p in sorted(files.items())})
-    args.out.mkdir(parents=True, exist_ok=True)
     bundle = args.out / "deployment.tar.gz"
     with bundle.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
         import io
@@ -145,9 +224,8 @@ def pack(args):
             with path.open("rb") as stream:
                 tar.addfile(info, stream)
     (args.out / "manifest.json").write_bytes(payload)
-    shutil.copyfile(windows, args.out / windows.name)
     (args.out / "SHA256SUMS.txt").write_text(
-        "".join(f"{digest(p)}  {p.name}\n" for p in [bundle, args.out / windows.name, args.out / "manifest.json"]), encoding="ascii")
+        "".join(f"{digest(p)}  {p.name}\n" for p in [bundle, out_windows, args.out / "manifest.json"]), encoding="ascii")
     verify(bundle, digest(bundle), commit)
 
 
@@ -185,6 +263,8 @@ def verify(bundle, checksum, commit, destination=None):
                         for name, value in manifest["migrations"].items()), "Invalid compatibility metadata")
         require(datetime.datetime.fromisoformat(manifest["built_at"].replace("Z", "+00:00")).tzinfo is not None,
                 "Missing build timestamp timezone")
+        if "client_directory_url" in manifest:
+            validate_production_directory_url(manifest["client_directory_url"])
         files = manifest["files"]
         check_runtime(members)
         require(set(files) == set(members) - {"manifest.json"}, "Manifest/archive file list mismatch")
@@ -232,6 +312,8 @@ def verify_artifact(root, commit):
     manifest = verify(root / "deployment.tar.gz", checksums["deployment.tar.gz"], commit)
     require(json.loads((root / "manifest.json").read_text()) == manifest, "External manifest mismatch")
     require(checksums["SmallArena-Windows-x64.zip"] == manifest["windows_sha256"], "Windows release mismatch")
+    if "client_directory_url" in manifest:
+        verify_windows_client_config(root / "SmallArena-Windows-x64.zip", manifest["client_directory_url"])
     return manifest
 
 
@@ -239,7 +321,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("pack")
-    for key in ("commit", "ci-run"):
+    for key in ("commit", "ci-run", "client-directory-url"):
         p.add_argument("--" + key, required=True)
     for key in ("windows", "server", "directory", "migrations", "out"):
         p.add_argument("--" + key, required=True, type=Path)

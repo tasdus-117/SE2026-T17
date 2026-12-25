@@ -136,7 +136,15 @@ jobs:
           fi
       - name: Package verified release
         run: |
-          python tools/production/release.py pack --commit "$GITHUB_SHA" --ci-run "$CI_RUN" --windows Artifacts/WindowsStandalone --server Builds/LinuxDedicatedServer --directory Artifacts/room-directory --migrations services/room-directory/internal/auth/migrations --out Artifacts/ProductionRelease
+          python tools/production/release.py pack \
+            --commit "$GITHUB_SHA" \
+            --ci-run "$CI_RUN" \
+            --windows Artifacts/WindowsStandalone \
+            --server Builds/LinuxDedicatedServer \
+            --directory Artifacts/room-directory \
+            --migrations services/room-directory/internal/auth/migrations \
+            --client-directory-url "https://smallarena17.eastasia.cloudapp.azure.com" \
+            --out Artifacts/ProductionRelease
       - name: Publish authenticated admission probe
         run: |
           mkdir -p Artifacts/ProbeProject
