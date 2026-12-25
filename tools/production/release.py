@@ -3,14 +3,29 @@ import argparse
 import datetime
 import gzip
 import hashlib
+import ipaddress
 import json
+import os
 import re
 import shutil
+import stat
 import tarfile
+import urllib.parse
 import zipfile
 from pathlib import Path, PurePosixPath
 
 MAX_BYTES = 8 * 1024**3
+CLIENT_DIRECTORY_CONFIG = "SmallArena_Data/StreamingAssets/ClientDirectory.json"
+CLIENT_DIRECTORY_MAX_BYTES = 4096
+PRODUCTION_DIRECTORY_URL = "https://smallarena17.eastasia.cloudapp.azure.com"
+WINDOWS_ZIP_MAX_ENTRIES = 20000
+WINDOWS_ZIP_MAX_ENTRY_BYTES = 2 * 1024**3
+WINDOWS_ZIP_MAX_TOTAL_BYTES = 4 * 1024**3
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
 SERVER = "server/SmallArenaServer.x86_64"
 DIRECTORY = "directory/room-directory"
 DATA = "server/SmallArenaServer_Data/"
@@ -93,10 +108,231 @@ def compatibility(root):
     return directory, owner
 
 
+def validate_production_directory_url(raw):
+    require(isinstance(raw, str) and raw != "" and raw == raw.strip(),
+            "Missing or whitespace-padded production client directory URL")
+    require(not any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() or ch == "\\" for ch in raw),
+            "Invalid characters in production client directory URL")
+    parsed = urllib.parse.urlsplit(raw)
+    require(parsed.scheme == "https",
+            "Production client directory URL must use HTTPS")
+    require(bool(parsed.netloc) and "@" not in parsed.netloc
+            and parsed.username is None and parsed.password is None
+            and parsed.query == "" and parsed.fragment == ""
+            and parsed.path in ("", "/"),
+            "Production client directory URL must be an HTTPS origin without credentials, path, query or fragment")
+    try:
+        parsed_port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid port in production client directory URL") from exc
+    netloc = parsed.netloc
+    port_str = None
+    if netloc.startswith("["):
+        match = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\](?::(.*))?", netloc)
+        require(match is not None, "Malformed IPv6 authority in production client directory URL")
+        host_raw, port_str = match.group(1), match.group(2)
+        try:
+            addr = ipaddress.IPv6Address(host_raw)
+        except ValueError as exc:
+            raise ValueError("Malformed IPv6 address in production client directory URL") from exc
+        mapped = addr.ipv4_mapped
+        require(not (addr.is_loopback or addr.is_unspecified
+                     or (mapped is not None and (mapped.is_loopback or mapped.is_unspecified))),
+                "Production client directory URL cannot target loopback or unspecified IPv6")
+        canonical_host = f"[{addr.compressed}]"
+    else:
+        require("[" not in netloc and "]" not in netloc,
+                "Malformed authority brackets in production client directory URL")
+        require(netloc.count(":") <= 1, "Ambiguous authority syntax in production client directory URL")
+        if ":" in netloc:
+            host_raw, port_str = netloc.split(":", 1)
+        else:
+            host_raw = netloc
+        require(bool(host_raw), "Missing hostname in production client directory URL")
+        try:
+            addr = ipaddress.IPv4Address(host_raw)
+        except ValueError:
+            addr = None
+        if addr is not None:
+            require(not (addr.is_loopback or addr.is_unspecified),
+                    "Production client directory URL cannot target loopback or unspecified IP")
+            canonical_host = str(addr)
+        else:
+            host_lower = host_raw.lower()
+            stripped = host_lower.rstrip(".")
+            require(stripped != "localhost" and not stripped.endswith(".localhost"),
+                    "Production client directory URL cannot target localhost")
+            require(not host_lower.endswith(".") and len(host_lower) <= 253 and "." in host_lower,
+                    "Malformed production hostname")
+            labels = host_lower.split(".")
+            require(all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+                    and not labels[-1].isdigit(),
+                    "Malformed hostname label in production client directory URL")
+            canonical_host = host_lower
+    port = None
+    if port_str is not None:
+        require(re.fullmatch(r"[1-9][0-9]{0,4}", port_str) is not None,
+                "Invalid port in production client directory URL")
+        port = int(port_str)
+        require(1 <= port <= 65535 and parsed_port == port,
+                "Port out of range in production client directory URL")
+    else:
+        require(parsed_port is None, "Unexpected port in production client directory URL")
+    if port is None or port == 443:
+        return f"https://{canonical_host}"
+    return f"https://{canonical_host}:{port}"
+
+
+def _validate_windows_zip_inventory(archive, *, expect_client_config):
+    infos = archive.infolist()
+    require(0 < len(infos) <= WINDOWS_ZIP_MAX_ENTRIES, "Empty or oversized Windows archive entry count")
+    seen_files = set()
+    seen_dirs = set()
+    implicit_dirs = set()
+    cfg_entries = []
+    total_bytes = 0
+    for info in infos:
+        name = info.filename
+        raw_name = getattr(info, "orig_filename", name)
+        require(isinstance(name, str) and 0 < len(name) <= 512, "Invalid Windows zip entry name length")
+        require(not any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name), f"Control character in Windows zip path: {raw_name}")
+        require("\\" not in raw_name and "\\" not in name and not name.startswith("/") and ":" not in raw_name,
+                f"Unsafe Windows zip path: {raw_name}")
+        is_dir = name.endswith("/")
+        trimmed = name[:-1] if is_dir else name
+        require(trimmed != "" and "//" not in trimmed, f"Invalid empty component in Windows zip path: {name}")
+        parts = trimmed.split("/")
+        for part in parts:
+            require(part not in (".", ".."), f"Unsafe Windows zip traversal: {name}")
+            require(not part.endswith(".") and not part.endswith(" "),
+                    f"Trailing dot or space in Windows zip path: {name}")
+            stem = part.split(".", 1)[0].lower()
+            require(stem not in WINDOWS_RESERVED_NAMES,
+                    f"Windows reserved device name in zip path: {name}")
+        unix_mode = info.external_attr >> 16
+        file_type = stat.S_IFMT(unix_mode)
+        if file_type != 0:
+            if is_dir:
+                require(file_type == stat.S_IFDIR, f"Invalid directory mode in Windows zip: {name}")
+            else:
+                require(file_type == stat.S_IFREG, f"Unsupported special file or symlink in Windows zip: {name}")
+        key = trimmed.lower()
+        if is_dir:
+            require(key not in seen_dirs and key not in seen_files,
+                    f"Duplicate or colliding Windows zip directory: {name}")
+            seen_dirs.add(key)
+        else:
+            require(key not in seen_files and key not in seen_dirs and key not in implicit_dirs,
+                    f"Duplicate or colliding Windows zip file: {name}")
+            seen_files.add(key)
+        for idx in range(1, len(parts)):
+            anc = "/".join(parts[:idx]).lower()
+            require(anc not in seen_files, f"Windows zip file/directory collision: {name}")
+            implicit_dirs.add(anc)
+        require(0 <= info.file_size <= WINDOWS_ZIP_MAX_ENTRY_BYTES,
+                f"Windows zip entry exceeds size limit: {name}")
+        if is_dir:
+            require(info.file_size == 0, f"Non-empty Windows zip directory entry: {name}")
+        total_bytes += info.file_size
+        require(total_bytes <= WINDOWS_ZIP_MAX_TOTAL_BYTES, "Windows zip aggregate uncompressed size exceeds limit")
+        if key == CLIENT_DIRECTORY_CONFIG.lower():
+            cfg_entries.append((info, is_dir))
+    if expect_client_config:
+        require(len(cfg_entries) == 1 and not cfg_entries[0][1]
+                and cfg_entries[0][0].filename == CLIENT_DIRECTORY_CONFIG,
+                f"Expected exactly one canonical {CLIENT_DIRECTORY_CONFIG} file entry")
+        return infos, cfg_entries[0][0]
+    require(not cfg_entries,
+            f"Source CI Windows artifact must not pre-bundle {CLIENT_DIRECTORY_CONFIG}")
+    for anc in ("smallarena_data", "smallarena_data/streamingassets"):
+        require(anc not in seen_files, f"Source CI Windows artifact has file colliding with {anc}")
+    return infos, None
+
+
+def _package_windows_client(source_zip, dest_zip, directory_url):
+    url = validate_production_directory_url(directory_url)
+    payload = (json.dumps({"directoryUrl": url}, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    require(len(payload) <= CLIENT_DIRECTORY_MAX_BYTES, "Oversized packaged client config payload")
+    tmp_zip = dest_zip.with_name(dest_zip.name + ".tmp")
+    try:
+        with zipfile.ZipFile(source_zip, "r") as src:
+            infos, _ = _validate_windows_zip_inventory(src, expect_client_config=False)
+            total_written = 0
+            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as dst:
+                for info in infos:
+                    copy_info = zipfile.ZipInfo(filename=info.filename, date_time=info.date_time)
+                    copy_info.compress_type = info.compress_type
+                    copy_info.external_attr = info.external_attr
+                    if info.filename.endswith("/"):
+                        dst.writestr(copy_info, b"")
+                        continue
+                    entry_written = 0
+                    with src.open(info, "r") as reader, dst.open(copy_info, "w") as writer:
+                        while True:
+                            chunk = reader.read(65536)
+                            if not chunk:
+                                break
+                            entry_written += len(chunk)
+                            total_written += len(chunk)
+                            require(entry_written <= WINDOWS_ZIP_MAX_ENTRY_BYTES,
+                                    f"Streamed entry exceeds size limit: {info.filename}")
+                            require(total_written <= WINDOWS_ZIP_MAX_TOTAL_BYTES,
+                                    "Streamed Windows zip aggregate size exceeds limit")
+                            writer.write(chunk)
+                    require(entry_written == info.file_size,
+                            f"Windows zip entry size mismatch: {info.filename}")
+                total_written += len(payload)
+                require(total_written <= WINDOWS_ZIP_MAX_TOTAL_BYTES,
+                        "Windows zip aggregate size exceeds limit after config injection")
+                cfg_info = zipfile.ZipInfo(filename=CLIENT_DIRECTORY_CONFIG, date_time=(2026, 1, 1, 0, 0, 0))
+                cfg_info.compress_type = zipfile.ZIP_DEFLATED
+                cfg_info.external_attr = 0o644 << 16
+                dst.writestr(cfg_info, payload)
+        os.replace(tmp_zip, dest_zip)
+    except Exception:
+        tmp_zip.unlink(missing_ok=True)
+        raise
+
+
+def _parse_json_no_duplicate_keys(raw_text):
+    def _hook(pairs):
+        obj = {}
+        for key, value in pairs:
+            require(key not in obj, f"Duplicate JSON key in packaged client config: {key}")
+            obj[key] = value
+        return obj
+    return json.loads(raw_text, object_pairs_hook=_hook)
+
+
+def verify_windows_client_config(windows_zip, expected_url):
+    expected = validate_production_directory_url(expected_url)
+    with zipfile.ZipFile(windows_zip, "r") as archive:
+        infos, cfg_info = _validate_windows_zip_inventory(archive, expect_client_config=True)
+        require(any(info.filename == "SmallArena.exe" for info in infos), "Missing Windows executable")
+        require(0 < cfg_info.file_size <= CLIENT_DIRECTORY_MAX_BYTES,
+                "Empty or oversized packaged client config metadata")
+        with archive.open(cfg_info, "r") as stream:
+            raw = stream.read(CLIENT_DIRECTORY_MAX_BYTES + 1)
+        require(0 < len(raw) <= CLIENT_DIRECTORY_MAX_BYTES, "Empty or oversized packaged client config")
+        try:
+            text = raw.decode("utf-8")
+            data = _parse_json_no_duplicate_keys(text)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid JSON in packaged client config") from exc
+        require(isinstance(data, dict) and set(data.keys()) == {"directoryUrl"},
+                "Packaged client config must contain only directoryUrl")
+        raw_url = data["directoryUrl"]
+        require(isinstance(raw_url, str), "Packaged client directoryUrl must be a string")
+        actual = validate_production_directory_url(raw_url)
+        require(actual == expected and raw_url == expected, "Packaged client directory URL mismatch")
+    return expected
+
+
 def pack(args):
     commit = args.commit
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "Full commit required")
     require(args.ci_run.isdecimal(), "Invalid CI run")
+    client_url = validate_production_directory_url(args.client_directory_url)
     windows = args.windows / "SmallArena-Windows-x64.zip"
     require((args.windows / "source-commit.txt").read_text().strip() == commit,
             "Windows source commit mismatch")
@@ -122,15 +358,19 @@ def pack(args):
     migrations = {p.name: digest(p) for p in sorted(args.migrations.glob("*.sql"))}
     require(migrations, "No database migrations")
     directory_protocol, owner_claim = compatibility(Path(__file__).resolve().parents[2])
+    args.out.mkdir(parents=True, exist_ok=True)
+    out_windows = args.out / windows.name
+    _package_windows_client(windows, out_windows, client_url)
+    verify_windows_client_config(out_windows, client_url)
     manifest = dict(schema=1, release=commit, commit=commit, ci_run=args.ci_run,
                     built_at=linux["BuiltAtUtc"], unity=linux["UnityVersion"],
                     platforms=["windows-x64-mono", "linux-x64-server-mono", "linux-x64-go"],
                     components={"client": commit, "server": commit, "directory": commit},
                     protocol=protocol, directory_api="v1", directory_protocol=directory_protocol, owner_claim=owner_claim, migrations=migrations,
-                    windows_sha256=digest(windows),
+                    client_directory_url=client_url,
+                    windows_sha256=digest(out_windows),
                     files={n: {"sha256": digest(p), "size": p.stat().st_size}
                            for n, p in sorted(files.items())})
-    args.out.mkdir(parents=True, exist_ok=True)
     bundle = args.out / "deployment.tar.gz"
     with bundle.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
         import io
@@ -145,9 +385,8 @@ def pack(args):
             with path.open("rb") as stream:
                 tar.addfile(info, stream)
     (args.out / "manifest.json").write_bytes(payload)
-    shutil.copyfile(windows, args.out / windows.name)
     (args.out / "SHA256SUMS.txt").write_text(
-        "".join(f"{digest(p)}  {p.name}\n" for p in [bundle, args.out / windows.name, args.out / "manifest.json"]), encoding="ascii")
+        "".join(f"{digest(p)}  {p.name}\n" for p in [bundle, out_windows, args.out / "manifest.json"]), encoding="ascii")
     verify(bundle, digest(bundle), commit)
 
 
@@ -185,6 +424,8 @@ def verify(bundle, checksum, commit, destination=None):
                         for name, value in manifest["migrations"].items()), "Invalid compatibility metadata")
         require(datetime.datetime.fromisoformat(manifest["built_at"].replace("Z", "+00:00")).tzinfo is not None,
                 "Missing build timestamp timezone")
+        if "client_directory_url" in manifest:
+            validate_production_directory_url(manifest["client_directory_url"])
         files = manifest["files"]
         check_runtime(members)
         require(set(files) == set(members) - {"manifest.json"}, "Manifest/archive file list mismatch")
@@ -212,7 +453,7 @@ def verify(bundle, checksum, commit, destination=None):
     return manifest
 
 
-def verify_artifact(root, commit):
+def verify_artifact(root, commit, *, allow_legacy_without_client_config=False):
     names = {"deployment.tar.gz", "SmallArena-Windows-x64.zip", "manifest.json", "admission-probe"}
     paths = list(root.iterdir())
     require({path.name for path in paths} == names | {"SHA256SUMS.txt"}
@@ -232,6 +473,11 @@ def verify_artifact(root, commit):
     manifest = verify(root / "deployment.tar.gz", checksums["deployment.tar.gz"], commit)
     require(json.loads((root / "manifest.json").read_text()) == manifest, "External manifest mismatch")
     require(checksums["SmallArena-Windows-x64.zip"] == manifest["windows_sha256"], "Windows release mismatch")
+    if "client_directory_url" in manifest:
+        verify_windows_client_config(root / "SmallArena-Windows-x64.zip", manifest["client_directory_url"])
+    else:
+        require(allow_legacy_without_client_config,
+                "Missing client_directory_url in release manifest (pass --allow-legacy-no-client-config only for pre-HF04 releases)")
     return manifest
 
 
@@ -239,7 +485,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("pack")
-    for key in ("commit", "ci-run"):
+    for key in ("commit", "ci-run", "client-directory-url"):
         p.add_argument("--" + key, required=True)
     for key in ("windows", "server", "directory", "migrations", "out"):
         p.add_argument("--" + key, required=True, type=Path)
@@ -252,11 +498,13 @@ if __name__ == "__main__":
     p = commands.add_parser("verify-artifact")
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--commit", required=True)
+    p.add_argument("--allow-legacy-no-client-config", action="store_true")
     args = parser.parse_args()
     if args.command == "pack":
         pack(args)
     elif args.command == "verify-artifact":
-        verify_artifact(args.dir, args.commit)
+        verify_artifact(args.dir, args.commit,
+                        allow_legacy_without_client_config=args.allow_legacy_no_client_config)
         print("Release artifact verified")
     else:
         manifest = verify(args.bundle, args.sha256, args.commit)

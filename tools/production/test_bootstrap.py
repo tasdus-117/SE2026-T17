@@ -102,6 +102,7 @@ def _build_real_packed_artifact(base_dir, commit, migrations_dir=None):
     pack_args = SimpleNamespace(
         commit=commit, ci_run="51654189489", windows=win_dir,
         server=srv_dir, directory=dir_bin, migrations=mig_dir, out=out_dir,
+        client_directory_url=release.PRODUCTION_DIRECTORY_URL,
     )
     release.pack(pack_args)
 

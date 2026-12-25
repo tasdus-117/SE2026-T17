@@ -138,14 +138,73 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [TestCase("{\"directoryUrl\":\"https://release.example.com/\"}", "https://release.example.com")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com\"}", "https://smallarena17.eastasia.cloudapp.azure.com")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com:8443\"}", "https://smallarena17.eastasia.cloudapp.azure.com:8443")]
+        [TestCase("{\"directoryUrl\":\"https://[2001:db8::1]\"}", "https://[2001:db8::1]")]
+        [TestCase("{\"directoryUrl\":\"https://[2001:db8::1]:8443\"}", "https://[2001:db8::1]:8443")]
         [TestCase("{}", "")]
         [TestCase("broken json", "")]
         [TestCase("{\"directoryUrl\":\"http://remote.example.com\"}", "")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com:99999\"}", "")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com:abc\"}", "")]
         [TestCase("{\"directoryUrl\":\"https://user:password@release.example.com\"}", "")]
         [TestCase("{\"directoryUrl\":\"https://release.example.com/?key=value\"}", "")]
         [TestCase("{\"directoryUrl\":\"http://127.0.0.1:8080\"}", "http://127.0.0.1:8080")]
         public void PackagedJson_UsesPublicUrlValidation_AndMalformedConfigDisablesOnline(string json, string expected)
             => Assert.That(ArenaLaunchOptions.ReadClientDirectoryUrl(json), Is.EqualTo(expected));
+
+        [Test]
+        public void ReadProcessOptions_ResolvesPackagedProductionUrl_RespectsPrecedence_AndFailsClosedOnInvalidOverrides()
+        {
+            const string prodUrl = "https://smallarena17.eastasia.cloudapp.azure.com";
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sa-hf04-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(tempDir);
+            try
+            {
+                // 1) Missing ClientDirectory.json preserves local unconfigured default.
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(Array.Empty<string>(), _ => null, tempDir).Directory.Url, Is.Empty);
+
+                var cfgPath = System.IO.Path.Combine(tempDir, "ClientDirectory.json");
+                System.IO.File.WriteAllText(cfgPath, "{\"directoryUrl\":\"" + prodUrl + "\"}");
+
+                // 2) No CLI args and no env resolves packaged production HTTPS endpoint automatically.
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(Array.Empty<string>(), _ => null, tempDir).Directory.Url, Is.EqualTo(prodUrl));
+
+                // 3) CLI --directory-url overrides both SMALLARENA_DIRECTORY_URL and ClientDirectory.json.
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(
+                    new[] { "--directory-url", "http://127.0.0.1:18080" },
+                    key => key == "SMALLARENA_DIRECTORY_URL" ? "https://env.example.com" : null,
+                    tempDir).Directory.Url, Is.EqualTo("http://127.0.0.1:18080"));
+
+                // 4) SMALLARENA_DIRECTORY_URL overrides ClientDirectory.json; explicit empty disables fallback.
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(
+                    Array.Empty<string>(),
+                    key => key == "SMALLARENA_DIRECTORY_URL" ? "https://env.example.com" : null,
+                    tempDir).Directory.Url, Is.EqualTo("https://env.example.com"));
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(
+                    Array.Empty<string>(),
+                    key => key == "SMALLARENA_DIRECTORY_URL" ? "" : null,
+                    tempDir).Directory.Url, Is.Empty);
+
+                // 5) Invalid explicit overrides throw and never silently fall back to ClientDirectory.json.
+                Assert.Throws<ArgumentException>(() => ArenaLaunchOptions.ReadProcessOptions(
+                    new[] { "--directory-url", "http://smallarena17.eastasia.cloudapp.azure.com" }, _ => null, tempDir));
+                Assert.Throws<ArgumentException>(() => ArenaLaunchOptions.ReadProcessOptions(
+                    Array.Empty<string>(), key => key == "SMALLARENA_DIRECTORY_URL" ? "not-a-url" : null, tempDir));
+
+                // 6) Dedicated server ignores client packaged config.
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(
+                    new[] { "--dedicated-server" }, _ => null, tempDir).Directory.Url, Is.Empty);
+
+                // 7) Invalid packaged config fails closed instead of using non-HTTPS remote URL.
+                System.IO.File.WriteAllText(cfgPath, "{\"directoryUrl\":\"http://smallarena17.eastasia.cloudapp.azure.com\"}");
+                Assert.That(ArenaLaunchOptions.ReadProcessOptions(Array.Empty<string>(), _ => null, tempDir).Directory.Url, Is.Empty);
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(tempDir)) System.IO.Directory.Delete(tempDir, true);
+            }
+        }
 
         [UnityTest]
         public IEnumerator DisabledHub_AbortsResolve_ReenabledHubCanBrowseAgain()

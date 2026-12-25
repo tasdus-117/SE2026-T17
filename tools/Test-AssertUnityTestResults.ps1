@@ -80,6 +80,11 @@ $fixtures = @(
     @{ Name = 'sharded missing test rejected by inventory'; Shards = @((Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.A" result="Passed" />'), (Report 'total="1" passed="1" failed="0" inconclusive="0" skipped="0"' '<test-case fullname="SmallArena.Tests.Shard.B" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Shard.A","SmallArena.Tests.Shard.B","SmallArena.Tests.Shard.C"]}'; Min = 2; ProjectMin = 2; Diagnostic = 'Missing expected project tests' }
 )
 $fixtures += @{ Name = 'unregistered fixture caught by complement shard and exact gate'; Shards = @((Report -Cases $pass), (Report -Cases '<test-case fullname="SmallArena.Tests.Unregistered.NewTest" result="Passed" />')); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Example.One"]}'; ExactInventory = $true; Diagnostic = 'Unlisted project tests' }
+$ipv6Case = 'SmallArena.Tests.PlayMode.OnlineDirectoryIntegrationTests.PackagedJson_UsesPublicUrlValidation_AndMalformedConfigDisablesOnline("{\"directoryUrl\":\"https://[2001:db8::1]:8443\"}","https://[2001:db8::1]:8443")'
+$ipv6EscapedXml = [Security.SecurityElement]::Escape($ipv6Case)
+$ipv6Json = $ipv6Case | ConvertTo-Json
+$fixtures += @{ Name = 'parameterized IPv6 and port case passes exact sharded inventory'; Shards = @((Report -Cases $pass), (Report -Cases "<test-case fullname=`"$ipv6EscapedXml`" result=`"Passed`" />")); Inventory = "{`"schemaVersion`":1,`"editmode`":[],`"playmode`":[`"SmallArena.Tests.Example.One`",$ipv6Json]}"; ExactInventory = $true; Min = 2; ProjectMin = 2; Pass = $true }
+$fixtures += @{ Name = 'unlisted parameterized IPv6 and port case rejected by exact gate'; Shards = @((Report -Cases $pass), (Report -Cases "<test-case fullname=`"$ipv6EscapedXml`" result=`"Passed`" />")); Inventory = '{"schemaVersion":1,"editmode":[],"playmode":["SmallArena.Tests.Example.One"]}'; ExactInventory = $true; Min = 2; ProjectMin = 2; Diagnostic = 'Unlisted project tests' }
 $shardChecks = 0
 $failed = 0
 try {
@@ -141,7 +146,7 @@ try {
     # Exercise Unity's native positive/!negative group-filter semantics with an unknown fixture.
     $filterTool = Join-Path $PSScriptRoot 'Get-UnityPlayModeShardFilter.ps1'
     $filterInventory = Join-Path $scratch 'filter-inventory.json'
-    $known = @('SmallArena.Tests.PlayMode.A.One', 'SmallArena.Tests.PlayMode.B.Two', 'SmallArena.Tests.PlayMode.C.Three')
+    $known = @('SmallArena.Tests.PlayMode.A.One', 'SmallArena.Tests.PlayMode.B.Two', 'SmallArena.Tests.PlayMode.C.Three', $ipv6Case)
     [IO.File]::WriteAllText($filterInventory, (@{ schemaVersion = 1; editmode = @(); playmode = $known } | ConvertTo-Json))
     $universe = $known + @('SmallArena.Tests.PlayMode.Unregistered.NewTest', 'SmallArena.Tests.PlayMode.A_Extra.NewTest', 'SmallArena.Tests.PlayMode.A.NewMethod', 'Unity.Package.VendorTest')
     foreach ($count in @(1, 2, 3)) {
