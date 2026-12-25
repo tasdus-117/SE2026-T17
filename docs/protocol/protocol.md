@@ -2,7 +2,18 @@
 
 ## Gameplay sprint stamina — gameplay protocol 13
 
-Protocol 13 bumps `ReconnectProtocol.Version` (`12 -> 13`) because `NetworkMovement` adds owner-only (`SyncMode.Owner`, `syncInterval >= 0.1s`) serialized sprint budget state (`stamina` byte `0..100`, `exhausted`, `sprinting`) published exclusively by `ServerPlayerMovement`. Server authority and offline play share `SprintStamina` (`100` max, `20/s` drain while actively sprinting, `1s` regen delay, `20/s` recovery, `30` recovery lockout threshold after exhaustion). Respawn and stage transitions (`LifeId` change / offline teleport) reset stamina to `100`, while reconnect/rebinding retains the active budget and rejects stale input sequences. Clients display only authoritative sprint feedback and stamina; legacy v12 and older peers must rebuild together.
+Gameplay peers use `ReconnectProtocol.Version = 13`. Rebuild peers together after the 12 → 13 wire change.
+See the [version constant](../../Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs).
+The server publishes owner-only sprint state in [NetworkMovement](../../Assets/_Project/Scripts/Networking/NetworkMovement.cs) (byte stamina, exhausted and sprinting flags, minimum 0.1 s sync interval).
+Respawn and stage changes advance LifeId and reset the budget. A new binding for the same life retains it.
+[ServerPlayerMovement](../../Assets/_Project/Scripts/Server/Simulation/ServerPlayerMovement.cs) clears intent when control is revoked.
+The owner must wait for the reconnect baseline ACK and server commit before resuming input.
+
+[SprintStamina](../../Assets/_Project/Scripts/Shared/Domain/SprintRules.cs) now holds **50** points.
+Sprint drains 20/s. Recovery starts after 1 s at 20/s and clears exhaustion at 15.
+On islands 1 and 5 the [unarmed combo](../../Assets/_Project/Scripts/Shared/Domain/CombatBallistics.cs) shares this budget. Secondary single slaps cost 5 each and DoubleClap costs 10.
+The server checks the cost before advancing the combo.
+Offline players use the same budget rules. The online HUD reads the owner state.
 
 ## M6-UI-09 — gameplay protocol 12 (historical wire version)
 
@@ -10,18 +21,17 @@ Protocol 12 replaces client-asserted LAN names with a server-issued `LanChalleng
 
 ## Five-island parity extension — protocol 10 (historical wire version)
 
-This branch implements the approved five-island match for online multiplayer and
-socket-free offline play (one player and three bots). Both use `MatchSessionRuntime`,
-`MatchStageRules`, `CombatLoadout`, `SlipperChargeRules`, and `HitZoneResolver`.
-The older milestone contracts below are historical where this section supersedes them.
+The stage table reflects the current match preset for one player with three bots or a multiplayer room. The wire history below records
+when each message changed. Online and offline matches share stage rules,
+loadouts, charge and damage calculations. Tutorial has its own drill timer.
 
-| Island | Duration | Authorized damage | Pickup interval |
+| Island | Duration | Authorized damage | Spawn interval / stage cap |
 | --- | --- | --- | --- |
 | Đảo Tát | 60s | Unarmed melee only | None |
-| Đảo Dép | 60s | Slipper throws only | Slipper 3s |
-| Đảo Chổi | 60s | Broom | Broom 8s |
-| Đảo Súng | 60s | FishGun | FishGun 8s |
-| Đảo Tổng Lực | 90s | All weapon kinds | One wave every 4s |
+| Đảo Dép | 60s | Slipper throws only | Slipper 3s / 8 |
+| Đảo Chổi | 60s | Broom | Broom 8s / 6 |
+| Đảo Súng | 60s | FishGun | FishGun 8s / 6 |
+| Đảo Tổng Lực | 90s | All weapon kinds | Mixed 4s / 10 |
 
 Every stage begins with 10s prep: clear prior pickups/flights/charge, reset HP and
 loadouts, place combatants randomly on the active island, then unlock gameplay.
@@ -29,19 +39,11 @@ Placement failure leaves the body/input locked and retries; there is no other-is
 fallback. The announcement appears only during prep elapsed [0,4); late reconnects
 and HUD re-enabling do not restart it. MaxHealth is 10; respawn delay is 4s.
 
-`StageWeaponSpawnSchedule` is shared between adapters. First pickup is due one
-interval after combat begins. A common cap of four includes uncollected ground
-and thrown weapons, excludes equipped weapons and bullets. Mixed-stage due kinds
-rotate fairly. Failed placement retains eligibility; full caps never accumulate
-catch-up bursts. Each successful spawn restarts that kind's interval. Before a
-throw consumes its held weapon, both adapters check the same world-cap rule. A
-full cap reserves room by retiring a stationary ground pickup, never a flight;
-if no ground slot can be reclaimed, reject without spending the held weapon or
-cooldown. This keeps all four equipped players able to throw after ground refill.
+[MatchStageRules](../../Assets/_Project/Scripts/Shared/Domain/MatchSessionRuntime.cs) limits each scheduled batch to the remaining stage capacity and requested player count. [ServerLootRespawnController](../../Assets/_Project/Scripts/Server/Combat/ServerLootRespawnController.cs) attempts placement when due and confirms the schedule after spawning. Island 5 draws Slipper/Broom/FishGun with weights 40/30/30. Count uncollected world weapons, including thrown items, and exclude equipped weapons and bullets. The offline throw calculation has a separate four-slot limit.
 
 Requests and impacts both validate stage, phase and weapon permission. A rejected
 attack spends no cooldown/ammo/durability and deals no damage. In particular, unarmed
-attacks on islands 2?4 and slipper melee are rejected. Environmental/fall damage
+attacks on islands 2–4 and slipper melee are rejected. Environmental/fall damage
 retains its independent authority path. Throw charge uses server receipt times,
 clamped to 1.2s; charged slipper base damage is 1/2/3. Slipper durability starts at
 four and decreases only once per accepted damaging throw impact; misses, cover and
@@ -90,7 +92,7 @@ local K/D/Score and held-Tab roster. Menu entry does not start a Mirror session.
 
 ## Arena islands & sprint — lịch sử bump protocol 7
 
-Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; hiện normative gameplay protocol là **10**.
+Baseline `main@9b41173` (12/12/2026), sau PR #88/#90. [Source/QA/debt](../testing/arena-islands-sprint-baseline.md) đối chiếu terrain/Sprint với Auth/MainMenu/HTTPS guard đã merge. Gameplay version 7 trước đây độc lập **Directory REST protocolVersion5**, RoomOwnerClaim2 và HTTP `/v1/*`; mốc protocol 10 được mô tả ở trên.
 
 `ReconnectProtocol.Version` was previously bumped `6 -> 7` because `MovementInput` added `public bool Sprint;` before `LifeId` / `BindingGeneration`. Matching client and server binaries must be rebuilt together; v7 and v6 peers are rejected at the admission and reconnect handshakes.
 
@@ -104,22 +106,22 @@ Unarmed=0, Slipper=1, FishGun=2, Broom=3. Existing serialized DamageBuff pickup=
 intentionally presents/equips the slipper; RangedWeapon=1 remains ranged;
 Ammo=2 remains unsupported; Broom pickup=3 is appended.
 
-The expressive-combat extension previously bumped protocol 5 to 6; the active
-ReconnectProtocol.Version is now **7** after PR #88. Rebuild matching client/server
+The expressive-combat extension previously bumped protocol 5 to 6; PR #88 later introduced version **7**. Rebuild matching client/server
 binaries: the participant baseline includes exact weapon kind and a pending
 melee action; attack/impact events include kind and absolute contact time. Mirror
 spawn state replicates the same state and NetworkHealth's protection deadline.
 Existing version rejection and baseline ACK barriers remain mandatory.
 
-Equipped melee reserves resources/cooldown at acceptance, captures its profile,
-and resolves once at server contact time: slipper 0.08 s, broom 0.20 s. Unarmed
-contact remains immediate. The last durability use resolves with its captured
-weapon even though the loadout becomes empty. Impact confirmation is distinct
+At this milestone, equipped melee reserved resources and cooldown at acceptance.
+The slipper and broom used 0.08 s and 0.20 s delays respectively. The five-island rules
+restrict the slipper to throws. Broom windup remains 0.20 s. The last accepted
+swing retains its weapon profile after the loadout empties. Impact confirmation is distinct
 from acceptance. Stale life/binding/session and terminal-phase contact is canceled.
 FR-205: pending melee captures same-session target netId/LifeId pairs before
 deferral, like bullets/throws. Contact may hit only a captured, unchanged target
-life; a replacement life stays untouched even after protection expires. A target
-rebind retaining that life remains eligible. This is a server-local guard with
+life. A replacement life stays untouched even after protection expires.
+Broom contact can follow a same-life rebind. Pending slap combos also check
+the target binding. This is a server-local guard with
 no wire change; see [TV2-007 evidence](../testing/tv2-007-results.md).
 Protection uses the existing half-open interval ending at ProtectionUntil; it
 rejects damage and knockback from melee, projectiles and throws. Reconnect never
@@ -162,7 +164,7 @@ Mirror Command `NetworkMovement.CmdSubmitMovement` đi Client → Server trên k
 | LifeId | long | Thế hệ sống hiện hành; server đối chiếu NetworkHealth.LifeId khi lifecycle đã bind; gói đời cũ bị từ chối |
 | BindingGeneration | uint | Fence binding hiện hành và baseline ACK/commit; gói binding cũ/unacked bị từ chối |
 
-Thứ tự wire chính xác: `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration` ([source](../../Assets/_Project/Scripts/Shared/Protocol/MovementInput.cs)). Client gửi tối đa60 heartbeat/giây theo clock cục bộ. Server bridge kiểm binding; `ServerPlayerMovement.ReceiveInput` kiểm life/sequence/finite/clamp, rồi `Simulate` dùng `SprintRules.IsActive` với input còn fresh. Physics chỉ chạy fixed delta server: base5 m/s, Sprint8 m/s; jump height1,2→1,62 m. Không có client delta, tốc độ, vị trí hoặc rotation trong payload.
+Thứ tự wire chính xác: `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration` ([source](../../Assets/_Project/Scripts/Shared/Protocol/MovementInput.cs)). Client gửi tối đa60 heartbeat/giây theo clock cục bộ. Server bridge kiểm binding; `ServerPlayerMovement.ReceiveInput` kiểm life/sequence/finite/clamp, rồi `Simulate` dùng `SprintRules.IsActive` với input còn fresh. Physics chỉ chạy fixed delta server: base5 m/s, Sprint8 m/s khi đủ stamina; jump height1,2→1,62 m. Không có client delta, tốc độ, vị trí hoặc rotation trong payload.
 
 NaN/Infinity, old sequence/life không gia hạn timeout; quá0,25s không còn move/Sprint active. Focus loss/pause/menu disable/clear input; reconnect/lifecycle change và authority revoke/despawn reset + neutral-release barrier bao gồm Shift. Server binding reset/retained lock/disable clear intent; sau resume vẫn đợi baseline ACK/server commit. Chi tiết [input lifecycle/source](../testing/arena-islands-sprint-baseline.md#doc-03--protocol-và-input-lifecycle). Normal/Sprint throw dùng10/15 m/s ngang và cùng upward3,5 m/s; FishGun projectile không đổi.
 
@@ -170,13 +172,17 @@ State position/rotation đi Server → mọi client quan sát, gồm owner, bằ
 
 ## TV2-004 logical contracts and integration review
 
-Lịch sử 22/11/2026, main `995e6a4`: xem [CT-201–205/runtime/evidence](tv2-004-contracts.md). M3 đã thêm LifeId vào movement, attack và pickup; client/server phải cùng build. Attack hiện là reliable owner Command `(Vector3 aimDirection, long lifeId)`, pickup `(uint itemNetId, long lifeId)`. Các thay đổi tài liệu này không đổi wire. Raycast/reconnect và revisioned presentation adapter vẫn chờ scope/owner; không coi bảng thông điệp dự kiến đầu trang là danh sách API production.
+Xem [hợp đồng hiện tại](tv2-004-contracts.md) để tra binding, sequence và kết quả combat. Các đoạn theo ngày bên dưới ghi lại quá trình tích hợp.
 
-Hiện hành 25/11/2026 tại main74a6c56: #31/#37 đã có CmdSubmitShot(ShotIntent), server-origin raycast, shooter TargetFeedback và production presentation provider. Xem [source audit CT-201–205](../testing/tv2-current-contract-audit.md); các câu chờ adapter ở trên là lịch sử. Retained reconnect vẫn ngoài scope.
+Lịch sử 22/11/2026, main `995e6a4`: xem [CT-201–205/runtime/evidence](tv2-004-contracts.md). M3 đã thêm LifeId vào movement, attack và pickup; client/server phải cùng build. Attack khi ấy là reliable owner Command `(Vector3 aimDirection, long lifeId)`, pickup `(uint itemNetId, long lifeId)`. Các thay đổi tài liệu này không đổi wire. Raycast/reconnect và revisioned presentation adapter vẫn chờ scope/owner; không coi bảng thông điệp dự kiến đầu trang là danh sách API production.
+
+Bản ngày 25/11/2026 tại main74a6c56: #31/#37 đã có CmdSubmitShot(ShotIntent), server-origin raycast, shooter TargetFeedback và production presentation provider. Xem [source audit CT-201–205](../testing/tv2-current-contract-audit.md); các câu chờ adapter ở trên là lịch sử. Retained reconnect vẫn ngoài scope.
 
 ## Draft giao thức Milestone 4
 
-Combat hiện hành: ranged được bật trong prefab multiplayer production, dùng projectile server thay hitscan ranged; melee M3 giữ nguyên. `CmdFacing` và `CmdThrow` là reliable owner Commands mang LifeId, BindingGeneration, sequence và timestamp; server kiểm tra binding/ACK, phase, tuổi input và replay trước khi commit. Client chỉ gửi hướng nhìn hữu hạn/chuẩn hóa, không gửi origin, velocity hoặc damage. Server tạo đường bay và xác nhận impact riêng với event chấp nhận hành động; `AttackExecutedEvent.Sequence` là ID do server cấp theo actor, không phải ID request.
+Các ghi chú v4 và v5 dưới đây mô tả wire tại thời điểm triển khai. Khi build, đối chiếu phiên bản ở đầu trang.
+
+Combat tại mốc này: ranged được bật trong prefab multiplayer production, dùng projectile server thay hitscan ranged; melee M3 giữ nguyên. `CmdFacing` và `CmdThrow` là reliable owner Commands mang LifeId, BindingGeneration, sequence và timestamp; server kiểm tra binding/ACK, phase, tuổi input và replay trước khi commit. Client chỉ gửi hướng nhìn hữu hạn/chuẩn hóa, không gửi origin, velocity hoặc damage. Server tạo đường bay và xác nhận impact riêng với event chấp nhận hành động; `AttackExecutedEvent.Sequence` là ID do server cấp theo actor, không phải ID request.
 
 `ShotIntent.AimDistance` bổ sung khoảng cách ngắm ngang trong `[0, 30]` m: `0` giữ API gửi hướng cũ; mouse fire gửi hướng từ tâm nhân vật tới điểm chuột trên mặt phẳng muzzle và khoảng cách (client giới hạn tối đa 30 m). Server từ chối NaN/infinity/âm/vượt giới hạn trước khi commit ammo/cooldown; từ tâm authoritative và hướng đã chuẩn hóa, server dựng lại điểm ngắm rồi tính hướng từ nòng lệch vai tới điểm đó. Đây là dữ liệu ngắm, không phải client-origin hay client-velocity. Nòng vẫn được kiểm tra vật cản; speed, range/lifetime, va chạm và damage vẫn do server quyết định. Host/client phải rebuild cùng source vì layout `ShotIntent` trong phiên bản PR này đã thay đổi.
 
@@ -184,24 +190,25 @@ Combat hiện hành: ranged được bật trong prefab multiplayer production, 
 
 [M4.0 — Room Directory/Code, Public Multiplayer Hub và Retained-Session Reconnect](tv1-m4-contracts.md) đề xuất CT-401–408, baseline ACK barrier và checklist review TV1/TV2/TV3. Đây là draft chưa ký duyệt/chưa triển khai; không thay wire, luật hoặc phạm vi nghiệm thu M3 hiện hữu.
 
-
 ### Single weapon and offline parity (02/12/2026)
 
-M?i participant ch? gi? m?t g?y ho?c m?t s?ng. `DamageBuff` ???c gi? t?n enum
-?? t??ng th?ch d? li?u asset, nh?ng nay l? g?y trang b? 12 l??t, +1 damage so
-v?i tay kh?ng; kh?ng c?ng d?n l?n s?ng. `ToggleWeapon` v? `Ammo` lu?n b? t? ch?i
-? domain/server. G?y d?ng h?t l??t bi?n m?t sau khi ??n cu?i resolve; s?ng b?n
-h?t 12 vi?n v?n ???c gi?. Kh?ng reload/??n d? tr?. Pickup th?t b?i gi? nguy?n
-v?t ph?m v? loadout. Drop c? Kind/Ammo/Durability/NextAttackAt; recovery d?ng
-max deadline hi?n t?i v? deadline drop, kh?ng refill/reset cooldown.
+Theo [thiết kế ngày 02/12](../testing/single-weapon-orbit.md), mỗi participant chỉ giữ một gậy hoặc một súng.
+Giữ tên enum `DamageBuff` để tương thích với asset. Khi đó, gậy có 12 lượt dùng và gây thêm 1 damage
+so với tay không. Hiệu ứng này không cộng dồn lên súng. Domain/server từ chối `ToggleWeapon` và `Ammo`.
 
-SyncVar v? reconnect baseline v5 truy?n lo?i/ownership/??n/?? b?n/cooldown; hai
-client ph?i c?ng build. Ready/Start >=2 v? t?i ?a4 ng??i trong multiplayer gi?
-nguy?n. Offline kh?ng kh?i t?o Mirror: CombatController d?ng chung CombatLoadout,
-WeaponProfile, CombatRaycastTrace, swept physics v? c?c interface presentation.
+Gậy biến mất khi hết lượt sau khi đòn cuối resolve. Người chơi vẫn giữ súng khi bắn hết 12 viên.
+Súng không có reload hay đạn dự trữ. Nếu pickup thất bại, vật phẩm và loadout giữ nguyên.
+Drop lưu `Kind`, `Ammo`, `Durability` và `NextAttackAt`. Recovery dùng deadline muộn hơn
+giữa deadline hiện tại và deadline của drop, giữ nguyên tài nguyên và cooldown.
 
-Camera orbit l? local presentation; movement intent ?? ??i sang h??ng XZ c?a
-camera, server v?n clamp v? m? ph?ng. J/LMB d?ng c?ng horizontal camera aim.
-??ng y?n look kh?ng g?i facing; input sau focus/menu/life/binding invalidation
-ph?i v? neutral. Reconnect v?n kh?a ShotRequestGate/movement t?i baseline ACK.
-Chi ti?t tuning, test v? th? nhanh: [single weapon/orbit](../testing/single-weapon-orbit.md).
+SyncVar và reconnect baseline v5 truyền loại vũ khí, ownership, đạn, độ bền và cooldown.
+Hai client phải dùng cùng build. Multiplayer giữ điều kiện Ready/Start từ 2 người, tối đa 4 người.
+Offline chạy trực tiếp qua `CombatController`, không khởi tạo Mirror. Hai chế độ dùng chung
+`CombatLoadout`, `WeaponProfile`, `CombatRaycastTrace`, swept physics và các interface presentation.
+
+Camera orbit thuộc local presentation. Client đổi movement intent sang mặt phẳng XZ theo camera,
+server vẫn clamp và mô phỏng. J và LMB dùng cùng hướng ngắm ngang của camera. Khi đứng yên,
+xoay camera không gửi facing. Input phải về neutral sau khi mất focus, mở menu, đổi life hoặc binding.
+Khi reconnect, `ShotRequestGate` và movement chờ baseline ACK.
+
+Các giá trị trên thuộc phiên bản ngày 02/12. Xem [luật combat và ca kiểm tra hiện tại](../testing/tv2-four-player-oracle.md).
