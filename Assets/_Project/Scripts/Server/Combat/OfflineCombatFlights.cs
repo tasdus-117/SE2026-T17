@@ -97,7 +97,15 @@ namespace SmallArena.Server.Combat
                 var gravity = f.Item.IsBullet ? Vector3.zero : Vector3.down * 18;
                 var step = f.Velocity * dt + gravity * (.5f * dt * dt);
                 if (f.Item.IsBullet) step = Vector3.ClampMagnitude(step, Mathf.Max(0, (float)WeaponProfile.Ranged.Range - f.Distance));
-                var trace = CombatPhysicsTrace.Trace(owner.transform, from, step.normalized, step.magnitude, f.Item.IsBullet ? .04f : .12f, f.DamagePending);
+                // Allow a small rounding tolerance only on the terminal bullet cast. Keep
+                // the flight distance and any reported impact within the simulated step.
+                var length = step.magnitude;
+                var lastSweep = f.Item.IsBullet && f.Distance + length >= WeaponProfile.Ranged.Range;
+                var sweepLength = lastSweep ? length + .00001f : length;
+                var trace = CombatPhysicsTrace.Trace(owner.transform, from, step.normalized, sweepLength,
+                    f.Item.IsBullet ? .04f : .12f, f.DamagePending);
+                if (lastSweep && trace.Contact && Vector3.Distance(from, trace.Point) > length)
+                    trace = new CombatPhysicsContact(true, trace.Collider, from + step, trace.Normal);
                 f.Velocity += gravity * dt; f.Distance += step.magnitude;
                 if (trace.Contact) Impact(f, trace);
                 else f.Item.PublishFlight(from + step, f.Velocity, true);

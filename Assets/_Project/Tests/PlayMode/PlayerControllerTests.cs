@@ -168,6 +168,63 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator OfflineFishGun_LastSweepUsesContactDistance([ValueSource(nameof(ContactDistances))] float distance)
+            => CheckOfflineFishGun(distance, .07f);
+
+        [UnityTest]
+        public IEnumerator OfflineFishGun_DefaultStepUsesContactDistance([ValueSource(nameof(ContactDistances))] float distance)
+            => CheckOfflineFishGun(distance, .02f);
+
+        private IEnumerator CheckOfflineFishGun(float distance, float step)
+        {
+            var target = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var previousStep = Time.fixedDeltaTime;
+            try
+            {
+                // Place the muzzle at z=0 so world-coordinate rounding cannot dominate the boundary.
+                player.GetComponent<PlayerController>().enabled = false;
+                character.enabled = false;
+                player.transform.position = new Vector3(1000.42f, 100, -.65f);
+                var combat = player.GetComponent<SmallArena.Player.CombatController>();
+                combat.ConfigureBotDriver(null);
+                Assert.That(combat.TryApplyPickup(SmallArena.Domain.CombatPickupKind.RangedWeapon), Is.True);
+
+                target.layer = 8;
+                var health = target.AddComponent<SmallArena.Server.Combat.Health>();
+                const float radius = .04f;
+                target.transform.position = new Vector3(1000, 100.25f, distance + radius + .5f);
+                Physics.SyncTransforms();
+                var contact = target.GetComponent<BoxCollider>().bounds.min.z - radius;
+                Assert.That(contact, Is.EqualTo(distance).Within(.00001f));
+
+                var impacts = 0;
+                combat.ImpactConfirmed += _ => impacts++;
+                Time.fixedDeltaTime = step;
+                yield return new WaitForFixedUpdate();
+                combat.SubmitAim(0, 1);
+                Assert.That(combat.RemainingUses, Is.EqualTo(11));
+                var steps = Mathf.CeilToInt(30f / (24f * step));
+                for (var i = 1; i < steps; i++) yield return new WaitForFixedUpdate();
+                Assert.That(health.CurrentHealth, Is.EqualTo(10));
+                Assert.That(impacts, Is.Zero);
+
+                // Both .02 s and .07 s steps cross the 1.25 s lifetime on the last sweep.
+                yield return new WaitForFixedUpdate();
+                Assert.That(health.CurrentHealth, Is.EqualTo(distance <= 30f ? 9 : 10));
+                Assert.That(impacts, Is.EqualTo(1));
+                yield return new WaitForFixedUpdate();
+                Assert.That(impacts, Is.EqualTo(1));
+            }
+            finally
+            {
+                Time.fixedDeltaTime = previousStep;
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        private static readonly float[] ContactDistances = { 29.99f, 30f, 30.01f };
+
+        [UnityTest]
         public IEnumerator OfflineViewportCentre_FishGunAndThrowsReachVisibleTargetAtAllRanges()
         {
             var cameraOwner = new GameObject("offline convergence camera", typeof(Camera));
