@@ -225,6 +225,7 @@ namespace SmallArena.Networking
             UnregisterDedicatedShutdown();
             CancelRoomCodeJoin();
             roomDirectory?.Dispose(); roomDirectory = null;
+            ClearNetworkImpairment();
             base.OnDestroy();
         }
     }
