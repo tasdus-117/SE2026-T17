@@ -291,7 +291,9 @@ namespace SmallArena.Server.Sessions
                 var origin = new Vector3(x, bounds.max.y + 2, z);
                 if (!Physics.Raycast(origin, Vector3.down, out var floor, bounds.size.y + 3, 1 << 6, QueryTriggerInteraction.Ignore)
                     || floor.collider != arenaFloor || floor.normal.y < .7f) return false;
-                resolved = new Vector3(x, floor.point.y + halfHeight + .04f, z) - centerOffset;
+                // The lower hemisphere needs radius / normal.y of vertical lift on a slope.
+                var slopeLift = radius * (1f / floor.normal.y - 1f);
+                resolved = new Vector3(x, floor.point.y + halfHeight + slopeLift + .04f, z) - centerOffset;
                 var candidate = resolved;
                 if (batchReserved != null)
                 {
