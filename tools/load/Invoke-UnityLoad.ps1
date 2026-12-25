@@ -20,6 +20,7 @@ $report = [pscustomobject][ordered]@{
     StartedUTC = [DateTime]::UtcNow.ToString('o'); DurationSeconds = 0; ClientCount = 0; RequestedClientCount = 3; EstablishedPeerCount = 0
     Topology = 'Not established'; IntendedTopology = '1 host + 3 clients; localhost KCP; batchmode/nographics'
     Scenario = $Scenario; RoundsRequested = $Rounds; SampleIntervalMS = $SampleIntervalMS
+    ReconnectProtocol = $null; TelemetryVersion = $null; BuildToolingSHA256 = $null
     CPUConvention = '100% = one logical core; delta TotalProcessorTime / wall time'
     MemoryUnit = 'MiB (bytes / 1048576)'; Hardware = $null; OS = $null
     PowerShellVersion = $PSVersionTable.PSVersion.ToString(); Processes = @()
@@ -74,6 +75,9 @@ try {
     $summaries = @(Get-ChildItem -LiteralPath (Join-Path $out 'harness') -Filter 'summary.json' -Recurse -ErrorAction SilentlyContinue)
     if ($summaries.Count -ne 1) { throw 'Expected exactly one harness summary; inspect harness stdout/stderr.' }
     $summary = Get-Content -LiteralPath $summaries[0].FullName -Raw | ConvertFrom-Json
+    $report.ReconnectProtocol = $summary.ReconnectProtocol
+    $report.TelemetryVersion = $summary.TelemetryVersion
+    $report.BuildToolingSHA256 = $summary.BuildToolingSHA256
     $report.EstablishedPeerCount = $summary.EstablishedPeerCount
     $report.ClientCount = [Math]::Max(0, $summary.EstablishedPeerCount - 1)
     $report.Topology = $summary.Topology
@@ -119,6 +123,7 @@ try {
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $out 'unity.json') -Encoding UTF8
     $lines = @('# Unity four-player localhost resource benchmark', '', ('Commit: `' + $report.Commit + '`; binary SHA256: `' + $report.BinarySHA256 + '`.'),
         ('Duration: ' + $report.DurationSeconds + 's; established clients: ' + $report.ClientCount + '; scenario: ' + $Scenario + '; passed: ' + $report.Passed + '.'),
+        ('Source protocol: ' + $report.ReconnectProtocol + '; telemetry: ' + $report.TelemetryVersion + '; tooling SHA256: ' + $report.BuildToolingSHA256),
         ('Hardware: ' + ($report.Hardware | ConvertTo-Json -Compress)), ('OS: ' + ($report.OS | ConvertTo-Json -Compress)),
         '', 'CPU: percent of one logical core. Memory: MiB. Nearest-rank percentiles.', '',
         '|Role|PID|samples|CPU p50/p95/max|WorkingSet p50/p95/max|Private p50/p95/max|', '|---|---:|---:|---|---|---|')

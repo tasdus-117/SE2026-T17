@@ -22,6 +22,25 @@ namespace SmallArena.Tools
             Directory.CreateDirectory(Path.GetDirectoryName(log)); File.WriteAllText(log, "Instrumented four-player build; product settings unchanged.\n");
             try
             {
+                // A previous long-path import may have cached failed package
+                // resources. Reimport packages through the short validation drive.
+                foreach (var cache in Directory.GetDirectories(Path.Combine(root, "Library/PackageCache")))
+                {
+                    var package = Path.GetFileName(cache).Split('@')[0];
+                    AssetDatabase.ImportAsset("Packages/" + package, ImportAssetOptions.ImportRecursive
+                        | ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                }
+                AssetDatabase.ImportAsset("Assets", ImportAssetOptions.ImportRecursive
+                    | ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                foreach (var name in new[] { "ArenaNetworkManager", "NetworkPlayer", "ArenaObstacles", "ArenaTerrainSurface" })
+                {
+                    var path = "Assets/_Project/Scripts/Networking/" + name + ".cs";
+                    var script = AssetDatabase.LoadAssetAtPath<MonoScript>(path);
+                    var type = script != null ? script.GetClass() : null;
+                    Debug.Log("[FOUR_PLAYER_SCRIPT] " + path + " -> " + (type != null ? type.FullName : "MISSING"));
+                    if (type == null || !typeof(MonoBehaviour).IsAssignableFrom(type))
+                        throw new InvalidOperationException("Validation MonoScript has no runtime component class: " + path);
+                }
                 var paths = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
                 if (!paths.SequenceEqual(new[] { "Assets/_Project/Scenes/Bootstrap.unity", "Assets/_Project/Scenes/AuthMenu.unity", "Assets/_Project/Scenes/MainMenu.unity", "Assets/_Project/Scenes/Arena_MVP.unity" }))
                     throw new InvalidOperationException("Unexpected scene order.");
@@ -40,6 +59,8 @@ namespace SmallArena.Tools
                 File.AppendAllLines(log, report.steps.SelectMany(step => step.messages).Select(m => m.type + ": " + m.content));
                 File.AppendAllText(log, $"{s.result}; errors={s.totalErrors}; warnings={s.totalWarnings}; bytes={s.totalSize}\n");
                 if (s.result != BuildResult.Succeeded || s.totalErrors != 0 || s.totalSize == 0) throw new InvalidOperationException("Instrumented build failed.");
+                if (report.steps.SelectMany(step => step.messages).Any(m => m.content.Contains("is missing or no valid script is attached")))
+                    throw new InvalidOperationException("Instrumented build contains missing component scripts; runtime acceptance is blocked.");
             }
             catch (Exception error) { File.AppendAllText(log, error + "\n"); Debug.LogException(error); EditorApplication.Exit(1); }
         }

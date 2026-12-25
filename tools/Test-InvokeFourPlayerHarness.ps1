@@ -7,6 +7,46 @@ function Check([string]$Name, [scriptblock]$Action, [bool]$ShouldFail = $false) 
     if ($caught -ne $ShouldFail) { throw "FAIL: $Name (failure=$caught, expected=$ShouldFail): $detail" }
     $script:passed++; Write-Output "PASS: $Name"
 }
+Check 'runner does not pin the wire protocol to a literal' {
+    $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-FourPlayerHarness.ps1'))
+    if ($source -match 'ReconnectProtocol\s*=\s*\d+|reconnectProtocol\s+-ne\s+\d+') { throw 'Runner still pins an obsolete wire protocol.' }
+}
+Check 'protocol follows the source contract' {
+    $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs'
+    $version = Get-FourPlayerProtocolVersion $path
+    $identity = [pscustomobject]@{ ReconnectProtocol=$version; TelemetryVersion=3; SampleIntervalSeconds=.1 }
+    $frame = [pscustomobject]@{ reconnectProtocol=$version; telemetryVersion=3; sampleInterval=.1 }
+    Assert-FourPlayerProtocol $identity $frame $version
+}
+Check 'different worker protocol rejected' {
+    $version = Get-FourPlayerProtocolVersion (Join-Path (Split-Path -Parent $PSScriptRoot) 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs')
+    $identity = [pscustomobject]@{ ReconnectProtocol=$version; TelemetryVersion=3; SampleIntervalSeconds=.1 }
+    $frame = [pscustomobject]@{ reconnectProtocol=($version + 1); telemetryVersion=3; sampleInterval=.1 }
+    Assert-FourPlayerProtocol $identity $frame $version
+} $true
+Check 'obsolete build identity rejected' {
+    $version = Get-FourPlayerProtocolVersion (Join-Path (Split-Path -Parent $PSScriptRoot) 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs')
+    Assert-FourPlayerProtocol ([pscustomobject]@{TelemetryVersion=3;SampleIntervalSeconds=.1}) $null $version
+} $true
+Check 'old telemetry cannot masquerade as current protocol' {
+    $version = Get-FourPlayerProtocolVersion (Join-Path (Split-Path -Parent $PSScriptRoot) 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs')
+    Assert-FourPlayerProtocol ([pscustomobject]@{ReconnectProtocol=$version;TelemetryVersion=2;SampleIntervalSeconds=.1}) $null $version
+} $true
+Check 'stage cap permits the current final-island pool' {
+    Assert-FourPlayerWorldWeapons ([pscustomobject]@{session='match';stageIndex=4;stageWeaponCap=10;stageWeaponPolicy='AllWeapons';lootCount=10;loot=@(1..10 | ForEach-Object { [pscustomobject]@{kind='Broom';bullet=$false;collected=$false} })})
+}
+Check 'stage cap rejects overflow' {
+    Assert-FourPlayerWorldWeapons ([pscustomobject]@{session='match';stageIndex=4;stageWeaponCap=10;stageWeaponPolicy='AllWeapons';lootCount=11;loot=@(1..11 | ForEach-Object { [pscustomobject]@{kind='Broom';bullet=$false;collected=$false} })})
+} $true
+Check 'unarmed stage rejects a weapon' {
+    Assert-FourPlayerWorldWeapons ([pscustomobject]@{session='match';stageIndex=0;stageWeaponCap=0;stageWeaponPolicy='None';lootCount=1;loot=@([pscustomobject]@{kind='Broom';bullet=$false;collected=$false})})
+} $true
+Check 'worker cannot raise the independent stage cap' {
+    Assert-FourPlayerWorldWeapons ([pscustomobject]@{session='match';stageIndex=4;stageWeaponCap=11;stageWeaponPolicy='AllWeapons';lootCount=0;loot=@()})
+} $true
+Check 'wrong weapon kind rejected on a restricted island' {
+    Assert-FourPlayerWorldWeapons ([pscustomobject]@{session='match';stageIndex=1;stageWeaponCap=8;stageWeaponPolicy='SlipperOnly';lootCount=1;loot=@([pscustomobject]@{kind='Broom';bullet=$false;collected=$false})})
+} $true
 function Frames {
     $actors = @(0..3 | ForEach-Object { @{ slot = $_; hp = 10; damage = 1; life = 1; lifeState = 'Alive'; canAct = $true; result = 'Playing'; weapon = 'Melee'; ammo = 0; durability = 0; generation = 1; bindingReady = $true; hasWeapon = $false } })
     $scores = @(0..3 | ForEach-Object { @{ participantId = "p$_"; slot = $_; rank = $_ + 1; kills = 0; deaths = 0; damage = 0; life = 1; lifeState = 'Alive'; connected = $true } })
@@ -111,6 +151,34 @@ $scratch = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) ('SmallA
 if ((Split-Path -Parent $scratch) -ne [IO.Path]::GetTempPath().TrimEnd([IO.Path]::DirectorySeparatorChar)) { throw 'Unsafe temporary test path.' }
 New-Item -ItemType Directory -Path $scratch | Out-Null
 try {
+    $sourceSnapshot = $null
+    try {
+        $root = Split-Path -Parent $PSScriptRoot
+        $commit = (& git -C $root rev-parse HEAD).Trim()
+        $sourceSnapshot = New-FourPlayerSourceSnapshot $root $commit
+        $mapping = $null
+        try {
+            $mapping = New-FourPlayerBuildDrive $sourceSnapshot
+            Check 'short Unity drive resolves validation copy' {
+                if ($mapping.ProjectPath.Length -ne 3 -or -not (Test-Path ($mapping.ProjectPath + 'ProjectSettings/ProjectVersion.txt'))) { throw 'Short build path did not resolve source.' }
+            }
+        } finally { if ($null -ne $mapping) { Remove-FourPlayerBuildDrive $mapping } }
+        Check 'short Unity drive cleaned after use' { if (Test-Path $mapping.ProjectPath) { throw 'Drive survived cleanup.' } }
+        Check 'native tar exports longest tracked Mirror entry from nested checkout' {
+            $entries = @(& git -C $root ls-tree -r --name-only $commit Assets/Mirror)
+            $longest = $entries | Sort-Object Length -Descending | Select-Object -First 1
+            if (-not $longest -or -not [IO.File]::Exists((Join-Path $sourceSnapshot $longest))) { throw 'Longest archive entry missing.' }
+            $oldPath = Join-Path (Join-Path $root ('TestResults/FourPlayerHarness/Source-' + [guid]::NewGuid().ToString('N'))) $longest
+            if ($oldPath.Length -le (Join-Path $sourceSnapshot $longest).Length) { throw 'Snapshot was not shortened.' }
+        }
+        Check 'source archive removed after extraction' { if (Test-Path (Join-Path $sourceSnapshot 'source.tar')) { throw 'Temporary tar retained.' } }
+        Check 'source protocol parsed from extracted baseline' {
+            $relative = 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs'
+            if ((Get-FourPlayerProtocolVersion (Join-Path $sourceSnapshot $relative)) -ne (Get-FourPlayerProtocolVersion (Join-Path $root $relative))) { throw 'Exported protocol mismatch.' }
+        }
+    } finally { if ($sourceSnapshot) { Remove-FourPlayerSourceSnapshot $sourceSnapshot } }
+    Check 'source snapshot cleaned after use' { if (Test-Path -LiteralPath $sourceSnapshot) { throw 'Snapshot survived cleanup.' } }
+    Check 'source cleanup rejects workspace paths' { Remove-FourPlayerSourceSnapshot $root } $true
     $file = Join-Path $scratch 'sample.json'; [IO.File]::WriteAllText($file, '{"value":1}')
     Check 'JSON parser reads a complete snapshot' { if ((Read-FourPlayerJson $file).value -ne 1) { throw 'wrong value' } }
     Check 'missing snapshot remains pending' { if ($null -ne (Read-FourPlayerJson (Join-Path $scratch 'absent'))) { throw 'not pending' } }

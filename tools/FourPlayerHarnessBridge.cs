@@ -42,11 +42,13 @@ namespace SmallArena.Networking.Verification
 
         private static Vector3[] GroundedGrid(Collider floor, CharacterController shape)
         {
-            var bounds = floor.bounds;
+            var match = UnityEngine.Object.FindAnyObjectByType<NetworkMatchController>();
+            if (match == null) throw new InvalidOperationException("Infrastructure: active stage required for fixture placement.");
+            var island = SmallArena.Domain.ArenaTerrain.Islands[match.ActiveIslandIndex];
             var points = new System.Collections.Generic.List<Vector3>();
-            for (var x = bounds.min.x + 1; x < bounds.max.x - 1; x += 1)
-                for (var z = bounds.min.z + 1; z < bounds.max.z - 1; z += 1)
-                    if (TryGroundedPosition(floor, shape, new Vector3(x, 0, z), out var point)) points.Add(point);
+            for (var x = (float)island.MinX + 1; x < island.MaxX - 1; x += 1)
+                for (var z = (float)island.MinZ + 1; z < island.MaxZ - 1; z += 1)
+                    if (island.Contains(x, z, 1.5) && TryGroundedPosition(floor, shape, new Vector3(x, 0, z), out var point)) points.Add(point);
             return points.ToArray();
         }
 

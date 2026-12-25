@@ -1,4 +1,69 @@
 $ErrorActionPreference = 'Stop'
+function Get-FourPlayerProtocolVersion([string]$Path) {
+    $source = [IO.File]::ReadAllText($Path)
+    $source = [regex]::Replace($source, '(?s)/\*.*?\*/|(?m)//[^\r\n]*', '')
+    $contract = [regex]::Match($source, '\bclass\s+ReconnectProtocol\s*\{([^}]*)\}')
+    $constants = [regex]::Matches($contract.Groups[1].Value, '\bconst\s+int\s+Version\s*=\s*([1-9][0-9]*)\s*;')
+    $version = 0
+    if (-not $contract.Success -or $constants.Count -ne 1 -or -not [int]::TryParse($constants[0].Groups[1].Value, [ref]$version)) { throw 'Infrastructure: cannot read ReconnectProtocol.Version from the source contract.' }
+    return $version
+}
+function Assert-FourPlayerProtocol([object]$Identity, [object]$Frame, [int]$Expected) {
+    if ($Expected -le 0 -or $null -eq $Identity -or $Identity.ReconnectProtocol -ne $Expected -or $Identity.TelemetryVersion -ne 3 -or $Identity.SampleIntervalSeconds -ne .1) { throw 'Infrastructure: missing/mismatched build protocol or telemetry; rebuild.' }
+    if ($null -ne $Frame -and ($Frame.reconnectProtocol -ne $Identity.ReconnectProtocol -or $Frame.telemetryVersion -ne $Identity.TelemetryVersion -or $Frame.sampleInterval -ne $Identity.SampleIntervalSeconds)) { throw 'Infrastructure: worker protocol/telemetry differs from verified build identity.' }
+}
+function Remove-FourPlayerSourceSnapshot([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\','/')
+    $parent = [IO.Path]::GetDirectoryName($full)
+    if ($parent -ne [IO.Path]::GetTempPath().TrimEnd('\','/') -or [IO.Path]::GetFileName($full) -notmatch '^sa4-[a-f0-9]{16}$') { throw 'Infrastructure: unsafe source snapshot cleanup path.' }
+    Remove-Item -LiteralPath $full -Recurse -Force
+}
+function New-FourPlayerSourceSnapshot([string]$Root, [string]$Commit) {
+    # A short owned temp path avoids legacy PowerShell/Mono MAX_PATH enumeration;
+    # native Windows tar handles long Git archive entries without Expand-Archive.
+    $snapshot = Join-Path ([IO.Path]::GetTempPath()) ('sa4-' + [guid]::NewGuid().ToString('N').Substring(0,16))
+    New-Item -ItemType Directory -Path $snapshot | Out-Null
+    try {
+        $archive = Join-Path $snapshot 'source.tar'
+        & git -C $Root archive --format=tar ('--output=' + $archive) $Commit Assets Packages ProjectSettings
+        if ($LASTEXITCODE -ne 0) { throw 'Infrastructure: cannot export baseline source.' }
+        & (Join-Path $env:SystemRoot 'System32/tar.exe') -xf $archive -C $snapshot
+        if ($LASTEXITCODE -ne 0) { throw 'Infrastructure: native tar extraction failed.' }
+        Remove-Item -LiteralPath $archive -Force
+        return $snapshot
+    } catch { Remove-FourPlayerSourceSnapshot $snapshot; throw }
+}
+function Assert-FourPlayerWorldWeapons([object]$Frame) {
+    if (-not $Frame.session) { return }
+    # Independent five-island oracle, checked against production metadata.
+    $caps = @(0,8,6,6,10); $policies = @('None','SlipperOnly','BroomOnly','FishGunOnly','AllWeapons')
+    $allowed = @(@(),@('DamageBuff'),@('Broom'),@('RangedWeapon'),@('DamageBuff','Broom','RangedWeapon'))
+    $stage = [int]$Frame.stageIndex
+    if ($null -eq $Frame.stageIndex -or $stage -lt 0 -or $stage -ge $caps.Count -or $Frame.stageWeaponCap -ne $caps[$stage] -or $Frame.stageWeaponPolicy -ne $policies[$stage]) { throw 'Product: invalid stage weapon contract.' }
+    $weapons = @($Frame.loot | Where-Object { -not $_.bullet -and -not $_.collected })
+    if ($Frame.lootCount -ne $weapons.Count -or $weapons.Count -gt $caps[$stage] -or @($weapons | Where-Object { $_.kind -notin $allowed[$stage] }).Count) { throw 'Product: authoritative stage weapon cap/policy exceeded or obsolete pickup spawned.' }
+}
+function New-FourPlayerBuildDrive([string]$Project) {
+    $target = [IO.Path]::GetFullPath($Project).TrimEnd('\','/')
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw 'Infrastructure: missing validation project for short build drive.' }
+    $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0,2) })
+    foreach ($code in 90..68) {
+        $drive = ([char]$code).ToString() + ':'
+        if ($drive -in $used) { continue }
+        & (Join-Path $env:SystemRoot 'System32/subst.exe') $drive $target
+        if ($LASTEXITCODE -ne 0) { throw 'Infrastructure: cannot map short validation build drive.' }
+        return [pscustomobject]@{ Drive=$drive; Target=$target; ProjectPath=($drive + '/') }
+    }
+    throw 'Infrastructure: no free drive letter for isolated Unity build.'
+}
+function Remove-FourPlayerBuildDrive([object]$Mapping) {
+    if ($Mapping.Drive -notmatch '^[D-Z]:$') { throw 'Infrastructure: invalid build drive cleanup.' }
+    $entries = @(& (Join-Path $env:SystemRoot 'System32/subst.exe'))
+    $entry = @($entries | Where-Object { $_.StartsWith($Mapping.Drive + '\:') })
+    if ($entry.Count -ne 1 -or ($entry[0] -split '=> ',2)[1].TrimEnd('\','/') -ne $Mapping.Target) { throw 'Infrastructure: build drive mapping changed; refusing to remove an unrelated mapping.' }
+    & (Join-Path $env:SystemRoot 'System32/subst.exe') $Mapping.Drive /D
+    if ($LASTEXITCODE -ne 0) { throw 'Infrastructure: short build drive cleanup failed.' }
+}
 function Test-FourPlayerInitialWeapons([object]$Frame) {
     if ($null -eq $Frame -or $Frame.lootCount -ne 3 -or $Frame.freshSpawns.Count -ne 3) { return $false }
     foreach ($kind in @('DamageBuff', 'RangedWeapon', 'Broom')) {
