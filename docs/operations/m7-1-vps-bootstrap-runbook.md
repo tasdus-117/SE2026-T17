@@ -209,11 +209,11 @@ sudo bash -c '
   export PROBE_URL="https://<PUBLIC_DOMAIN>"
   export GAME_HOST="<EXPECTED_ADVERTISED_HOST>"
 
-  # Đăng ký tài khoản probe qua Directory nội bộ (không in token/body)
+  # Đăng ký tài khoản probe qua public HTTPS endpoint (HTTP :18080 trả 403 https_required trên VPS production)
   python3 - << "PY"
 import json, os, urllib.request
 req = urllib.request.Request(
-    "http://127.0.0.1:18080/v1/auth/register",
+    os.environ["PROBE_URL"].rstrip("/") + "/v1/auth/register",
     data=json.dumps({
         "username": os.environ["PROBE_USER"],
         "displayName": "Readiness Probe",
@@ -224,7 +224,7 @@ req = urllib.request.Request(
 )
 with urllib.request.urlopen(req, timeout=10) as resp:
     assert resp.status in (200, 201), f"Unexpected HTTP {resp.status}"
-print("Registered probe account (HTTP", resp.status, ")")
+print("Registered probe account via HTTPS (HTTP", resp.status, ")")
 PY
 
   # Ghi /etc/smallarena-probe/probe.json quyền 0640 root:smallarena-probe
@@ -310,6 +310,74 @@ Tiếp theo, chạy **Windows Client** từ artifact `17798256526` kết nối t
 # rồi kiểm chứng lại executable MainPID, AUTH_DB_PATH, DB migrations và HTTP/HTTPS health.
 sudo python3 -B /usr/local/lib/smallarena/bootstrap.py recover --maintenance-approved
 ```
+
+### 9.1 Nâng cấp tooling & thử kích hoạt lại sau khi đã rollback thành công về `LEGACY` (HF02)
+
+Khi bản sửa chỉ nằm ở production tooling (`deploy.py`, `bootstrap.py`), **KHÔNG cần rebuild Production Release** (`51657630547` / `14d605a3956df66770d4e97d29588cb237010458`), **KHÔNG sửa tay `state.json`**, **KHÔNG xóa release đã stage hay backup cũ**, **KHÔNG tạo lại khóa ký/tài khoản probe**, và **KHÔNG khôi phục DB cũ**.
+
+#### Bước A — Trên máy trạm Windows (PowerShell): xác minh commit đã merge, tính SHA-256 & truyền qua SSH đã ghim `known_hosts`
+
+```powershell
+# 1) Cập nhật origin/main sau khi PR HF02 đã merge và kiểm tra đúng revision
+git fetch origin --prune
+git checkout origin/main -- tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py
+git rev-parse origin/main
+
+# 2) Tính SHA-256 cục bộ cho 3 script trước khi chuyển lên VPS
+Get-FileHash tools/production/release.py,tools/production/deploy.py,tools/production/bootstrap.py -Algorithm SHA256 | Format-Table -AutoSize
+
+# 3) [MUTATES VPS] Chép 3 script lên VPS bằng SSH host-key verification nghiêm ngặt (dùng file vps-known-hosts.txt đã ghim)
+scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=.\vps-known-hosts.txt `
+  tools/production/release.py tools/production/deploy.py tools/production/bootstrap.py `
+  azureuser@<VPS_HOST>:~/m7-bootstrap/tools/
+```
+
+#### Bước B — Trên Ubuntu VPS (`azureuser`): đối chiếu SHA-256, kiểm trạng thái `LEGACY`, `prepare` & `activate`
+
+```bash
+# 1) Đối chiếu SHA-256 trên VPS khớp 100% với kết quả ở Bước A trước khi chạy sudo
+sha256sum ~/m7-bootstrap/tools/release.py ~/m7-bootstrap/tools/deploy.py ~/m7-bootstrap/tools/bootstrap.py
+
+# 2) Kiểm tra trạng thái hiện tại là LEGACY, khóa ký & probe.json nguyên vẹn (KHÔNG in nội dung probe.json) và dịch vụ legacy đang khỏe
+sudo python3 -c 'import json; s=json.load(open("/var/lib/smallarena-bootstrap/state.json")); print(s["phase"], s["commit"])'
+stat -c '%U:%G %a %n' /etc/smallarena/release-signing.pub /etc/smallarena-probe/probe.json
+sudo systemctl is-active smallarena-directory smallarena-dedicated caddy
+curl -fsS http://127.0.0.1:18080/healthz && echo
+curl -fsS https://<PUBLIC_DOMAIN>/healthz && echo
+
+# 3) Dry-run rồi [MUTATES VPS] chạy prepare từ LEGACY (cập nhật /usr/local/lib/smallarena/*,
+#    tái xác minh staged release, bảo toàn legacy metadata & backup cũ, chuyển LEGACY -> PREPARED)
+sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
+  --artifact ~/m7-bootstrap/artifact \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c \
+  --database /var/lib/smallarena/auth.db \
+  --https-health https://<PUBLIC_DOMAIN>/healthz \
+  --dry-run
+
+sudo python3 -B ~/m7-bootstrap/tools/bootstrap.py prepare \
+  --artifact ~/m7-bootstrap/artifact \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --bundle-sha256 c79bf1d02149203420198566360bf3a317869e2a5641a636223d180c31607e7c \
+  --database /var/lib/smallarena/auth.db \
+  --https-health https://<PUBLIC_DOMAIN>/healthz
+
+# 4) Đóng VS Code Remote/Copilot để giải phóng RAM, chạy Activation Dry-run rồi [MUTATES VPS] kích hoạt
+sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --maintenance-approved \
+  --dry-run
+
+sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
+  --commit 14d605a3956df66770d4e97d29588cb237010458 \
+  --maintenance-approved
+```
+
+- **Chẩn đoán kỳ vọng khi kích hoạt:**
+  - `Readiness: stage=http_health status=ok remaining=...s`
+  - `Readiness: stage=dedicated_udp_listener status=ok port=7777 remaining=...s` (chờ Unity mở cổng UDP 7777 mà không tiêu tốn lượt đăng nhập)
+  - `Readiness: stage=gameplay_admission status=ok attempt=1 remaining=...s` (nếu phòng chưa kịp đăng ký sẽ thử lại tối đa 4 lần theo nhịp `5s → 15s → 25s`, không vượt giới hạn 5 lần đăng nhập/phút/IP).
+- **Khi có lỗi:** `activate` tự động rollback về `LEGACY`, giữ nguyên `auth.db` và in `stage=` + `error=` đã lọc sạch secret; xem thêm `sudo journalctl -u smallarena-dedicated -n 50 --no-pager` để chẩn đoán.
 
 ---
 

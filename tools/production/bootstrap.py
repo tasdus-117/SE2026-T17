@@ -1195,12 +1195,14 @@ def activate(commit, maintenance_approved, dry_run=False, local_health=LOCAL_HEA
                         require(str(deploy.ROOT / "current" / binary) in eff["ExecStart"],
                                 f"Effective ExecStart does not reference active release for {svc}")
                 deploy.start()
+                print(f"Activation: candidate release {commit[:12]} started; verifying gameplay readiness")
                 deploy.health(config, release_dir)
 
                 state["phase"] = "ACTIVE"
                 state["activated_at"] = int(time.time())
                 save_state(state)
-            except Exception:
+            except Exception as exc:
+                print(f"Activation failed (error={type(exc).__name__}); starting automatic legacy rollback")
                 _execute_legacy_recovery(state, local_health=local_health)
                 raise
 
