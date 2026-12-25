@@ -1,13 +1,119 @@
-# Four-player acceptance oracle — TV2-010 / 12-Dec-2026
+# TV2 four-player acceptance oracle
 
-Active source baseline: `9b41173ec0607adaad5018a418435592b9f675ed` (main after #88/#90),
+Baseline **adeefa1** (gameplay v13). These are expected observations for
+[#24](https://github.com/tasdus-117/SE2026-T17/issues/24). Record the actual build,
+stage, slot, life and binding at each observation. Rebuild all peers together.
+The archived P01–P23 automation coverage applies only to its recorded inputs.
+
+## Stage and combat checks
+
+Use the [prefab](../../Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab),
+[session setup](../../Assets/_Project/Scripts/Server/Sessions/ServerMatchLifecycleController.cs)
+and [stage rules](../../Assets/_Project/Scripts/Shared/Domain/MatchSessionRuntime.cs)
+to identify the preset. Use the literals below for comparison. Stage numbers
+are one-based here. Start each combat timer after 10 s of preparation.
+
+| Stage | Combat time | Allowed weapon | First wave delay / cap |
+| --- | ---: | --- | ---: |
+| 1 | 60 s | Unarmed | No pickups |
+| 2 | 60 s | Slipper throw | 3 s / 8 |
+| 3 | 60 s | Broom | 8 s / 6 |
+| 4 | 60 s | FishGun | 8 s / 6 |
+| 5 | 90 s | All | 4 s / 10 |
+
+For four eligible players and five active weapons on stage 3, expect at most
+one new pickup at the next wave. Placement can fail. On stage 5 the weights
+40/30/30 do not guarantee a particular mix in one wave.
+
+| Setup and action | Expected server observation | Client check |
+| --- | --- | --- |
+| Host plus three peers ready, start | Countdown 10 s, HP 10, phase gates actions | Same roster and stage, HUD unlocks after prep |
+| Sprint from full budget for 2.5 s uninterrupted | 50 → 0, exhaustion. Rest 1 s then 0.75 s to reach 15 | Start moving again at 15 and verify sprint resumes |
+| Stage 1, full stamina, stationary secondary attacks at 0, 0.3, 0.6 s | Budget 45, 40, 30. Reject at 2.399 s. Accept a new chain at 2.4 s | Use server timestamps and observe both hands |
+| Empty hands, approach eligible ground item within 1.5 m | Auto-pickup awards at most one carrier. Occupied slot rejects replacement | Same item vanishes for observers |
+| Stage 2, throw at body with charge fractions 0, 0.5, 1 | Base damage 1, 2, 3. Four uses, spend one per damaging throw | Recover remaining uses after landing, check miss separately |
+| Stage 3, final Broom use | Body hit for 2 after 0.20 s. Repeat against a replacement life and expect zero | Observe HP and one death entry on a lethal hit |
+| Stage 4, clear body shot at 29.99, 30, 30.01 m swept contact | Hit, hit, miss. One round per accepted shot, 12 → 11 even on miss. Cooldown 1 s | Compare impact to HP after flight, check cover separately |
+| Kill once, block every safe spawn | One death. Stay dead while blocked at 4 s. Retry after 0.5 s. Free a safe point | One new life at HP 10, 1 s protection, then fresh attack |
+| Disconnect and resume within grace | Revoke old binding. Withhold input until baseline ACK and server commit | Compare life, weapon, score and phase before testing fresh input |
+| With all four connected, end stage 5, return to lobby and replay | Score = kills − deaths. Winner first, then score, kills, damage descending and slot ascending | Compare final rows and verify fresh match resets scores |
+
+On a timeout with no early winner, compare these rows in order.
+
+| Slot | Kills | Deaths | Damage | Score | Rank |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 2 | 1 | 21 | 1 | 1 |
+| 1 | 2 | 1 | 20 | 1 | 2 |
+| 3 | 1 | 0 | 40 | 1 | 3 |
+| 2 | 0 | 3 | 0 | −3 | 4 |
+
+With all counters zero, expect slot order 0, 1, 2, 3. Test a permanent
+departure separately because a declared winner takes priority in the standings.
+For auto-pickup use [NetworkLootItem](../../Assets/_Project/Scripts/Networking/NetworkLootItem.cs).
+For late damage compare [flight identities](../../Assets/_Project/Scripts/Server/Combat/ServerCombatFlights.cs)
+against the victim life at contact. Test the [offline flight loop](../../Assets/_Project/Scripts/Server/Combat/OfflineCombatFlights.cs)
+independently at both 0.02 s and 0.07 s. The [online range report](tv2-006-results.md)
+covers a different simulation.
+
+Use [combat rules](../../Assets/_Project/Scripts/Shared/Domain/CombatBallistics.cs)
+and [stamina](../../Assets/_Project/Scripts/Shared/Domain/SprintRules.cs) to diagnose
+a mismatch. Isolate body hits from zone bonuses, protection and other attackers.
+Measure deadlines on the server clock. Compare discrete values exactly after
+replication settles. Record observed sampling gaps and round-trip time. A 0.2 s
+poll can miss an entire windup. Capture execution and impact events separately.
+
+Use an independent server event log to check four timing boundaries.
+
+| Boundary | Before | At the boundary |
+| --- | --- | --- |
+| Aim age, 0.25 s | Eligible at 0.249 s | Eligible at 0.250 s, expired at 0.251 s |
+| Gun cooldown after acceptance at 12 s | Reject at 12.999 s | Allow at 13 s with ammo and fresh sequence |
+| Charge at 1.2 s | At 0.6 s the fraction is 0.5 | At 1.2 s fraction is 1, any extra hold stays capped |
+| End of stage | Sample the last active tick | Reject old-stage impacts in prep |
+
+For an exact deadline use a controlled simulation clock. A live capture
+can establish event order and observed latency. Record the first eligible
+tick after each deadline when the fixed step does not land on it.
+
+Run three rounds on one identified build, plus separate tie, reconnect during
+flight and blocked-spawn cases. Collect every process log, peer count and teardown
+result. A scripted fixture that expects manual pickup or a single kill-target
+round needs updating before its verdict can be used. HUD and input need visible
+windows. No v13 multiplayer result is asserted here.
+
+## Input, reconnect and ground checks
+
+- Hold move, jump and sprint through focus loss. Regain focus, release
+  all controls, then provide fresh input. Record the first accepted move
+  and jump sequence. [Movement](../../Assets/_Project/Scripts/Server/Simulation/ServerPlayerMovement.cs)
+  uses server receipt time. An unseen newer sequence from the same life
+  and binding can arrive after control returns. Repeat with a prior life
+  and a prior binding. Both must be rejected.
+- On each island test a blocked marker, slope and edge with two visible
+  peers. Compare 1.499 m and 1.500 m between active actors in 3D. The
+  boundary passes distance alone. Record floor support, capsule clearance
+  and HUD separately. Policy sign-off remains with [#78](https://github.com/tasdus-117/SE2026-T17/issues/78).
+- In a short-respawn fixture, launch before the victim dies and arrange
+  contact after the new life loses protection. Expect zero
+  HP loss from that projectile. In a separate
+  case, disconnect during flight and resume before timeout. Compare the
+  baseline with the final state after ACK, including ammo, kill credit
+  and flight identity. A launch event must not replay.
+- Separate process launch, first lobby, readiness and completed-round
+  counts. Log KCP teardown before reusing the port. A failure at startup
+  leaves later observations untested. Compare [the previous startup trace](tv2-session2-resume-results.md)
+  only against its pinned build.
+
+## Archived TV2-010 matrix (12-Dec-2026)
+
+Historical source baseline: `9b41173ec0607adaad5018a418435592b9f675ed` (main after #88/#90),
 Unity **6000.6.8f1**, Windows x64 Mono, Mirror/KCP. This is an independent expected-results
 specification for [#24](https://github.com/tasdus-117/SE2026-T17/issues/24), not a new acceptance run.
 The complete PREP-03 and M3 records below remain historical. This section supersedes their
 two-kind pool, Club timing, flat-arena and game-protocol v5/v6 assumptions. P01–P18 keep
 their meanings; P19–P23 add sprint/geometry/restoration cases. O identifiers retain historical traceability.
 
-## Active configuration and source
+### December configuration and source
 
 The [network root prefab](../../Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab)
 enables ranged weapons. [BeginSession](../../Assets/_Project/Scripts/Server/Sessions/ServerMatchLifecycleController.cs)
@@ -38,7 +144,7 @@ Game admission/reconnect is **v7** in [ReconnectContracts](../../Assets/_Project
 Room Directory REST remains **v5** in [DirectoryConnectionOptions](../../Assets/_Project/Scripts/Shared/Domain/DirectoryConnectionOptions.cs).
 These are separate protocols. Build all four game peers from compatible, identical source/configuration.
 
-## Active independent expected matrix
+### December independent expected matrix
 
 All values below are literals or explicit arithmetic; never calculate expected values with
 the production damage/ranking code. Every client must converge to the server's stated result.
@@ -79,7 +185,7 @@ These are coverage links, not a claim that every acceptance criterion has passed
 | P22 / O04,O09,O11 | Traverse five-island terrain; attempt inner/outer gap, slope/edge spawn and cover | Five organic islands: center meadow, north twin hills, south crater, east diagonal ridge, west stepped plateau. Gap has no floor; insufficient jump falls belowY=-5 → environment death. Clearance uses actual designated floor, not global AABB height. Test walk/sprint landings in both directions; no claim every gap walk-clearable | N `FiveOrganicIslandsAreNonRectangularExpandedAndHaveClearableJumpGaps`, `Floor_IsSolidFiveIslandMeshCollider_WithJumpGapsAndUndulatingSurface`, `FallingIntoJumpGap_TriggersFallDamageDefeat`; S online traversals/sloped respawn; W camera/occlusion/angel/HUD |
 | P23 / O05 | Unseen serial-newer same-life current-binding packet generated before temporary revoke arrives after restore | Accepted if current ownership/binding/readiness/phase/life/finite gates pass. Freshness starts at server receipt, timeout inclusive0.25s; valid new grounded jump can fire. Packet received while revoked rejected without advancing watermark. No send-time or revoke-epoch fence | N movement revoke/sequence tests plus source audit below; S delayed-arrival probe if strict fence requested. No runtime policy change |
 
-## Movement and safe-spawn confirmations (#40 / #78)
+### Movement and safe-spawn confirmations (#40 / #78)
 
 [TV1's receipt-time conclusion](https://github.com/tasdus-117/SE2026-T17/issues/40#issuecomment-7238936048)
 still matches [NetworkMovement](../../Assets/_Project/Scripts/Networking/NetworkMovement.cs),
@@ -90,7 +196,7 @@ contract, not a complete in-flight revocation guarantee. TV1 confirms continued 
 TV3 confirms real-device neutral release/restoration in P21. A stricter fence needs a separate
 protocol decision. Source confirmation is not human policy approval.
 
-Active `TrySpawnPosition` uses **1.5m Euclidean 3D** distance from other `CanAct` actors,
+At the December baseline, `TrySpawnPosition` uses **1.5m Euclidean 3D** distance from other `CanAct` actors,
 rejecting `<1.5` and permitting the exact boundary if physical clearance passes. Candidates
 are `startPositions[(slot+n)%count]`, first valid; no farthest-from-nearest optimization.
 It checks full capsule footprint against floor AABB, center ray hits designated floor with
@@ -104,7 +210,7 @@ max-nearest/stable-index**. TV1 owns lifecycle/retry/ACK confirmation; TV3 owns 
 full support and visible respawn. Their policy reconciliation remains pending under #78.
 Loot has separate2.5m horizontal player spacing and a maximin selector; it is not player respawn.
 
-## Measurement and Session 2 prerequisites
+### Measurement and Session 2 prerequisites
 
 Use `tools/Build-FourPlayerHarness.ps1`, `tools/Invoke-FourPlayerHarness.ps1`,
 `tools/FourPlayerAutomation.cs`, `tools/FourPlayerHarnessBridge.cs` and
@@ -145,9 +251,7 @@ build have different identities. Build preparation may proceed separately; **thi
 before `Invoke-FourPlayerHarness.ps1 -Rounds 3`**. Final verification/limits are in
 [the session report](tv2-010-results.md). #26/#27 closed records do not certify this candidate.
 
-## Historical — PREP-03 (superseded by the active matrix above)
-
-# Four-player acceptance oracle — post-PR60 / PREP-03
+## Historical — PREP-03
 
 > **12-Dec-2026 baseline notice:** PR #88/#90 are merged on main `9b41173`: gameplay reconnect is **7**, five organic islands/gap2.4m/12–15 obstacles and Shift Sprint are active alongside M5.4 Auth/Transport. Directory REST5 is independent. The dated v6 applicability notice and oracle/evidence below remain historical. Use [current source/QA/debt](arena-islands-sprint-baseline.md); rebuild matching Client/UNITY_SERVER and refresh harness expectations before claiming a new four-player acceptance run.
 
@@ -164,7 +268,7 @@ before `Invoke-FourPlayerHarness.ps1 -Rounds 3`**. Final verification/limits are
 
 **Bản cập nhật để TV1/TV2/TV3 review, chưa human sign-off #24/#27.** Runtime M4 sau PR60, base cập nhật PREP-03 là `9149ab61f40265046e5d97b238e0de1b15a0e783` (PR62/PREP-02). Không ghi nhận một lượt nghiệm thu mới trong thay đổi tooling này. Oracle M3 ngày25/11/2026 được giữ nguyên trong phần Historical bên dưới, không dùng làm luật ranged hiện hành.
 
-## 1. Identity, topology và scope
+### 1. Identity, topology và scope
 
 - **1 Host + 3 Client executable độc lập**, KCP localhost, **3 round hoàn tất liên tiếp**, rồi partial round thứ4 kiểm client Leave và Host Leave. MainMenu → MultiplayerHub → Host Room / Join Code, bốn slot, allReady → Start; không debug/bootstrap bypass.
 - Build mặc định resolve **git HEAD** thành SHA40; `-SourceCommit` (alias của `-Commit`) và `-ExpectedCommit` cho phép pin rõ SHA. Không dùng SHA mặc định lịch sử. Product Assets/Packages/ProjectSettings được git archive từ SHA đã resolve, không lấy uncommitted runtime source.
@@ -172,7 +276,7 @@ before `Invoke-FourPlayerHarness.ps1 -Rounds 3`**. Final verification/limits are
 - Opt-in `SMALL_ARENA_FOUR_PLAYER_HARNESS` + CLI `--four-player-harness`; instrumentation chỉ chép vào validation project ignored. Fixture teleport trên host chỉ bố trí ca kiểm tra, không thay quyền damage/pickup/cooldown phía server. Aimed/throw/pickup vẫn đi qua Mirror Commands.
 - Không thêm Phase3 job vào CI: GitHub Actions chỉ Phase1+Phase2. Kết quả localhost không chứng nhận Radmin/LAN nhiềuPC, NAT/Internet, impairment hoặc manual visual/input QA.
 
-## 2. Expected values độc lập
+### 2. Expected values độc lập
 
 Dùng literal/arithmetic dưới đây, không gọi production scoring/ranking để tính expected. Source chỉ xác định contract: [loadout](../../Assets/_Project/Scripts/Shared/Domain/CombatBallistics.cs), [loot](../../Assets/_Project/Scripts/Server/Combat/ServerLootRespawnController.cs), [flights](../../Assets/_Project/Scripts/Server/Combat/ServerCombatFlights.cs), [reconnect v5](../../Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs).
 
@@ -201,7 +305,7 @@ Dùng literal/arithmetic dưới đây, không gọi production scoring/ranking 
 
 Phân bổ coverage: runner happy-path kiểm P01–P03/P05–P07/P09–P15; P04 rejection/Q, P08 cover/new-life và P16–P18 cần native hoặc ca riêng. Aimed/throw/pickup automation gọi production command adapters, không mô phỏng phím vật lý/chuột orbit; held-fire/focus/cursor/camera feel và HUD thật thuộc QA#26. Không lấy matrix expected làm danh sách tests đã chạy.
 
-## 3. Sampling, event và tolerance
+### 3. Sampling, event và tolerance
 
 - Snapshot mục tiêu **0.1s /10Hz** trên worker30fps; ghi sequence/server-clock timestamp từng sample để thấy jitter/gap thực tế. Poll0.1s không bảo đảm quan sát state chỉ tồn tại dưới100ms.
 - Launch/impact dùng reliable observer event journal `combat-<worker>.jsonl`, khóa `(session, actorNetId, LifeId, BindingGeneration, sequence, launch/impact)`. Snapshot giữ16 event gần nhất và tổng actionCount trong round; JSONL giữ full history để tránh nhân kích thước artifact theo mỗi sample. Không lấy việc thiếu bullet trong một snapshot làm bằng chứng shot không tồn tại.
@@ -211,7 +315,7 @@ Phân bổ coverage: runner happy-path kiểm P01–P03/P05–P07/P09–P15; P04
 - Renewals có thể late vì unsafe placement/cap, không chặn ngược countdown vào death. Runner chờ cap4 rồi giữ qua renewal deadline kế tiếp, không dùng carrier-death timestamp nữa.
 - Impact callback cuối trận có thể bị phase-context presentation gate loại sau Ended; chốt terminal outcome bằng authoritative score/HP/result convergence. Không yêu cầu VFX event sau khi context đã kết thúc.
 
-## 4. Kịch bản automation hiện hành
+### 4. Kịch bản automation hiện hành
 
 Mỗi round: initial Club+Gun → client1 Club12 accepted misses/vỡ → Host Gun12 → aimed shotD1 → throwD1 → settle/recover ammo11/deadline → tiếp tục aimed combat. Khi gun hết12round, thử fire bị reject/still equipped, throw gun rỗng, đánh unarmed tới HostK5/Damage50. Kiểm newLife/HP/resource reset, replenishment/cap qua next deadline, Ended/freeze/rank, Lobby reset. Tổng3round rồi partial teardown round.
 
@@ -225,16 +329,14 @@ powershell -ExecutionPolicy Bypass -File tools/Invoke-FourPlayerHarness.ps1 -Exp
 
 Build và runner mặc định cũng resolve HEAD; vẫn nên pin `$sha` một lần và ghi lại. Rebuild cùng source/tool/oracle trước khi chạy. Output ignored `TestResults/FourPlayerHarness/`: source/tool/binary/content identities, command lines/PIDs/port, player/stdout/stderr logs, snapshot/combat/event JSONL, summary với rounds/exit/cleanup. Script chỉ báo success sau cleanup/port check.
 
-## 5. Evidence / sign-off
+### 5. Evidence / sign-off
 
 PREP-03 là **code-update**, không chạy full tests/build/4-process acceptance. Static/strict compilation không chứng nhận weaving, discovery LAN, coroutine timing hoặc ba round thực tế. Native tests, localhost4process, Radmin/LAN multi-PC, latency/loss, real-window QA#26 và novice#28 là các scope riêng. TV1/TV2/TV3 phải review oracle và ghi SHA/build trước chốt #24/#27; không tự close issue/merge từ một provisional pass.
 
-## Historical — oracle M3 ngày25/11/2026
+## Historical — oracle M3 ngày 25/11/2026
 
 <details>
 <summary>Bản M3 gốc, giữ nguyên evidence/giới hạn; không phải active ranged oracle</summary>
-
-# TV2 four-player rules oracle / #24 — 25-Nov-2026
 
 Prepared for TV1 @xzviett and TV3 @tasdus-117 by TV2 Long/23001901.
 Candidate source baseline: `74a6c56f8e9baeddfa2ef11273b2bf5f21cf9837`.
@@ -244,7 +346,7 @@ respawn3/protection1, safe distance1.5, loot30, postmatch10. Approved08-Nov gun
 profile H100/D25/C.5/R30 is a separate Configure-seam test profile; do not use
 its values as the localhost M3 oracle. No retained reconnect in this matrix.
 
-## Independent expected values
+### Independent expected values
 
 Expected numbers below are literal arithmetic and sorted explicit rows, never
 computed by MatchSessionRuntime/ComputeFinalStandings/production hit functions.
@@ -278,7 +380,7 @@ Source locators establish observed behavior, not the expected-value calculator:
 | O18 client3 Leave, then Host Leave in partial fourth round | No retained resume; removed client identity; remaining clocks advance. Host teardown stops network | Client MainMenu; then all MainMenu, no orphan identities/room members, no process/callback leak |
 | O19 disable/re-enable, pause/resume, focus loss, death/rematch while holding WASD/Space/LMB | #13 final integrated motor clears intent/freshness/jump/vertical but retains sequence/jump watermark until new avatar server start | At1280x720 and1920x1080: no replay until fresh permitted input; UI clicks do not attack; Tab/cursor/resume correct |
 
-## Tolerances and observation rules
+### Tolerances and observation rules
 
 HP, K/D, actual damage, life IDs, session, phase, item count, Ready, winner/rank
 must agree exactly after convergence, never average. Use server monotonic time for
@@ -292,7 +394,7 @@ TV1 must approve against send/interpolation settings. A surviving upward impulse
 or sustained old horizontal intent is failure regardless of visual tolerance.
 LAN/latency-loss thresholds require measured network profile and team agreement.
 
-## Runnable matrix and coverage limits
+### Runnable matrix and coverage limits
 
 Run from a checkout containing current #38 tools, with the pinned installed editor:
 

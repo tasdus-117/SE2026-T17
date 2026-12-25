@@ -1,11 +1,31 @@
 # TV2-004: input, shot, result and presentation contracts
 
-Current five-island parity extension: [protocol **10**](protocol.md#five-island-parity-extension--protocol-10-active), validated charge cancellation, authoritative per-island
-weapon permissions, stage-stamped attacks, and prep duration in the reconnect
-baseline. Online and offline share the same pure-C# rules. See the
-[current gameplay contract](protocol.md#five-island-parity-extension--protocol-10-active)
-for exact stage timing, spawn caps, hit zones and K-D ranking. Historical sections
-below do not override these approved gameplay changes or the baseline ACK fence.
+## Gameplay ingress at adeefa1
+
+Use the [version 13 contract](protocol.md) for admission and the
+[stage matrix](../testing/tv2-four-player-oracle.md) for gameplay checks.
+The [owner Command](../../Assets/_Project/Scripts/Networking/NetworkShotIntentAdapter.cs)
+carries [ShotIntent](../../Assets/_Project/Scripts/Shared/Protocol/ShotIntent.cs).
+The client supplies `AimX`, `AimZ`, `AimY`, `AimDistance` and `IsSecondarySlap`.
+The server derives origin, eligibility, contact and damage.
+It checks sender identity, binding,
+life and phase before [ShotRequestGate](../../Assets/_Project/Scripts/Shared/Domain/ShotRequestGate.cs)
+checks baseline readiness, sequence and age against server time (inclusive 0.25 s).
+For example, sequence 8 arriving 0.251 s late expires. Retrying 8 then fails
+the sequence check. Neither request spends ammunition.
+
+[NetworkCombat](../../Assets/_Project/Scripts/Networking/NetworkCombat.cs)
+separates acceptance from delayed melee and projectile impact. Check server HP
+and score at contact. Owner feedback alone cannot establish damage.
+The v10 charge cancellation and stage rules are recorded in
+[the five-island extension](protocol.md#five-island-parity-extension--protocol-10-historical-wire-version).
+
+## Earlier integration records
+
+Each dated record describes integration at its own revision. Read the FR-203
+configuration and CT tables as historical fixtures. For the current preset,
+use the [room configuration](../../Assets/_Project/Prefabs/Network/ArenaNetworkRoot.prefab)
+and [session constructor](../../Assets/_Project/Scripts/Server/Sessions/ServerMatchLifecycleController.cs).
 
 Prior baseline `main@9b41173` (12-Dec-2026, historical protocol 7/8): includes PR #88 Sprint on the five-island terrain, merged M5.4 Auth/Transport hardening, and PR #94 NET-R02 admission hardening. Movement wire order is `uint Sequence, float MoveX, float MoveZ, uint JumpSequence, bool Sprint, long LifeId, uint BindingGeneration`; admission/resume reject legacy versions. This is independent of Directory REST5 / RoomOwnerClaim2 / HTTP `/v1/*`.
 
@@ -14,7 +34,7 @@ broom and fish-gun identity and scheduled equipped-melee contact. The approved
 slipper/broom tuning supersedes historical equipped-club timing/range below;
 unarmed M3 defaults and existing ownership/life/binding/ACK gates are retained.
 
-## FR-204 production projectile contract — 06-Dec-2026
+### FR-204 production projectile contract — 06-Dec-2026
 
 The fish gun uses `NetworkShotIntentAdapter.CmdSubmitShot` →
 `NetworkCombat.PerformRanged/PublishExecution` → round-owned `ServerCombatFlights`,
@@ -35,7 +55,7 @@ confirm and damage only once. See the [FR/AC/TC-204 matrix and fresh receipts](.
 Legacy raycast criteria/tests below remain historical traceability, not an
 alternative production ranged pipeline. Reconnect is now protocol **7**; the expressive-combat bump to6 is historical.
 
-## Integrated FR-203 contract — 28-Nov-2026
+### Integrated FR-203 contract — 28-Nov-2026
 
 Integration base `89f2674` includes movement revocation #13 and the live contract
 reconciliation #30. TV2-005 retains `NextShotAtSeconds` as the sole bound gun/melee
@@ -47,8 +67,8 @@ Configure-path H100/D25/C.5/R30 profile and retained production M3 defaults.
 Movement, death/respawn and control revocation from #13 remain integrated.
 
 The dated reconciliation below records its source SHAs and historical PR states;
-#13 and #30 are now merged. Current source audit and four-player oracle links
-remain applicable; team review, #26/#27 acceptance and #29 rollout decisions
+#13 and #30 are now merged. The linked audit and oracle record their respective baselines.
+Team review, #26/#27 acceptance and #29 rollout decisions
 remain separate from this conflict resolution.
 
 ## Historical reconciliation — 25-Nov-2026
@@ -130,14 +150,14 @@ in the verification record/PR. PR #21's TV1 notes contain placeholder hashes and
 future-interface claims; they are historical feedback, **not exact-head sign-off**.
 This packet neither implements TV2-005 nor approves revised original criteria.
 
-## Historical packet — 19-Nov-2026 (retained unchanged)
+## Historical packet — 19-Nov-2026
 4
 
 Revision 2026-11-19, prepared by Codex for TV1 network/ownership, TV2 gameplay
 (Long / 23001901), TV3 aim/HUD. **DRAFT: independent validation implemented;
 raycast/session integration and actual three-member review pending.**
 
-## Sources, baseline and scope
+### Sources, baseline and scope
 
 The owner's current local records are outside Git at `C:/Long/3D_arena_game/docs`.
 Source meanings come from `reference/TV2-001/Long_document/srs.md` v0.5,
@@ -164,7 +184,7 @@ is not a new serialized message or proof of authority. No raycast, scoring,
 reconnect, scene, prefab or new assembly is introduced. The source task explicitly
 excludes writing a Mirror adapter; missing additions below remain proposals.
 
-## Prerequisite audit
+### Prerequisite audit
 
 All main symbols in this table were inspected at the execution base above (B).
 Checks refer to candidate suites in the [verification report](../testing/tv2-004-results.md).
@@ -187,7 +207,7 @@ it. Historical uppercase `docs/PROTOCOL.md` is available in the local reference
 and TV2-001 worktree, not main; this document lives in main's existing protocol
 structure. No required FR/CT source was missing after worktree/`rg` searches.
 
-## Actor and ingress authority
+### Actor and ingress authority
 
 Current trace: authenticated transport connection → Mirror registered Command
 handler → readiness/spawn/ownership check → owned `NetworkPlayer` or
@@ -215,7 +235,7 @@ Any proposed extensible shot decoder must reject outcome/unknown fields and
 unsupported versions before dispatch, with a fresh framing test. Existing
 `TakeDamage` is server-only, not a client Command; native proxy tests cover this.
 
-## CT-201 — movement intent
+### CT-201 — movement intent
 
 | Field / owner | Type / units / domain | Default and invalid behavior |
 | --- | --- | --- |
@@ -255,7 +275,7 @@ motion. Server transform replication drives owner/observer pose; no client pose
 write. Domain eligibility for M/P/life is required integration, not currently in
 the motor. Existing movement vectors/Command tests verify the legacy subset.
 
-## CT-202 — shot request and aim
+### CT-202 — shot request and aim
 
 Current `CmdPerformAttack(Vector3 aimDirection)` is reliable (Mirror's default),
 owner-only, no application resend/ack/backlog. `NetworkCombatInput` consumes press
@@ -317,7 +337,7 @@ dedup lifetime/reset and ack semantics agreed before enabling retries. No such
 key/lifetime/window is currently accepted or implemented. Server-internal effect
 idempotence is still required independently of transport (CT-203).
 
-## CT-203 — authoritative combat result
+### CT-203 — authoritative combat result
 
 Existing server health/results use SyncVars, not a shot result message. No score,
 shot correlation, rejection response or raycast event currently exists.
@@ -344,7 +364,7 @@ Receive order applies immediately; an actor killed before its turn cannot fire.
 One target/shot and death/credit idempotence are TV2-006/007/009 ledger work,
 not established by legacy melee's per-call collider HashSet or this aim helper.
 
-## CT-204 — gameplay state and reconciliation
+### CT-204 — gameplay state and reconciliation
 
 Reuse `OnlineCharacterState` for the server state, not as a wire DTO. It contains
 participant string(nonempty opaque identity), positive increasing long LifeId,
@@ -386,7 +406,7 @@ bind on enable, refresh initial state, unbind on despawn; no life/revision filte
 is claimed. Rejected legacy aim yields no HP hook/result and leaves HUD unchanged;
 the new real Command test checks rejection followed by a valid replicated hit.
 
-## CT-205 — lifecycle bridge
+### CT-205 — lifecycle bridge
 
 Required order: commit deadline/terminal and binding revocation first; before
 deadline process movement/environment, then shots in server receive order with
@@ -420,7 +440,7 @@ reliable current-baseline barrier, not implemented in present destroy-on-disconn
 manager. Domain transitions are independently testable; retained-session execution
 is TV1 session + TV2-008/009/012, not a completed scenario here.
 
-## Traceability and review packet
+### Traceability and review packet
 
 | Source requirement / task criterion | Contract / symbols | Examples / verification / gap |
 | --- | --- | --- |
