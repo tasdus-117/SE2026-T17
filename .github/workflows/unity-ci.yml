@@ -100,6 +100,7 @@ jobs:
       - name: Production release and deployment regression tests
         if: runner.os == 'Linux'
         run: |
+          command -v openssl >/dev/null
           python3 -B -m unittest discover -s tools/production -v
           sudo -n python3 -B -m unittest discover -s tools/production -p "test_bootstrap.py" -k BootstrapPrivilegedRootTests -v
           mkdir -p Artifacts/ProbeProject

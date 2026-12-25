@@ -182,13 +182,20 @@ PROBE_MAX_ATTEMPTS = 4
 PROBE_RETRY_DELAYS = (5.0, 15.0, 25.0)
 
 
+ALLOWED_HEALTH_CODES = frozenset({
+    "connection_refused", "connection_reset", "ebadf", "dns_error", "tls_error",
+    "redirect", "http_status", "invalid_json", "oversized", "truncated",
+    "empty_body", "deadline_exceeded", "invalid_url", "os_error", "protocol_error",
+})
+
+
 class HealthCheckError(RuntimeError):
     """Sanitized structured HTTP/HTTPS readiness error (never carries raw bodies or secrets)."""
 
     def __init__(self, code, errno_num=None, http_status=None):
-        self.code = code
-        self.errno_num = errno_num
-        self.http_status = http_status
+        self.code = code if code in ALLOWED_HEALTH_CODES else "protocol_error"
+        self.errno_num = errno_num if type(errno_num) is int and 0 < errno_num < 65536 else None
+        self.http_status = http_status if type(http_status) is int and 100 <= http_status <= 599 else None
         super().__init__(self.format_diag())
 
     def format_diag(self):
@@ -201,10 +208,10 @@ class HealthCheckError(RuntimeError):
 
 
 _HTTP_HEALTH_WORKER = r"""
-import errno, http.client, json, socket, ssl, sys, urllib.parse
+import errno, http.client, json, re, socket, ssl, sys, urllib.parse
 
 def emit(ok, code=None, errno_num=None, status=None):
-    out = {"ok": ok}
+    out = {"ok": bool(ok)}
     if code is not None:
         out["code"] = code
     if errno_num is not None:
@@ -233,17 +240,36 @@ try:
         emit(False, code="redirect", status=resp.status)
     if resp.status != 200:
         emit(False, code="http_status", status=resp.status)
+
+    # Strict HTTP framing validation (fail-closed BEFORE reading body):
+    # - Reject simultaneous Transfer-Encoding and Content-Length.
+    # - Reject duplicate, signed, negative, or non-digit Content-Length headers.
+    # - Allow only a single exact 'chunked' Transfer-Encoding header when TE is present.
+    te_headers = resp.headers.get_all("Transfer-Encoding") or []
+    cl_headers = resp.headers.get_all("Content-Length") or []
+    if te_headers and cl_headers:
+        emit(False, code="protocol_error")
+    expected_len = None
+    if cl_headers:
+        if len(cl_headers) != 1:
+            emit(False, code="protocol_error")
+        cl_val = cl_headers[0].strip()
+        if not re.fullmatch(r"[0-9]+", cl_val):
+            emit(False, code="protocol_error")
+        expected_len = int(cl_val)
+        if expected_len > max_bytes:
+            emit(False, code="oversized")
+    if te_headers:
+        if len(te_headers) != 1 or te_headers[0].strip().lower() != "chunked":
+            emit(False, code="protocol_error")
+
     body = resp.read(max_bytes + 1)
     if len(body) > max_bytes:
         emit(False, code="oversized")
-    cl_header = resp.getheader("Content-Length")
-    if cl_header is not None:
-        try:
-            expected_len = int(cl_header.strip())
-        except ValueError:
-            emit(False, code="protocol_error")
-        if len(body) != expected_len:
-            emit(False, code="truncated")
+    if expected_len is not None and len(body) != expected_len:
+        emit(False, code="truncated")
+    if te_headers and getattr(resp, "chunk_left", None) is not None:
+        emit(False, code="truncated")
     if not body:
         emit(False, code="empty_body")
     data = json.loads(body.decode("utf-8"))
@@ -280,6 +306,14 @@ finally:
 """
 
 
+def _trusted_python():
+    """Return resolved Python interpreter path; when running as root, enforce root-owned trusted path."""
+    interp = Path(sys.executable).resolve()
+    if os.geteuid() == 0:
+        secure_path(interp)
+    return str(interp)
+
+
 def _process_start_time(pid):
     """Read immutable process starttime (field 22) from /proc/<pid>/stat to detect restarts and PID reuse."""
     raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
@@ -291,28 +325,49 @@ def _process_start_time(pid):
 
 
 def _fetch_health_json(url, deadline, cafile=None):
-    """Fetch health JSON via an isolated http.client worker enforcing an absolute monotonic deadline."""
+    """Fetch health JSON via an isolated (-I -S -B, cwd=/) http.client worker enforcing an absolute deadline."""
     budget = remaining_budget(deadline, cap=5.0)
+    interp = _trusted_python()
     clean_env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
     try:
         res = subprocess.run(
-            [sys.executable, "-B", "-c", _HTTP_HEALTH_WORKER, url, str(HEALTH_MAX_BYTES), f"{budget:.3f}", str(cafile or "")],
-            timeout=budget, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, env=clean_env,
+            [interp, "-I", "-S", "-B", "-c", _HTTP_HEALTH_WORKER,
+             url, str(HEALTH_MAX_BYTES), f"{budget:.3f}", str(cafile or "")],
+            cwd="/", timeout=budget, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=False, env=clean_env,
         )
     except subprocess.TimeoutExpired:
         raise HealthCheckError("deadline_exceeded") from None
+
+    raw_out = res.stdout or ""
+    if len(raw_out) > 1024:
+        raise HealthCheckError("protocol_error") from None
     try:
-        payload = json.loads(res.stdout or "{}")
+        payload = json.loads(raw_out)
     except json.JSONDecodeError:
         raise HealthCheckError("protocol_error") from None
-    if not payload.get("ok"):
-        raise HealthCheckError(
-            str(payload.get("code", "protocol_error")),
-            errno_num=payload.get("errno"),
-            http_status=payload.get("status"),
-        ) from None
-    remaining_budget(deadline)
-    return {"status": "ok"}
+    if not isinstance(payload, dict) or not set(payload).issubset({"ok", "code", "errno", "status"}):
+        raise HealthCheckError("protocol_error") from None
+    ok_val = payload.get("ok")
+    if type(ok_val) is not bool:
+        raise HealthCheckError("protocol_error") from None
+
+    if ok_val is True:
+        if res.returncode != 0 or set(payload) != {"ok"}:
+            raise HealthCheckError("protocol_error") from None
+        remaining_budget(deadline)
+        return {"status": "ok"}
+
+    if res.returncode == 0:
+        raise HealthCheckError("protocol_error") from None
+    code = payload.get("code")
+    if not isinstance(code, str) or code not in ALLOWED_HEALTH_CODES:
+        code = "protocol_error"
+    raise HealthCheckError(
+        code,
+        errno_num=payload.get("errno"),
+        http_status=payload.get("status"),
+    ) from None
 
 
 def compute_probe_timeouts(remaining, probe_timeout=65):
@@ -469,10 +524,14 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
     while attempt < PROBE_MAX_ATTEMPTS and time.monotonic() < deadline:
         attempt += 1
         # Capture fresh (PID, starttime) for BOTH Directory & Dedicated Server immediately before each probe attempt.
+        reval_stage = ["revalidation"]
         try:
-            _, before_ids = _check_services_and_http(config, path, deadline, check_http=(attempt > 1))
-        except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
-            msg = f"Release readiness failed: stage=revalidation attempt={attempt} error={type(exc).__name__}"
+            _, before_ids = _check_services_and_http(config, path, deadline, check_http=(attempt > 1), stage_box=reval_stage)
+        except (HealthCheckError, OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
+            elapsed = time.monotonic() - started_at
+            rem_now = max(0.0, deadline - time.monotonic())
+            msg = (f"Release readiness failed: stage={reval_stage[0]} {_format_exc_diag(exc)} "
+                   f"attempt={attempt} elapsed={elapsed:.1f}s remaining={rem_now:.1f}s")
             syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
             raise RuntimeError(msg) from None
 
@@ -500,8 +559,11 @@ def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry
                 raise RuntimeError(msg) from None
             try:
                 _, after_ids = _check_services_and_http(config, path, deadline, check_http=False)
-            except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
-                msg = f"Release gameplay readiness failed: stage=final_identity attempt={attempt} error={type(exc).__name__}"
+            except (HealthCheckError, OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
+                elapsed = time.monotonic() - started_at
+                rem_now = max(0.0, deadline - time.monotonic())
+                msg = (f"Release gameplay readiness failed: stage=final_identity {_format_exc_diag(exc)} "
+                       f"attempt={attempt} elapsed={elapsed:.1f}s remaining={rem_now:.1f}s")
                 syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
                 raise RuntimeError(msg) from None
             if after_ids != before_ids:

@@ -388,8 +388,8 @@ sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
   - `dns_error`: không phân giải được tên miền công khai.
   - `tls_error`: lỗi chứng chỉ/handshake HTTPS (kiểm tra Caddy).
   - `redirect` (`status=3xx`) / `http_status` (`status!=200`): phản hồi chuyển hướng hoặc mã HTTP không hợp lệ.
-  - `oversized` (`>16 KiB`) / `empty_body` / `invalid_json`: body health không khớp `{"status":"ok"}`.
-  - `deadline_exceeded`: vượt quá ngân sách thời gian tuyệt đối của yêu cầu.
+  - `oversized` (`>16 KiB`) / `empty_body` / `invalid_json` / `protocol_error`: body health không khớp `{"status":"ok"}`, hoặc header framing vi phạm (từ chối fail-closed mọi trùng lặp `Content-Length`, đồng thời `Transfer-Encoding` + `Content-Length`, hoặc `Transfer-Encoding` khác `chunked`).
+  - `deadline_exceeded`: vượt quá ngân sách thời gian của yêu cầu (worker `http.client` chạy cô lập `-I -S -B` với `cwd=/`, trình thông dịch thuộc `root`; deadline nghiệm thu là fail-closed, còn thời điểm OS gửi `SIGKILL`/reap tiến trình con tuân theo lập lịch nhân Linux).
 - **Khi có lỗi:** `activate` tự động rollback về `LEGACY`, giữ nguyên `auth.db` và in `stage=` + `code=` đã lọc sạch secret; xem thêm `sudo journalctl -u smallarena-dedicated -n 50 --no-pager` để chẩn đoán.
 
 ---
