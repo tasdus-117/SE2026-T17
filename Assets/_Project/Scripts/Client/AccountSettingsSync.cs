@@ -417,6 +417,12 @@ namespace SmallArena.Client
         // Unity serializes a null inline Document as a zero-version object. Treat only that marker as unconfirmed.
         private static bool Unconfirmed(Document value) => value == null || value.schemaVersion == 0 && value.revision == 0;
 
+        internal void ResetLocalSessionValues()
+        {
+            if (root == null || auth != null || profile != null || IsAccountCacheLocked) return;
+            ApplyAccount(new AccountValues());
+        }
+
         public void Activate(AuthSessionCoordinator service)
         {
             var session = service?.Store.Current;

@@ -432,5 +432,72 @@ namespace SmallArena.Tests.EditMode
             try { await refresh; Assert.Fail(); } catch (OperationCanceledException) { }
             Assert.That(store.Current, Is.Null); Assert.That(http.Requests.Count, Is.EqualTo(1));
         }
+
+        [Test]
+        public async Task GuestSession_IsSeparateFromAuth_HoldsNoTokens_AndClearsCleanly()
+        {
+            var store = new ClientAuthSessionStore();
+            var http = new Http();
+            var auth = new AuthSessionCoordinator(store, http, () => Now);
+
+            Assert.That(store.IsGuest, Is.False);
+            Assert.That(store.HasLocalOrLanSession, Is.False);
+
+            var guest = store.EnterGuestMode();
+            var epoch = store.Generation;
+            Assert.That(store.IsGuest, Is.True);
+            Assert.That(store.IsAuthenticated, Is.False);
+            Assert.That(store.Current, Is.Null);
+            Assert.That(store.HasLocalOrLanSession, Is.True);
+            Assert.That(store.ActiveDisplayName, Is.EqualTo(guest.DisplayName));
+            Assert.That(guest.DisplayName, Does.Match("^Guest-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$"));
+            Assert.That(guest.GuestId, Has.Length.EqualTo(43));
+
+            // Guest must never be able to allocate an Online room or emit HTTP auth traffic.
+            try { await new AuthenticatedRoomRequests(auth, http).AllocateRoomAsync(); Assert.Fail("Guest must not allocate Online rooms."); }
+            catch (ClientServiceException error) { Assert.That(error.Status, Is.EqualTo(401)); }
+            Assert.That(http.Requests, Is.Empty);
+
+            // ExitGuestMode clears RAM state cleanly without touching auth endpoints.
+            store.ExitGuestMode();
+            Assert.That(store.IsGuest, Is.False);
+            Assert.That(store.Guest, Is.Null);
+            Assert.That(store.HasLocalOrLanSession, Is.False);
+            Assert.That(store.Generation, Is.GreaterThan(epoch));
+
+            // Entering Guest clears any prior authenticated session secrets; signing in clears Guest.
+            var authenticated = Session();
+            store.SetAuthenticatedSession(authenticated);
+            Assert.That(store.IsGuest, Is.False);
+            store.EnterGuestMode();
+            Assert.That(store.IsGuest, Is.True);
+            Assert.That(store.Current, Is.Null);
+            Assert.That(authenticated.AccessToken, Is.Null);
+            Assert.That(authenticated.RefreshToken, Is.Null);
+
+            store.SetAuthenticatedSession(Session());
+            Assert.That(store.IsAuthenticated, Is.True);
+            Assert.That(store.IsGuest, Is.False);
+            Assert.That(store.Guest, Is.Null);
+        }
+
+        [Test]
+        public void GuestSession_EphemeralLanIdentity_AvoidsDisplayNameAndUserIdCollisions()
+        {
+            var host = GuestSession.Create();
+            var hostIdentity = GuestSession.CreateEphemeralLanIdentity(preferred: host);
+            Assert.That(hostIdentity.DisplayName, Is.EqualTo(host.DisplayName));
+            Assert.That(hostIdentity.UserId, Is.EqualTo(host.GuestId));
+            Assert.That(hostIdentity.AuthSessionId, Has.Length.EqualTo(43));
+
+            // Passing the already-admitted host as preferred must still produce a unique remote peer identity.
+            var peerIdentity = GuestSession.CreateEphemeralLanIdentity(
+                new[] { hostIdentity.DisplayName },
+                new[] { hostIdentity.UserId },
+                preferred: host);
+            Assert.That(peerIdentity.DisplayName, Is.Not.EqualTo(hostIdentity.DisplayName));
+            Assert.That(peerIdentity.UserId, Is.Not.EqualTo(hostIdentity.UserId));
+            Assert.That(peerIdentity.DisplayName, Does.Match("^Guest-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$"));
+        }
     }
 }

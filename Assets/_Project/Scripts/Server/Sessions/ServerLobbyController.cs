@@ -59,6 +59,8 @@ namespace SmallArena.Server.Sessions
                 catch (System.InvalidOperationException) { return false; }
             };
             manager.ServerCanResetDedicatedRoom = () => CanResetDedicatedRoom && GetComponent<ServerMatchLifecycleController>()?.Session == null;
+            manager.ServerExistingDisplayNames = () => System.Array.ConvertAll(room.Members, m => m.DisplayName);
+            manager.ServerExistingUserIds = () => System.Array.ConvertAll(room.Members, m => m.UserId);
             if (manager.RoomEnabled && GetComponent<ServerReconnectController>() == null) gameObject.AddComponent<ServerReconnectController>();
             reconnect = GetComponent<ServerReconnectController>();
         }
@@ -77,6 +79,7 @@ namespace SmallArena.Server.Sessions
             manager.ServerCanSpawnPlayer = null;
             manager.ServerOwnerClaimPending = null; manager.ServerCanResetDedicatedRoom = null;
             manager.ServerDirectoryIdle = null; manager.ServerArmOwnerLease = null;
+            manager.ServerExistingDisplayNames = null; manager.ServerExistingUserIds = null;
             Close();
         }
         private bool CanSpawn() => !manager.RoomEnabled || room.Phase == LobbyPhase.Playing;

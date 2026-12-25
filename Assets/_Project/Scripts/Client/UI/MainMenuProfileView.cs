@@ -181,15 +181,18 @@ namespace SmallArena.Client.UI
         private void Refresh()
         {
             var session = runtime.Store.Current;
-            var allowed = session != null && runtime.Auth != null && !runtime.Auth.IsEndingSession && runtime.OnlineAuthorized;
+            var isGuest = runtime.IsGuest;
+            var activeName = runtime.ActiveDisplayName;
+            var allowed = !isGuest && session != null && runtime.Auth != null && !runtime.Auth.IsEndingSession && runtime.OnlineAuthorized;
             if (editing && (!allowed || editGeneration != runtime.Store.Generation))
                 AbandonEdit();
-            displayName.text = session?.DisplayName ?? "SIGN IN";
+            displayName.text = string.IsNullOrEmpty(activeName) ? "SIGN IN" : activeName;
             displayName.tooltip = displayName.text;
-            if (!editing) nameField.SetValueWithoutNotify(session?.DisplayName ?? "Player");
+            if (!editing) nameField.SetValueWithoutNotify(string.IsNullOrEmpty(activeName) ? "Player" : activeName);
             plate.EnableInClassList("account-editing", editing);
             defaultRow.style.display = editing ? DisplayStyle.None : DisplayStyle.Flex;
             editRow.style.display = editing ? DisplayStyle.Flex : DisplayStyle.None;
+            editButton.style.display = isGuest ? DisplayStyle.None : DisplayStyle.Flex;
             editButton.SetEnabled(allowed && !saving);
             nameField.isReadOnly = !allowed || saving;
             confirmButton.SetEnabled(allowed && !saving);

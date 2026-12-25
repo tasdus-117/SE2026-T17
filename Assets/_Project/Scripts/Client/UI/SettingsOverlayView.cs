@@ -107,7 +107,8 @@ namespace SmallArena.Client.UI
             foreach (var button in Root.Query<Button>().ToList())
                 if (button.name.StartsWith("SettingsTab_", System.StringComparison.Ordinal))
                     button.EnableInClassList("sa-card--selected", button.name == "SettingsTab_" + tab);
-            resetScope.text = tab == "Video" ? "Reset Device" : "Reset Account";
+            resetScope.text = tab == "Video" ? "Reset Device"
+                : ClientAccountRuntime.Instance?.IsGuest == true ? "Reset Defaults" : "Reset Account";
             Describe(tab == "Keybind" ? "KEYBIND" : tab,
                 tab == "Keybind"
                     ? "Select EDIT on any action and press a keyboard key or mouse button. Press Esc to cancel rebinding. Escape, Tab, and F11 are reserved."

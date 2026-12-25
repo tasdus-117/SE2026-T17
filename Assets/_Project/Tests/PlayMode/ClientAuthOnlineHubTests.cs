@@ -455,7 +455,7 @@ namespace SmallArena.Tests.PlayMode
                 yield break;
             }
             Assert.That(runtime.Store.IsAuthenticated, Is.False);
-            Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
+            Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q<UnityEngine.UIElements.Button>("AuthGuest"), Is.Not.Null);
             TestAccount.Login(runtime); runtime.CompleteAccountSelection(runtime.Store.Generation);
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
             Assert.That(AuthMenuController.RedirectUnsignedMainMenu(false), Is.False, "Authenticated selection is valid for this session.");
@@ -727,7 +727,7 @@ namespace SmallArena.Tests.PlayMode
             runtime.ShowLogin();
             yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
             Assert.That(NetworkManager.singleton == null, Is.True);
-            Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
+            Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q<UnityEngine.UIElements.Button>("AuthGuest"), Is.Not.Null);
             TestAccount.Login(runtime); runtime.CompleteAccountSelection(runtime.Store.Generation);
             yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
             Assert.That(runtime.Store.IsAuthenticated, Is.True);
@@ -788,7 +788,7 @@ namespace SmallArena.Tests.PlayMode
                     yield return Until(() => Object.FindAnyObjectByType<ClientAccountView>() != null);
                     for (var attempt = 0; attempt < 2; attempt++)
                     {
-                        Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q("AuthGuest"), Is.Null);
+                        Assert.That(Object.FindAnyObjectByType<ClientAccountView>().GetComponent<UIDocument>().rootVisualElement.Q<UnityEngine.UIElements.Button>("AuthGuest"), Is.Not.Null);
                         TestAccount.Login(runtime); runtime.CompleteAccountSelection(runtime.Store.Generation);
                         yield return Until(() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu"); yield return null;
                         manager = (ArenaNetworkManager)NetworkManager.singleton;

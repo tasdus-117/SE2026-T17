@@ -12,8 +12,8 @@ namespace SmallArena.Client.UI
         [SerializeField] private Camera characterPreviewCamera = null;
         private ClientAccountRuntime accountRuntime;
         private MainMenuBackgroundStage backgroundStage;
-        private TMP_Text headerIdentity;
-        private Button tutorialButton;
+        private TMP_Text headerIdentity, logoutLabel;
+        private Button tutorialButton, logoutButton;
 
         private int identityDirty;
         private bool previewAllowed = true;
@@ -26,6 +26,13 @@ namespace SmallArena.Client.UI
             _ = ClientSettingsService.Shared;
             foreach (var label in GetComponentsInChildren<TMP_Text>(true))
                 if (label.name == "HeaderIdentity") { headerIdentity = label; break; }
+            foreach (var button in GetComponentsInChildren<Button>(true))
+                if (button.name == "LogoutButton")
+                {
+                    logoutButton = button;
+                    logoutLabel = button.GetComponentInChildren<TMP_Text>(true);
+                    break;
+                }
         }
 
         private void Start()
@@ -107,9 +114,10 @@ namespace SmallArena.Client.UI
 
         private void RefreshIdentity()
         {
-            if (headerIdentity == null) return;
-            var name = accountRuntime?.Store.Current?.DisplayName;
-            headerIdentity.text = string.IsNullOrEmpty(name) ? "SIGN IN" : name;
+            var isGuest = accountRuntime?.IsGuest == true;
+            var name = accountRuntime?.ActiveDisplayName;
+            if (headerIdentity != null) headerIdentity.text = string.IsNullOrEmpty(name) ? "SIGN IN" : name;
+            if (logoutLabel != null) logoutLabel.text = isGuest ? "SIGN IN" : "Log out";
         }
 
         public void OnSinglePlayerClicked() => SceneNavigation.LoadSinglePlayer();
@@ -134,6 +142,12 @@ namespace SmallArena.Client.UI
         {
             var runtime = ClientAccountRuntime.Instance ?? ClientAccountRuntime.EnsureForMenu();
             if (runtime == null) return;
+            if (runtime.IsGuest)
+            {
+                const string guestMessage = "Exit Guest mode and return to the sign-in screen?";
+                ConfirmDialogView.Show(this, "SIGN IN", guestMessage, "SIGN IN", "CANCEL", () => runtime.ExitGuestToAuth());
+                return;
+            }
             const string message = "Sign out of your account and return to the account screen?";
             ConfirmDialogView.Show(this, "LOG OUT", message, "LOG OUT", "CANCEL", () => runtime.SignOutToAuth());
         }

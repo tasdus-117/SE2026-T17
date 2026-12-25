@@ -33,7 +33,7 @@ namespace SmallArena.Client.UI
             if (automatedTestRun && ArenaNetworkManager.EditorFixture || NetworkClient.active || NetworkServer.active
                 || !ShouldRouteToAuth(ClientAccountRuntime.CanCreateAccountView, ArenaLaunchOptions.ReadProcessOptions())) return false;
             var runtime = ClientAccountRuntime.EnsureForMenu();
-            if (runtime.OnlineAuthorized) return false;
+            if (runtime.HasLocalOrLanSession) return false;
             runtime.ShowLogin(); return true;
         }
 
