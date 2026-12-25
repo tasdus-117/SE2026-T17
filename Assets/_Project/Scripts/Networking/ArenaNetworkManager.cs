@@ -19,6 +19,9 @@ namespace SmallArena.Networking
         private SmallArena.Domain.MatchLifecyclePhase clientMatchPhase;
         internal void ObserveClientMatchPhase(SmallArena.Domain.MatchLifecyclePhase phase) => clientMatchPhase = phase;
         private bool interactiveLanHosting = true, explicitLanPort;
+        private NetworkImpairmentTransport networkImpairment;
+        public SmallArena.Domain.NetworkImpairmentOptions ActiveNetworkImpairment => networkImpairment?.Options ?? SmallArena.Domain.NetworkImpairmentOptions.Disabled;
+        public Transport UnderlyingTransport => networkImpairment != null ? networkImpairment.UnderlyingTransport : transport;
         private System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object> processedDisconnects = new System.Runtime.CompilerServices.ConditionalWeakTable<NetworkConnectionToClient, object>();
         public event Action ClientArenaLoadStarted;
         public event Action ClientArenaLoadFinished;
@@ -323,6 +326,7 @@ namespace SmallArena.Networking
             EndClientArenaLoad(false);
             CurrentRoom = default;
             RoomChanged?.Invoke();
+            networkImpairment?.ClearClientPendingQueue();
             base.OnStopClient();
         }
         public override void OnServerSceneChanged(string sceneName)
@@ -337,6 +341,23 @@ namespace SmallArena.Networking
             EndClientArenaLoad(true);
         }
 
+        public void ConfigureNetworkImpairment(SmallArena.Domain.NetworkImpairmentOptions options)
+        {
+            if (options == null) throw new ArgumentNullException(nameof(options));
+            if (NetworkServer.active || NetworkClient.active)
+                throw new InvalidOperationException("Stop active network sessions before changing latency simulation.");
+            ClearNetworkImpairment();
+            if (!options.IsEnabled) return;
+            networkImpairment = NetworkImpairmentTransport.Attach(this, options);
+        }
+
+        public void ClearNetworkImpairment()
+        {
+            if (networkImpairment == null) return;
+            networkImpairment.Detach();
+            networkImpairment = null;
+        }
+
         public override void Start()
         {
             var launch = ArenaLaunchOptions.ReadProcessOptions();
@@ -344,6 +365,8 @@ namespace SmallArena.Networking
             // Bootstrap retains its legacy debug root; dedicated rooms require the production controllers.
             if (launch.DedicatedServer.Enabled && !roomEnabled)
             { Destroy(gameObject); SceneManager.LoadSceneAsync("MainMenu"); return; }
+            if (launch.NetworkImpairment != null && launch.NetworkImpairment.IsEnabled)
+                ConfigureNetworkImpairment(launch.NetworkImpairment);
             if (directoryOptions == null) directoryOptions = launch.Directory;
             EnableRangedCombat = launch.RangedCombat;
             DiscoveryPort = launch.DiscoveryPort;
@@ -529,6 +552,7 @@ namespace SmallArena.Networking
             reservedSpawns.Clear();
             releasedSpawns.Clear();
             ServerStopped?.Invoke();
+            networkImpairment?.ClearServerPendingQueue();
             base.OnStopServer();
             IsDedicatedServer = false;
             ActiveSessionMode = SmallArena.Domain.RoomSessionMode.Offline;

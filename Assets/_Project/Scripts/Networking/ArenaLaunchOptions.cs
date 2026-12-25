@@ -20,12 +20,14 @@ namespace SmallArena.Networking
         public bool RangedCombat { get; private set; }
         public DedicatedServerOptions DedicatedServer { get; private set; }
         public DirectoryConnectionOptions Directory { get; private set; }
+        public NetworkImpairmentOptions NetworkImpairment { get; private set; } = NetworkImpairmentOptions.Disabled;
 
         public static ArenaLaunchOptions Read(string[] arguments, Func<string, string> environment = null)
         {
             var result = new ArenaLaunchOptions();
             result.Directory = DirectoryConnectionOptions.Read(arguments, environment);
             result.DedicatedServer = DedicatedServerOptions.Read(arguments, environment);
+            result.NetworkImpairment = NetworkImpairmentOptions.Read(arguments, environment);
             for (var index = 0; index < arguments.Length; index++)
             {
                 var argument = arguments[index];
