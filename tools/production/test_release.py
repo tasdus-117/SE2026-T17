@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -361,61 +362,207 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(result, expected)
 
     def test_hf04_client_directory_packaging_validation_and_tamper_rejection(self):
-        # 1) Production URL validator rejects missing, non-HTTPS, loopback, path, query, credentials, whitespace.
-        self.assertEqual(
-            release.validate_production_directory_url(release.PRODUCTION_DIRECTORY_URL + "/"),
-            release.PRODUCTION_DIRECTORY_URL,
-        )
+        import stat
+        # 1) R01-01: Production URL validator canonicalization + strict rejection of malformed ports, aliases, IPv6.
+        for raw, expected in (
+            (release.PRODUCTION_DIRECTORY_URL, release.PRODUCTION_DIRECTORY_URL),
+            (release.PRODUCTION_DIRECTORY_URL + "/", release.PRODUCTION_DIRECTORY_URL),
+            ("HTTPS://SMALLARENA17.EASTASIA.CLOUDAPP.AZURE.COM:443/", release.PRODUCTION_DIRECTORY_URL),
+            (release.PRODUCTION_DIRECTORY_URL + ":8443/", release.PRODUCTION_DIRECTORY_URL + ":8443"),
+            ("https://[2001:db8::1]:443/", "https://[2001:db8::1]"),
+            ("https://[2001:db8::1]:8443", "https://[2001:db8::1]:8443"),
+        ):
+            with self.subTest(valid_url=raw):
+                self.assertEqual(release.validate_production_directory_url(raw), expected)
+
         for bad_url in (
             "", "   ", None,
             "http://smallarena17.eastasia.cloudapp.azure.com",
-            "https://localhost", "https://127.0.0.1", "https://[::1]", "https://0.0.0.0",
+            # Malformed / out-of-range / empty / zero ports
+            "https://smallarena17.eastasia.cloudapp.azure.com:",
+            "https://smallarena17.eastasia.cloudapp.azure.com:0",
+            "https://smallarena17.eastasia.cloudapp.azure.com:0443",
+            "https://smallarena17.eastasia.cloudapp.azure.com:65536",
+            "https://smallarena17.eastasia.cloudapp.azure.com:99999",
+            "https://smallarena17.eastasia.cloudapp.azure.com:abc",
+            "https://smallarena17.eastasia.cloudapp.azure.com:-1",
+            "https://smallarena17.eastasia.cloudapp.azure.com:+443",
+            "https://[2001:db8::1]:",
+            "https://[2001:db8::1]:99999",
+            "https://[2001:db8::1]:abc",
+            # Localhost & trailing-dot & numeric aliases
+            "https://localhost", "https://localhost.", "https://LOCALHOST.",
+            "https://sub.localhost", "https://sub.localhost.",
+            "https://smallarena17.eastasia.cloudapp.azure.com.",
+            "https://127.0.0.1", "https://127.0.0.2", "https://0.0.0.0",
+            "https://127.1", "https://2130706433", "https://0177.0.0.1",
+            "https://singlelabel", "https://bad..example.com",
+            "https://-bad.example.com", "https://bad-.example.com",
+            # IPv6 loopback, unspecified, IPv4-mapped loopback/unspecified, malformed
+            "https://[::1]", "https://[::]",
+            "https://[::ffff:127.0.0.1]", "https://[::ffff:7f00:1]", "https://[::ffff:0.0.0.0]",
+            "https://[2001:db8::1%25eth0]", "https://[2001:db8:::1]", "https://2001:db8::1",
+            # Path, query, fragment, credentials, control/backslash/whitespace
             "https://smallarena17.eastasia.cloudapp.azure.com/v1",
             "https://smallarena17.eastasia.cloudapp.azure.com?x=1",
             "https://smallarena17.eastasia.cloudapp.azure.com#frag",
             "https://user:pass@smallarena17.eastasia.cloudapp.azure.com",
             "https://smallarena17.eastasia.cloudapp.azure.com\\bad",
+            "https://smallarena17.eastasia.cloudapp.azure.com\n",
             " https://smallarena17.eastasia.cloudapp.azure.com",
         ):
             with self.subTest(bad_url=bad_url), self.assertRaises(ValueError):
                 release.validate_production_directory_url(bad_url)
 
-        # 2) Pre-bundled ClientDirectory.json in CI artifact is rejected; tampered/extra-key packaged zip fails verify.
+        # 2) R01-02: Shared Windows ZIP inventory safety, valid directory preservation & bounded streaming limits.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            src = root / "src.zip"
-            dst = root / "dst.zip"
-            with zipfile.ZipFile(src, "w") as z:
-                z.writestr("SmallArena.exe", b"client")
-                z.writestr(release.CLIENT_DIRECTORY_CONFIG, '{"directoryUrl":"https://other.example.com"}')
-            with self.assertRaisesRegex(ValueError, "must not pre-bundle"):
-                release._package_windows_client(src, dst, release.PRODUCTION_DIRECTORY_URL)
 
-            with zipfile.ZipFile(src, "w") as z:
-                z.writestr("SmallArena.exe", b"client")
-            release._package_windows_client(src, dst, release.PRODUCTION_DIRECTORY_URL)
+            # Valid zip with explicit directory entries packages deterministically and passes verification.
+            good_src = root / "good_src.zip"
+            good_dst = root / "good_dst.zip"
+            with zipfile.ZipFile(good_src, "w") as z:
+                dir_info = zipfile.ZipInfo("SmallArena_Data/")
+                dir_info.external_attr = (stat.S_IFDIR | 0o755) << 16
+                z.writestr(dir_info, b"")
+                z.writestr("SmallArena.exe", b"MZ-client")
+                z.writestr("SmallArena_Data/data.bin", b"abc")
+            release._package_windows_client(good_src, good_dst, release.PRODUCTION_DIRECTORY_URL)
             self.assertEqual(
-                release.verify_windows_client_config(dst, release.PRODUCTION_DIRECTORY_URL),
+                release.verify_windows_client_config(good_dst, release.PRODUCTION_DIRECTORY_URL),
                 release.PRODUCTION_DIRECTORY_URL,
             )
-            with self.assertRaisesRegex(ValueError, "mismatch"):
-                release.verify_windows_client_config(dst, "https://other.example.com")
 
-            for label, payload in (
-                ("missing_cfg", None),
-                ("extra_secret", json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL, "token": "leak"})),
-                ("plain_http", json.dumps({"directoryUrl": "http://smallarena17.eastasia.cloudapp.azure.com"})),
-                ("bad_json", "{broken"),
+            # Unsafe paths, reserved names, case-insensitive duplicates, collisions, symlinks, pre-bundled alias.
+            bad_zips = [
+                ("abs_path", [("/SmallArena.exe", b"x", 0)]),
+                ("drive_letter", [("C:/SmallArena.exe", b"x", 0)]),
+                ("unc_path", [("//server/share/a.txt", b"x", 0)]),
+                ("parent_traversal", [("../escape.txt", b"x", 0)]),
+                ("dot_component", [("./SmallArena.exe", b"x", 0)]),
+                ("inner_dot", [("SmallArena_Data/./a.txt", b"x", 0)]),
+                ("empty_component", [("SmallArena_Data//a.txt", b"x", 0)]),
+                ("backslash", [("SmallArena_Data\\a.txt", b"x", 0)]),
+                ("ntfs_ads", [("SmallArena.exe:hidden", b"x", 0)]),
+                ("reserved_con", [("CON", b"x", 0)]),
+                ("reserved_nul_ext", [("SmallArena_Data/nul.txt", b"x", 0)]),
+                ("reserved_com1", [("COM1.dll", b"x", 0)]),
+                ("trailing_dot", [("SmallArena_Data./a.txt", b"x", 0)]),
+                ("trailing_space", [("SmallArena_Data /a.txt", b"x", 0)]),
+                ("case_dup_file", [("SmallArena.exe", b"a", 0), ("smallarena.exe", b"b", 0)]),
+                ("file_dir_collision", [("SmallArena_Data", b"a", 0), ("SmallArena_Data/a.txt", b"b", 0)]),
+                ("dir_file_collision", [("SmallArena_Data/", b"", (stat.S_IFDIR | 0o755) << 16), ("SmallArena_Data", b"a", 0)]),
+                ("symlink", [("link.dll", b"/etc/passwd", (stat.S_IFLNK | 0o777) << 16)]),
+                ("fifo", [("pipe", b"", (stat.S_IFIFO | 0o644) << 16)]),
+                ("prebundled_alias", [("SmallArena.exe", b"x", 0), (release.CLIENT_DIRECTORY_CONFIG.lower(), b"{}", 0)]),
+            ]
+            for label, entries in bad_zips:
+                src = root / f"bad_{label}.zip"
+                dst = root / f"out_{label}.zip"
+                with zipfile.ZipFile(src, "w") as z:
+                    for fname, data, attr in entries:
+                        zi = zipfile.ZipInfo(fname.replace("\\", "/"))
+                        if attr:
+                            zi.external_attr = attr
+                        z.writestr(zi, data)
+                if label == "backslash":
+                    src.write_bytes(src.read_bytes().replace(b"SmallArena_Data/a.txt", b"SmallArena_Data\\a.txt"))
+                with self.subTest(bad_zip=label):
+                    with self.assertRaises(ValueError):
+                        release._package_windows_client(src, dst, release.PRODUCTION_DIRECTORY_URL)
+                    self.assertFalse(dst.exists(), f"Failed packaging must not leave partial output for {label}")
+                    self.assertFalse(dst.with_name(dst.name + ".tmp").exists())
+
+            # Resource limit enforcement (per-entry & aggregate).
+            with patch.object(release, "WINDOWS_ZIP_MAX_ENTRY_BYTES", 4):
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    release._package_windows_client(good_src, root / "limit_entry.zip", release.PRODUCTION_DIRECTORY_URL)
+            with patch.object(release, "WINDOWS_ZIP_MAX_TOTAL_BYTES", 8):
+                with self.assertRaisesRegex(ValueError, "aggregate"):
+                    release._package_windows_client(good_src, root / "limit_total.zip", release.PRODUCTION_DIRECTORY_URL)
+
+            # 3) R01-03: Strict verify_windows_client_config checks.
+            for label, cfg_entries in (
+                ("missing_cfg", []),
+                ("alias_casing", [(release.CLIENT_DIRECTORY_CONFIG.lower(), json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL}).encode())]),
+                ("duplicate_zip_entry", [
+                    (release.CLIENT_DIRECTORY_CONFIG, json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL}).encode()),
+                    (release.CLIENT_DIRECTORY_CONFIG, json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL}).encode()),
+                ]),
+                ("oversized_cfg", [(release.CLIENT_DIRECTORY_CONFIG, b'{"directoryUrl":"' + b"a" * 5000 + b'"}')]),
+                ("bad_utf8", [(release.CLIENT_DIRECTORY_CONFIG, b"\xff\xfe")]),
+                ("bad_json", [(release.CLIENT_DIRECTORY_CONFIG, b"{broken")]),
+                ("duplicate_json_key", [(release.CLIENT_DIRECTORY_CONFIG,
+                    f'{{"directoryUrl":"https://evil.example.com","directoryUrl":"{release.PRODUCTION_DIRECTORY_URL}"}}'.encode())]),
+                ("non_string_url", [(release.CLIENT_DIRECTORY_CONFIG, b'{"directoryUrl": 123}')]),
+                ("extra_secret", [(release.CLIENT_DIRECTORY_CONFIG, json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL, "token": "leak"}).encode())]),
+                ("plain_http", [(release.CLIENT_DIRECTORY_CONFIG, json.dumps({"directoryUrl": "http://smallarena17.eastasia.cloudapp.azure.com"}).encode())]),
+                ("non_canonical_url", [(release.CLIENT_DIRECTORY_CONFIG, json.dumps({"directoryUrl": release.PRODUCTION_DIRECTORY_URL + "/"}).encode())]),
+                ("mismatch_url", [(release.CLIENT_DIRECTORY_CONFIG, json.dumps({"directoryUrl": "https://other.example.com"}).encode())]),
             ):
-                bad_zip = root / f"{label}.zip"
-                with zipfile.ZipFile(bad_zip, "w") as z:
-                    z.writestr("SmallArena.exe", b"client")
-                    if payload is not None:
-                        z.writestr(release.CLIENT_DIRECTORY_CONFIG, payload)
-                with self.subTest(label=label), self.assertRaises(ValueError):
-                    release.verify_windows_client_config(bad_zip, release.PRODUCTION_DIRECTORY_URL)
+                bad_pkg = root / f"pkg_{label}.zip"
+                with zipfile.ZipFile(bad_pkg, "w") as z:
+                    z.writestr("SmallArena.exe", b"MZ-client")
+                    for fname, raw_bytes in cfg_entries:
+                        z.writestr(fname, raw_bytes)
+                with self.subTest(bad_pkg=label), self.assertRaises(ValueError):
+                    release.verify_windows_client_config(bad_pkg, release.PRODUCTION_DIRECTORY_URL)
 
-        # 3) production-release.yml explicitly configures the official production endpoint.
+            # 4) verify_artifact rejects missing client_directory_url by default; explicit legacy opt-in works.
+            legacy_out = root / "legacy_art"
+            legacy_out.mkdir()
+            legacy_win = legacy_out / "SmallArena-Windows-x64.zip"
+            shutil.copyfile(good_src, legacy_win)
+            legacy_manifest = dict(
+                schema=1, release=COMMIT, commit=COMMIT, ci_run="123",
+                built_at="2026-12-23T00:00:00Z", unity="6000.6.8f1",
+                platforms=["windows-x64-mono", "linux-x64-server-mono", "linux-x64-go"],
+                components={"client": COMMIT, "server": COMMIT, "directory": COMMIT},
+                protocol=13, directory_api="v1", directory_protocol=5, owner_claim=2,
+                migrations={"001_init.sql": "a" * 64},
+                windows_sha256=release.digest(legacy_win),
+                files={},
+            )
+            import gzip, io, tarfile
+            srv_report = json.dumps(dict(
+                Target="StandaloneLinux64", Subtarget="Server", Result="Succeeded",
+                Errors=0, Backend="Mono2x", Configuration="Release", Bytes=100,
+                UnityVersion="6000.6.8f1", GitCommit=COMMIT, ProtocolVersion=13,
+                BuiltAtUtc="2026-12-23T00:00:00Z",
+            )).encode()
+            entries_map = {}
+            for req_name in sorted(release.REQUIRED):
+                data = ELF if req_name in release.NATIVE else (srv_report if req_name.endswith(".json") else b"x")
+                entries_map[req_name] = data
+                legacy_manifest["files"][req_name] = {
+                    "sha256": __import__("hashlib").sha256(data).hexdigest(), "size": len(data)
+                }
+            manifest_bytes = json.dumps(legacy_manifest, sort_keys=True, indent=2).encode()
+            bundle_path = legacy_out / "deployment.tar.gz"
+            with bundle_path.open("wb") as raw_f, gzip.GzipFile("", "wb", fileobj=raw_f, mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
+                mi = tarfile.TarInfo("manifest.json")
+                mi.size = len(manifest_bytes)
+                tar.addfile(mi, io.BytesIO(manifest_bytes))
+                for fname, data in sorted(entries_map.items()):
+                    ti = tarfile.TarInfo(fname)
+                    ti.size = len(data)
+                    ti.mode = 0o755 if fname in release.NATIVE else 0o644
+                    tar.addfile(ti, io.BytesIO(data))
+            (legacy_out / "manifest.json").write_bytes(manifest_bytes)
+            (legacy_out / "admission-probe").write_bytes(ELF)
+            (legacy_out / "SHA256SUMS.txt").write_text(
+                "".join(f"{release.digest(legacy_out / n)}  {n}\n"
+                        for n in ("deployment.tar.gz", "SmallArena-Windows-x64.zip", "manifest.json", "admission-probe")),
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(ValueError, "Missing client_directory_url"):
+                release.verify_artifact(legacy_out, COMMIT)
+            self.assertEqual(
+                release.verify_artifact(legacy_out, COMMIT, allow_legacy_without_client_config=True)["windows_sha256"],
+                release.digest(legacy_win),
+            )
+
+        # 5) production-release.yml explicitly configures the official production endpoint.
         wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "production-release.yml").read_text(encoding="utf-8")
         self.assertIn(f'--client-directory-url "{release.PRODUCTION_DIRECTORY_URL}"', wf)
 

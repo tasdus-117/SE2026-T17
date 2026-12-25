@@ -138,9 +138,15 @@ namespace SmallArena.Tests.PlayMode
         }
 
         [TestCase("{\"directoryUrl\":\"https://release.example.com/\"}", "https://release.example.com")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com\"}", "https://smallarena17.eastasia.cloudapp.azure.com")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com:8443\"}", "https://smallarena17.eastasia.cloudapp.azure.com:8443")]
+        [TestCase("{\"directoryUrl\":\"https://[2001:db8::1]\"}", "https://[2001:db8::1]")]
+        [TestCase("{\"directoryUrl\":\"https://[2001:db8::1]:8443\"}", "https://[2001:db8::1]:8443")]
         [TestCase("{}", "")]
         [TestCase("broken json", "")]
         [TestCase("{\"directoryUrl\":\"http://remote.example.com\"}", "")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com:99999\"}", "")]
+        [TestCase("{\"directoryUrl\":\"https://smallarena17.eastasia.cloudapp.azure.com:abc\"}", "")]
         [TestCase("{\"directoryUrl\":\"https://user:password@release.example.com\"}", "")]
         [TestCase("{\"directoryUrl\":\"https://release.example.com/?key=value\"}", "")]
         [TestCase("{\"directoryUrl\":\"http://127.0.0.1:8080\"}", "http://127.0.0.1:8080")]
