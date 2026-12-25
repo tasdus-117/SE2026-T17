@@ -138,6 +138,48 @@ namespace SmallArena.Tests.PlayMode
                 && Vector3.Distance(other.transform.position, otherServer.transform.position) < .05f);
         }
 
+        [UnityTest]
+        public IEnumerator TV2008_SpawnKeepsCapsuleAboveWalkableSlopes_AndRejectsSteepGround()
+        {
+            yield return StartSession(duration: 30, separation: 1.5);
+            yield return Live();
+            var floor = lifecycle.ArenaFloor;
+            var rotation = floor.transform.rotation;
+            var choose = typeof(ServerMatchLifecycleController).GetMethod("TrySpawnPosition", BindingFlags.Instance | BindingFlags.NonPublic);
+            var controller = ServerOther.GetComponent<CharacterController>();
+            var scale = controller.transform.lossyScale;
+            var radius = controller.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
+            var halfHeight = Mathf.Max(radius, controller.height * Mathf.Abs(scale.y) / 2);
+            foreach (var marker in NetworkManager.startPositions.Where(t => t.name == "Combat start"))
+                marker.position = new Vector3(1003, 500, 1003);
+
+            try
+            {
+                foreach (var degrees in new[] { 0f, 30f, 45f, 46f, 55f })
+                {
+                    floor.transform.rotation = Quaternion.Euler(0, 0, degrees);
+                    Physics.SyncTransforms();
+                    var origin = new Vector3(1003, floor.bounds.max.y + 2, 1003);
+                    Assert.That(floor.Raycast(new Ray(origin, Vector3.down), out var hit, 100), Is.True);
+                    var args = new object[] { ServerOther, 1, Vector3.zero };
+                    var accepted = (bool)choose.Invoke(lifecycle, args);
+                    Assert.That(accepted, Is.EqualTo(degrees <= 45), $"Ground angle {degrees} degrees");
+                    if (!accepted) continue;
+
+                    var centre = (Vector3)args[2] + Vector3.Scale(controller.center, scale);
+                    var bottomSphere = centre - Vector3.up * (halfHeight - radius);
+                    var clearance = Vector3.Dot(bottomSphere - hit.point, hit.normal) - radius;
+                    Assert.That(clearance, Is.EqualTo(.04f * hit.normal.y).Within(.0002f),
+                        $"Capsule must retain the 4 cm vertical allowance at {degrees} degrees.");
+                }
+            }
+            finally
+            {
+                floor.transform.rotation = rotation;
+                Physics.SyncTransforms();
+            }
+        }
+
         [UnityTest] public IEnumerator TV2008_GeometryRejectsFootprintCoverCapsule_AndAcceptsDistanceBoundary()
         {
             yield return StartSession(duration: 30, separation: 1.5); yield return Live();

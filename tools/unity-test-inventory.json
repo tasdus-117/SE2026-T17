@@ -1158,6 +1158,7 @@
                      "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests.TV2008_DeadlineCommitsOnce_ProtectionHasInclusiveExpiry",
                      "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests.TV2008_GeometryRejectsFootprintCoverCapsule_AndAcceptsDistanceBoundary",
                      "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests.TV2008_RetainedPendingLifeCannotSpawnBeforeAck_OrAfterReset",
+                     "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests.TV2008_SpawnKeepsCapsuleAboveWalkableSlopes_AndRejectsSteepGround",
                      "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests.TV2008_StaleCallbackDuringNextDeathCannotReviveOrTeleport",
                      "SmallArena.Tests.PlayMode.NetworkMatchLifecycleTests.UnsafeMarkersWait_AndHighMarkerSnapsOnlyToDesignatedArenaFloor",
                      "SmallArena.Tests.PlayMode.NetworkMatchLobbyIntegrationTests.LobbyDisconnectBeforeGuestSpawnReleasesBindingAndReturnsInsufficientRosterToLobby",
