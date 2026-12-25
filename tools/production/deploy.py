@@ -1,5 +1,6 @@
 """Root-owned deployment entry point. Install separately from uploaded releases."""
 from contextlib import closing, ExitStack
+import errno
 import fcntl
 import json
 import math
@@ -181,12 +182,102 @@ PROBE_MAX_ATTEMPTS = 4
 PROBE_RETRY_DELAYS = (5.0, 15.0, 25.0)
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+class HealthCheckError(RuntimeError):
+    """Sanitized structured HTTP/HTTPS readiness error (never carries raw bodies or secrets)."""
+
+    def __init__(self, code, errno_num=None, http_status=None):
+        self.code = code
+        self.errno_num = errno_num
+        self.http_status = http_status
+        super().__init__(self.format_diag())
+
+    def format_diag(self):
+        parts = [f"code={self.code}"]
+        if self.http_status is not None:
+            parts.append(f"status={self.http_status}")
+        if self.errno_num is not None:
+            parts.append(f"errno={self.errno_num}")
+        return " ".join(parts)
 
 
-_HEALTH_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+_HTTP_HEALTH_WORKER = r"""
+import errno, http.client, json, socket, ssl, sys, urllib.parse
+
+def emit(ok, code=None, errno_num=None, status=None):
+    out = {"ok": ok}
+    if code is not None:
+        out["code"] = code
+    if errno_num is not None:
+        out["errno"] = int(errno_num)
+    if status is not None:
+        out["status"] = int(status)
+    sys.stdout.write(json.dumps(out))
+    sys.exit(0 if ok else 1)
+
+url, max_bytes, timeout, cafile = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+parsed = urllib.parse.urlsplit(url)
+if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+    emit(False, code="invalid_url")
+port = parsed.port or (443 if parsed.scheme == "https" else 80)
+path = (parsed.path or "/") + (("?" + parsed.query) if parsed.query else "")
+conn = None
+try:
+    if parsed.scheme == "https":
+        ctx = ssl.create_default_context(cafile=cafile or None)
+        conn = http.client.HTTPSConnection(parsed.hostname, port, timeout=timeout, context=ctx)
+    else:
+        conn = http.client.HTTPConnection(parsed.hostname, port, timeout=timeout)
+    conn.request("GET", path, headers={"Host": parsed.netloc, "Connection": "close", "Accept": "application/json"})
+    resp = conn.getresponse()
+    if 300 <= resp.status < 400:
+        emit(False, code="redirect", status=resp.status)
+    if resp.status != 200:
+        emit(False, code="http_status", status=resp.status)
+    body = resp.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        emit(False, code="oversized")
+    cl_header = resp.getheader("Content-Length")
+    if cl_header is not None:
+        try:
+            expected_len = int(cl_header.strip())
+        except ValueError:
+            emit(False, code="protocol_error")
+        if len(body) != expected_len:
+            emit(False, code="truncated")
+    if not body:
+        emit(False, code="empty_body")
+    data = json.loads(body.decode("utf-8"))
+    if not isinstance(data, dict) or data.get("status") != "ok":
+        emit(False, code="invalid_json")
+    emit(True)
+except ssl.SSLError:
+    emit(False, code="tls_error")
+except socket.gaierror as exc:
+    emit(False, code="dns_error", errno_num=exc.errno)
+except (http.client.IncompleteRead, http.client.RemoteDisconnected):
+    emit(False, code="truncated")
+except http.client.HTTPException:
+    emit(False, code="protocol_error")
+except (TimeoutError, socket.timeout):
+    emit(False, code="deadline_exceeded")
+except OSError as exc:
+    code = "os_error"
+    if exc.errno == errno.ECONNREFUSED:
+        code = "connection_refused"
+    elif exc.errno == errno.ECONNRESET:
+        code = "connection_reset"
+    elif exc.errno == errno.EBADF:
+        code = "ebadf"
+    emit(False, code=code, errno_num=exc.errno)
+except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+    emit(False, code="invalid_json")
+finally:
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+"""
 
 
 def _process_start_time(pid):
@@ -199,28 +290,29 @@ def _process_start_time(pid):
     return fields[19]
 
 
-def _fetch_health_json(url, deadline):
-    """Fetch health JSON within the absolute monotonic deadline and maximum response size."""
-    with _HEALTH_OPENER.open(url, timeout=remaining_budget(deadline, cap=5)) as response:
-        require(response.status == 200 and response.geturl() == url, "API unhealthy")
-        chunks = []
-        total = 0
-        raw_sock = getattr(getattr(response, "fp", None), "raw", None)
-        sock = getattr(raw_sock, "_sock", None)
-        while True:
-            rem = remaining_budget(deadline, cap=5)
-            if sock is not None and hasattr(sock, "settimeout"):
-                sock.settimeout(rem)
-            chunk = response.read(min(4096, HEALTH_MAX_BYTES + 1 - total))
-            if not chunk:
-                break
-            total += len(chunk)
-            require(total <= HEALTH_MAX_BYTES, "Oversized health response")
-            chunks.append(chunk)
-        remaining_budget(deadline)
-        data = json.loads(b"".join(chunks).decode("utf-8"))
-        require(isinstance(data, dict) and data.get("status") == "ok", "API unhealthy")
-        return data
+def _fetch_health_json(url, deadline, cafile=None):
+    """Fetch health JSON via an isolated http.client worker enforcing an absolute monotonic deadline."""
+    budget = remaining_budget(deadline, cap=5.0)
+    clean_env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+    try:
+        res = subprocess.run(
+            [sys.executable, "-B", "-c", _HTTP_HEALTH_WORKER, url, str(HEALTH_MAX_BYTES), f"{budget:.3f}", str(cafile or "")],
+            timeout=budget, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, env=clean_env,
+        )
+    except subprocess.TimeoutExpired:
+        raise HealthCheckError("deadline_exceeded") from None
+    try:
+        payload = json.loads(res.stdout or "{}")
+    except json.JSONDecodeError:
+        raise HealthCheckError("protocol_error") from None
+    if not payload.get("ok"):
+        raise HealthCheckError(
+            str(payload.get("code", "protocol_error")),
+            errno_num=payload.get("errno"),
+            http_status=payload.get("status"),
+        ) from None
+    remaining_budget(deadline)
+    return {"status": "ok"}
 
 
 def compute_probe_timeouts(remaining, probe_timeout=65):
@@ -293,42 +385,56 @@ def _check_services_and_http(config, path, deadline, check_http=True, stage_box=
     return stage, identities
 
 
+def _format_exc_diag(exc):
+    if isinstance(exc, HealthCheckError):
+        return exc.format_diag()
+    parts = [f"error={type(exc).__name__}"]
+    if isinstance(exc, OSError) and exc.errno is not None:
+        parts.append(f"errno={exc.errno}")
+    return " ".join(parts)
+
+
 def health(config, path, timeout=90, probe_timeout=65, retry_interval=2.0, retry_delays=PROBE_RETRY_DELAYS):
-    deadline = time.monotonic() + timeout
+    started_at = time.monotonic()
+    deadline = started_at + timeout
     secure_path(path / "manifest.json")
     manifest = json.loads((path / "manifest.json").read_text())
     try:
         probe = select_probe(config, manifest, timeout=remaining_budget(deadline, cap=5))
     except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
-        msg = f"Release readiness failed: stage=probe_selection error={type(exc).__name__}"
+        msg = f"Release readiness failed: stage=probe_selection {_format_exc_diag(exc)}"
         syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
         raise RuntimeError(msg) from None
     stage_box = ["service_readiness"]
-    err_kind = "Timeout"
+    err_diag = "code=deadline_exceeded"
     identities = {}
+    stage1_attempts = 0
 
     # Stage 1: Process liveness, executable identity, and local/public HTTP health (0 login requests).
     while time.monotonic() < deadline:
+        stage1_attempts += 1
         try:
             _, identities = _check_services_and_http(config, path, deadline, check_http=True, stage_box=stage_box)
             break
-        except (OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
-            err_kind = type(exc).__name__
+        except (HealthCheckError, OSError, ValueError, KeyError, TimeoutError, subprocess.SubprocessError) as exc:
+            err_diag = _format_exc_diag(exc)
             pause = min(retry_interval, deadline - time.monotonic())
             if pause <= 0:
                 break
             time.sleep(pause)
     else:
-        msg = f"Release readiness failed: stage={stage_box[0]} error={err_kind}"
+        elapsed = time.monotonic() - started_at
+        msg = f"Release readiness failed: stage={stage_box[0]} {err_diag} attempts={stage1_attempts} elapsed={elapsed:.1f}s remaining=0.0s"
         syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
         raise RuntimeError(msg) from None
     if time.monotonic() >= deadline:
-        msg = f"Release readiness failed: stage={stage_box[0]} error={err_kind}"
+        elapsed = time.monotonic() - started_at
+        msg = f"Release readiness failed: stage={stage_box[0]} {err_diag} attempts={stage1_attempts} elapsed={elapsed:.1f}s remaining=0.0s"
         syslog.syslog(syslog.LOG_ERR, "smallarena " + msg)
         raise RuntimeError(msg) from None
 
     rem = max(0.0, deadline - time.monotonic())
-    print(f"Readiness: stage=http_health status=ok remaining={rem:.1f}s")
+    print(f"Readiness: stage=http_health status=ok attempts={stage1_attempts} elapsed={time.monotonic() - started_at:.1f}s remaining={rem:.1f}s")
 
     # Stage 2: Non-mutating local UDP listener gate for Dedicated Server (0 login requests while Unity initializes).
     game_port = _read_probe_game_port()

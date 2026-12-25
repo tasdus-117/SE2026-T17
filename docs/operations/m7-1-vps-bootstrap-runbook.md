@@ -374,10 +374,23 @@ sudo python3 -B /usr/local/lib/smallarena/bootstrap.py activate \
 ```
 
 - **Chẩn đoán kỳ vọng khi kích hoạt:**
-  - `Readiness: stage=http_health status=ok remaining=...s`
+  - `Readiness: stage=http_health status=ok attempts=... elapsed=...s remaining=...s`
   - `Readiness: stage=dedicated_udp_listener status=ok port=7777 remaining=...s` (chờ Unity mở cổng UDP 7777 mà không tiêu tốn lượt đăng nhập)
   - `Readiness: stage=gameplay_admission status=ok attempt=1 remaining=...s` (nếu phòng chưa kịp đăng ký sẽ thử lại tối đa 4 lần theo nhịp `5s → 15s → 25s`, không vượt giới hạn 5 lần đăng nhập/phút/IP).
-- **Khi có lỗi:** `activate` tự động rollback về `LEGACY`, giữ nguyên `auth.db` và in `stage=` + `error=` đã lọc sạch secret; xem thêm `sudo journalctl -u smallarena-dedicated -n 50 --no-pager` để chẩn đoán.
+- **Kiểm tra chẩn đoán HTTP readiness chỉ đọc (không sửa VPS, không lộ secret):**
+  ```bash
+  sudo python3 -B -c 'import sys, time; sys.path.insert(0, "/usr/local/lib/smallarena"); import deploy; print(deploy._fetch_health_json("http://127.0.0.1:18080/healthz", time.monotonic() + 5))'
+  sudo python3 -B -c 'import sys, time; sys.path.insert(0, "/usr/local/lib/smallarena"); import deploy; print(deploy._fetch_health_json("https://<PUBLIC_DOMAIN>/healthz", time.monotonic() + 5))'
+  ```
+- **Giải nghĩa mã lỗi chẩn đoán đã lọc sạch (`code=...`):**
+  - `connection_refused` (`errno=111`): dịch vụ chưa nghe cổng hoặc đã dừng.
+  - `connection_reset` / `truncated`: kết nối bị ngắt giữa chừng hoặc thân phản hồi bị cắt ngắn.
+  - `dns_error`: không phân giải được tên miền công khai.
+  - `tls_error`: lỗi chứng chỉ/handshake HTTPS (kiểm tra Caddy).
+  - `redirect` (`status=3xx`) / `http_status` (`status!=200`): phản hồi chuyển hướng hoặc mã HTTP không hợp lệ.
+  - `oversized` (`>16 KiB`) / `empty_body` / `invalid_json`: body health không khớp `{"status":"ok"}`.
+  - `deadline_exceeded`: vượt quá ngân sách thời gian tuyệt đối của yêu cầu.
+- **Khi có lỗi:** `activate` tự động rollback về `LEGACY`, giữ nguyên `auth.db` và in `stage=` + `code=` đã lọc sạch secret; xem thêm `sudo journalctl -u smallarena-dedicated -n 50 --no-pager` để chẩn đoán.
 
 ---
 

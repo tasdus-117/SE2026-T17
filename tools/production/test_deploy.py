@@ -532,7 +532,7 @@ class DeploymentTests(unittest.TestCase):
             # 2a) Slow headers
             url, t = run_tcp_stub(lambda c: (c.recv(1024), time.sleep(1.0)))
             start = time.monotonic()
-            with self.assertRaises((OSError, TimeoutError)):
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
                 deploy._fetch_health_json(url, time.monotonic() + 0.25)
             self.assertLess(time.monotonic() - start, 0.9)
 
@@ -543,7 +543,7 @@ class DeploymentTests(unittest.TestCase):
                 time.sleep(1.0)
             url, t = run_tcp_stub(slow_body)
             start = time.monotonic()
-            with self.assertRaises((OSError, TimeoutError)):
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
                 deploy._fetch_health_json(url, time.monotonic() + 0.3)
             self.assertLess(time.monotonic() - start, 0.9)
 
@@ -553,7 +553,7 @@ class DeploymentTests(unittest.TestCase):
                 body = b'{"status":"' + (b"x" * (deploy.HEALTH_MAX_BYTES + 128)) + b'"}'
                 c.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
             url, t = run_tcp_stub(huge_body)
-            with self.assertRaisesRegex(ValueError, "Oversized health response"):
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=oversized"):
                 deploy._fetch_health_json(url, time.monotonic() + 2.0)
 
             # 2d) select_probe receives bounded timeout from shared deadline
@@ -586,6 +586,160 @@ class DeploymentTests(unittest.TestCase):
             all_diag = tb_text + "\n" + out_buf.getvalue() + "\n" + err_buf.getvalue() + "\n" + "\n".join(syslog_msgs)
             for s in sentinels:
                 self.assertNotIn(s, all_diag)
+
+    def test_hf03_real_http_https_framing_slow_trickle_and_leak_free(self):
+        import shutil
+        import socket
+        import ssl
+        import struct
+        import subprocess
+        import threading
+        import time
+
+        def serve_once(handler):
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(4)
+            port = srv.getsockname()[1]
+
+            def worker():
+                try:
+                    conn, _ = srv.accept()
+                    with conn:
+                        handler(conn)
+                except OSError:
+                    pass
+                finally:
+                    srv.close()
+
+            t = threading.Thread(target=worker, daemon=True)
+            t.start()
+            return f"http://127.0.0.1:{port}/healthz", t
+
+        # 1) HTTP 200 small Content-Length (the exact production EBADF regression case!)
+        url, _ = serve_once(lambda c: (c.recv(1024), c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')))
+        self.assertEqual(deploy._fetch_health_json(url, time.monotonic() + 5.0), {"status": "ok"})
+
+        # 2) HTTP 200 chunked transfer encoding
+        chunked = b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n{"status\r\n7\r\n":"ok"}\r\n0\r\n\r\n'
+        url, _ = serve_once(lambda c: (c.recv(1024), c.sendall(chunked)))
+        self.assertEqual(deploy._fetch_health_json(url, time.monotonic() + 5.0), {"status": "ok"})
+
+        # 3) HTTP 200 connection-close framing (no Content-Length)
+        url, _ = serve_once(lambda c: (c.recv(1024), c.sendall(b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"status":"ok"}')))
+        self.assertEqual(deploy._fetch_health_json(url, time.monotonic() + 5.0), {"status": "ok"})
+
+        # 4) Repeated health requests without open FD leaks
+        fds_before = len(os.listdir("/proc/self/fd"))
+        for _ in range(8):
+            url, _ = serve_once(lambda c: (c.recv(1024), c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')))
+            self.assertEqual(deploy._fetch_health_json(url, time.monotonic() + 5.0), {"status": "ok"})
+        self.assertLessEqual(len(os.listdir("/proc/self/fd")), fds_before + 1)
+
+        # 5) Empty, malformed, truncated, non-200, and redirect responses
+        cases = (
+            ("empty_body", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", "code=empty_body"),
+            ("malformed_json", b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n{bad!", "code=invalid_json"),
+            ("bad_status_json", b'HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n{"status":"down"}', "code=invalid_json"),
+            ("truncated", b'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{"status":"ok"}', "code=truncated"),
+            ("http_503", b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}", "code=http_status status=503"),
+            ("redirect_302", b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\n\r\n", "code=redirect status=302"),
+        )
+        for label, payload, expected in cases:
+            with self.subTest(case=label):
+                url, _ = serve_once(lambda c, p=payload: (c.recv(1024), c.sendall(p)))
+                with self.assertRaisesRegex(deploy.HealthCheckError, expected):
+                    deploy._fetch_health_json(url, time.monotonic() + 5.0)
+
+        # 6) Slow-trickle headers & slow-trickle body MUST respect absolute deadline despite continuous progress!
+        def trickle_headers(c):
+            c.recv(1024)
+            c.sendall(b"HTTP/1.1 200 OK\r\n")
+            for i in range(40):
+                try:
+                    c.sendall(f"X-Pad-{i}: a\r\n".encode("ascii"))
+                    time.sleep(0.05)
+                except OSError:
+                    break
+
+        url, _ = serve_once(trickle_headers)
+        t0 = time.monotonic()
+        with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+            deploy._fetch_health_json(url, t0 + 0.4)
+        self.assertLess(time.monotonic() - t0, 1.5)
+
+        def trickle_body(c):
+            c.recv(1024)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+            for _ in range(40):
+                try:
+                    c.sendall(b"a")
+                    time.sleep(0.05)
+                except OSError:
+                    break
+
+        url, _ = serve_once(trickle_body)
+        t0 = time.monotonic()
+        with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+            deploy._fetch_health_json(url, t0 + 0.4)
+        self.assertLess(time.monotonic() - t0, 1.5)
+
+        # 7) Connection refused and connection reset
+        closed_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        closed_sock.bind(("127.0.0.1", 0))
+        unused_port = closed_sock.getsockname()[1]
+        closed_sock.close()
+        with self.assertRaisesRegex(deploy.HealthCheckError, "code=connection_refused"):
+            deploy._fetch_health_json(f"http://127.0.0.1:{unused_port}/healthz", time.monotonic() + 5.0)
+
+        def reset_conn(c):
+            c.recv(1024)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        url, _ = serve_once(reset_conn)
+        with self.assertRaisesRegex(deploy.HealthCheckError, "code=(connection_reset|truncated)"):
+            deploy._fetch_health_json(url, time.monotonic() + 5.0)
+
+        # 8) Real HTTPS with isolated test CA: valid cert PASSES, untrusted cert FAILS with code=tls_error!
+        if shutil.which("openssl"):
+            with tempfile.TemporaryDirectory() as tmp:
+                cert = Path(tmp) / "cert.pem"
+                key = Path(tmp) / "key.pem"
+                subprocess.run(
+                    ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key), "-out", str(cert),
+                     "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+                    check=True, capture_output=True, timeout=15,
+                )
+                tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                tls_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+
+                def serve_https():
+                    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    srv.bind(("127.0.0.1", 0))
+                    srv.listen(4)
+                    port = srv.getsockname()[1]
+
+                    def worker():
+                        try:
+                            for _ in range(2):
+                                conn, _ = srv.accept()
+                                try:
+                                    with tls_ctx.wrap_socket(conn, server_side=True) as tls:
+                                        tls.recv(1024)
+                                        tls.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')
+                                except OSError:
+                                    conn.close()
+                        finally:
+                            srv.close()
+
+                    threading.Thread(target=worker, daemon=True).start()
+                    return f"https://127.0.0.1:{port}/healthz"
+
+                https_url = serve_https()
+                self.assertEqual(deploy._fetch_health_json(https_url, time.monotonic() + 5.0, cafile=cert), {"status": "ok"})
+                with self.assertRaisesRegex(deploy.HealthCheckError, "code=tls_error"):
+                    deploy._fetch_health_json(https_url, time.monotonic() + 5.0)
 
 
 if __name__ == "__main__":
