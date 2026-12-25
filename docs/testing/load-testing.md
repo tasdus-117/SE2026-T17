@@ -67,8 +67,10 @@ The phases are:
 1. Register two empty pool rooms, a visible room, and a room that will become stale.
 2. Launch 48 allocation requests across the two owners, sharing an idempotency key
    per owner. One management goroutine serializes heartbeat assignment discovery
-   and ACKs. All responses must preserve each owner's room and generation, and no
-   room may be assigned to two owners. The 48 responses represent **two unique
+   and ACKs. Each empty pool room sends `ownerPending=false` until its heartbeat
+   observes `allocated=true`; subsequent polls retain `ownerPending=true` through
+   ACK until owner ticket consumption. All responses must preserve each owner's
+   room and generation, and no room may be assigned to two owners. The 48 responses represent **two unique
    allocations**, rather than 48 independent players/rooms.
 3. Consume both owner tickets, publish ready occupancy, issue/consume a join ticket,
    and reject three ticket replays. Reject 48 invalid/stale allocation ACKs.
@@ -80,6 +82,13 @@ The phases are:
 6. Run 48 mixed workers across room registration, heartbeat, listing, authenticated
    `/me`, and missing-room heartbeat traffic. Registrations use bounded, fixed IDs.
    Check that the untouched room's heartbeat returns 404 after real TTL expiry.
+   The `/me` user retains its refresh credential in memory. One mutex serializes
+   the expiry check, `POST /v1/auth/refresh`, and replacement of both credentials.
+   With the service's 900-second access TTL, rotation happens on the first read
+   at/after 600 seconds; shorter server TTLs refresh after two-thirds of their TTL.
+   A failed or ambiguous refresh is never replayed and fails the trial, preventing
+   accidental one-use refresh-token reuse and session revocation. Tokens and
+   response bodies are excluded from errors, metrics, and reports.
 7. Send a process-group-scoped CTRL_BREAK, wait for exit 0, rebind the TCP port, close
    local HTTP connections and remove the temporary DB directory. Forced termination
    or failed resource cleanup fails the run. Interrupts cancel requests and execute
@@ -101,7 +110,9 @@ Route labels `register`, `heartbeat`, `list`, `resolve`, `allocate`, `allocation
 `/v1/rooms/{roomId}/heartbeat`, `/v1/rooms`, `/v1/rooms/code/{roomCode}`,
 `/v1/rooms/allocate`, `/v1/rooms/{roomId}/allocation-ack`,
 `/v1/rooms/{roomId}/tickets`, and `/v1/internal/tickets/consume` routes.
-`auth-register`, `auth-login` and `auth-me` use the existing `/v1/auth/*` routes.
+`auth-register`, `auth-login`, `auth-refresh` (when rotation is due) and `auth-me`
+use the existing `/v1/auth/*` routes. Refresh requests use the same latency/status
+report schema and gates; short runs normally perform no refresh.
 Suffixes such as `-flood`, `-burst`, `stale-ack`, `stale-heartbeat` and
 `expired-heartbeat` distinguish deliberate negative scenarios.
 
@@ -109,6 +120,24 @@ The targets come from [the load test plan](test-plan.md) and the directory/tick
 measurement table in [M5 architecture](../architecture/m5-dedicated-server-cd.md).
 There is no invented CPU/RAM limit: resource statistics are descriptive until a
 candidate deployment budget and a longer soak have been measured.
+
+The PR #150 P2 regression tests exercise unassigned/assigned heartbeats through an
+HTTP fixture, including isolation between pool rooms. A fake clock drives three
+refresh deadlines with 48 concurrent readers per batch, verifying single-use
+credential rotation and successful `/me` requests. Additional cases check shorter
+TTLs, suppression of refresh retries after uncertain failures, and absence of
+credentials from raw request metrics and JSON/Markdown reports. These fast tests
+do not claim a wall-clock 3,600-second soak.
+
+After these P2 fixes, the 18-second, 48-worker live trial
+`directory-20261225T195410.156271000` passed all ten gates at **491.00 req/s**
+(18.137 seconds; peak 49 in flight). List p95 was **0.502 ms**, resolve p95
+**0.499 ms**, and allocation + ACK max **21.107 ms**. Unexpected responses and
+double allocations were both zero; service exit, port reuse and temporary DB
+removal all passed. The scaffold check, all 87 harness regressions and the load
+suite (31 PowerShell checks and nine top-level Go tests, including four new P2
+tests) passed. This follow-up measurement used the modified working tree at
+parent commit `278f53c`; its report includes the updated tooling fingerprints.
 
 ## Evidence and Unity measurements
 

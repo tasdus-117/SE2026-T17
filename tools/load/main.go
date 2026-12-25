@@ -226,7 +226,7 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 	sha, _ := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	r.Commit = strings.TrimSpace(string(sha))
 	r.ToolingSHA256 = map[string]string{}
-	for _, name := range []string{"go.mod", "main.go", "metrics.go", "process_windows.go", "Invoke-DirectoryLoad.ps1"} {
+	for _, name := range []string{"go.mod", "main.go", "directory_session.go", "metrics.go", "process_windows.go", "Invoke-DirectoryLoad.ps1"} {
 		data, err := os.ReadFile(filepath.Join(root, "tools", "load", name))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -406,6 +406,7 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 	}()
 	password := secret()
 	tokens := []string{}
+	var meToken *rotatingAccessToken
 	for i := 0; i < 3; i++ {
 		name := fmt.Sprintf("load_user_%d", i)
 		body := map[string]any{"username": name, "password": password, "displayName": "Load Player"}
@@ -416,6 +417,13 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 			panic("missing access token")
 		}
 		tokens = append(tokens, token)
+		if i == 2 {
+			credentials, err := credentialsFromResponse(v)
+			if err != nil {
+				panic(err)
+			}
+			meToken = newRotatingAccessToken(credentials, time.Now, d.refreshCredentials)
+		}
 	}
 	for _, id := range []int{1, 2, 3, 99} {
 		players := 0
@@ -425,8 +433,8 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 		d.must("register", "POST", "/v1/rooms/register", d.secret, room(id, players), 200)
 	}
 	staleAt := time.Now()
-	// A single management worker serializes assignment heartbeats and ACKs. Keep
-	// ownerPending=true until consume, so heartbeat cannot clear an active lease.
+	// A single management worker keeps empty rooms eligible, then preserves
+	// ownerPending=true after assignment until the owner consumes its ticket.
 	ackStop := make(chan struct{})
 	ackDone := make(chan struct{})
 	go func() {
@@ -434,6 +442,7 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 		acked := map[string]bool{}
+		poller := poolRoomPoller{}
 		for {
 			select {
 			case <-ackStop:
@@ -441,7 +450,7 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 			case <-ticker.C:
 				for _, id := range []int{1, 2} {
 					path := fmt.Sprintf("/v1/rooms/%032x", id)
-					v, status := d.request("heartbeat", "POST", path+"/heartbeat", d.secret, map[string]any{"currentPlayers": 0, "state": "WaitingForPlayers", "ownerPending": true}, 200)
+					v, status := poller.heartbeat(d, path)
 					if status == 200 && v["allocated"] == true {
 						verifier, _ := v["ownerKeyVerifier"].(string)
 						if verifier != "" && !acked[verifier] {
@@ -537,7 +546,14 @@ func run(ctx context.Context, root, out string, concurrency int, duration time.D
 			case 3:
 				d.request("stale-heartbeat", "POST", fmt.Sprintf("/v1/rooms/%032x/heartbeat", 999), d.secret, map[string]any{"currentPlayers": 0, "state": "WaitingForPlayers"}, 404)
 			case 4:
-				d.request("auth-me", "GET", "/v1/auth/me", tokens[2], nil, 200)
+				token, err := meToken.accessToken()
+				if err != nil {
+					d.mu.Lock()
+					d.unexpected++
+					d.mu.Unlock()
+					return
+				}
+				d.request("auth-me", "GET", "/v1/auth/me", token, nil, 200)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
