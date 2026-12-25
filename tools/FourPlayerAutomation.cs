@@ -23,11 +23,12 @@ namespace SmallArena.Client.Verification
             public string lifeState, result; public bool canAct;
             public string weapon; public int ammo, durability; public uint generation;
             public bool hasWeapon, bindingReady; public double cooldown;
+            public int stamina; public bool exhausted, sprinting;
         }
         [Serializable] private sealed class Loot
         {
             public uint netId, actor; public ulong sequence; public string kind;
-            public bool flying, bullet, dropped; public int ammo, durability;
+            public bool flying, bullet, dropped, collected; public int ammo, durability;
             public double deadline, firstSeen; public Vector3 position, velocity;
         }
         [Serializable] private sealed class ActionRecord
@@ -49,7 +50,9 @@ namespace SmallArena.Client.Verification
             public Member[] members;
             public Actor[] actors; public Score[] scores;
             public Vector3 lootPosition; public uint lootId;
-            public int telemetryVersion = 2, reconnectProtocol = ReconnectProtocol.Version;
+            public int telemetryVersion = 3, reconnectProtocol = ReconnectProtocol.Version;
+            public int stageIndex, stageCount, stageWeaponCap; public string stageWeaponPolicy;
+            public double prepDuration;
             public int actionCount;
             public double sampleInterval = .1;
             public Loot[] loot, freshSpawns; public ActionRecord[] actions;
@@ -62,6 +65,7 @@ namespace SmallArena.Client.Verification
         private bool sprint;
         private string fault;
         private bool entered;
+        private bool selectedGuest;
         private readonly System.Collections.Generic.Dictionary<uint, Loot> freshSpawns = new System.Collections.Generic.Dictionary<uint, Loot>();
         private readonly System.Collections.Generic.List<ActionRecord> actions = new System.Collections.Generic.List<ActionRecord>();
         private readonly System.Collections.Generic.HashSet<string> actionKeys = new System.Collections.Generic.HashSet<string>();
@@ -120,15 +124,36 @@ namespace SmallArena.Client.Verification
             {
                 if (Time.realtimeSinceStartupAsDouble - started > maxRuntime) { fault = "Infrastructure: worker deadline exceeded"; Publish(); Application.Quit(1); return; }
                 if (manager == null) manager = NetworkManager.singleton as ArenaNetworkManager;
+                if (!selectedGuest && SceneManager.GetActiveScene().name == "AuthMenu")
+                {
+                    // Real Guest action; LAN challenge/admission is not bypassed.
+                    var account = ClientAccountRuntime.EnsureForMenu();
+                    if (account == null || !account.EnterGuestMode()) throw new InvalidOperationException("Infrastructure: Guest entry failed.");
+                    selectedGuest = true; Event("GUEST_ENTRY");
+                }
                 if (!entered && SceneManager.GetActiveScene().name == "MainMenu" && manager != null)
                 {
-                    var view = FindAnyObjectByType<MultiplayerHubView>(); var menu = FindAnyObjectByType<MainMenuController>();
+                    var view = FindAnyObjectByType<MultiplayerHubView>(FindObjectsInactive.Include); var menu = FindAnyObjectByType<MainMenuController>();
                     if (view == null || menu == null) return;
+                    var account = ClientAccountRuntime.EnsureForMenu();
+                    if (account == null || !account.IsGuest) throw new InvalidOperationException("Infrastructure: real Guest session required before LAN entry.");
                     menu.OnMultiplayerClicked();
+                    view.LanButton.onClick.Invoke();
                     if (!(manager.transport is PortTransport port)) throw new InvalidOperationException("KCP PortTransport required.");
                     port.Port = ushort.Parse(Arg("--four-port") ?? "7777");
-                    if (id == "0") view.HostButton.onClick.Invoke();
-                    else { view.RoomCodeInput.text = Arg("--four-code") ?? throw new ArgumentException("Room code required."); view.JoinCodeButton.onClick.Invoke(); }
+                    if (id == "0")
+                    {
+                        view.HostButton.onClick.Invoke();
+                        if (view.HostRoom == null || !view.HostRoom.IsOpen) throw new InvalidOperationException("Infrastructure: LAN host dialog did not open.");
+                        view.HostRoom.Create.onClick.Invoke();
+                    }
+                    else
+                    {
+                        view.DirectConnect.Open.onClick.Invoke();
+                        view.DirectConnect.Host.text = "127.0.0.1";
+                        view.DirectConnect.Port.text = port.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        view.DirectConnect.Connect.onClick.Invoke();
+                    }
                     entered = true; Event("MENU_ENTRY");
                 }
                 if (NetworkClient.localPlayer != null)
@@ -200,7 +225,7 @@ namespace SmallArena.Client.Verification
             var session = state != null ? state.SessionId : "";
             ObserveSession(session);
             var items = loot.Select(l => new Loot { netId = l.netId, actor = l.FlightActor, sequence = l.FlightSequence,
-                kind = l.Kind.ToString(), flying = l.IsFlying, bullet = l.IsBullet, dropped = l.IsDroppedWeapon,
+                kind = l.Kind.ToString(), flying = l.IsFlying, bullet = l.IsBullet, dropped = l.IsDroppedWeapon, collected = l.IsCollected,
                 ammo = l.StoredAmmo, durability = l.StoredDurability, deadline = l.StoredDeadline,
                 position = l.transform.position, velocity = l.FlightVelocity, firstSeen = NetworkTime.time }).ToArray();
             foreach (var item in items.Where(l => !l.bullet && !l.dropped))
@@ -211,6 +236,10 @@ namespace SmallArena.Client.Verification
             var snapshot = new Snapshot { run = run, commit = FourPlayerBuildIdentity.Commit, tooling = FourPlayerBuildIdentity.Tooling,
                 unity = Application.unityVersion, process = System.Diagnostics.Process.GetCurrentProcess().Id,
                 scene = SceneManager.GetActiveScene().name, room = manager != null ? manager.CurrentRoom.Phase.ToString() : "Offline",
+                stageIndex = state != null ? state.StageIndex : 0, stageCount = state != null ? state.StageCount : 0,
+                stageWeaponCap = state != null ? state.CurrentStage.MaxActiveWeapons : 0,
+                stageWeaponPolicy = state != null ? state.CurrentStage.WeaponPolicy.ToString() : "None",
+                prepDuration = state != null ? state.PrepDurationSeconds : 0,
                 phase = state != null ? state.Phase.ToString() : "None", session = state != null ? state.SessionId : "",
                 winner = state != null ? state.WinnerParticipantId : "", fault = fault ?? "", sequence = ++sample, command = lastCommand,
                 roomCode = manager != null ? manager.CurrentRoomCode : "",
@@ -240,6 +269,7 @@ namespace SmallArena.Client.Verification
                         life = h.LifeId, netId = h.netId, x = h.transform.position.x, y = h.transform.position.y, z = h.transform.position.z,
                         weapon = h.WeaponMode.ToString(), ammo = h.Ammunition, durability = h.Durability, generation = h.BindingGeneration,
                         hasWeapon = h.HasEquippedWeapon, bindingReady = h.IsBindingReady, cooldown = h.GetComponent<NetworkCombat>().CooldownRemaining,
+                        stamina = h.GetComponent<NetworkMovement>().Stamina, exhausted = h.GetComponent<NetworkMovement>().IsExhausted, sprinting = h.GetComponent<NetworkMovement>().IsSprinting,
                         lifeState = h.LifeState.ToString(), result = h.Result.ToString(), canAct = h.CanAct }).ToArray() };
             snapshot.avatars = snapshot.actors.Length;
             var segment = (snapshot.sequence - 1) / 250;

@@ -19,7 +19,9 @@ if ($LASTEXITCODE -ne 0 -or $ExpectedCommit -notmatch '^[a-f0-9]{40}$') { throw 
 $playerPath = [IO.Path]::GetFullPath((Join-Path $root $Player))
 $buildDirectory = Split-Path -Parent $playerPath
 $identity = Read-FourPlayerJson (Join-Path $buildDirectory 'four-player-build.json')
-if ($null -eq $identity -or -not $identity.Instrumented -or $identity.Commit -ne $ExpectedCommit -or $identity.TelemetryVersion -ne 2 -or $identity.SampleIntervalSeconds -ne .1) { throw 'Infrastructure: missing/mismatched instrumented build identity or obsolete telemetry; rebuild.' }
+$protocol = Get-FourPlayerProtocolVersion (Join-Path $root 'Assets/_Project/Scripts/Shared/Protocol/ReconnectContracts.cs')
+Assert-FourPlayerProtocol $identity $null $protocol
+if (-not $identity.Instrumented -or $identity.Commit -ne $ExpectedCommit) { throw 'Infrastructure: missing/mismatched instrumented build identity; rebuild.' }
 $binaryHash = (Get-FileHash -LiteralPath $playerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($binaryHash -ne $identity.BinarySHA256 -or (Get-FourPlayerContentHash $buildDirectory) -ne $identity.ContentSHA256) { throw 'Infrastructure: executable/data content hashes do not match the build identity.' }
 $run = [guid]::NewGuid().ToString('N')
@@ -44,7 +46,7 @@ function Assert-PortReleased {
 Assert-PortReleased
 $workers = @{}; $commands = @{}; $seen = @{}; $streams = @{}; $frameCaches = @{}; $observations = New-Object Collections.Generic.List[object]
 $summary = [ordered]@{ Run = $run; Commit = $ExpectedCommit; BinarySHA256 = $binaryHash; ContentSHA256 = $identity.ContentSHA256;
-    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = 2; SampleIntervalSeconds = .1; ReconnectProtocol = 7; Topology = 'Not established'; IntendedTopology = '1 host + 3 independent clients; localhost KCP'; EstablishedPeerCount = 0;
+    BuildToolingSHA256 = $identity.ToolingSHA256; Oracle = $identity.Oracle; TelemetryVersion = $identity.TelemetryVersion; SampleIntervalSeconds = .1; ReconnectProtocol = $protocol; Topology = 'Not established'; IntendedTopology = '1 host + 3 independent Guest clients; localhost KCP LAN challenge'; EstablishedPeerCount = 0;
     Port = $Port; Scenario = $Scenario; RoundsRequested = $(if ($Scenario -eq 'ThreeRounds') { $Rounds } else { 1 }); RoundsCompleted = 0; Result = 'Failed'; FailureCategory = ''; Error = ''; Cleanup = $false; Workers = @(); Observations = @() }
 $summary.RunnerSources = @('Invoke-FourPlayerHarness.ps1','FourPlayerHarnessChecks.ps1','FourPlayerProcessJob.cs','Test-InvokeFourPlayerHarness.ps1') |
     ForEach-Object { @{ File = ('tools/' + $_); SHA256 = (Get-FileHash (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant() } }
@@ -65,8 +67,8 @@ function Frame([int]$Id) {
     $frame = Read-FourPlayerSegments $prefix $streams[$Id]
     if ($null -ne $frame) {
         if ($frame.run -ne $run -or $frame.commit -ne $ExpectedCommit -or $frame.tooling -ne $identity.ToolingSHA256 -or $frame.process -ne $workers[$Id].Id) { throw "Infrastructure: stale/wrong worker identity $Id" }
-        if ($frame.telemetryVersion -ne 2 -or $frame.reconnectProtocol -ne 7 -or $frame.sampleInterval -ne .1) { throw 'Infrastructure: obsolete telemetry/protocol; rebuild all four players.' }
-        if ($Id -eq 0 -and ($frame.lootCount -gt 4 -or @($frame.loot | Where-Object kind -eq 'Ammo').Count)) { throw 'Product: authoritative world weapon cap exceeded or obsolete Ammo pickup spawned.' }
+        Assert-FourPlayerProtocol $identity $frame $protocol
+        if ($Id -eq 0) { Assert-FourPlayerWorldWeapons $frame }
         if ($frame.fault) {
             $kind = if ($frame.fault.StartsWith('Infrastructure:')) { 'Infrastructure' } else { 'Product' }
             throw "${kind}: worker $Id reported $($frame.fault)"
@@ -135,8 +137,12 @@ function Start-Round {
     Send 0 'start'
     Wait-State 'four avatars entered arena' { @((0..3 | ForEach-Object { Frame $_ }) | Where-Object { $_.scene -eq 'Arena_MVP' -and $_.avatars -eq 4 }).Count -eq 4 }
     Converge 'Countdown'
+    if ((Frame 0).prepDuration -ne 10 -or (Frame 0).stageIndex -ne 0 -or (Frame 0).lootCount -ne 0) { throw 'Product: staged match must start with unarmed island and 10s preparation.' }
     Converge 'InProgress'
     $startFrame = Frame 0
+    if ($startFrame.stageCount -gt 1 -and $Scenario -ne 'SprintEnvironment') {
+        throw 'Infrastructure: legacy combat/timeout/reconnect oracle is not a five-stage acceptance oracle; use SprintEnvironment for the resource benchmark. Full staged scenario migration remains required.'
+    }
     $script:roundStartFrame = @{ server = $startFrame.server; session = $startFrame.session; phase = $startFrame.phase; now = $startFrame.now; clock = $startFrame.clock }
     Wait-State 'all four participants Alive and can act' { @((Frame 0).actors | Where-Object { $_.canAct -and $_.hp -eq 10 }).Count -eq 4 }
     Start-Sleep -Milliseconds 1100 # Baseline spawn protection is 1 second; do not bypass it.
@@ -182,7 +188,7 @@ function Observe-Impact([bool]$Thrown, [uint32]$TargetId) {
 try {
     foreach ($id in 0..3) {
         $arguments = '-batchmode -nographics -silent-crashes --four-player-harness ' + $id + ' --four-results "' + $directory + '" --four-run ' + $run +
-            ' --four-port ' + $Port + ' --four-max-runtime ' + $TimeoutSeconds + ' -logFile "' + (Join-Path $directory ("player-$id.log")) + '"'
+            ' --four-port ' + $Port + ' --arena-port ' + $Port + ' --four-max-runtime ' + $TimeoutSeconds + ' -logFile "' + (Join-Path $directory ("player-$id.log")) + '"'
         if ($id -gt 0) { $arguments += ' --four-code ' + (Frame 0).roomCode }
         $workers[$id] = $job.Start($playerPath, $arguments, $buildDirectory, (Join-Path $directory ("player-$id.stdout.log")), (Join-Path $directory ("player-$id.stderr.log")))
         $summary.Workers += @{ Role = $id; PID = $workers[$id].Id; Executable = $playerPath; Arguments = $arguments }
@@ -344,13 +350,15 @@ try {
         foreach ($sprinting in @($false,$true)) {
             Send 0 'arrange' @{ slot = $victimSlot; distance = 6 }
             $origin = Actor 0 0
+            if ($sprinting -and ($origin.stamina -lt 6 -or $origin.exhausted)) { throw 'Infrastructure: sprint fixture requires sufficient real stamina.' }
             Send 0 'move' @{ moveX = 0; moveZ = 1; seconds = .3; sprint = $sprinting }
             Wait-State 'commanded movement completed' { -not (Frame 0).moveActive }
             Start-Sleep -Milliseconds 350
             $destination = Actor 0 0; $distance = $destination.z - $origin.z
             $expected = if ($sprinting) { 2.4 } else { 1.5 }
             if ([Math]::Abs($distance - $expected) -gt .5) { throw "Product: sprint=$sprinting observed distance=$distance; expected approx $expected for .3s intent" }
-            $observations.Add(@{ Label = 'Server pose movement'; Sprint = $sprinting; CommandSeconds = .3; ExpectedDistance = $expected; ActualDistance = $distance })
+            if ($sprinting -and ($destination.stamina -ge $origin.stamina -or $destination.exhausted)) { throw 'Product: short sprint must spend stamina without exhaustion.' }
+            $observations.Add(@{ Label = 'Server pose movement'; Sprint = $sprinting; CommandSeconds = .3; ExpectedDistance = $expected; ActualDistance = $distance; StaminaBefore = $origin.stamina; StaminaAfter = $destination.stamina })
         }
         $life = (Actor 0 $victimSlot).life
         Send 0 'fall' @{ slot = $victimSlot }
@@ -378,7 +386,7 @@ try {
     foreach ($id in 0..3) {
         if (-not $workers[$id].WaitForExit(15000) -or $workers[$id].ExitCode -ne 0) { throw "Product: worker $id failed clean exit." }
         Assert-FourPlayerLog ([IO.File]::ReadAllText((Join-Path $directory ("player-$id.log"))))
-        Assert-FourPlayerEvents ([IO.File]::ReadAllText((Join-Path $directory ("events-$id.jsonl")))) @('STARTED','MENU_ENTRY','CLEAN_SHUTDOWN')
+        Assert-FourPlayerEvents ([IO.File]::ReadAllText((Join-Path $directory ("events-$id.jsonl")))) @('STARTED','GUEST_ENTRY','MENU_ENTRY','CLEAN_SHUTDOWN')
     }
     $summary.Result = 'Passed'
 } catch {
@@ -399,5 +407,5 @@ finally {
     Write-Host ('Evidence: ' + $directory)
 }
 if ($summary.Result -ne 'Passed' -or -not $summary.Cleanup) { exit 1 }
-Write-Host 'PASS: four real processes; all exited 0; zero owned survivors; UDP port reusable. TV2_010_V7_PENDING_SIGNOFF (#24).'
+Write-Host ('PASS: four real processes; all exited 0; zero owned survivors; UDP port reusable; source protocol=' + $protocol)
 exit 0

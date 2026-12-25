@@ -1,8 +1,8 @@
 # Small Arena reproducible local load suite
 
-The directory workload is measured and passing on the machine below. Unity resource
-acceptance and the Go race check remain **blocked**, for the exact reasons recorded
-below. These results do not close VPS/WAN acceptance.
+The directory workload and a short four-process Unity `SprintEnvironment` trial
+have measured passing baselines below. The historic Go race check remains blocked;
+full staged combat/soak and VPS/WAN acceptance remain open.
 
 ## Run from the repository root
 
@@ -20,10 +20,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Invoke-DirectoryL
 # Build the existing instrumented four-player binary (prerequisite).
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-FourPlayerHarness.ps1 -Commit HEAD
 
-# Full existing three-round oracle plus resource sampling.
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Invoke-UnityLoad.ps1 -Rounds 3 -Scenario ThreeRounds -TimeoutSeconds 900
-
-# Shorter existing scenario for a local resource smoke after building.
+# Current staged LAN resource smoke, including sprint stamina and teardown.
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Invoke-UnityLoad.ps1 -Rounds 1 -Scenario SprintEnvironment -TimeoutSeconds 180
 ```
 
@@ -245,7 +242,7 @@ exit, TCP port reuse and temporary DB removal were all verified.
 last 177.72 MiB: **+132.42 MiB** across startup/auth and this short workload. No
 post-idle GC/retention or multi-run leak conclusion is justified by this result.
 
-## Executed verification and remaining blockers
+## Historical PR #150 verification and blockers
 
 | Command | Exit | Observed result |
 |---|---:|---|
@@ -285,17 +282,128 @@ produced. Work on this failure stopped after two attempts. A sandboxed wrapper
 attempt also recorded WMI `Access denied`; with normal WMI access it recorded
 the actual missing player. That failed evidence is at
 `TestResults/Load/unity-796b2f49eca448fe9e1d90995ed5ca2b/` (an earlier report revision).
-There are **no measured Unity CPU/RAM, clock-spread or tick-work baseline values**.
+At that checkpoint there were no measured Unity CPU/RAM or clock-spread values.
+The later passing resource trial is recorded below; fixed-step work remains unmeasured.
 
-After resolving that existing extraction failure, the exact remaining commands are:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-FourPlayerHarness.ps1 -Commit HEAD -EditorRoot 'C:/Program Files/Unity/Hub/Editor/6000.6.8f1/Editor'
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Invoke-UnityLoad.ps1 -Rounds 3 -Scenario ThreeRounds -TimeoutSeconds 900
-```
+The extraction/build failures above were resolved by the later harness update.
+Use the current build/run commands at the start of this document. The legacy
+three-round combat, 180s timeout and reconnect-combat scripts are not five-stage
+acceptance oracles and now fail explicitly on staged sessions instead of hanging
+on obsolete weapon assumptions. Their independent regression assertions are retained.
+`ThreeRounds -Rounds 3` was not run and is not claimed as supported by this trial.
 
 These local unrendered processes share CPU, scheduler, memory and loopback. Neither
 the Go run nor a future localhost harness pass measures rendered clients on four
 PCs, WAN loss/jitter, TLS/reverse-proxy behavior, server physics work, bandwidth,
 GC pauses, 30-minute soak stability, process restart recovery, or a full registry
 with many independent authenticated owners. Those remain separate acceptance work.
+
+## Source-derived protocol harness and live Unity baseline
+
+Measured on 26 December 2026 ICT, on branch `fix/four-player-harness-v13` from merged
+PR #150 at `origin/main@10567f7097d6cd4ac2ddbe1e354e2ffbabaf3979`. The feature
+worktree is `TestResults/Load/harness-v13`. Gameplay and asset inputs come from that
+commit; the opt-in instrumentation changes were uncommitted during the build and
+are fingerprinted in `four-player-build.json` and archived with the run.
+
+Build and run read `ReconnectProtocol.Version` from `ReconnectContracts.cs`; the
+measured value is **13**. Build identity and every worker must agree with that
+source value. Telemetry format is 3. No PowerShell wire-protocol version literal
+or change to the production protocol constant is required.
+
+The build exports a native Git tar archive into a short, owned temporary directory
+and always cleans it. The previous extraction target for the longest Mirror entry
+would be **281 characters** in this worktree. A temporary, ownership-checked
+`SUBST` drive also shortens Unity's project/package paths; it is removed in
+`finally`. Reimport through that drive repairs failed long-path import caches.
+Build validation checks critical MonoScript component types and rejects missing
+component script warnings, rather than accepting a structurally broken player.
+The existing define, build environment opt-in and runtime CLI opt-in remain required.
+
+Runtime uses the real Guest action, LAN host dialog and client Direct Connect
+controls, followed by the production LAN challenge/admission flow. It does not
+inject authenticated identities or disable auth guards. Fixtures remain on the
+active island; world-weapon assertions independently enforce caps **0/8/6/6/10**
+and per-stage weapon permissions. Preparation is checked at 10 seconds; short
+sprint movement must spend the real 50-point stamina budget without exhaustion.
+
+Build attempts: native tar resolved the PowerShell extraction error. The first
+Unity import still failed on long `Library/PackageCache` paths (2 build errors).
+The short-drive build succeeded but initially retained missing-script import
+artifacts: the first live trial failed with three startup exceptions, including
+`ServerLootRespawnController.OnEnable`, and cleanup passed. Reimporting source
+assets through the short drive resolved those artifacts. The final build succeeded
+with **0 errors, 15 compiler/analyzer warnings**, and no missing-component warnings.
+No production script, scene, prefab, package or project setting was edited.
+
+Final build identity:
+
+- Source commit: `10567f7097d6cd4ac2ddbe1e354e2ffbabaf3979`
+- Binary SHA256: `8060790b33cf3ca520e289bf961094e2ed5473c7fad5d6148d8489e96055d27b`
+- Full build content SHA256: `61d93ee8af9c07abcaa3fe391081e0a1c427ec6203acc66b51b0aa0a16a82ca8`
+- Tooling SHA256: `2bb96957f637f685bcea7467698332cc64088deffe850e34df825ee7468a9375`
+
+The Mono player executable is a reusable launcher: the full content hash is needed
+to distinguish managed assemblies/data as well as the executable itself.
+
+Executed command:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Invoke-UnityLoad.ps1 -Rounds 1 -Scenario SprintEnvironment -TimeoutSeconds 180
+```
+
+Report directory, relative to the feature worktree:
+`TestResults/Load/unity-6edfd48f8bb54e51b9a07bd4ef3b6677/`.
+The directory contains `unity.json`, `unity.md`, `process-samples.json`, child-engine
+logs, and `harness/3815639aa00e483088b56c6448b62c53/summary.json` with player logs,
+source archives, build identity, commands and observations.
+
+Started `2026-12-25T20:37:38.9771882Z`; total wrapper duration **27.279 s**, including
+preflight/startup and 10-second preparation. **1 Host + 3 independent Clients**,
+Guest LAN, localhost KCP, batchmode/nographics, target 30 FPS, nominal resource
+poll interval 500 ms. Hardware/OS are the same 24-logical-processor Intel Core Ultra
+7 270K Plus / 33,794,551,808-byte RAM / Windows 11 Pro 10.0.26300 machine described
+above. Windows PowerShell 5.1.26100.10248 and Unity 6000.6.8f1 were used.
+
+Nearest-rank resource statistics below are **p50 / p95 / max**; CPU 100% means one
+logical core, and memory is MiB. Samples cover startup, preparation, movement,
+respawn and teardown, rather than a steady-state combat soak.
+
+| Process | PID | Samples | CPU % | WorkingSet MiB | Private MiB |
+|---|---:|---:|---|---|---|
+| Host (role 0) | 24504 | 40 | 7.69 / 44.36 / 94.87 | 235.05 / 239.31 / 239.39 | 332.52 / 337.54 / 337.60 |
+| Client 1 | 17244 | 38 | 7.49 / 34.52 / 96.44 | 236.48 / 240.73 / 240.87 | 333.88 / 336.38 / 336.86 |
+| Client 2 | 32012 | 38 | 7.56 / 54.23 / 101.34 | 231.98 / 237.61 / 237.81 | 326.26 / 328.70 / 329.20 |
+| Client 3 | 10372 | 38 | 7.83 / 51.74 / 103.71 | 235.04 / 239.07 / 239.70 | 327.24 / 329.98 / 330.29 |
+
+Three four-observer convergence checkpoints produced clock-spread seconds
+**p50 0.083334 / p95 0.100001 / p99 0.100001 / max 0.100001**.
+Host observation cadence (59 intervals) was p50 **116.667 ms**, p95 **300.225 ms**,
+max **1200.263 ms**. Harness observation gaps are included; these intervals are not
+simulation work timings or evidence of a 1.2-second server tick.
+
+Observed walk/sprint distances for 0.3s intent were **1.500 m / 2.400 m**;
+sprint stamina changed **50 -> 44**. The gap fall produced one environmental death,
+zero kill/damage credit and a healthy next life. Explicit client leave, continuing
+host clock, host leave, scene/identity cleanup and all four exit codes were checked.
+Final results: **Passed=True, ErrorCount=0, CleanupVerified=True**, all four workers
+exited 0, no owned survivors and UDP port reusable.
+
+Final executed verification for this worktree:
+
+| Command | Exit | Observed result |
+|---|---:|---|
+| `git diff --check` | 0 | No whitespace errors |
+| `tools/Verify-Scaffold.ps1 -SkipEditorCheck` | 0 | Seven-assembly graph, metadata and scaffold passed |
+| `tools/Test-InvokeFourPlayerHarness.ps1` | 0 | 104 passed, 0 failed; protocol/stage/tar/drive checks included |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Test-LoadSuite.ps1` | 0 | 31 PowerShell checks plus all nine top-level Go tests passed |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-FourPlayerHarness.ps1 -Commit HEAD` | 0 | Final nested-worktree build: 0 errors, 15 warnings, 228,152,685 bytes |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File tools/load/Invoke-UnityLoad.ps1 -Rounds 1 -Scenario SprintEnvironment -TimeoutSeconds 180` | 0 | Four real processes; Passed=True; ErrorCount=0; CleanupVerified=True |
+
+This is a first-island resource smoke, not a completed five-stage round
+(`RoundsCompleted=0` is intentional for this scenario). The final-island cap is
+covered by regression tests, not by this live first-island trial. Three complete
+staged rounds, staged timeout/combat/reconnect scenarios, rendered clients,
+multi-PC/WAN, 30-minute resource retention, bandwidth, GC pauses and fixed-step
+simulation work remain unverified. `TickWorkMS` remains null. PowerShell 7 was
+not installed and was not executed.
