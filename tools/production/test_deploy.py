@@ -530,22 +530,32 @@ class DeploymentTests(unittest.TestCase):
                 return f"http://127.0.0.1:{port}/healthz", t
 
             # 2a) Slow headers
-            url, t = run_tcp_stub(lambda c: (c.recv(1024), time.sleep(1.0)))
+            stop_2a = threading.Event()
+            url, t = run_tcp_stub(lambda c: (c.recv(1024), stop_2a.wait(1.0)))
             start = time.monotonic()
-            with self.assertRaises((OSError, TimeoutError)):
-                deploy._fetch_health_json(url, time.monotonic() + 0.25)
-            self.assertLess(time.monotonic() - start, 0.9)
+            try:
+                with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+                    deploy._fetch_health_json(url, time.monotonic() + 0.25)
+                self.assertLess(time.monotonic() - start, 0.9)
+            finally:
+                stop_2a.set()
+                t.join(timeout=2.0)
 
             # 2b) Slow response body
+            stop_2b = threading.Event()
             def slow_body(c):
                 c.recv(1024)
                 c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n{\"stat")
-                time.sleep(1.0)
+                stop_2b.wait(1.0)
             url, t = run_tcp_stub(slow_body)
             start = time.monotonic()
-            with self.assertRaises((OSError, TimeoutError)):
-                deploy._fetch_health_json(url, time.monotonic() + 0.3)
-            self.assertLess(time.monotonic() - start, 0.9)
+            try:
+                with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+                    deploy._fetch_health_json(url, time.monotonic() + 0.3)
+                self.assertLess(time.monotonic() - start, 0.9)
+            finally:
+                stop_2b.set()
+                t.join(timeout=2.0)
 
             # 2c) Oversized response (> 16 KiB)
             def huge_body(c):
@@ -553,8 +563,11 @@ class DeploymentTests(unittest.TestCase):
                 body = b'{"status":"' + (b"x" * (deploy.HEALTH_MAX_BYTES + 128)) + b'"}'
                 c.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
             url, t = run_tcp_stub(huge_body)
-            with self.assertRaisesRegex(ValueError, "Oversized health response"):
-                deploy._fetch_health_json(url, time.monotonic() + 2.0)
+            try:
+                with self.assertRaisesRegex(deploy.HealthCheckError, "code=oversized"):
+                    deploy._fetch_health_json(url, time.monotonic() + 2.0)
+            finally:
+                t.join(timeout=2.0)
 
             # 2d) select_probe receives bounded timeout from shared deadline
             seen_probe_timeouts = []
@@ -586,6 +599,286 @@ class DeploymentTests(unittest.TestCase):
             all_diag = tb_text + "\n" + out_buf.getvalue() + "\n" + err_buf.getvalue() + "\n" + "\n".join(syslog_msgs)
             for s in sentinels:
                 self.assertNotIn(s, all_diag)
+
+    def test_hf03_real_http_https_framing_slow_trickle_and_leak_free(self):
+        from contextlib import contextmanager
+        import shutil
+        import socket
+        import ssl
+        import struct
+        import subprocess
+        import threading
+        import time
+
+        @contextmanager
+        def loopback_server(handler, max_conns=1):
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(4)
+            srv.settimeout(0.5)
+            port = srv.getsockname()[1]
+            stop_evt = threading.Event()
+            accepted = []
+
+            def worker():
+                handled = 0
+                while handled < max_conns and not stop_evt.is_set():
+                    try:
+                        conn, _ = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    accepted.append(conn)
+                    handled += 1
+                    try:
+                        with conn:
+                            handler(conn, stop_evt)
+                    except OSError:
+                        pass
+
+            t = threading.Thread(target=worker, daemon=True)
+            t.start()
+            try:
+                yield f"http://127.0.0.1:{port}/healthz", port
+            finally:
+                stop_evt.set()
+                try:
+                    srv.close()
+                except OSError:
+                    pass
+                for c in accepted:
+                    try:
+                        c.close()
+                    except OSError:
+                        pass
+                t.join(timeout=3.0)
+                self.assertFalse(t.is_alive(), "Fixture server thread did not terminate cleanly")
+
+        # 1) Valid HTTP 200 framing modes: small Content-Length (EBADF regression), chunked, Connection: close
+        for label, raw_resp in (
+            ("content_length", b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}'),
+            ("chunked", b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n{"status\r\n7\r\n":"ok"}\r\n0\r\n\r\n'),
+            ("connection_close", b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{"status":"ok"}'),
+        ):
+            with self.subTest(valid=label), loopback_server(lambda c, e, r=raw_resp: (c.recv(1024), c.sendall(r))) as (url, _):
+                self.assertEqual(deploy._fetch_health_json(url, time.monotonic() + 5.0), {"status": "ok"})
+
+        # 2) Repeated health requests with EXACT zero FD leaks after deterministic teardown
+        import gc
+        gc.collect()
+        fds_before = len(os.listdir("/proc/self/fd"))
+        with loopback_server(lambda c, e: (c.recv(1024), c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')), max_conns=8) as (url, _):
+            for _ in range(8):
+                self.assertEqual(deploy._fetch_health_json(url, time.monotonic() + 5.0), {"status": "ok"})
+        gc.collect()
+        self.assertEqual(len(os.listdir("/proc/self/fd")), fds_before)
+
+        # 3) Strict HTTP framing rejections (R01-02) + error/redirect responses
+        bad_responses = (
+            ("empty_body", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", "code=empty_body"),
+            ("malformed_json", b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n{bad!", "code=invalid_json"),
+            ("bad_status_json", b'HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n{"status":"down"}', "code=invalid_json"),
+            ("truncated_cl", b'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{"status":"ok"}', "code=truncated"),
+            ("truncated_chunked", b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n{"status', "code=truncated"),
+            ("te_and_cl", b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 15\r\n\r\nf\r\n{"status":"ok"}\r\n0\r\n\r\n', "code=protocol_error"),
+            ("dup_cl_same", b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\nContent-Length: 15\r\n\r\n{"status":"ok"}', "code=protocol_error"),
+            ("dup_cl_conflict", b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\nContent-Length: 20\r\n\r\n{"status":"ok"}', "code=protocol_error"),
+            ("neg_cl", b'HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\n{"status":"ok"}', "code=protocol_error"),
+            ("signed_cl", b'HTTP/1.1 200 OK\r\nContent-Length: +15\r\n\r\n{"status":"ok"}', "code=protocol_error"),
+            ("bad_cl", b'HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\n{"status":"ok"}', "code=protocol_error"),
+            ("bad_te", b'HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n{"status":"ok"}', "code=protocol_error"),
+            ("stacked_te", b'HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\nf\r\n{"status":"ok"}\r\n0\r\n\r\n', "code=protocol_error"),
+            ("oversized_cl_header", b'HTTP/1.1 200 OK\r\nContent-Length: 99999\r\n\r\n{"status":"ok"}', "code=oversized"),
+            ("http_503", b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}", "code=http_status status=503"),
+            ("redirect_302", b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\n\r\n", "code=redirect status=302"),
+        )
+        for label, payload, expected in bad_responses:
+            with self.subTest(case=label), loopback_server(lambda c, e, p=payload: (c.recv(1024), c.sendall(p))) as (url, _):
+                with self.assertRaisesRegex(deploy.HealthCheckError, expected):
+                    deploy._fetch_health_json(url, time.monotonic() + 5.0)
+
+        # 4) Slow-trickle headers, slow-trickle body, and TLS handshake stall MUST respect absolute deadline!
+        def trickle_headers(c, e):
+            c.recv(1024)
+            c.sendall(b"HTTP/1.1 200 OK\r\n")
+            for i in range(40):
+                if e.is_set():
+                    break
+                c.sendall(f"X-Pad-{i}: a\r\n".encode("ascii"))
+                time.sleep(0.05)
+
+        with loopback_server(trickle_headers) as (url, _):
+            t0 = time.monotonic()
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+                deploy._fetch_health_json(url, t0 + 0.4)
+            self.assertLess(time.monotonic() - t0, 1.5)
+
+        def trickle_body(c, e):
+            c.recv(1024)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+            for _ in range(40):
+                if e.is_set():
+                    break
+                c.sendall(b"a")
+                time.sleep(0.05)
+
+        with loopback_server(trickle_body) as (url, _):
+            t0 = time.monotonic()
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+                deploy._fetch_health_json(url, t0 + 0.4)
+            self.assertLess(time.monotonic() - t0, 1.5)
+
+        # TLS handshake stall: server accepts TCP and stalls without completing TLS handshake
+        with loopback_server(lambda c, e: e.wait(2.0)) as (_, port):
+            t0 = time.monotonic()
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=deadline_exceeded"):
+                deploy._fetch_health_json(f"https://127.0.0.1:{port}/healthz", t0 + 0.4)
+            self.assertLess(time.monotonic() - t0, 1.5)
+
+        # 5) Connection refused and connection reset
+        closed_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        closed_sock.bind(("127.0.0.1", 0))
+        unused_port = closed_sock.getsockname()[1]
+        closed_sock.close()
+        with self.assertRaisesRegex(deploy.HealthCheckError, "code=connection_refused"):
+            deploy._fetch_health_json(f"http://127.0.0.1:{unused_port}/healthz", time.monotonic() + 5.0)
+
+        def reset_conn(c, e):
+            c.recv(1024)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        with loopback_server(reset_conn) as (url, _):
+            with self.assertRaisesRegex(deploy.HealthCheckError, "code=(connection_reset|truncated)"):
+                deploy._fetch_health_json(url, time.monotonic() + 5.0)
+
+        # 6) Real HTTPS with isolated test CA (openssl is an explicit CI prerequisite — fail if missing!)
+        self.assertIsNotNone(shutil.which("openssl"), "openssl must be installed for mandatory HTTPS integration tests")
+        with tempfile.TemporaryDirectory() as tmp:
+            cert, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key), "-out", str(cert),
+                 "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
+                check=True, capture_output=True, timeout=15,
+            )
+            tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+
+            def tls_handler(c, e):
+                with tls_ctx.wrap_socket(c, server_side=True) as tls:
+                    tls.recv(1024)
+                    tls.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')
+
+            with loopback_server(tls_handler, max_conns=2) as (_, port):
+                https_url = f"https://127.0.0.1:{port}/healthz"
+                self.assertEqual(deploy._fetch_health_json(https_url, time.monotonic() + 5.0, cafile=cert), {"status": "ok"})
+                with self.assertRaisesRegex(deploy.HealthCheckError, "code=tls_error"):
+                    deploy._fetch_health_json(https_url, time.monotonic() + 5.0)
+
+        # Exact FD parity after all HTTP/HTTPS fixtures & workers finish
+        gc.collect()
+        self.assertEqual(len(os.listdir("/proc/self/fd")), fds_before)
+
+    def test_hf03_r01_01_and_03_worker_isolation_output_validation_and_stage3_revalidation(self):
+        import json
+        import socket
+        import subprocess
+        import sys
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        # 1) R01-01: Malicious modules in untrusted cwd + PYTHONPATH MUST NOT execute!
+        with tempfile.TemporaryDirectory() as tmp:
+            evil_dir = Path(tmp)
+            sentinel = evil_dir / "pwned.txt"
+            payload = f"open({str(sentinel)!r}, 'w').write('PWNED')\n"
+            for mod in ("http.py", "ssl.py", "json.py", "sitecustomize.py"):
+                (evil_dir / mod).write_text(payload, encoding="ascii")
+
+            # Prove pre-fix vulnerable invocation (without -I -S, from evil_dir) DOES trigger sentinel!
+            vuln = subprocess.run([sys.executable, "-B", "-c", "import json"], cwd=evil_dir, capture_output=True, timeout=5)
+            self.assertEqual(vuln.returncode, 0)
+            self.assertTrue(sentinel.exists(), "Pre-fix vulnerable import vector did not trigger as expected")
+            sentinel.unlink()
+
+            # Hardened _fetch_health_json (-I -S -B, cwd=/) from evil_dir + PYTHONPATH=evil_dir MUST NOT trigger sentinel!
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(2)
+            port = srv.getsockname()[1]
+            def serve():
+                try:
+                    c, _ = srv.accept()
+                    with c:
+                        c.recv(1024)
+                        c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')
+                finally:
+                    srv.close()
+            t = threading.Thread(target=serve, daemon=True)
+            t.start()
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(evil_dir)
+                with patch.dict(os.environ, {"PYTHONPATH": str(evil_dir)}):
+                    res = deploy._fetch_health_json(f"http://127.0.0.1:{port}/healthz", time.monotonic() + 5.0)
+                self.assertEqual(res, {"status": "ok"})
+                self.assertFalse(sentinel.exists(), "Malicious module executed despite worker isolation!")
+            finally:
+                os.chdir(old_cwd)
+                t.join(timeout=3.0)
+
+        # 2) R01-03 4.1: Strict worker output validation
+        bad_outputs = (
+            (1, '{"ok": true}'),                      # Contradictory non-zero exit with ok=True
+            (0, '{"ok": false, "code": "tls_error"}'),  # Contradictory zero exit with ok=False
+            (0, '{"ok": 1}'),                        # Non-bool ok
+            (0, '{"ok": true, "extra": 1}'),         # Unexpected field
+            (0, "not-json"),                         # Malformed JSON
+            (0, "{" + " " * 2000 + "}"),             # Oversized worker output
+            (1, '{"ok": false, "code": "evil_secret_code"}'),  # Non-allowlisted error code
+        )
+        for rc, out in bad_outputs:
+            with self.subTest(rc=rc, out=out[:30]):
+                with patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=rc, stdout=out, stderr="")):
+                    with self.assertRaisesRegex(deploy.HealthCheckError, "code=protocol_error"):
+                        deploy._fetch_health_json("http://127.0.0.1:18080/healthz", time.monotonic() + 5.0)
+
+        # Exhausted budget must fail without spawning worker
+        spawned = []
+        with patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: spawned.append(1)):
+            with self.assertRaises(TimeoutError):
+                deploy._fetch_health_json("http://127.0.0.1:18080/healthz", time.monotonic() - 1.0)
+        self.assertEqual(spawned, [])
+
+        # 3) R01-03 4.2: HealthCheckError during Stage 3 attempt #2 revalidation MUST produce sanitized diagnostics!
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = root / "releases" / ("a" * 40)
+            rel.mkdir(parents=True)
+            (rel / "manifest.json").write_text(json.dumps(dict(
+                protocol=13, directory_protocol=5, owner_claim=2, directory_api="v1")))
+            cfg = {"https_health": "https://example.test/healthz"}
+            id_a = {deploy.SERVICES[0]: (100, "111"), deploy.SERVICES[1]: (200, "222")}
+            calls = [0]
+            def fake_check(c, p, d, check_http=True, stage_box=None):
+                calls[0] += 1
+                if calls[0] == 3:  # Attempt #2 revalidation!
+                    if stage_box is not None:
+                        stage_box[0] = "public_https_health"
+                    raise deploy.HealthCheckError("http_status", http_status=503)
+                return ("ok", id_a)
+            syslog_msgs = []
+            with patch.object(deploy, "secure_path"), \
+                 patch.object(deploy, "select_probe", return_value=root / "probe"), \
+                 patch.object(deploy, "_pid_listens_udp_port", return_value=True), \
+                 patch.object(deploy, "_check_services_and_http", side_effect=fake_check), \
+                 patch.object(deploy.subprocess, "run", return_value=SimpleNamespace(returncode=2)), \
+                 patch.object(deploy.syslog, "syslog", side_effect=lambda lvl, m: syslog_msgs.append(m)):
+                with self.assertRaisesRegex(RuntimeError, r"stage=public_https_health code=http_status status=503 attempt=2"):
+                    deploy.health(cfg, rel, timeout=30.0, probe_timeout=15, retry_delays=(0.01, 0.01, 0.01))
+            self.assertTrue(any("stage=public_https_health code=http_status status=503 attempt=2" in m for m in syslog_msgs))
 
 
 if __name__ == "__main__":
