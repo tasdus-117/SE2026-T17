@@ -5,7 +5,8 @@ param(
     [ValidateRange(60, 3600)][int]$TimeoutSeconds = 900,
     [ValidateRange(5, 180)][int]$StepTimeoutSeconds = 90,
     [ValidateSet('ThreeRounds','TimeoutTie','Reconnect','SprintEnvironment')][string]$Scenario = 'ThreeRounds',
-    [string]$ExpectedCommit = ''
+    [string]$ExpectedCommit = '',
+    [string]$LoadEvidenceRoot = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FourPlayerHarnessChecks.ps1')
@@ -23,6 +24,13 @@ $binaryHash = (Get-FileHash -LiteralPath $playerPath -Algorithm SHA256).Hash.ToL
 if ($binaryHash -ne $identity.BinarySHA256 -or (Get-FourPlayerContentHash $buildDirectory) -ne $identity.ContentSHA256) { throw 'Infrastructure: executable/data content hashes do not match the build identity.' }
 $run = [guid]::NewGuid().ToString('N')
 $directory = Join-Path $root ('TestResults/FourPlayerHarness/Runs/' + $run)
+if (-not [string]::IsNullOrWhiteSpace($LoadEvidenceRoot)) {
+    $loadRoot = [IO.Path]::GetFullPath((Join-Path $root 'TestResults/Load')).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $evidencePath = if ([IO.Path]::IsPathRooted($LoadEvidenceRoot)) { $LoadEvidenceRoot } else { Join-Path $root $LoadEvidenceRoot }
+    $evidenceRoot = [IO.Path]::GetFullPath($evidencePath).TrimEnd('\', '/')
+    if (-not $evidenceRoot.StartsWith($loadRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Infrastructure: load evidence must remain inside TestResults/Load.' }
+    $directory = Join-Path $evidenceRoot $run
+}
 Assert-FourPlayerStorage ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($directory)).AvailableFreeSpace)
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $socket = New-Object Net.Sockets.UdpClient(0)
