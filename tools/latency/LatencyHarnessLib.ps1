@@ -76,6 +76,99 @@ function Assert-UdpPortReleased {
     }
 }
 
+function Read-LatencyLogText {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+    try {
+        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        $reader = New-Object IO.StreamReader($stream)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } catch [IO.IOException] {
+        return ''
+    }
+}
+
+function Test-StandaloneSessionEvidence {
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('UdpProxy', 'Mirror')][string]$ImpairmentLayer,
+        [Parameter(Mandatory = $true)][bool]$ServerAlive,
+        [Parameter(Mandatory = $true)][bool]$ClientAlive,
+        [string]$ServerLogText = '',
+        [string]$ClientLogText = '',
+        [object]$ProxyStats = $null,
+        [object]$ObservedJoinTimeMs = $null
+    )
+
+    if (-not $ServerAlive -or -not $ClientAlive) {
+        return [pscustomobject]@{
+            Passed = $false
+            JoinTimeMs = $null
+            Reason = "Process exited before establishing a network session (serverAlive=$ServerAlive, clientAlive=$ClientAlive)."
+        }
+    }
+
+    $errorPattern = '(?im)\b[\w.]*Exception\s*:|Unhandled exception|Fatal error|Crash!!!'
+    if ($ServerLogText -match $errorPattern) {
+        return [pscustomobject]@{
+            Passed = $false
+            JoinTimeMs = $null
+            Reason = "Server log reported a runtime error: $($Matches[0])."
+        }
+    }
+    if ($ClientLogText -match $errorPattern) {
+        return [pscustomobject]@{
+            Passed = $false
+            JoinTimeMs = $null
+            Reason = "Client log reported a runtime error: $($Matches[0])."
+        }
+    }
+
+    $admissionPattern = '(?m)\[TV1\] (?:Client connected|Room admission):|\[FOUR_PLAYER\] (?:connected|admitted)'
+    $hasAdmission = ($ServerLogText -match $admissionPattern)
+    if (-not $hasAdmission) {
+        return [pscustomobject]@{
+            Passed = $false
+            JoinTimeMs = $null
+            Reason = 'No client connection or room admission observed in server log (production SmallArena.exe strips legacy --arena-server/--arena-client roles and requires an authenticated/dedicated or instrumented harness flow).'
+        }
+    }
+
+    if ($ImpairmentLayer -eq 'UdpProxy') {
+        $c2s = if ($null -ne $ProxyStats) { [long]$ProxyStats.ClientToServerReceived } else { 0L }
+        $s2c = if ($null -ne $ProxyStats) { [long]$ProxyStats.ServerToClientReceived } else { 0L }
+        if ($null -eq $ProxyStats -or $c2s -le 0 -or $s2c -le 0) {
+            return [pscustomobject]@{
+                Passed = $false
+                JoinTimeMs = $null
+                Reason = "No bidirectional UDP traffic observed through UdpImpairmentProxy (C2S=$c2s, S2C=$s2c)."
+            }
+        }
+    }
+
+    if ($null -eq $ObservedJoinTimeMs) {
+        return [pscustomobject]@{
+            Passed = $false
+            JoinTimeMs = $null
+            Reason = 'No measured join timestamp was recorded upon connection/admission.'
+        }
+    }
+
+    $joinValue = [double]$ObservedJoinTimeMs
+    if ([double]::IsNaN($joinValue) -or [double]::IsInfinity($joinValue) -or $joinValue -lt 0.0) {
+        return [pscustomobject]@{
+            Passed = $false
+            JoinTimeMs = $null
+            Reason = "Invalid observed join time: $ObservedJoinTimeMs."
+        }
+    }
+
+    return [pscustomobject]@{
+        Passed = $true
+        JoinTimeMs = [Math]::Round($joinValue, 2)
+        Reason = ''
+    }
+}
+
 function Get-Percentile {
     param(
         [double[]]$Values,
@@ -275,6 +368,14 @@ function Write-LatencyReport {
         $joinCell = if ($null -ne $row.JoinTimeMs) { "$($row.JoinTimeMs)" } else { 'N/A' }
         $cleanupCell = if ($row.CleanupPortReleased) { 'PortReleased' } else { 'Failed' }
         $lines.Add("| $($row.Profile) | $($row.ConfiguredOneWayMs) | $($row.ConfiguredSymmetricRttMs) | $($row.ConfiguredJitterMs) | $($row.ConfiguredLossPercent) | $joinCell | $rttCell | $($row.ReconnectOutcome) | $cleanupCell | $($row.Result) |")
+    }
+    $failures = @($Summary.Profiles | Where-Object { $_.PSObject.Properties['FailureReason'] -and -not [string]::IsNullOrWhiteSpace($_.FailureReason) })
+    if ($failures.Count -gt 0) {
+        $lines.Add('')
+        $lines.Add('## Diagnostics')
+        foreach ($row in $failures) {
+            $lines.Add("- **$($row.Profile):** $($row.FailureReason)")
+        }
     }
     $lines.Add('')
 

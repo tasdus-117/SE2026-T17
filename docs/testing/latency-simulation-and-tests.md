@@ -57,10 +57,14 @@ Runs live localhost UDP probes + partition-blackout recovery across all 4 matrix
 ./tools/latency/Invoke-LatencyHarness.ps1 -Mode ProxyProbe
 ```
 
-### Standalone Multi-Process Harness (Requires Built `SmallArena.exe`)
-Routes standalone server + client processes through `UdpImpairmentProxy` (default `-ImpairmentLayer UdpProxy`) or Mirror CLI flags (`-ImpairmentLayer Mirror`):
+### Standalone Multi-Process Harness (Requires Instrumented / Authenticated Build)
+Routes standalone server + client processes through `UdpImpairmentProxy` (default `-ImpairmentLayer UdpProxy`) or Mirror CLI flags (`-ImpairmentLayer Mirror`). Because production `SmallArena.exe` strips legacy `--arena-server`/`--arena-client` roles at the account gate (`ArenaLaunchOptions.ReadProcessOptions`), `Standalone` mode **fails closed** (recording `Result = Failed` and `JoinTimeMs = null`) unless real client connection/admission log evidence AND (for `UdpProxy`) bidirectional UDP traffic (`C2S > 0` and `S2C > 0`) are observed within `-JoinTimeoutSeconds`:
 ```powershell
+# Instrumented fixture build:
 ./tools/latency/Invoke-LatencyHarness.ps1 -Mode Standalone -Player Builds/WindowsStandalone/SmallArena.exe
+
+# Dedicated server + directory flow:
+./tools/latency/Invoke-LatencyHarness.ps1 -Mode Standalone -Player Builds/WindowsStandalone/SmallArena.exe -DirectoryUrl http://127.0.0.1:18080 -DirectoryToken <token>
 ```
 
 ### Native Unity EditMode & PlayMode Suites (Unity `6000.6.8f1`)
@@ -84,7 +88,7 @@ Executed on Windows x64 with Unity `6000.6.8f1` on branch `feat/latency-simulati
   - Movement & reconciliation verified across `0 / 50 / 100 / 200 ms` symmetric RTT (`0 / 25 / 50 / 100 ms` one-way), `0 / 20 ms` jitter, `0 / 1 / 5%` unreliable loss (`1.40s`–`2.12s` per profile).
   - Authoritative hit validation (hit, cooldown rejection, wall occlusion, single-lethal credit, respawn, and `ShotRequestGate` expiry) verified across `0 / 100 / 200 ms` symmetric RTT (`1.87s`–`3.13s` per profile).
   - Retained reconnect (baseline snapshot, input/shot lock until `MatchBaselineAckMessage` + `ReconnectCommitMessage`, held-key release requirement, resumed control) verified at `100 ms` and `200 ms` symmetric RTT (`2.69s`–`3.31s`), plus grace-window expiry rejection (`GraceExpired`) at `200 ms` RTT (`2.74s`).
-- **UDP Harness Self-Tests (`./tools/latency/Test-LatencyHarness.ps1`):** `17/17` passed, `0` failed.
+- **UDP Harness Self-Tests (`./tools/latency/Test-LatencyHarness.ps1`):** `23/23` passed, `0` failed (including FIFO burst ordering at `50 ms / jitter=0 / reorder=0`, concurrent `Dispose()` under active multi-client UDP traffic, and `Standalone` fail-closed verification against an idle dummy executable).
 
 ### Live Localhost UDP ProxyProbe Matrix (`Run ID: 20261225-192928-4e04cc82`)
 

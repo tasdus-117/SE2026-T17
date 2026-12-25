@@ -36,6 +36,7 @@ namespace SmallArena.Tools.Latency
             public byte[] Payload;
             public long EnqueuedTicks;
             public long DeliverTicks;
+            public long Sequence;
             public bool ClientToServer;
         }
 
@@ -65,6 +66,7 @@ namespace SmallArena.Tools.Latency
         private volatile bool disposed;
         private volatile bool partitioned;
 
+        private long nextSequence;
         private long c2sReceived;
         private long c2sForwarded;
         private long c2sDropped;
@@ -193,6 +195,7 @@ namespace SmallArena.Tools.Latency
                     if (disposed) break;
 
                     ClientSession session = GetOrCreateSession(remote);
+                    if (session == null) break;
                     SchedulePacket(session.UpstreamSocket, targetEndpoint, payload, true);
                 }
                 catch (ObjectDisposedException)
@@ -210,6 +213,8 @@ namespace SmallArena.Tools.Latency
         {
             lock (sync)
             {
+                if (disposed) return null;
+
                 ClientSession existing;
                 if (sessions.TryGetValue(clientEndpoint, out existing)) return existing;
 
@@ -261,6 +266,8 @@ namespace SmallArena.Tools.Latency
 
             lock (sync)
             {
+                if (disposed) return;
+
                 if (clientToServer) c2sReceived++;
                 else s2cReceived++;
 
@@ -286,6 +293,7 @@ namespace SmallArena.Tools.Latency
                 }
 
                 long deliverTicks = now + (long)(delayMs * Stopwatch.Frequency / 1000.0);
+                long sequence = ++nextSequence;
                 queue.Add(new PendingPacket
                 {
                     Sender = sender,
@@ -293,11 +301,11 @@ namespace SmallArena.Tools.Latency
                     Payload = payload,
                     EnqueuedTicks = now,
                     DeliverTicks = deliverTicks,
+                    Sequence = sequence,
                     ClientToServer = clientToServer
                 });
+                queueSignal.Set();
             }
-
-            queueSignal.Set();
         }
 
         private void SendImmediate(UdpClient sender, IPEndPoint destination, byte[] payload, bool clientToServer, double observedMs)
@@ -330,6 +338,7 @@ namespace SmallArena.Tools.Latency
 
                 lock (sync)
                 {
+                    if (disposed) break;
                     long now = Stopwatch.GetTimestamp();
                     long nextTicks = long.MaxValue;
                     for (int i = queue.Count - 1; i >= 0; i--)
@@ -355,6 +364,14 @@ namespace SmallArena.Tools.Latency
 
                 if (due.Count > 0)
                 {
+                    if (due.Count > 1)
+                    {
+                        due.Sort(delegate(PendingPacket a, PendingPacket b)
+                        {
+                            int cmp = a.DeliverTicks.CompareTo(b.DeliverTicks);
+                            return cmp != 0 ? cmp : a.Sequence.CompareTo(b.Sequence);
+                        });
+                    }
                     long sentNow = Stopwatch.GetTimestamp();
                     for (int i = 0; i < due.Count; i++)
                     {
@@ -376,19 +393,18 @@ namespace SmallArena.Tools.Latency
 
         public void Dispose()
         {
-            if (disposed) return;
-            disposed = true;
-            queueSignal.Set();
-
-            try { listener.Close(); } catch { }
-
             List<ClientSession> snapshot;
             lock (sync)
             {
+                if (disposed) return;
+                disposed = true;
                 queue.Clear();
                 snapshot = new List<ClientSession>(sessions.Values);
                 sessions.Clear();
             }
+
+            queueSignal.Set();
+            try { listener.Close(); } catch { }
 
             for (int i = 0; i < snapshot.Count; i++)
             {
