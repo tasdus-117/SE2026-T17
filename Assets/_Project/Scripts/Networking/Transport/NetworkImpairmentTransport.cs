@@ -62,7 +62,7 @@ namespace SmallArena.Networking
             if (underlying == null)
                 throw new InvalidOperationException("NetworkManager requires an underlying transport before enabling latency simulation.");
 
-            EnsureReflectionBound();
+            EnsureReflectionBound(underlying);
             if (cachedType.IsInstanceOfType(underlying))
                 throw new InvalidOperationException("Transport is already wrapped by Mirror.LatencySimulation.");
 
@@ -141,22 +141,13 @@ namespace SmallArena.Networking
             if (serverToClientField?.GetValue(WrapperTransport) is IList serverQueue) serverQueue.Clear();
         }
 
-        private static void EnsureReflectionBound()
+        private static void EnsureReflectionBound(Transport underlying)
         {
             if (cachedType != null) return;
 
-            var type = Type.GetType(SimulationQualifiedName, false);
-            if (type == null)
-            {
-                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    type = assembly.GetType(SimulationTypeName, false);
-                    if (type != null) break;
-                }
-            }
-
+            var type = ResolveSimulationType(underlying);
             if (type == null || !typeof(Transport).IsAssignableFrom(type))
-                throw new InvalidOperationException("Unable to locate Mirror.LatencySimulation in loaded assemblies.");
+                throw new InvalidOperationException("Unable to locate Mirror.LatencySimulation in Mirror.Transports.");
 
             const BindingFlags publicInstance = BindingFlags.Instance | BindingFlags.Public;
             const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -177,6 +168,27 @@ namespace SmallArena.Networking
             clientToServerField = type.GetField("clientToServer", privateInstance);
             serverToClientField = type.GetField("serverToClient", privateInstance);
             cachedType = type;
+        }
+
+        private static Type ResolveSimulationType(Transport underlying)
+        {
+            var type = Type.GetType(SimulationQualifiedName, false);
+            if (type != null) return type;
+
+            type = underlying?.GetType().Assembly.GetType(SimulationTypeName, false);
+            if (type != null) return type;
+
+            type = typeof(Transport).Assembly.GetType(SimulationTypeName, false);
+            if (type != null) return type;
+
+            try
+            {
+                return Assembly.Load("Mirror.Transports")?.GetType(SimulationTypeName, false);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
     }
 }
