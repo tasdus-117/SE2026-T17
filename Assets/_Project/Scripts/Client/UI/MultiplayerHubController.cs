@@ -16,43 +16,51 @@ namespace SmallArena.Client.UI
         private int accountChangePending;
         private void QueueAccountChanged() => Interlocked.Exchange(ref accountChangePending, 1);
         public Func<bool> OnlineAuthorized;
+        public Func<bool> LanAuthorized;
+        private bool IsOnlineAuthorized => OnlineAuthorized?.Invoke() == true;
+        private bool IsLanAuthorized => IsOnlineAuthorized || LanAuthorized?.Invoke() == true;
 
         public void BindAccount(ClientAccountRuntime runtime)
         {
             if (!ReferenceEquals(account, null)) account.Store.Changed -= QueueAccountChanged;
             account = runtime;
             OnlineAuthorized = account != null ? () => account.OnlineAuthorized : (Func<bool>)null;
+            LanAuthorized = account != null ? () => account.HasLocalOrLanSession : (Func<bool>)null;
             if (account != null) account.Store.Changed += QueueAccountChanged;
             RenderAccount();
         }
 
         private void RenderAccount()
         {
-            if (view != null) view.RenderAccount(account != null, account != null && account.Store.IsAuthenticated,
-                account != null && ClientAccountRuntime.CanCreateAccountView && !transportConnecting);
+            if (view != null) view.RenderAccount(account != null, account != null && account.OnlineAuthorized,
+                account != null && (account.IsGuest || ClientAccountRuntime.CanCreateAccountView) && !transportConnecting);
         }
 
-        private void SignIn() { if (!transportConnecting && account != null) account.ShowLogin(); }
+        private void SignIn()
+        {
+            if (transportConnecting || account == null) return;
+            if (account.IsGuest) account.ExitGuestToAuth();
+            else account.ShowLogin();
+        }
 
         private void AccountChanged()
         {
             RenderAccount();
-            if (OnlineAuthorized?.Invoke() != true)
-            {
-                if (view.Visible) AuthorizeOnline();
-                return;
-            }
-            if (OnlineSelected && view.Visible) Show();
+            if (!view.Visible) return;
+            if (!AuthorizeCurrentMode()) return;
+            Show();
         }
 
-        private bool AuthorizeOnline()
+        private bool AuthorizeCurrentMode()
         {
-            if (OnlineAuthorized?.Invoke() == true) return true;
+            if (OnlineSelected ? IsOnlineAuthorized : IsLanAuthorized) return true;
 #if UNITY_EDITOR
             if (SmallArena.Networking.ArenaNetworkManager.EditorFixture && port is SmallArena.Networking.ArenaNetworkManager fixture &&
                 fixture.FixtureAdmission != null && (!OnlineSelected || !port.OnlineConfigured)) return true;
 #endif
-            state?.Hide(); view.ShowOnlineSignInRequired(); view.SetMode(OnlineSelected);
+            state?.Hide();
+            view.ShowOnlineSignInRequired(OnlineSelected && account != null && account.IsGuest);
+            view.SetMode(OnlineSelected);
             return false;
         }
 
@@ -92,14 +100,18 @@ namespace SmallArena.Client.UI
         public void PrepareDefaultOnlineMode()
         {
             if (transportConnecting || port == null) return;
-            if (OnlineSelected && port.DirectoryMode == RoomSessionMode.Online) return;
-            if (!port.SelectDirectoryMode(RoomSessionMode.Online)) return;
+            var targetMode = !IsOnlineAuthorized && account != null && account.IsGuest
+                ? RoomSessionMode.Lan
+                : RoomSessionMode.Online;
+            var targetOnline = targetMode == RoomSessionMode.Online;
+            if (OnlineSelected == targetOnline && port.DirectoryMode == targetMode) return;
+            if (!port.SelectDirectoryMode(targetMode)) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            OnlineSelected = true;
+            OnlineSelected = targetOnline;
         }
 
-        public void Show() { RenderAccount(); if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
+        public void Show() { RenderAccount(); if (!AuthorizeCurrentMode()) return; if (OnlineSelected && port?.OnlineConfigured != true) view.ShowOnlineUnavailable(); else state?.Show(Time.unscaledTimeAsDouble); }
 
         public void SelectOnline()
         {
@@ -107,14 +119,15 @@ namespace SmallArena.Client.UI
             if (OnlineSelected && port?.DirectoryMode == RoomSessionMode.Online)
             {
                 if (view != null && !view.Visible) Show();
+                else if (!AuthorizeCurrentMode()) return;
                 else if (port?.OnlineConfigured != true) view?.ShowOnlineUnavailable();
-                else if (AuthorizeOnline() && state != null && !state.Visible) Show();
+                else if (state != null && !state.Visible) Show();
                 return;
             }
             if (port?.SelectDirectoryMode(RoomSessionMode.Online) != true) return;
             view?.HostRoom?.Hide();
             state?.Hide();
-            OnlineSelected = true; if (AuthorizeOnline()) Show();
+            OnlineSelected = true; if (AuthorizeCurrentMode()) Show();
         }
 
         public void SelectLan()
@@ -145,10 +158,10 @@ namespace SmallArena.Client.UI
 
         private void Host()
         {
-            if (!AuthorizeOnline()) return;
+            if (!AuthorizeCurrentMode()) return;
             if (!OnlineSelected || port?.OnlineConfigured == true)
             {
-                var displayName = account?.Store.Current?.DisplayName;
+                var displayName = account?.ActiveDisplayName;
                 if (string.IsNullOrWhiteSpace(displayName) && port is SmallArena.Networking.ArenaNetworkManager net)
                     displayName = net.ClientDisplayName?.Invoke();
                 if (string.IsNullOrWhiteSpace(displayName)) displayName = "Player";
@@ -159,7 +172,7 @@ namespace SmallArena.Client.UI
 
         private void CreateHostedRoom(string roomName, bool isPublic)
         {
-            if (!AuthorizeOnline()) return;
+            if (!AuthorizeCurrentMode()) return;
             if (!OnlineSelected || port?.OnlineConfigured == true) state?.Host(roomName, isPublic);
         }
         private void CancelHosting()
@@ -167,16 +180,16 @@ namespace SmallArena.Client.UI
             if (transportConnecting) return;
             state?.Hide(); view.HostRoom.Hide(); Show();
         }
-        private void JoinCode() { if (!OnlineSelected || !AuthorizeOnline()) return; if (port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
+        private void JoinCode() { if (!OnlineSelected || !AuthorizeCurrentMode()) return; if (port?.OnlineConfigured == true) state?.Join(view.RoomCodeInput.text); }
 
         private void JoinDirect(string host, string portText)
         {
-            if (transportConnecting || !AuthorizeOnline()) return;
+            if (transportConnecting || !AuthorizeCurrentMode()) return;
             if (OnlineSelected) SelectLan();
             state?.JoinDirect(host, portText);
         }
 
-        private void RefreshRooms() { if (!AuthorizeOnline()) return; if (!OnlineSelected || port?.OnlineConfigured == true) state?.Refresh(); }
+        private void RefreshRooms() { if (!AuthorizeCurrentMode()) return; if (!OnlineSelected || port?.OnlineConfigured == true) state?.Refresh(); }
 
         private void NormalizeCode(string code)
         {
@@ -184,7 +197,7 @@ namespace SmallArena.Client.UI
             view.UpdateCodeJoinInteractable(state?.Busy ?? transportConnecting);
         }
 
-        private void Render() { if (!AuthorizeOnline()) return; if (OnlineSelected && port?.OnlineConfigured != true) return; view.SetMode(OnlineSelected); view.SetVisible(state.Visible); view.Render(state, code => { if (AuthorizeOnline()) state.Join(code); }); }
+        private void Render() { if (!AuthorizeCurrentMode()) return; if (OnlineSelected && port?.OnlineConfigured != true) return; view.SetMode(OnlineSelected); view.SetVisible(state.Visible); view.Render(state, code => { if (AuthorizeCurrentMode()) state.Join(code); }); }
 
         private void OnDisable()
         {

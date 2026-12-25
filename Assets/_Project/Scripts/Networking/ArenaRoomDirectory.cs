@@ -48,7 +48,7 @@ namespace SmallArena.Networking
         }
         public void StartHostedRoom(string roomName = null, bool isPublic = true)
         {
-            if (!CanEnterRoom()) return;
+            if (!CanEnterRoom(DirectoryMode == RoomSessionMode.Online)) return;
             if (DirectoryMode == RoomSessionMode.Online) { AllocateOnlineRoom(roomName, isPublic); return; }
             if (!roomEnabled || NetworkServer.active || NetworkClient.active) return;
             var name = string.IsNullOrWhiteSpace(roomName)

@@ -96,7 +96,8 @@ namespace SmallArena.Client.UI
         private void RefreshName()
         {
             if (playerName == null) return;
-            var name = ClientAccountRuntime.Instance?.Store.Current?.DisplayName ?? "Player";
+            var activeName = ClientAccountRuntime.Instance?.ActiveDisplayName;
+            var name = string.IsNullOrEmpty(activeName) ? "Player" : activeName;
             if (source != null && observedManager != null && observedManager.CurrentRoom.Members != null)
                 foreach (var member in observedManager.CurrentRoom.Members)
                     if (member.ConnectionId == observedManager.CurrentRoom.LocalConnectionId && !string.IsNullOrWhiteSpace(member.DisplayName))

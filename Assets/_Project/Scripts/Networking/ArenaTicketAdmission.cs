@@ -27,6 +27,11 @@ namespace SmallArena.Networking
         public Func<string> ClientDisplayName;
         public Func<string> ClientUserId;
         public Func<bool> ClientSignedIn;
+        public Func<bool> ClientCanUseLan;
+        public Func<GuestSession> ClientGuestSession;
+        public Func<VerifiedPlayerIdentity?> ClientLocalAccountIdentity;
+        public Func<IEnumerable<string>> ServerExistingDisplayNames;
+        public Func<IEnumerable<string>> ServerExistingUserIds;
         public Func<string, string, System.Threading.Tasks.Task<string>> IssueLanProof;
         public Func<string,string,System.Threading.Tasks.Task<VerifiedPlayerIdentity?>> ConsumeLanProof;
         private readonly Dictionary<NetworkConnectionToClient,string> challenges = new Dictionary<NetworkConnectionToClient,string>();
@@ -57,35 +62,60 @@ namespace SmallArena.Networking
 #endif
             }
         }
-        private bool CanEnterRoom()
+        private bool CanEnterRoom(bool online = false)
         {
             if (EditorFixture || ClientSignedIn?.Invoke() == true) return true;
-            ConnectionStatus = "Sign in again to enter a room.";
+            if (!online && ClientCanUseLan?.Invoke() == true) return true;
+            ConnectionStatus = online ? "Sign in to create or join Online rooms." : "Sign in again to enter a room.";
             RoomChanged?.Invoke();
             return false;
         }
         private async void AnswerChallenge(LanChallenge challenge)
         {
             if (proofRequested || IsReconnecting || ActiveSessionMode != RoomSessionMode.Lan ||
-                !Guid.TryParseExact(challenge.Nonce, "N", out _) || string.IsNullOrEmpty(challenge.HostUserId) ||
-                challenge.HostUserId.Length > 64 || IssueLanProof == null) return;
+                !Guid.TryParseExact(challenge.Nonce, "N", out _) ||
+                (challenge.HostUserId != null && challenge.HostUserId.Length > 64)) return;
             proofRequested = true;
             var connection = NetworkClient.connection;
-            var proof = await IssueLanProof(challenge.Nonce, challenge.HostUserId);
+            var proof = "";
+            if (!string.IsNullOrEmpty(challenge.HostUserId) && IssueLanProof != null)
+            {
+                var issued = await IssueLanProof(challenge.Nonce, challenge.HostUserId);
+                if (this == null || !NetworkClient.isConnected || NetworkClient.connection != connection || IsReconnecting) return;
+                if (!string.IsNullOrEmpty(issued)) proof = issued;
+            }
             if (this == null || !NetworkClient.isConnected || NetworkClient.connection != connection || IsReconnecting) return;
-            if (string.IsNullOrEmpty(proof)) { rejectionReason = "Sign in again or check the account service."; StopClient(); return; }
             NetworkClient.Send(new LobbyAdmissionRequest { Version = LobbyAdmissionRequest.CurrentVersion, RoomCode = expectedDirectoryCode,
                 RoomInstanceId = expectedDirectoryRoom, AdmissionTicket = proof });
         }
         private async void VerifyLan(NetworkConnectionToClient connection, string ticket)
         {
-            if (!challenges.TryGetValue(connection, out var nonce) || ticket?.Length != 43 || ConsumeLanProof == null)
+            if (!challenges.TryGetValue(connection, out var nonce))
             { RejectRoomConnection(connection, "Account proof required."); return; }
             challenges.Remove(connection);
-            var verified = await ConsumeLanProof(nonce, ticket);
-            if (this == null || !CanCommitAdmission(connection)) return;
-            if (!verified.HasValue) { RejectRoomConnection(connection, "Account verification failed. Sign in and retry."); return; }
-            CommitTicketAdmission(connection, verified.Value, null);
+            if (!string.IsNullOrEmpty(ticket))
+            {
+                if (ticket.Length != 43 || ConsumeLanProof == null)
+                { RejectRoomConnection(connection, "Account proof required."); return; }
+                var verified = await ConsumeLanProof(nonce, ticket);
+                if (this == null || !CanCommitAdmission(connection)) return;
+                if (!verified.HasValue) { RejectRoomConnection(connection, "Account verification failed. Sign in and retry."); return; }
+                CommitTicketAdmission(connection, verified.Value, null);
+                return;
+            }
+            CommitTicketAdmission(connection, CreateOfflineLanIdentity(connection), null);
+        }
+        private VerifiedPlayerIdentity CreateOfflineLanIdentity(NetworkConnectionToClient connection)
+        {
+            var existingNames = ServerExistingDisplayNames?.Invoke();
+            var existingIds = ServerExistingUserIds?.Invoke();
+            if (connection == NetworkServer.localConnection)
+            {
+                var localAccount = ClientLocalAccountIdentity?.Invoke();
+                if (localAccount.HasValue) return localAccount.Value;
+                return GuestSession.CreateEphemeralLanIdentity(existingNames, existingIds, ClientGuestSession?.Invoke());
+            }
+            return GuestSession.CreateEphemeralLanIdentity(existingNames, existingIds);
         }
         public ulong ServerAllocationGeneration { get; private set; }
         public VerifiedPlayerIdentity? GetVerifiedAdmission(NetworkConnectionToClient connection)

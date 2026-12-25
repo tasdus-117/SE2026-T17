@@ -1,8 +1,82 @@
 using System;
+using System.Collections.Generic;
+using System.Security.Cryptography;
 
 namespace SmallArena.Domain
 {
     public enum FirstRunTutorialStatus { Unknown, Legacy, Pending, Completed }
+
+    /// <summary>RAM-only ephemeral Guest identity for Offline and local LAN play. Holds zero auth tokens.</summary>
+    public sealed class GuestSession
+    {
+        private const string CodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+        public string GuestId { get; }
+        public string Username { get; }
+        public string DisplayName { get; }
+
+        public GuestSession(string guestId, string username, string displayName)
+        {
+            if (!AuthInputValidator.IsValidProfile(guestId, username, displayName))
+                throw new ArgumentException("Invalid guest session.");
+            GuestId = guestId;
+            Username = username;
+            DisplayName = displayName;
+        }
+
+        public static GuestSession Create(Func<string, bool> isDisplayNameTaken = null, Func<string, bool> isIdTaken = null)
+        {
+            var code = GenerateCode(isDisplayNameTaken);
+            var id = GenerateId(isIdTaken);
+            return new GuestSession(id, "guest_" + code.ToLowerInvariant(), "Guest-" + code);
+        }
+
+        public static VerifiedPlayerIdentity CreateEphemeralLanIdentity(
+            IEnumerable<string> existingDisplayNames = null,
+            IEnumerable<string> existingUserIds = null,
+            GuestSession preferred = null)
+        {
+            var takenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (existingDisplayNames != null)
+                foreach (var name in existingDisplayNames)
+                    if (!string.IsNullOrEmpty(name)) takenNames.Add(name);
+            var takenIds = new HashSet<string>(StringComparer.Ordinal);
+            if (existingUserIds != null)
+                foreach (var id in existingUserIds)
+                    if (!string.IsNullOrEmpty(id)) takenIds.Add(id);
+
+            var selected = preferred != null && !takenNames.Contains(preferred.DisplayName) && !takenIds.Contains(preferred.GuestId)
+                ? preferred
+                : Create(takenNames.Contains, takenIds.Contains);
+            return new VerifiedPlayerIdentity(selected.GuestId, selected.Username, selected.DisplayName, ReconnectTokenGenerator.Generate());
+        }
+
+        private static string GenerateCode(Func<string, bool> isDisplayNameTaken)
+        {
+            var bytes = new byte[4];
+            var chars = new char[4];
+            using (var random = RandomNumberGenerator.Create())
+            {
+                for (var attempt = 0; attempt < 64; attempt++)
+                {
+                    random.GetBytes(bytes);
+                    for (var i = 0; i < 4; i++) chars[i] = CodeAlphabet[bytes[i] % CodeAlphabet.Length];
+                    var code = new string(chars);
+                    if (isDisplayNameTaken == null || !isDisplayNameTaken("Guest-" + code)) return code;
+                }
+            }
+            return new string(chars);
+        }
+
+        private static string GenerateId(Func<string, bool> isIdTaken)
+        {
+            for (var attempt = 0; attempt < 64; attempt++)
+            {
+                var id = ReconnectTokenGenerator.Generate();
+                if (isIdTaken == null || !isIdTaken(id)) return id;
+            }
+            return ReconnectTokenGenerator.Generate();
+        }
+    }
 
     public sealed class AuthenticatedUserSession
     {
@@ -41,21 +115,43 @@ namespace SmallArena.Domain
     {
         private readonly object sync = new object();
         private AuthenticatedUserSession current;
+        private GuestSession guest;
         private long generation;
         private long profileRevision;
         public event Action Changed;
         public AuthenticatedUserSession Current { get { lock (sync) return current; } }
+        public GuestSession Guest { get { lock (sync) return guest; } }
         public AuthenticatedUserSession CurrentAtGeneration(long expectedGeneration)
         { lock (sync) return generation == expectedGeneration ? current : null; }
         public long Generation { get { lock (sync) return generation; } }
         public long ProfileRevision { get { lock (sync) return profileRevision; } }
         public bool IsAuthenticated { get { lock (sync) return current != null; } }
+        public bool IsGuest { get { lock (sync) return current == null && guest != null; } }
+        public bool HasLocalOrLanSession { get { lock (sync) return current != null || guest != null; } }
+        public string ActiveDisplayName { get { lock (sync) return current?.DisplayName ?? guest?.DisplayName; } }
         public bool NeedsProactiveRefresh(DateTimeOffset utcNow, TimeSpan leadWindow)
         { lock (sync) return current != null && utcNow + leadWindow >= current.AccessExpiresAtUtc; }
         public void SetAuthenticatedSession(AuthenticatedUserSession session)
         {
             if (session == null) throw new ArgumentNullException(nameof(session));
-            lock (sync) { current?.ClearSecrets(); current = session; generation++; }
+            lock (sync) { current?.ClearSecrets(); current = session; guest = null; generation++; }
+            Changed?.Invoke();
+        }
+        public GuestSession EnterGuestMode(GuestSession session = null)
+        {
+            var next = session ?? GuestSession.Create();
+            lock (sync) { current?.ClearSecrets(); current = null; guest = next; generation++; }
+            Changed?.Invoke();
+            return next;
+        }
+        public void ExitGuestMode()
+        {
+            lock (sync)
+            {
+                if (guest == null) return;
+                guest = null;
+                generation++;
+            }
             Changed?.Invoke();
         }
         internal long? TryCompleteLogin(long expectedGeneration, AuthenticatedUserSession session)
@@ -66,6 +162,7 @@ namespace SmallArena.Domain
                 if (generation != expectedGeneration) { session.ClearSecrets(); return null; }
                 current?.ClearSecrets();
                 current = session;
+                guest = null;
                 selected = ++generation;
             }
             Changed?.Invoke();
@@ -109,7 +206,7 @@ namespace SmallArena.Domain
             lock (sync)
             {
                 if (generation != expectedGeneration) return false;
-                current?.ClearSecrets(); current = null; generation++;
+                current?.ClearSecrets(); current = null; guest = null; generation++;
             }
             Changed?.Invoke(); return true;
         }
@@ -118,7 +215,7 @@ namespace SmallArena.Domain
         internal long BeginLogin()
         {
             long selected;
-            lock (sync) { current?.ClearSecrets(); current = null; selected = ++generation; }
+            lock (sync) { current?.ClearSecrets(); current = null; guest = null; selected = ++generation; }
             Changed?.Invoke();
             return selected;
         }

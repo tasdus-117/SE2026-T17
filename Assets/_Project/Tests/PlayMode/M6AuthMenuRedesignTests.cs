@@ -188,7 +188,7 @@ namespace SmallArena.Tests.PlayMode
             }
             var view = Object.FindAnyObjectByType<ClientAccountView>();
             var root = view.GetComponent<UIDocument>().rootVisualElement;
-            Assert.That(root.Q("AuthGuest"), Is.Null);
+            Assert.That(root.Q<ToolkitButton>("AuthGuest"), Is.Not.Null);
             foreach (var size in new[] { new Vector2Int(1920,1080), new Vector2Int(1600,900), new Vector2Int(1280,720),
                 new Vector2Int(1440,1080), new Vector2Int(2560,1080), new Vector2Int(1366,768), new Vector2Int(2560,1440), new Vector2Int(3440,1440) })
             using (var scope = new GameViewResolutionScope(size.x,size.y))
@@ -199,7 +199,9 @@ namespace SmallArena.Tests.PlayMode
                     view.SelectMode(register);
                     yield return null;
                     var submit = root.Q<ToolkitButton>("AuthSubmit");
+                    var guest = root.Q<ToolkitButton>("AuthGuest");
                     Assert.That(submit.worldBound.yMax,Is.LessThanOrEqualTo(root.Q<ScrollView>("AuthPanel").contentViewport.worldBound.yMax + 2));
+                    Assert.That(guest.worldBound.yMax,Is.LessThanOrEqualTo(root.Q<ScrollView>("AuthPanel").contentViewport.worldBound.yMax + 2));
                     Assert.That(root.Q<TextField>("AuthPassword").worldBound.yMax, Is.LessThan(submit.worldBound.yMin));
                     if (size.x != 1366 && size.x != 3440)
                     {
@@ -256,7 +258,10 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(password, Is.Not.Null);
             Assert.That(password.isPasswordField, Is.True);
             Assert.That(submit.text, Is.EqualTo("Sign In"));
-            Assert.That(guest, Is.Null);
+            Assert.That(guest, Is.Not.Null);
+            Assert.That(guest.text, Is.EqualTo("Play as Guest"));
+            Assert.That(guest.enabledSelf, Is.True);
+            Assert.That(root.Q<Label>("AuthGuestHint")?.text, Does.Contain("Offline & LAN"));
             Assert.That(submit.enabledSelf, Is.False);
 
             view.SelectMode(true);

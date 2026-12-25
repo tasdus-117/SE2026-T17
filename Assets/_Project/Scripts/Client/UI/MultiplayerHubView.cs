@@ -223,11 +223,13 @@ namespace SmallArena.Client.UI
             }
         }
 
-        public void ShowOnlineSignInRequired()
+        public void ShowOnlineSignInRequired(bool allowSwitchToLan = false)
         {
             ShowOnlineUnavailable();
             connectionText.text = "ACCOUNT REQUIRED";
-            statusText.text = "Sign in to create or join rooms.";
+            statusText.text = allowSwitchToLan
+                ? "Sign in to create or join Online rooms. LAN remains available."
+                : "Sign in to create or join rooms.";
             emptyText.text = "";
             emptyText.gameObject.SetActive(false);
             EnsureAccountUi();
@@ -235,13 +237,19 @@ namespace SmallArena.Client.UI
             {
                 accountGatePanel.SetActive(true);
                 if (accountGateText != null)
-                    accountGateText.text = "Sign in to play.\nReturn to the account screen and try again.";
+                    accountGateText.text = allowSwitchToLan
+                        ? "Online rooms require an account.\nSign in to play Online, or switch to LAN."
+                        : "Sign in to play.\nReturn to the account screen and try again.";
                 if (SignInButton != null) SignInButton.gameObject.SetActive(true);
             }
             DirectConnect?.Render(false, statusText.text);
             if (DirectConnect != null) DirectConnect.Open.interactable = false;
-            if (SwitchToLanButton != null) SwitchToLanButton.gameObject.SetActive(false);
-            if (SignInButton != null) SaMenuLayout.Anchor(SignInButton.transform, .25f, .62f, .75f, .84f);
+            if (SwitchToLanButton != null) SwitchToLanButton.gameObject.SetActive(allowSwitchToLan);
+            if (SignInButton != null)
+            {
+                if (allowSwitchToLan) SaMenuLayout.Anchor(SignInButton.transform, .10f, .62f, .48f, .84f);
+                else SaMenuLayout.Anchor(SignInButton.transform, .25f, .62f, .75f, .84f);
+            }
         }
 
         public void ShowOnlineUnavailable()

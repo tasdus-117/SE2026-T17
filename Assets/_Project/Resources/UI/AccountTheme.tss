@@ -154,11 +154,11 @@
     border-bottom-width: 9px; border-bottom-color: #D2B892;
     border-radius: 32px;
 }
-.auth-redesign .account-card { padding: 28px 40px 24px 40px; background-color: transparent; border-width: 0; border-radius: 28px; }
+.auth-redesign .account-card { padding: 20px 40px 18px 40px; background-color: transparent; border-width: 0; border-radius: 28px; }
 .auth-redesign .account-card.auth-busy { opacity: 0.94; }
 .auth-redesign .account-card .account-brand { color: #253D60; font-size: 36px; -unity-font-style: bold; letter-spacing: 2px; margin-bottom: 4px; -unity-text-align: middle-center; }
-.auth-redesign .account-card .account-subtitle { color: #566D8A; font-size: 17px; margin-bottom: 14px; -unity-text-align: middle-center; }
-.auth-redesign .account-card .account-tabs { flex-direction: row; background-color: #F0DFC2; border-radius: 18px; padding: 4px; margin-bottom: 14px; border-width: 1.5px; border-color: #DEC8A2; }
+.auth-redesign .account-card .account-subtitle { color: #566D8A; font-size: 17px; margin-bottom: 10px; -unity-text-align: middle-center; }
+.auth-redesign .account-card .account-tabs { flex-direction: row; background-color: #F0DFC2; border-radius: 18px; padding: 4px; margin-bottom: 10px; border-width: 1.5px; border-color: #DEC8A2; }
 .auth-redesign .account-card .account-tabs Button {
     flex-grow: 1; min-height: 46px; margin: 0 2px; border-radius: 13px; border-width: 1.5px; border-color: transparent;
     background-color: transparent; color: #566D8A; font-size: 18px; -unity-font-style: bold;
@@ -212,6 +212,18 @@
 .auth-redesign .account-card Button.btn-primary:disabled {
     background-color: #E6D8BE; color: #8A99AC; border-color: #D5C5A7; border-bottom-width: 4px; border-bottom-color: #C7B596; opacity: 0.85;
 }
+.auth-redesign .account-card Button.auth-guest-btn {
+    min-height: 48px; margin-top: 6px; margin-bottom: 2px; border-radius: 16px;
+    background-color: #F0DFC2; color: #253D60; -unity-font-style: bold; font-size: 18px;
+    border-width: 2px; border-color: #DEC8A2; border-bottom-width: 4px; border-bottom-color: #D2B892;
+}
+.auth-redesign .account-card Button.auth-guest-btn:hover { background-color: #FFFDF8; border-color: #D2B892; }
+.auth-redesign .account-card Button.auth-guest-btn:active { background-color: #E5D0AD; border-bottom-width: 2px; }
+.auth-redesign .account-card Button.auth-guest-btn:focus { border-color: #253D60; }
+.auth-redesign .account-card Button.auth-guest-btn:disabled {
+    background-color: #E6D8BE; color: #8A99AC; border-color: #D5C5A7; border-bottom-width: 3px; border-bottom-color: #C7B596; opacity: 0.75;
+}
+.auth-redesign .account-card .auth-guest-hint { color: #5C728F; font-size: 13px; -unity-text-align: middle-center; margin-top: 2px; }
 .auth-redesign .account-panel .unity-scroller--vertical { background-color: rgba(210, 184, 146, 0.25); }
 .auth-redesign .auth-music-utility { position: absolute; top: 28px; right: 32px; width: 260px; align-items: flex-end; }
 .auth-redesign .auth-music-button {

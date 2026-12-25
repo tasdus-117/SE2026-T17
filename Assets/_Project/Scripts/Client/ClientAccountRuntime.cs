@@ -20,7 +20,34 @@ namespace SmallArena.Client
         public string LastError { get; private set; } = "";
         public bool OnlineAuthorized => !signingOut && Auth?.IsEndingSession != true &&
             Store.Current is AuthenticatedUserSession session && DateTimeOffset.UtcNow < session.RefreshExpiresAtUtc;
+        public bool IsGuest => !signingOut && Store.IsGuest;
+        public bool HasLocalOrLanSession => OnlineAuthorized || IsGuest;
+        public string ActiveDisplayName => OnlineAuthorized ? Store.Current?.DisplayName ?? "" : IsGuest ? Store.Guest?.DisplayName ?? "" : "";
         public bool GateVisible => CanCreateAccountView && SceneManager.GetActiveScene().name == "AuthMenu";
+        public bool EnterGuestMode()
+        {
+            if (NetworkClient.active || NetworkServer.active || signingOut) return false;
+            LastError = "";
+            CancelOnlineAction();
+            ClientSettingsService.Shared.Activate(null);
+            ClientSettingsService.Shared.ResetLocalSessionValues();
+            settingsActive = false;
+            Store.EnterGuestMode();
+            if (SceneManager.GetActiveScene().name == "AuthMenu")
+                return SceneManager.LoadSceneAsync("MainMenu") != null;
+            return true;
+        }
+        public void ExitGuestToAuth()
+        {
+            if (NetworkClient.active || NetworkServer.active || signingOut) return;
+            signingOut = true;
+            try { CancelOnlineAction(); Store.ExitGuestMode(); }
+            finally { signingOut = false; }
+            ClientSettingsService.Shared.Activate(null);
+            ClientSettingsService.Shared.ResetLocalSessionValues();
+            settingsActive = false;
+            if (SceneManager.GetActiveScene().name != "AuthMenu") SceneManager.LoadSceneAsync("AuthMenu");
+        }
         public void ShowLogin()
         {
             if (!CanCreateAccountView || NetworkClient.active || NetworkServer.active || signingOut) return;
@@ -71,7 +98,7 @@ namespace SmallArena.Client
         public static bool CanCreateAccountView => !Application.isBatchMode && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
         public static bool RequirePlayer()
         {
-            if (ArenaNetworkManager.EditorFixture || Instance != null && Instance.OnlineAuthorized) return true;
+            if (ArenaNetworkManager.EditorFixture || Instance != null && Instance.HasLocalOrLanSession) return true;
             if (!NetworkServer.active && !NetworkClient.active) SceneManager.LoadSceneAsync("AuthMenu");
             return false;
         }
@@ -120,10 +147,15 @@ namespace SmallArena.Client
             manager.ClientJoinTicket = Ticket;
             manager.ClientOnlineError = () => LastError;
             manager.ClientSignedIn = () => OnlineAuthorized;
+            manager.ClientCanUseLan = () => HasLocalOrLanSession;
+            manager.ClientGuestSession = () => IsGuest ? Store.Guest : null;
+            manager.ClientLocalAccountIdentity = () => OnlineAuthorized && Store.Current is AuthenticatedUserSession session
+                ? new VerifiedPlayerIdentity(session.UserId, session.Username, session.DisplayName, ReconnectTokenGenerator.Generate())
+                : (VerifiedPlayerIdentity?)null;
             manager.IssueLanProof = IssueProof;
             manager.ConsumeLanProof = ConsumeProof;
-            manager.ClientDisplayName = () => Store.Current?.DisplayName ?? "";
-            manager.ClientUserId = () => Store.Current?.UserId ?? "";
+            manager.ClientDisplayName = () => ActiveDisplayName;
+            manager.ClientUserId = () => OnlineAuthorized ? Store.Current?.UserId ?? "" : "";
             Configure(target.ClientDirectoryUrl);
         }
         [Serializable] private sealed class LanProofIssue { public string challenge, hostUserId; }
@@ -246,7 +278,7 @@ namespace SmallArena.Client
         private void AccountChanged()
         {
             if (Thread.CurrentThread.ManagedThreadId != mainThread) { Interlocked.Exchange(ref accountChangePending, 1); return; }
-            if (!Store.IsAuthenticated)
+            if (!Store.HasLocalOrLanSession)
             {
                 CancelOnlineAction();
                 if (!signingOut && !ArenaNetworkManager.EditorFixture && !NetworkClient.active && !NetworkServer.active
@@ -254,7 +286,7 @@ namespace SmallArena.Client
             }
             if (!signingOut && (Auth != null || settingsActive))
             {
-                ClientSettingsService.Shared.Activate(Auth);
+                ClientSettingsService.Shared.Activate(Store.IsAuthenticated ? Auth : null);
                 settingsActive = Store.IsAuthenticated;
             }
         }
@@ -262,7 +294,7 @@ namespace SmallArena.Client
         {
             if (manager == null) return;
             manager.CancelRoomCodeJoin(); manager.ClientAllocateRoom = null; manager.ClientAllocateRoomWithOptions = null; manager.ClientJoinTicket = null; manager.ClientOnlineError = null; manager.ClientDisplayName = null;
-            manager.ClientSignedIn = null; manager.ClientUserId = null; manager.IssueLanProof = null; manager.ConsumeLanProof = null;
+            manager.ClientSignedIn = null; manager.ClientCanUseLan = null; manager.ClientGuestSession = null; manager.ClientLocalAccountIdentity = null; manager.ClientUserId = null; manager.IssueLanProof = null; manager.ConsumeLanProof = null;
             manager = null;
         }
         private void OnApplicationFocus(bool focused)

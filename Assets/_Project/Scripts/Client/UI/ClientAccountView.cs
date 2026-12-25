@@ -23,9 +23,9 @@ namespace SmallArena.Client.UI
         private bool CanApply(int generation) => Thread.CurrentThread.ManagedThreadId == mainThread
             && this != null && !disposed && isActiveAndEnabled && generation == viewGeneration && document != null;
         private VisualElement modal, form;
-        private Label message, title, usernameError, passwordError, passwordHint;
+        private Label message, title, usernameError, passwordError, passwordHint, guestHint;
         private TextField username, password;
-        private ToolkitButton submit, loginTab, registerTab;
+        private ToolkitButton submit, loginTab, registerTab, guestButton;
         private ToolkitButton musicButton;
         private VisualElement musicUtility, musicPopover;
         private SliderInt musicSlider;
@@ -85,6 +85,10 @@ namespace SmallArena.Client.UI
             message = new Label { name = "AuthFeedback", enableRichText = false, focusable = true }; message.AddToClassList("account-feedback"); form.Add(message);
             submit = Button("Sign In", Submit); submit.name = "AuthSubmit"; submit.AddToClassList("btn-primary"); form.Add(submit);
             submit.AddToClassList("sa-btn-primary");
+            guestButton = Button("Play as Guest", EnterGuest); guestButton.name = "AuthGuest";
+            guestButton.AddToClassList("auth-guest-btn"); guestButton.AddToClassList("sa-btn-secondary"); form.Add(guestButton);
+            guestHint = new Label("Offline & LAN only") { name = "AuthGuestHint" };
+            guestHint.AddToClassList("auth-guest-hint"); form.Add(guestHint);
             BuildShowcase();
             BuildMusicControl(root);
             modal.RegisterCallback<KeyDownEvent>(e =>
@@ -221,7 +225,7 @@ namespace SmallArena.Client.UI
             musicButton.MarkDirtyRepaint();
             musicPopover.style.display = DisplayStyle.None;
             ClientAudioController.SetAuthMenuMusicVolume(percent / 100f, this);
-            register = false; retryAt = 0; message.text = runtime.Auth == null ? "Configure the account service to sign in." : "Sign in to play. Your controls and preferences travel with you.";
+            register = false; retryAt = 0; message.text = runtime.Auth == null ? "Account service not configured. Play as Guest for Offline & LAN." : "Sign in to play. Your controls and preferences travel with you.";
             RenderForm(); username.Focus();
         }
         private void RenderForm()
@@ -234,8 +238,17 @@ namespace SmallArena.Client.UI
             submit.text = endingSession ? "Signing out..." : busy ? "Please wait..." : register ? "Create Account" : "Sign In";
             loginTab.EnableInClassList("selected", !register); registerTab.EnableInClassList("selected", register);
             submit.SetEnabled(FormReady && !busy && !endingSession && Time.realtimeSinceStartupAsDouble >= retryAt);
+            guestButton?.SetEnabled(!busy && !endingSession);
             username.SetEnabled(!busy); password.SetEnabled(!busy);
             loginTab.SetEnabled(!busy && !endingSession); registerTab.SetEnabled(!busy && !endingSession);
+        }
+        private void EnterGuest()
+        {
+            if (!CanApply(viewGeneration) || busy || runtime.Auth?.IsEndingSession == true) return;
+            CancelVisualRequest();
+            password.SetValueWithoutNotify("");
+            ClientAudioController.ClearAuthMenuMusicVolume(this);
+            if (!runtime.EnterGuestMode()) message.text = "Unable to start Guest session. Please try again.";
         }
         private async void Submit()
         {

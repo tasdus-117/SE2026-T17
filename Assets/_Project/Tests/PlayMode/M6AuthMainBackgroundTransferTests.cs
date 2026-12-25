@@ -75,11 +75,11 @@ namespace SmallArena.Tests.PlayMode
             Assert.That(root.IndexOf(backdrop), Is.Zero, "Static backdrop must render behind all interactive AuthMenu controls.");
             Assert.That(backdrop.resolvedStyle.backgroundImage.texture, Is.EqualTo(keyArt));
 
-            // The only account entry points are Login and Register.
+            // Primary account entry points (Login/Register) plus secondary Play as Guest (Offline & LAN).
             Assert.That(root.Q<TextField>("AuthUsername"), Is.Not.Null);
             Assert.That(root.Q<TextField>("AuthPassword"), Is.Not.Null);
             Assert.That(root.Q<ToolkitButton>("AuthSubmit"), Is.Not.Null);
-            Assert.That(root.Q<ToolkitButton>("AuthGuest"), Is.Null);
+            Assert.That(root.Q<ToolkitButton>("AuthGuest"), Is.Not.Null);
 
             // Capture exact-resolution AuthMenu static key art screenshots.
             var dir = Path.GetFullPath("TestResults/M6BackgroundTransfer/screenshots");
